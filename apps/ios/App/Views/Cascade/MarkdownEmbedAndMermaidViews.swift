@@ -469,10 +469,11 @@ internal struct EmbedFullScreenModalView: View {
             }
             .ignoresSafeArea(edges: .bottom)
         } else if resource.isVideo, resource.binaryData != nil || remoteURL != nil {
+            let cleanFileName = ResolvedEmbedResource.fileName(for: src)
             SandboxedVideoPlayerView(
                 binaryData: resource.binaryData,
                 remoteURL: remoteURL,
-                fileNameHint: MarkdownLinkFormatting.shortFileBadge(src)
+                fileNameHint: cleanFileName.isEmpty ? title : cleanFileName
             )
             .background(Color.black)
             .padding(.top, TopBarPolicy.contentTop())
@@ -498,7 +499,14 @@ internal struct EmbedFullScreenModalView: View {
                 .ignoresSafeArea(edges: .bottom)
         } else if resource.isDocument, let data = resource.binaryData, !data.isEmpty {
             notice(
-                QuickLookDocumentLauncher(data: data, fileName: MarkdownLinkFormatting.shortFileBadge(src)) {
+                QuickLookDocumentLauncher(
+                    data: data,
+                    fileName: ResolvedEmbedResource.shareableFileName(
+                        for: src,
+                        mimeType: resource.mimeType,
+                        fallbackTitle: title
+                    )
+                ) {
                     MarkdownSurfaceRow(
                         title: title,
                         subtitle: MarkdownFileDetail.typeName(of: src, language: lang) + " · "
@@ -583,10 +591,11 @@ internal struct EmbedFullScreenModalView: View {
         let text = resource.textContent
         let bytes = resource.binaryData
         guard text?.isEmpty == false || bytes?.isEmpty == false else { return }
-        let badge = src.isDataAddress
-            ? "" : MarkdownLinkFormatting.shortFileBadge(src).replacingOccurrences(of: "/", with: "_")
-        let isNamed = !badge.isEmpty && !badge.hasPrefix(".")
-        let name = isNamed ? badge : (resource.isHTML ? "page.html" : resource.isSVG ? "image.svg" : "file.txt")
+        let name = ResolvedEmbedResource.shareableFileName(
+            for: src,
+            mimeType: resource.mimeType,
+            fallbackTitle: title
+        )
         Task {
             let directory = await Task.detached(priority: .userInitiated) { () -> URL? in
                 let directory = FileManager.default.temporaryDirectory
@@ -640,8 +649,8 @@ private struct RemoteArtifactView: View {
     let store: AntigravitySessionStore?
 
     private var title: String {
-        let badge = uri.isWebAddress || uri.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(uri)
-        return badge.isEmpty ? AntigravityMarkdownParser.humanReadableEmbedTitle(src: uri) : badge
+        let fileName = uri.isWebAddress || uri.isDataAddress ? "" : ResolvedEmbedResource.fileName(for: uri)
+        return fileName.isEmpty ? AntigravityMarkdownParser.humanReadableEmbedTitle(src: uri) : fileName
     }
 
     var body: some View {
@@ -748,7 +757,8 @@ internal struct SandboxedVideoPlayerView: View {
             return
         }
         guard let binaryData, !binaryData.isEmpty else { return }
-        let ext = (fileNameHint as NSString).pathExtension.lowercased()
+        let cleanHint = ResolvedEmbedResource.sanitizeShareFileName(fileNameHint)
+        let ext = ((cleanHint.isEmpty ? fileNameHint : cleanHint) as NSString).pathExtension.lowercased()
         let safeExt = ["mp4", "mov", "m4v", "webm", "mp3", "wav", "m4a", "aac", "ogg"].contains(ext) ? ext : "mp4"
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("agy-video-\(UUID().uuidString).\(safeExt)")
@@ -814,7 +824,7 @@ internal struct QuickLookDocumentLauncher<Label: View>: View {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("agy-doc-\(UUID().uuidString)", isDirectory: true)
         // QuickLook picks the renderer from the extension, so keep the original (sanitized) file name.
-        let safeName = fileName.replacingOccurrences(of: "/", with: "_")
+        let safeName = ResolvedEmbedResource.sanitizeShareFileName(fileName)
         let url = dir.appendingPathComponent(safeName.isEmpty || safeName.hasPrefix(".") ? "document\(safeName)" : safeName)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

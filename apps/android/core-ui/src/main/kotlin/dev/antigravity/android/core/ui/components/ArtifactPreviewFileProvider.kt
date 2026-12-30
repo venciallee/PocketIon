@@ -2,6 +2,7 @@ package dev.antigravity.android.core.ui.components
 
 import android.content.Context
 import androidx.core.content.FileProvider
+import dev.antigravity.shared.model.ResolvedEmbedResource
 import java.io.File
 import java.util.UUID
 
@@ -21,8 +22,8 @@ class ArtifactPreviewFileProvider : FileProvider() {
             val root = File(context.cacheDir, DIRECTORY)
             root.deleteRecursively()
             val dir = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
-            val baseName = fileName.substringAfterLast('/').substringAfterLast('\\').filter { it >= ' ' }
-            val safeName = if (baseName.isBlank() || baseName == "." || baseName == "..") "document" else baseName
+            val baseName = ResolvedEmbedResource.sanitizeShareFileName(fileName)
+            val safeName = if (baseName.isBlank() || baseName.startsWith(".")) "document$baseName" else baseName
             return File(dir, safeName).apply { writeBytes(bytes) }
         }
     }

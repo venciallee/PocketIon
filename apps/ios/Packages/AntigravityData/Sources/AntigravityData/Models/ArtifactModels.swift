@@ -438,6 +438,191 @@ public struct ResolvedEmbedResource: Codable, Sendable, Equatable {
         return s
     }
 
+    /// Clean file name extracted from a path or URI without `file://`, `#fragment`, `?query`, or
+    /// directory prefixes. Returns `""` for `data:` URIs, bare web origins, empty inputs, `.`, or `..`.
+    public static func fileName(for rawPathOrURI: String) -> String {
+        let trimmed = rawPathOrURI.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.lowercased().hasPrefix("data:") { return "" }
+        let path = slashPath(trimmed)
+        let effectivePath: String
+        if let range = path.range(of: "://"), !isLocalPathOrFileURI(trimmed) {
+            let scheme = path[..<range.lowerBound].lowercased()
+            let afterScheme = String(path[range.upperBound...])
+            if scheme == "http" || scheme == "https" {
+                guard let slashIdx = afterScheme.firstIndex(of: "/") else { return "" }
+                effectivePath = String(afterScheme[afterScheme.index(after: slashIdx)...])
+            } else {
+                effectivePath = afterScheme
+            }
+        } else {
+            effectivePath = path
+        }
+        let last: String
+        if let slashIdx = effectivePath.lastIndex(of: "/") {
+            last = String(effectivePath[effectivePath.index(after: slashIdx)...])
+        } else {
+            last = effectivePath
+        }
+        if last.isEmpty || last == "." || last == ".." { return "" }
+        return last
+    }
+
+    /// Sanitizes a candidate file name for temporary filesystem export / sharing without breaking
+    /// legitimate `#` characters that precede an extension (such as `Report #1.docx`).
+    /// Strips URI `#fragment` / `?query` suffixes, directory prefixes, colons, and control chars.
+    public static func sanitizeShareFileName(_ rawFileName: String) -> String {
+        let trimmed = rawFileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        let candidate: String
+        if trimmed.contains("://") {
+            candidate = fileName(for: trimmed)
+        } else {
+            var normalized = trimmed.replacingOccurrences(of: "\\", with: "/")
+            while normalized.hasSuffix("/") { normalized.removeLast() }
+            let last: String
+            if let slashIdx = normalized.lastIndex(of: "/") {
+                last = String(normalized[normalized.index(after: slashIdx)...])
+            } else {
+                last = normalized
+            }
+            candidate = stripTrailingURIFragmentAndQuery(last)
+        }
+        return sanitizeSingleSegment(candidate)
+    }
+
+    /// Safe single-segment file name for sharing, QuickLook, or handing off to another app.
+    /// Always strips URI `#fragment` / `?query` suffixes so file extensions stay intact, and falls back
+    /// to `fallbackTitle` or a MIME-derived default name for `data:` URIs and unnamed sources.
+    public static func shareableFileName(
+        for rawPathOrURI: String,
+        mimeType: String,
+        fallbackTitle: String? = nil
+    ) -> String {
+        let isData = rawPathOrURI.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("data:")
+        if !isData {
+            let fromURI = sanitizeSingleSegment(fileName(for: rawPathOrURI))
+            if !fromURI.isEmpty && !fromURI.hasPrefix(".") {
+                return fromURI
+            }
+        }
+        let ext = extensionForMimeType(mimeType)
+        let cleanedFallback: String = {
+            guard let raw = fallbackTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                return ""
+            }
+            let stripped = raw.contains("://") ? fileName(for: raw) : stripTrailingURIFragmentAndQuery(raw)
+            return sanitizeSingleSegment(stripped)
+        }()
+        if !cleanedFallback.isEmpty && !cleanedFallback.hasPrefix(".") {
+            if ext.isEmpty || cleanedFallback.lowercased().hasSuffix(".\(ext)") {
+                return cleanedFallback
+            }
+            return "\(cleanedFallback).\(ext)"
+        }
+        let stem: String
+        switch ext {
+        case "html": stem = "page"
+        case "svg", "png", "jpg", "webp", "gif": stem = "image"
+        default: stem = "file"
+        }
+        return ext.isEmpty ? stem : "\(stem).\(ext)"
+    }
+
+    private static func stripTrailingURIFragmentAndQuery(_ raw: String) -> String {
+        var s = raw
+        if let queryIdx = s.firstIndex(of: "?") {
+            s = String(s[..<queryIdx])
+        }
+        if let hashIdx = s.firstIndex(of: "#") {
+            if hashIdx == s.startIndex {
+                s = ""
+            } else {
+                let beforeHash = String(s[..<hashIdx])
+                let afterHash = String(s[s.index(after: hashIdx)...])
+                if hasExtensionSuffix(beforeHash) || isLineAnchorFragment(afterHash) {
+                    s = beforeHash
+                }
+            }
+        }
+        return s
+    }
+
+    private static func hasExtensionSuffix(_ value: String) -> Bool {
+        guard let dotIdx = value.lastIndex(of: "."), dotIdx > value.startIndex else { return false }
+        let ext = value[value.index(after: dotIdx)...]
+        guard !ext.isEmpty && ext.count <= 12 else { return false }
+        return ext.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 97 && scalar.value <= 122) ||
+                (scalar.value >= 65 && scalar.value <= 90) ||
+                (scalar.value >= 48 && scalar.value <= 57)
+        }
+    }
+
+    private static func isLineAnchorFragment(_ fragment: String) -> Bool {
+        guard fragment.count >= 2, let first = fragment.first, first == "L" || first == "l" else { return false }
+        let body = fragment.dropFirst()
+        let isAsciiDigits: (Substring) -> Bool = { sub in
+            !sub.isEmpty && sub.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+        }
+        guard let dashIdx = body.firstIndex(of: "-") else {
+            return isAsciiDigits(body)
+        }
+        let start = body[..<dashIdx]
+        var end = body[body.index(after: dashIdx)...]
+        if let firstEnd = end.first, firstEnd == "L" || firstEnd == "l" {
+            end = end.dropFirst()
+        }
+        return isAsciiDigits(start) && isAsciiDigits(end)
+    }
+
+    private static func sanitizeSingleSegment(_ raw: String) -> String {
+        var cleaned = ""
+        cleaned.reserveCapacity(raw.count)
+        for scalar in raw.unicodeScalars {
+            if scalar == "/" || scalar == "\\" || scalar == ":" {
+                cleaned.append("-")
+            } else if scalar.value < 0x20 || scalar.value == 0x7F {
+                continue
+            } else {
+                cleaned.unicodeScalars.append(scalar)
+            }
+        }
+        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "." || trimmed == ".." { return "" }
+        return trimmed
+    }
+
+    private static func extensionForMimeType(_ mimeType: String) -> String {
+        let lowered = mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let base = (lowered.split(separator: ";", maxSplits: 1).first.map(String.init) ?? lowered)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        switch base {
+        case "", "application/octet-stream": return ""
+        case "text/html", "application/xhtml+xml": return "html"
+        case "image/svg+xml": return "svg"
+        case "text/plain": return "txt"
+        case "text/markdown": return "md"
+        case "application/pdf": return "pdf"
+        case "image/jpeg": return "jpg"
+        case "audio/mpeg": return "mp3"
+        case "audio/mp4": return "m4a"
+        case "video/quicktime": return "mov"
+        case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": return "docx"
+        case "application/msword": return "doc"
+        case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": return "xlsx"
+        case "application/vnd.ms-excel": return "xls"
+        case "application/vnd.openxmlformats-officedocument.presentationml.presentation": return "pptx"
+        case "application/vnd.ms-powerpoint": return "ppt"
+        default:
+            guard let slashIdx = base.firstIndex(of: "/") else { return "" }
+            let subtype = base[base.index(after: slashIdx)...]
+            let beforePlus = subtype.split(separator: "+", maxSplits: 1).first ?? subtype
+            return String(String.UnicodeScalarView(beforePlus.unicodeScalars.filter { scalar in
+                (scalar.value >= 97 && scalar.value <= 122) || (scalar.value >= 48 && scalar.value <= 57)
+            }))
+        }
+    }
+
     public static func toFileURIIfLocalPath(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }

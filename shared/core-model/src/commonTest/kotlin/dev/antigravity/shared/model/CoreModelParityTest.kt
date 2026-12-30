@@ -678,6 +678,94 @@ class CoreModelParityTest {
     }
 
     @Test
+    fun testEmbedShareableFileNameStripsUriFragmentsAndQueries() {
+        // fileName strips file://, #fragment, ?query, and directories.
+        assertEquals(
+            "mcp_architecture_explorer.html",
+            ResolvedEmbedResource.fileName("file:///Users/dev/mcp_architecture_explorer.html#L693"),
+        )
+        assertEquals(
+            "mcp_architecture_explorer.html",
+            ResolvedEmbedResource.fileName("/Users/dev/mcp_architecture_explorer.html?v=2#L10-L20"),
+        )
+        assertEquals(
+            "My Report.docx",
+            ResolvedEmbedResource.fileName("file:///Users/dev/My%20Report.docx#page=3"),
+        )
+        assertEquals(
+            "spec.pdf",
+            ResolvedEmbedResource.fileName("C:\\Users\\dev\\spec.pdf#page=2"),
+        )
+        assertEquals("chart.png", ResolvedEmbedResource.fileName("https://example.com/assets/chart.png?w=2#top"))
+        assertEquals("", ResolvedEmbedResource.fileName("https://example.com/"))
+        assertEquals("", ResolvedEmbedResource.fileName("https://example.com"))
+        assertEquals("panel.png", ResolvedEmbedResource.fileName("sidecar://panel.png#v1"))
+        assertEquals("", ResolvedEmbedResource.fileName("data:text/html;base64,PGgxPkhpPC9oMT4="))
+        assertEquals("", ResolvedEmbedResource.fileName(".."))
+
+        // shareableFileName preserves valid file extensions without line-anchor fragments.
+        assertEquals(
+            "mcp_architecture_explorer.html",
+            ResolvedEmbedResource.shareableFileName(
+                rawPathOrUri = "file:///Users/dev/mcp_architecture_explorer.html#L693",
+                mimeType = "text/html",
+                fallbackTitle = "mcp_architecture_explorer.html#L693",
+            ),
+        )
+        assertEquals(
+            "Makefile",
+            ResolvedEmbedResource.shareableFileName("file:///Users/dev/Makefile#L12", "text/plain"),
+        )
+        assertEquals(
+            "Load test.html",
+            ResolvedEmbedResource.shareableFileName("data:text/html;base64,PGgxPkhpPC9oMT4=", "text/html", "Load test"),
+        )
+        assertEquals(
+            "Load test.html",
+            ResolvedEmbedResource.shareableFileName("data:text/html;base64,PGgxPkhpPC9oMT4=", "text/html", "Load test.html"),
+        )
+        assertEquals(
+            "a-b.html",
+            ResolvedEmbedResource.shareableFileName("data:text/html;base64,PGgxPkhpPC9oMT4=", "text/html", "a/b"),
+        )
+        assertEquals(
+            "page.html",
+            ResolvedEmbedResource.shareableFileName("data:text/html;base64,PGgxPkhpPC9oMT4=", "text/html", null),
+        )
+        assertEquals(
+            "image.svg",
+            ResolvedEmbedResource.shareableFileName("data:image/svg+xml;base64,AAAA", "image/svg+xml", null),
+        )
+        assertEquals(
+            "file.txt",
+            ResolvedEmbedResource.shareableFileName("file:///Users/dev/.hidden#L1", "text/plain", null),
+        )
+        assertEquals(
+            "Report.docx",
+            ResolvedEmbedResource.shareableFileName(
+                "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,AAAA",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "Report",
+            ),
+        )
+
+        // sanitizeShareFileName strips trailing fragments/queries while keeping legitimate `#` in filenames.
+        assertEquals(
+            "mcp_architecture_explorer.html",
+            ResolvedEmbedResource.sanitizeShareFileName("mcp_architecture_explorer.html#L693"),
+        )
+        assertEquals(
+            "spec.docx",
+            ResolvedEmbedResource.sanitizeShareFileName("spec.docx?download=1#page=2"),
+        )
+        assertEquals("Makefile", ResolvedEmbedResource.sanitizeShareFileName("Makefile#L10-L20"))
+        assertEquals("Report #1.docx", ResolvedEmbedResource.sanitizeShareFileName("Report #1.docx"))
+        assertEquals("C#_notes.md", ResolvedEmbedResource.sanitizeShareFileName("C#_notes.md"))
+        assertEquals("v1.2 #3.pdf", ResolvedEmbedResource.sanitizeShareFileName("v1.2 #3.pdf"))
+        assertEquals("clip.mov", ResolvedEmbedResource.sanitizeShareFileName("/tmp/clip.mov#t=10"))
+    }
+
+    @Test
     fun testEmbedFileTypeTableDrivesPreviewMimeAndLimits() {
         assertEquals(EmbedFileCategory.TEXT, ResolvedEmbedResource.fileCategory("file:///Users/dev/demo-agent/main.py"))
         assertEquals(EmbedFileCategory.TEXT, ResolvedEmbedResource.fileCategory("/Users/dev/sample-svc/build.log?line=4#L4"))

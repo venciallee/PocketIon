@@ -388,6 +388,161 @@ public data class ResolvedEmbedResource(
 
         private fun slashPath(raw: String): String = normalizePath(raw).replace('\\', '/').trimEnd('/')
 
+        /**
+         * Clean file name extracted from a path or URI without `file://`, `#fragment`, `?query`, or
+         * directory prefixes. Returns `""` for `data:` URIs, bare web origins, empty inputs, `.`, or `..`.
+         */
+        public fun fileName(rawPathOrUri: String): String {
+            val trimmed = rawPathOrUri.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("data:", ignoreCase = true)) return ""
+            val path = slashPath(trimmed)
+            val schemeIdx = path.indexOf("://")
+            val effectivePath = if (schemeIdx >= 0 && !isLocalPathOrFileUri(trimmed)) {
+                val afterScheme = path.substring(schemeIdx + 3)
+                val lowerScheme = path.substring(0, schemeIdx).lowercase()
+                if (lowerScheme == "http" || lowerScheme == "https") {
+                    val slashIdx = afterScheme.indexOf('/')
+                    if (slashIdx < 0) return ""
+                    afterScheme.substring(slashIdx + 1)
+                } else {
+                    afterScheme
+                }
+            } else {
+                path
+            }
+            val last = effectivePath.substringAfterLast('/')
+            if (last.isEmpty() || last == "." || last == "..") return ""
+            return last
+        }
+
+        /**
+         * Sanitizes a candidate file name for temporary filesystem export / sharing without breaking
+         * legitimate `#` characters that precede an extension (such as `Report #1.docx`).
+         * Strips URI `#fragment` / `?query` suffixes, directory prefixes, colons, and control chars.
+         */
+        public fun sanitizeShareFileName(rawFileName: String): String {
+            val trimmed = rawFileName.trim()
+            if (trimmed.isEmpty()) return ""
+            val candidate = if (trimmed.contains("://")) {
+                fileName(trimmed)
+            } else {
+                val last = trimmed.replace('\\', '/').trimEnd('/').substringAfterLast('/')
+                stripTrailingUriFragmentAndQuery(last)
+            }
+            return sanitizeSingleSegment(candidate)
+        }
+
+        /**
+         * Safe single-segment file name for sharing, QuickLook, or handing off to another app.
+         * Always strips URI `#fragment` / `?query` suffixes so file extensions stay intact, and falls back
+         * to [fallbackTitle] or a MIME-derived default name for `data:` URIs and unnamed sources.
+         */
+        public fun shareableFileName(
+            rawPathOrUri: String,
+            mimeType: String,
+            fallbackTitle: String? = null,
+        ): String {
+            val isData = rawPathOrUri.trimStart().startsWith("data:", ignoreCase = true)
+            if (!isData) {
+                val fromUri = sanitizeSingleSegment(fileName(rawPathOrUri))
+                if (fromUri.isNotEmpty() && !fromUri.startsWith(".")) {
+                    return fromUri
+                }
+            }
+            val ext = extensionForMimeType(mimeType)
+            val cleanedFallback = fallbackTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                val stripped = if (raw.contains("://")) fileName(raw) else stripTrailingUriFragmentAndQuery(raw)
+                sanitizeSingleSegment(stripped)
+            }.orEmpty()
+            if (cleanedFallback.isNotEmpty() && !cleanedFallback.startsWith(".")) {
+                if (ext.isEmpty() || cleanedFallback.endsWith(".$ext", ignoreCase = true)) {
+                    return cleanedFallback
+                }
+                return "$cleanedFallback.$ext"
+            }
+            val stem = when (ext) {
+                "html" -> "page"
+                "svg", "png", "jpg", "webp", "gif" -> "image"
+                else -> "file"
+            }
+            return if (ext.isEmpty()) stem else "$stem.$ext"
+        }
+
+        private fun stripTrailingUriFragmentAndQuery(raw: String): String {
+            var s = raw
+            val queryIdx = s.indexOf('?')
+            if (queryIdx >= 0) s = s.substring(0, queryIdx)
+            val hashIdx = s.indexOf('#')
+            if (hashIdx > 0) {
+                val beforeHash = s.substring(0, hashIdx)
+                val afterHash = s.substring(hashIdx + 1)
+                if (hasExtensionSuffix(beforeHash) || isLineAnchorFragment(afterHash)) {
+                    s = beforeHash
+                }
+            } else if (hashIdx == 0) {
+                s = ""
+            }
+            return s
+        }
+
+        private fun hasExtensionSuffix(value: String): Boolean {
+            val dotIdx = value.lastIndexOf('.')
+            if (dotIdx <= 0 || dotIdx >= value.lastIndex) return false
+            val ext = value.substring(dotIdx + 1)
+            return ext.length in 1..12 && ext.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+        }
+
+        private fun isLineAnchorFragment(fragment: String): Boolean {
+            if (fragment.length < 2 || (fragment[0] != 'L' && fragment[0] != 'l')) return false
+            val body = fragment.substring(1)
+            val dashIdx = body.indexOf('-')
+            if (dashIdx < 0) return body.all { it in '0'..'9' }
+            val start = body.substring(0, dashIdx)
+            var end = body.substring(dashIdx + 1)
+            if (end.startsWith("L", ignoreCase = true)) end = end.substring(1)
+            return start.isNotEmpty() && end.isNotEmpty() &&
+                start.all { it in '0'..'9' } && end.all { it in '0'..'9' }
+        }
+
+        private fun sanitizeSingleSegment(raw: String): String {
+            val cleaned = buildString(raw.length) {
+                for (ch in raw) {
+                    when {
+                        ch == '/' || ch == '\\' || ch == ':' -> append('-')
+                        ch < ' ' || ch == '\u007F' -> Unit
+                        else -> append(ch)
+                    }
+                }
+            }.trim()
+            if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return ""
+            return cleaned
+        }
+
+        private fun extensionForMimeType(mimeType: String): String {
+            val base = mimeType.trim().lowercase().substringBefore(';').trim()
+            return when (base) {
+                "", "application/octet-stream" -> ""
+                "text/html", "application/xhtml+xml" -> "html"
+                "image/svg+xml" -> "svg"
+                "text/plain" -> "txt"
+                "text/markdown" -> "md"
+                "application/pdf" -> "pdf"
+                "image/jpeg" -> "jpg"
+                "audio/mpeg" -> "mp3"
+                "audio/mp4" -> "m4a"
+                "video/quicktime" -> "mov"
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+                "application/msword" -> "doc"
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+                "application/vnd.ms-excel" -> "xls"
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
+                "application/vnd.ms-powerpoint" -> "ppt"
+                else -> base.substringAfter('/', missingDelimiterValue = "")
+                    .substringBefore('+')
+                    .filter { it in 'a'..'z' || it in '0'..'9' }
+            }
+        }
+
         public fun toFileUriIfLocalPath(raw: String): String {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return trimmed

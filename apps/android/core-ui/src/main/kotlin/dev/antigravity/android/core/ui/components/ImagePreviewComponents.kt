@@ -1425,7 +1425,8 @@ private suspend fun shareImagePreview(
     mimeType: String,
 ): Boolean {
     return try {
-        val safeName = if (fileName.contains('.')) fileName else "$fileName.png"
+        val cleanName = ResolvedEmbedResource.sanitizeShareFileName(fileName).ifBlank { "image" }
+        val safeName = if (cleanName.contains('.')) cleanName else "$cleanName.png"
         val file = withContext(Dispatchers.IO) {
             val bytes = rawBytes?.takeIf { it.isNotEmpty() } ?: bitmap?.let {
                 val out = ByteArrayOutputStream()

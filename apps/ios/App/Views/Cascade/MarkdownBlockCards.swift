@@ -472,12 +472,12 @@ internal struct MarkdownImageBlockView: View {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
         }
-        return src.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)
+        return src.isDataAddress ? "" : ResolvedEmbedResource.fileName(for: src)
     }
 
     private var shortFileName: String {
-        let badge = src.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)
-        return badge.isEmpty ? captionText : badge
+        let fileName = src.isDataAddress ? "" : ResolvedEmbedResource.fileName(for: src)
+        return fileName.isEmpty ? captionText : fileName
     }
 
     /// Height this picture had when it was last on screen.

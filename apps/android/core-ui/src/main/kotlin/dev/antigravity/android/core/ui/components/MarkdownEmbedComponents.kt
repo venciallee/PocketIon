@@ -178,7 +178,7 @@ private fun hasNoFileName(src: String): Boolean =
 internal fun embedName(src: String, explicitTitle: String?): String {
     val title = AntigravityMarkdownParser.humanReadableEmbedTitle(src, explicitTitle)
     if (hasNoFileName(src)) return title
-    return ResolvedEmbedResource.normalizePath(src).trimEnd('/').substringAfterLast('/').ifBlank { title }
+    return ResolvedEmbedResource.fileName(src).ifBlank { title }
 }
 
 /** What a file is, in the words people use: "Go", "PDF", "Word". */
@@ -437,7 +437,7 @@ private fun EmbedFileRow(src: String, explicitTitle: String?) {
                 } else {
                     // Android shows no Office file by itself: the reader picks the app that does.
                     scope.launch {
-                        if (openWithOtherApp(context, name, resource.mimeType, document, openWithTitle) != OpenWithResult.OPENED) {
+                        if (openWithOtherApp(context, embedShareFileName(resource, name), resource.mimeType, document, openWithTitle) != OpenWithResult.OPENED) {
                             showsFile = true
                         }
                     }
@@ -485,17 +485,12 @@ private fun PocketIonToast.shareEmbed(context: Context, resource: ResolvedEmbedR
     }
 
 /** `Load test` as a file: data has no name of its own, and other apps go by the ending. */
-internal fun embedShareFileName(resource: ResolvedEmbedResource, name: String): String {
-    if (!resource.uri.trimStart().startsWith("data:", ignoreCase = true)) return name
-    val ending = when {
-        resource.isHtml -> "html"
-        resource.isSvg -> "svg"
-        resource.mimeType.startsWith("text/plain") -> "txt"
-        else -> resource.mimeType.substringAfterLast('/').substringBefore(';').substringBefore('+').filter { it.isLetterOrDigit() }
-    }
-    if (ending.isEmpty() || name.endsWith(".$ending", ignoreCase = true)) return name
-    return "${name.replace('/', '-')}.$ending"
-}
+internal fun embedShareFileName(resource: ResolvedEmbedResource, name: String): String =
+    ResolvedEmbedResource.shareableFileName(
+        rawPathOrUri = resource.uri,
+        mimeType = resource.mimeType,
+        fallbackTitle = name,
+    )
 
 /** A page on the web is shared as its address, anything else as a file. False when it could not be handed over. */
 private suspend fun sendEmbed(context: Context, resource: ResolvedEmbedResource, name: String, title: String): Boolean {
@@ -1124,7 +1119,11 @@ private fun EmbedFullScreenContent(
                 text != null && resource.isMermaid -> MermaidDiagramCard(source = text)
 
                 resource.isDocument && bytes != null ->
-                    DocumentOpenWithCard(documentBytes = bytes, fileName = name, mimeType = resource.mimeType)
+                    DocumentOpenWithCard(
+                        documentBytes = bytes,
+                        fileName = embedShareFileName(resource, name),
+                        mimeType = resource.mimeType,
+                    )
 
                 else -> ReplyFailedRow(
                     name = name,
