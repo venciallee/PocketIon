@@ -4302,6 +4302,224 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertFalse(CustomizationsLoadPhase.loading.showsCenteredLoadingCard(isCatalogEmpty: true, isVerificationMode: true))
         XCTAssertFalse(CustomizationsLoadPhase.loaded.showsTopRefreshButton(isCatalogEmpty: false, isVerificationMode: true))
     }
+
+    @MainActor
+    func testCloudScopeLoadsCloudRemotePluginsWithoutFallingBackToOnlineDesktopHost() async {
+        actor CloudPluginsMockEngine: AntigravityKmpEnginePort {
+            private(set) var desktopCatalogCalls = 0
+            private(set) var cloudCatalogCalls = 0
+
+            nonisolated var engineName: String { "CloudPluginsMockEngine" }
+            nonisolated var supportsNativeCustomizations: Bool { true }
+            nonisolated var hasActiveBackendClient: Bool { true }
+
+            func fetchCustomizationsCatalog(
+                workspaceUris: [String],
+                instanceUuidOverride: String?
+            ) async throws -> CustomizationsCatalog {
+                desktopCatalogCalls += 1
+                return CustomizationsCatalog(
+                    plugins: [
+                        PluginCatalogItem(
+                            id: "desktop-only-swarm",
+                            name: "Swarm",
+                            provider: "Built-in",
+                            description: "Desktop built-in plugin",
+                            isInstalled: true,
+                            isEnabled: true,
+                            isBuiltIn: true
+                        )
+                    ]
+                )
+            }
+
+            func fetchCloudCustomizationsCatalog() async throws -> CustomizationsCatalog {
+                cloudCatalogCalls += 1
+                return CustomizationsCatalog(
+                    plugins: [
+                        PluginCatalogItem(
+                            id: "github",
+                            name: "GitHub",
+                            provider: "GitHub",
+                            description: "Access and clone GitHub repositories.",
+                            scope: "Cloud",
+                            isInstalled: true,
+                            isEnabled: true,
+                            accountSignedIn: true,
+                            authRequired: true,
+                            connectedAccount: "octocat"
+                        ),
+                        PluginCatalogItem(
+                            id: "google-cloud-agy-remote-beta",
+                            name: "Google Cloud: Antigravity Apps",
+                            provider: "Google",
+                            description: "Build and deploy on Google Cloud.",
+                            scope: "Cloud",
+                            isInstalled: true,
+                            isEnabled: false,
+                            accountSignedIn: false,
+                            authRequired: true,
+                            authorizeUri: "https://accounts.example.com/oauth/gcp"
+                        ),
+                        PluginCatalogItem(
+                            id: "android-cli-plugin",
+                            name: "Android CLI",
+                            provider: "Google",
+                            description: "Core Android CLI tools.",
+                            scope: "Cloud",
+                            isInstalled: true,
+                            isEnabled: true
+                        )
+                    ],
+                    supportsPluginToggle: false,
+                    isCloudCatalog: true
+                )
+            }
+
+            func connectDirectLan(
+                endpointURLString: String,
+                csrfToken: String,
+                certSHA256: String?,
+                hostName: String,
+                isRestoringSavedSession: Bool
+            ) async throws -> BackendHandshakeResult {
+                throw AntigravityRPCError.httpError(statusCode: 501, body: "unused")
+            }
+
+            func connectCloudRelay(
+                relayURLString: String,
+                sessionCookie: String,
+                authUser: String?,
+                resolvedInstanceUuid: String?,
+                relayApiKey: String?,
+                hostName: String,
+                isRestoringSavedSession: Bool,
+                strictTargetMatch: Bool
+            ) async throws -> BackendHandshakeResult {
+                throw AntigravityRPCError.httpError(statusCode: 501, body: "unused")
+            }
+
+            func refreshWorkspacesAndSummaries(
+                hostScope: AgentsHostFilterScope,
+                skipRelayListRefresh: Bool
+            ) async throws -> KmpFederatedSyncResult {
+                KmpFederatedSyncResult(workspaces: [], summaries: [], availableRelayInstances: [])
+            }
+
+            func startConversation(
+                workspaceUri: String,
+                initialPrompt: String,
+                modelId: String,
+                cloudProjectId: String?,
+                isCloud: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> String { "cas-mock" }
+
+            func sendMessage(
+                cascadeId: String,
+                message: String,
+                workspaceUri: String,
+                attachments: [ComposerAttachmentChip],
+                modelId: String,
+                effort: ThinkingEffortLevel,
+                mode: CascadeExecutionMode,
+                agentPersona: String,
+                isCloud: Bool,
+                cloudProjectId: String?,
+                permissionPreset: AgentPermissionPreset?,
+                instanceUuidOverride: String?,
+                isOptimisticDraft: Bool
+            ) async throws -> KmpSendMessageResult {
+                KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+            }
+
+            func syncSteps(
+                cascadeId: String,
+                knownStepCount: Int,
+                isCloud: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> [CascadeStep] { [] }
+
+            func resolveWaitingInteraction(
+                step: CascadeStep,
+                decision: InteractionDecision,
+                workspaceUri: String?,
+                instanceUuidOverride: String?
+            ) async throws -> CascadeUserInteractionPayload {
+                throw AntigravityRPCError.httpError(statusCode: 501, body: "unused")
+            }
+
+            func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+            func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+            func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+            nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+            nonisolated func onBackground() {}
+            func onForeground() async {}
+            func disconnectAndClearCredentials() async {}
+            func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+                HostReachabilityProbeResult(latencyMs: 10, availableRelayInstances: [], isSelectedHostOnline: true, isCloudReachable: true)
+            }
+        }
+
+        let desktopUuid = "11111111-2222-4333-8444-555555555555"
+        let desktopHost = RemoteHostInstance(
+            instanceId: desktopUuid,
+            hostname: "dev-mac-mini",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(desktopUuid)")!,
+            isOnline: true
+        )
+        let engine = CloudPluginsMockEngine()
+        let store = AntigravitySessionStore(
+            activeHost: desktopHost,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            createInitialRPCClient: false
+        )
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.hosts = [desktopHost]
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: desktopUuid, name: "dev-mac-mini", version: "2.42.0", status: .connected)
+        ]
+
+        // 1. Selecting Cloud must NOT fall back to the online Mac mini!
+        store.selectedHostScope = .antigravityCloud
+        XCTAssertEqual(store.customizationsConnectivityKey(for: .global), "global|online:cloud")
+        await store.refreshCustomizations(scope: .global)
+
+        let cloudCalls = await engine.cloudCatalogCalls
+        let desktopCalls = await engine.desktopCatalogCalls
+        XCTAssertEqual(cloudCalls, 1)
+        XCTAssertEqual(desktopCalls, 0)
+        XCTAssertEqual(store.customizationsLoadPhase, .loaded)
+        XCTAssertEqual(store.customizationsHostName, "Cloud")
+        XCTAssertTrue(store.customizations.isCloudCatalog)
+        XCTAssertEqual(store.customizations.plugins.map(\.id), ["github", "google-cloud-agy-remote-beta", "android-cli-plugin"])
+
+        // 2. Selecting Cloud on Direct LAN (no Google Cloud sign-in) must stay disconnected for Cloud (never fallback to LAN Mac)
+        let lanHost = RemoteHostInstance(
+            instanceId: "lan-mac",
+            hostname: "dev-lan-mac",
+            version: "2.42.0",
+            channel: .directHost,
+            endpointURL: URL(string: "https://192.168.1.50:4242")!,
+            isOnline: true
+        )
+        store.activeHost = lanHost
+        store.hosts = [lanHost]
+        await store.refreshCustomizations(scope: .global)
+        XCTAssertEqual(store.customizationsLoadPhase, .disconnected)
+        XCTAssertEqual(store.customizationsHostName, "Cloud")
+        XCTAssertEqual(store.customizationsErrorMessage, PocketIonPluginWords.cloudRequiresSignIn(store.appearancePreferences.language))
+        let desktopCallsAfterLan = await engine.desktopCatalogCalls
+        XCTAssertEqual(desktopCallsAfterLan, 0)
+    }
 }
 
 private final class PluginSyncMockURLProtocol: URLProtocol {

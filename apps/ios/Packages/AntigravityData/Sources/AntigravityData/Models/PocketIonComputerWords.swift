@@ -131,6 +131,13 @@ public enum PocketIonPluginWords: Sendable {
         )
     }
 
+    public static func cloudRequiresSignIn(_ language: AppLanguage) -> String {
+        language.t(
+            "Sign in to Google to see Cloud plugins.",
+            "登录 Google 账号后即可查看云端插件。"
+        )
+    }
+
     public static func unsupportedTitle(_ hostName: String?, _ language: AppLanguage) -> String {
         PocketIonComputerWords.fill(
             language.t("{name} can’t list its plugins yet", "{name} 暂时无法列出插件"),

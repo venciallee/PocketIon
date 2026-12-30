@@ -1096,7 +1096,11 @@ enum KmpModelConverters {
                 ruleCount: Int(item.ruleCount),
                 agentCount: Int(item.agentCount),
                 mcpServerCount: Int(item.mcpServerCount),
-                hasHooks: item.hasHooks
+                hasHooks: item.hasHooks,
+                authRequired: item.authRequired,
+                isAuthExpired: item.isAuthExpired,
+                connectedAccount: item.connectedAccount,
+                authorizeUri: item.authorizeUri
             )
         }
         let hooks = kmp.hooks.map { item in
@@ -1118,6 +1122,7 @@ enum KmpModelConverters {
             hooks: hooks,
             loadedTokensLabel: kmp.loadedTokensLabel,
             supportsPluginToggle: kmp.supportsPluginToggle,
+            isCloudCatalog: kmp.isCloudCatalog,
             skillFailure: kmp.skillFailure.map(toSwiftListFailure)
         )
     }

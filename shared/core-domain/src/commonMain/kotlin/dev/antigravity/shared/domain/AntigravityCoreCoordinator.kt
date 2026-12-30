@@ -17615,7 +17615,21 @@ public class AntigravityCoreCoordinator(
         )
     }
 
+    /**
+     * Fetches Cloud Remote Plugins directly via KMP Direct OnePlatform RPC (`ListPlugins` + `ListInstalledPlugins`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun fetchCloudCustomizationsCatalog(): CustomizationsCatalog = withContext(workDispatcher) {
+        val client = connectionStore.activeClient()
+            ?: throw AntigravityRpcError.HttpError(503, "No connected Antigravity Cloud session.")
+        client.fetchCloudCustomizationsCatalog()
+    }
+
     private sealed interface CustomizationsDesktopTarget {
+        data class Cloud(
+            val hostName: String = "Cloud",
+        ) : CustomizationsDesktopTarget
+
         data class Online(
             val instanceUuid: String?,
             val hostName: String,
@@ -17637,16 +17651,17 @@ public class AntigravityCoreCoordinator(
         client: AntigravityKmpRpcClient?,
         explicitInstanceUuid: String?,
     ): CustomizationsDesktopTarget {
+        val isCloudScope = explicitInstanceUuid == null && conn.selectedHostScope == AgentsHostFilterScope.AntigravityCloud
         if (!conn.hasPairedBackend) {
             return CustomizationsDesktopTarget.Offline(
-                hostName = null,
-                message = PluginWords.notPaired(appLanguage()),
+                hostName = if (isCloudScope) "Cloud" else null,
+                message = if (isCloudScope) PluginWords.cloudRequiresSignIn(appLanguage()) else PluginWords.notPaired(appLanguage()),
                 canProbe = false,
             )
         }
         if (!conn.isDeviceNetworkReachable) {
             return CustomizationsDesktopTarget.Offline(
-                hostName = null,
+                hostName = if (isCloudScope) "Cloud" else null,
                 message = PluginWords.noInternet(appLanguage()),
                 canProbe = false,
             )
@@ -17654,10 +17669,34 @@ public class AntigravityCoreCoordinator(
         val activeChannel = client?.channel ?: conn.activeHost?.channel
         if (activeChannel == RemoteConnectionChannel.CLOUD_RELAY && conn.requiresCloudSignIn) {
             return CustomizationsDesktopTarget.Offline(
-                hostName = null,
+                hostName = if (isCloudScope) "Cloud" else null,
                 message = PluginWords.signInExpired(appLanguage()),
                 canProbe = false,
             )
+        }
+        if (isCloudScope) {
+            if (activeChannel != RemoteConnectionChannel.CLOUD_RELAY) {
+                return CustomizationsDesktopTarget.Offline(
+                    hostName = "Cloud",
+                    message = PluginWords.cloudRequiresSignIn(appLanguage()),
+                    canProbe = false,
+                )
+            }
+            if (client == null) {
+                return if (conn.isConnecting) {
+                    CustomizationsDesktopTarget.Connecting(hostName = "Cloud")
+                } else {
+                    CustomizationsDesktopTarget.Offline(
+                        hostName = "Cloud",
+                        message = PluginWords.cloudRequiresSignIn(appLanguage()),
+                        canProbe = true,
+                    )
+                }
+            }
+            if (conn.isConnecting && !conn.isConnected) {
+                return CustomizationsDesktopTarget.Connecting(hostName = "Cloud")
+            }
+            return CustomizationsDesktopTarget.Cloud(hostName = "Cloud")
         }
         if (client == null) {
             if (conn.isConnecting) {
@@ -17800,8 +17839,9 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Resolves the target Desktop host and loads real remote installed plugins / custom agents
-     * for either global Customizations (`workspaceUri == null`) or a single project (`workspaceUri != null`).
+     * Resolves the target Desktop host (or Cloud when `selectedHostScope == AntigravityCloud`)
+     * and loads real remote installed plugins / custom agents for either global Customizations
+     * (`workspaceUri == null`) or a single project (`workspaceUri != null`).
      *
      * When `probeIfOffline` is `true` (e.g. user tapped Retry / Refresh), probes live host reachability
      * before giving up with a disconnected card so stale cached host status cannot block plugin loading.
@@ -17845,7 +17885,8 @@ public class AntigravityCoreCoordinator(
                     reconnectNow()
                 } else {
                     val allowCrossHost = explicitInstanceUuid == null &&
-                        conn.selectedHostScope !is AgentsHostFilterScope.LocalHost
+                        conn.selectedHostScope !is AgentsHostFilterScope.LocalHost &&
+                        conn.selectedHostScope != AgentsHostFilterScope.AntigravityCloud
                     probeHostReachability(
                         allowCrossHostFallback = allowCrossHost,
                         verifyEndToEnd = true,
@@ -17862,6 +17903,24 @@ public class AntigravityCoreCoordinator(
         }
 
         when (val resolved = target) {
+            is CustomizationsDesktopTarget.Cloud -> {
+                if (skillRead == SkillRead.SAVED_ONLY) {
+                    return settingsStore.state.value.customizations
+                }
+                val activeClient = client ?: run {
+                    settingsStore.setCustomizationsDisconnected(
+                        scopeKey = scopeKey,
+                        hostName = resolved.hostName,
+                        message = PluginWords.cloudRequiresSignIn(appLanguage()),
+                    )
+                    return CustomizationsCatalog.empty
+                }
+                return settingsStore.refreshCloudCustomizations(
+                    client = activeClient,
+                    scopeKey = scopeKey,
+                    hostName = resolved.hostName,
+                )
+            }
             is CustomizationsDesktopTarget.Connecting -> {
                 val existingSettings = settingsStore.state.value
                 val alreadySettledDisconnected = !probeIfOffline &&

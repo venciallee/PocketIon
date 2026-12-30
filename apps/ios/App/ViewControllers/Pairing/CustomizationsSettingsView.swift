@@ -39,6 +39,7 @@ public struct CustomizationsSettingsView: View {
     public var scope: CustomizationsPresentationScope
     public var onBack: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -51,10 +52,18 @@ public struct CustomizationsSettingsView: View {
         var id: Int { rawValue }
     }
 
+    private enum CloudPluginTab: Int, CaseIterable, Identifiable, Hashable {
+        case browse = 0
+        case installed = 1
+
+        var id: Int { rawValue }
+    }
+
     /// Search shows up once the list outgrows one screen.
     private static let searchThreshold = 10
 
     @State private var selectedTab: CustomizationTab = .skills
+    @State private var selectedCloudTab: CloudPluginTab = .installed
     /// The card whose Retry runs.
     @State private var retriedPhase: CustomizationsLoadPhase? = nil
     /// Why the skills are missing, while they are tried again: their card stays though the plugins came once more.
@@ -106,6 +115,10 @@ public struct CustomizationsSettingsView: View {
         scope.isGlobal
     }
 
+    private var isCloudGlobalMode: Bool {
+        isGlobalMode && (catalog.isCloudCatalog || store.selectedHostScope == .antigravityCloud)
+    }
+
     private var projectScopeName: String {
         switch scope {
         case .global:
@@ -116,6 +129,9 @@ public struct CustomizationsSettingsView: View {
     }
 
     private var activeHostLabel: String? {
+        if isCloudGlobalMode {
+            return "Cloud"
+        }
         if let loadedHost = store.customizationsHostName, !loadedHost.isEmpty {
             return loadedHost
         }
@@ -145,6 +161,7 @@ public struct CustomizationsSettingsView: View {
                 || plugin.description.lowercased().contains(normalizedQuery)
                 || plugin.scope.lowercased().contains(normalizedQuery)
                 || plugin.directoryName.lowercased().contains(normalizedQuery)
+                || (plugin.connectedAccount?.lowercased().contains(normalizedQuery) == true)
         }
     }
 
@@ -323,6 +340,8 @@ public struct CustomizationsSettingsView: View {
 
         if isShowingLiveStateCard || isShowingBars {
             liveStateCard
+        } else if isCloudGlobalMode {
+            cloudGlobalPluginsBody
         } else {
             let userInstalled = filteredPlugins.filter { !$0.isBuiltIn }
             let builtIn = filteredPlugins.filter { $0.isBuiltIn }
@@ -348,6 +367,65 @@ public struct CustomizationsSettingsView: View {
                 }
                 if !filteredCustomAgents.isEmpty {
                     customAgentsCompactSection(filteredCustomAgents)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cloudGlobalPluginsBody: some View {
+        if !catalog.plugins.isEmpty {
+            AntigravitySegmentedPill(
+                options: CloudPluginTab.allCases,
+                selected: selectedCloudTab,
+                minItemHeight: PocketIonMetrics.FilterPill.height,
+                cornerRadius: PocketIonSpec.Sheet.tabs / 2,
+                label: { tab in
+                    switch tab {
+                    case .browse: return lang.t("Browse", "浏览")
+                    case .installed: return lang.t("Installed", "已安装")
+                    }
+                },
+                accessibilityId: { tab in
+                    tab == .browse ? "cloud-plugins-tab-browse" : "cloud-plugins-tab-installed"
+                },
+                onSelect: { tab in
+                    selectedCloudTab = tab
+                }
+            )
+        }
+
+        let displayed = selectedCloudTab == .installed
+            ? filteredPlugins.filter(\.isInstalled)
+            : filteredPlugins
+
+        if displayed.isEmpty {
+            if !normalizedQuery.isEmpty {
+                noMatchesCard
+            } else if selectedCloudTab == .installed && !catalog.plugins.isEmpty {
+                PocketIonStateCard(
+                    systemImage: "puzzlepiece.extension.fill",
+                    title: lang.t("No plugins installed yet", "还没有已安装的插件"),
+                    message: lang.t(
+                        "Browse available Cloud plugins to connect them.",
+                        "在「浏览」中查看并连接可用的云端插件。"
+                    ),
+                    actionTitle: lang.t("Browse", "浏览"),
+                    actionIdentifier: "btn-browse-cloud-plugins"
+                ) {
+                    selectedCloudTab = .browse
+                }
+                .accessibilityIdentifier("customizations-empty-card")
+            } else {
+                nothingInTabCard("puzzlepiece.extension.fill", PocketIonWords.noneYet(lang.t("plugins", "插件"), lang))
+            }
+        } else {
+            PocketIonGroupedCard {
+                ForEach(Array(displayed.enumerated()), id: \.element.id) { idx, plugin in
+                    cloudPluginRow(plugin)
+                    if idx < displayed.count - 1 {
+                        PocketIonInsetDivider()
+                    }
                 }
             }
         }
@@ -459,10 +537,18 @@ public struct CustomizationsSettingsView: View {
         // A sign-in that ran out, or that the computer refused, says more than that it can't be reached.
         case .disconnected where store.customizationsFailure?.kind != .signIn:
             let isCloud = PocketIonComputerWords.isCloud(store.customizationsHostName)
+            let title = isCloudGlobalMode
+                ? lang.t("Sign in to use Cloud plugins", "登录以使用云端插件")
+                : PocketIonPluginWords.disconnectedTitle(store.customizationsHostName, lang)
+            let message = store.customizationsErrorMessage ?? (
+                isCloudGlobalMode
+                    ? PocketIonPluginWords.cloudRequiresSignIn(lang)
+                    : PocketIonPluginWords.notPaired(lang)
+            )
             PocketIonStateCard(
                 systemImage: isCloud ? "puzzlepiece.extension.fill" : "wifi.slash",
-                title: PocketIonPluginWords.disconnectedTitle(store.customizationsHostName, lang),
-                message: store.customizationsErrorMessage ?? PocketIonPluginWords.notPaired(lang),
+                title: title,
+                message: message,
                 actionTitle: isCloud ? nil : PocketIonWords.retry(lang),
                 isWorking: retriedPhase != nil,
                 onAction: retryLoad
@@ -805,6 +891,109 @@ public struct CustomizationsSettingsView: View {
         .accessibilityIdentifier("plugin-row-\(plugin.id)")
     }
 
+    private func cloudPluginRow(_ plugin: PluginCatalogItem) -> some View {
+        let hasError = (plugin.mcpStartupError != nil) || plugin.isAuthExpired
+        let componentSummary = pluginComponentSummary(plugin)
+        let secondaryLine: String = {
+            if let err = plugin.mcpStartupError, !err.isEmpty {
+                return err
+            }
+            if plugin.isAuthExpired {
+                if let account = plugin.connectedAccount, !account.isEmpty {
+                    return lang.t("Reconnect required · \(account)", "需要重新连接 · \(account)")
+                }
+                return lang.t("Reconnect required", "需要重新连接")
+            }
+            if !plugin.description.isEmpty {
+                return plugin.description
+            }
+            if let account = plugin.connectedAccount, !account.isEmpty {
+                return account
+            }
+            return componentSummary.isEmpty ? lang.t("Cloud plugin", "云端插件") : componentSummary
+        }()
+        let slot: PocketIonAccentSlot = {
+            if hasError { return .coral }
+            if plugin.authRequired && plugin.accountSignedIn { return .emerald }
+            if plugin.authRequired { return .ionBlue }
+            return plugin.isInstalled ? .cyan : .neutral
+        }()
+        let validAuthURL: URL? = {
+            guard let raw = plugin.authorizeUri?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  raw.lowercased().hasPrefix("https://") else { return nil }
+            return URL(string: raw)
+        }()
+
+        return PocketIonListRow(
+            leading: .badge(systemName: "puzzlepiece.extension.fill", slot: slot),
+            title: plugin.name,
+            subtitle: secondaryLine,
+            subtitleLineLimit: 2
+        ) {
+            if plugin.authRequired && plugin.accountSignedIn {
+                cloudStatusPill(
+                    text: lang.t("Connected", "已连接"),
+                    dotSlot: .emerald,
+                    systemImage: nil,
+                    accessibilityIdentifier: "status-plugin-\(plugin.id)"
+                )
+            } else if plugin.authRequired {
+                if let authURL = validAuthURL {
+                    PocketIonCapsuleButton(
+                        plugin.isAuthExpired ? PocketIonWords.reconnect(lang) : PocketIonWords.connect(lang),
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-connect-plugin-\(plugin.id)"
+                    ) {
+                        AntigravityHaptics.changed()
+                        openURL(authURL)
+                    }
+                } else {
+                    Text(lang.t("Not connected", "未连接"))
+                        .pocketIonFont(.subhead, maxPointSize: 18)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .accessibilityIdentifier("status-plugin-\(plugin.id)")
+                }
+            } else if plugin.isInstalled {
+                cloudStatusPill(
+                    text: lang.t("Installed", "已安装"),
+                    dotSlot: nil,
+                    systemImage: "checkmark",
+                    accessibilityIdentifier: "status-plugin-\(plugin.id)"
+                )
+            }
+        }
+        .accessibilityIdentifier("plugin-row-\(plugin.id)")
+    }
+
+    private func cloudStatusPill(
+        text: String,
+        dotSlot: PocketIonAccentSlot?,
+        systemImage: String?,
+        accessibilityIdentifier: String
+    ) -> some View {
+        HStack(spacing: PocketIonSpacing.s6) {
+            if let dotSlot {
+                PocketIonStatusDot(slot: dotSlot, diameter: PocketIonSpec.Row.dot)
+            } else if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+            Text(text)
+                .pocketIonFont(.caption1Bold, maxPointSize: PocketIonRowText.caption)
+                .foregroundStyle(AntigravityTheme.inkReading)
+        }
+        .padding(.horizontal, PocketIonSpacing.s12)
+        .padding(.vertical, PocketIonSpacing.s4)
+        .background(
+            Capsule()
+                .fill(AntigravityTheme.surfaceWell)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+
     private func handlePluginToggle(plugin: PluginCatalogItem, enable: Bool) {
         if !enable || store.isVerificationMode {
             AntigravityHaptics.changed()
@@ -871,6 +1060,13 @@ public struct CustomizationsSettingsView: View {
 
     /// The one note of the page. A page that shows a loading, offline or error card says enough already.
     private var pageNote: String? {
+        if isCloudGlobalMode {
+            guard !isShowingLiveStateCard else { return nil }
+            return lang.t(
+                "These come from Cloud. Connect or manage Cloud plugins in Antigravity.",
+                "这些内容来自云端。请在 Antigravity 中连接或管理云端插件。"
+            )
+        }
         if catalog.supportsPluginToggle {
             return lang.t(
                 "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",

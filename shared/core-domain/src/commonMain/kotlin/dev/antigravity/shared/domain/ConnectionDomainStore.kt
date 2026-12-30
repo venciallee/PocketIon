@@ -292,10 +292,16 @@ public data class ConnectionState(
     ): String {
         val cleanedExplicit = explicitInstanceUuid?.trim().orEmpty()
         val activeIsSyntheticCloud = activeHost?.instanceId?.startsWith("cloud-") == true
+        val isCloudScope = cleanedExplicit.isEmpty() && selectedHostScope == AgentsHostFilterScope.AntigravityCloud
         val targetSummary = when {
             !hasPairedBackend -> "unpaired"
             !isDeviceNetworkReachable -> "no-network"
             activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && requiresCloudSignIn -> "reauth"
+            isCloudScope -> when {
+                activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY -> "offline:cloud"
+                isConnecting && !isConnected -> "connecting:cloud"
+                else -> "online:cloud"
+            }
             isConnecting && !isConnected -> {
                 val pendingTarget = cleanedExplicit.ifEmpty {
                     when (val scope = selectedHostScope) {

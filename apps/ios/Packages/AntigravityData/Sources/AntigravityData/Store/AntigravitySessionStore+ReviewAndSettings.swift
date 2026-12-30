@@ -1782,6 +1782,7 @@ extension AntigravitySessionStore {
     }
 
     private enum CustomizationsDesktopTarget {
+        case cloud(hostName: String)
         case online(instanceUuid: String?, hostName: String)
         case connecting(hostName: String?)
         case offline(hostName: String?, message: String, canProbe: Bool)
@@ -1806,26 +1807,52 @@ extension AntigravitySessionStore {
         explicitInstanceUuid: String?
     ) -> CustomizationsDesktopTarget {
         let hasReadyKmpEngine = hasReadyKmpCustomizationsEngine
+        let isCloudScope = explicitInstanceUuid == nil && selectedHostScope == .antigravityCloud
         guard hasPairedBackend || isLiveBackendConnected else {
             return .offline(
-                hostName: nil,
-                message: PocketIonPluginWords.notPaired(appearancePreferences.language),
+                hostName: isCloudScope ? "Cloud" : nil,
+                message: isCloudScope
+                    ? PocketIonPluginWords.cloudRequiresSignIn(appearancePreferences.language)
+                    : PocketIonPluginWords.notPaired(appearancePreferences.language),
                 canProbe: false
             )
         }
         guard isDeviceNetworkReachable else {
             return .offline(
-                hostName: nil,
+                hostName: isCloudScope ? "Cloud" : nil,
                 message: PocketIonPluginWords.noInternet(appearancePreferences.language),
                 canProbe: false
             )
         }
         if activeHost.channel == .cloudRelay && isCloudReauthRequired {
             return .offline(
-                hostName: nil,
+                hostName: isCloudScope ? "Cloud" : nil,
                 message: PocketIonPluginWords.signInExpired(appearancePreferences.language),
                 canProbe: false
             )
+        }
+        if isCloudScope {
+            if activeHost.channel != .cloudRelay {
+                return .offline(
+                    hostName: "Cloud",
+                    message: PocketIonPluginWords.cloudRequiresSignIn(appearancePreferences.language),
+                    canProbe: false
+                )
+            }
+            if !hasReadyKmpEngine && rpcClient == nil {
+                if isCustomizationsBackendConnecting {
+                    return .connecting(hostName: "Cloud")
+                }
+                return .offline(
+                    hostName: "Cloud",
+                    message: PocketIonPluginWords.cloudRequiresSignIn(appearancePreferences.language),
+                    canProbe: hasPairedBackend
+                )
+            }
+            if isCustomizationsBackendConnecting && !isLiveBackendConnected {
+                return .connecting(hostName: "Cloud")
+            }
+            return .cloud(hostName: "Cloud")
         }
         let fallbackHostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         if !hasReadyKmpEngine && rpcClient == nil {
@@ -1932,7 +1959,10 @@ extension AntigravitySessionStore {
                 canProbe: true
             )
 
-        case .allHosts, .antigravityCloud:
+        case .antigravityCloud:
+            return .cloud(hostName: "Cloud")
+
+        case .allHosts:
             let preferredReachable = resolveReachableRelayInstance(
                 instanceId: activeIsSyntheticCloud ? nil : activeHost.instanceId,
                 hostname: activeIsSyntheticCloud ? nil : activeHost.hostname
@@ -1972,9 +2002,9 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Compact signature representing the effective Desktop host reachability for `scope`.
+    /// Compact signature representing the effective Desktop/Cloud host reachability for `scope`.
     /// Used by `CustomizationsSettingsView` so the Plugins page automatically reloads whenever
-    /// the target Desktop host finishes connecting, comes online, rotates UUID, or changes scope.
+    /// the target host finishes connecting, comes online, rotates UUID, or changes scope.
     public func customizationsConnectivityKey(for scope: CustomizationsPresentationScope) -> String {
         let scopeKey = scope.scopeKey
         if case .project(_, _, let wsUri, _, let isCloud) = scope,
@@ -1990,6 +2020,8 @@ extension AntigravitySessionStore {
         }
         let targetState: String
         switch resolveCustomizationsDesktopTarget(explicitInstanceUuid: explicitInstanceUuid) {
+        case .cloud:
+            targetState = "online:cloud"
         case .online(let instanceUuid, let hostName):
             targetState = "online:\(instanceUuid ?? hostName)"
         case .connecting(let hostName):
@@ -2068,9 +2100,16 @@ extension AntigravitySessionStore {
             target = resolveCustomizationsDesktopTarget(explicitInstanceUuid: explicitInstanceUuid)
         }
 
+        let isCloudTarget: Bool
         let targetInstanceUuid: String?
         let targetHostName: String
         switch target {
+        case .cloud(let cloudHostName):
+            if !isForPage { return }
+            isCloudTarget = true
+            targetInstanceUuid = nil
+            targetHostName = cloudHostName
+
         case .connecting(let pendingHostName):
             let alreadySettledDisconnected = !probeIfOffline
                 && customizationsLoadPhase == .disconnected
@@ -2109,6 +2148,7 @@ extension AntigravitySessionStore {
             return
 
         case .online(let resolvedUuid, let resolvedHostName):
+            isCloudTarget = false
             targetInstanceUuid = resolvedUuid
             targetHostName = resolvedHostName
         }
@@ -2126,7 +2166,19 @@ extension AntigravitySessionStore {
 
         do {
             let fetched: CustomizationsCatalog
-            if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
+            if isCloudTarget {
+                if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
+                    fetched = try await engine.fetchCloudCustomizationsCatalog()
+                } else if let client = rpcClient {
+                    fetched = try await client.fetchCloudCustomizationsCatalog()
+                } else {
+                    customizations = .empty
+                    customizationsLoadPhase = .disconnected
+                    customizationsErrorMessage = PocketIonPluginWords.cloudRequiresSignIn(appearancePreferences.language)
+                    isRefreshingCustomizations = false
+                    return
+                }
+            } else if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
                 fetched = try await engine.fetchCustomizationsCatalog(
                     workspaceUris: workspaceUris,
                     instanceUuidOverride: targetInstanceUuid,
@@ -2164,7 +2216,10 @@ extension AntigravitySessionStore {
             guard mayShow() else { return }
             let isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
             customizations = .empty
-            customizationsFailure = SheetListFailure.from(error, channel: connectionChannel(of: targetInstanceUuid))
+            customizationsFailure = SheetListFailure.from(
+                error,
+                channel: isCloudTarget ? .cloudRelay : connectionChannel(of: targetInstanceUuid)
+            )
             customizationsLoadPhase = isUnimplemented ? .unsupported : .error
             customizationsErrorMessage = isUnimplemented
                 ? PocketIonPluginWords.unsupported(appearancePreferences.language)

@@ -888,6 +888,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         onPartialCatalog: (@Sendable (CustomizationsCatalog) -> Void)?
     ) async throws -> CustomizationsCatalog
 
+    /// Fetches Cloud Remote Plugins via KMP Direct OnePlatform (`ListPlugins` + `ListInstalledPlugins`).
+    func fetchCloudCustomizationsCatalog() async throws -> CustomizationsCatalog
+
     /// The `/` list with the skills saved on the phone. Asks no computer, so it also works without a connection.
     func savedSlashCommands(workspaceUris: [String], instanceUuidOverride: String?) async -> [SlashCommandItem]?
 
@@ -1131,6 +1134,9 @@ public extension AntigravityKmpEnginePort {
         onPartialCatalog: (@Sendable (CustomizationsCatalog) -> Void)?
     ) async throws -> CustomizationsCatalog {
         try await fetchCustomizationsCatalog(workspaceUris: workspaceUris, instanceUuidOverride: instanceUuidOverride)
+    }
+    func fetchCloudCustomizationsCatalog() async throws -> CustomizationsCatalog {
+        CustomizationsCatalog(isCloudCatalog: true)
     }
     func savedSlashCommands(workspaceUris: [String], instanceUuidOverride: String?) async -> [SlashCommandItem]? {
         nil

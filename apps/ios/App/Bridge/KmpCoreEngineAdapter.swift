@@ -1650,6 +1650,15 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func fetchCloudCustomizationsCatalog() async throws -> AntigravityData.CustomizationsCatalog {
+        do {
+            let catalog = try await coordinator.fetchCloudCustomizationsCatalog()
+            return KmpModelConverters.toSwiftCustomizationsCatalog(catalog)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func savedSlashCommands(
         workspaceUris: [String],
         instanceUuidOverride: String?

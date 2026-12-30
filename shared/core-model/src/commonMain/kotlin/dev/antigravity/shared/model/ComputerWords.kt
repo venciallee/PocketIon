@@ -111,6 +111,11 @@ public object PluginWords {
         "这个项目在云端运行，请在你电脑上的 Antigravity 中管理插件。",
     )
 
+    public fun cloudRequiresSignIn(language: AppLanguage): String = language.t(
+        "Sign in to Google to see Cloud plugins.",
+        "登录 Google 账号后即可查看云端插件。",
+    )
+
     public fun unsupportedTitle(hostName: String?, language: AppLanguage): String = ComputerWords.fill(
         language.t("{name} can’t list its plugins yet", "{name} 暂时无法列出插件"),
         hostName,

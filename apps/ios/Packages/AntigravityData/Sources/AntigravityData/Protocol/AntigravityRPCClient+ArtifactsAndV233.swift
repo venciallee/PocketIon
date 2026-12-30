@@ -1978,6 +1978,118 @@ extension AntigravityRPCClient {
         }
     }
 
+    /// Fetches Cloud Remote Plugins directly via 1-hop Direct OnePlatform
+    /// `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/ListPlugins` and
+    /// `ListInstalledPlugins`, merging connection status and installed state into a Cloud catalog.
+    public func fetchCloudCustomizationsCatalog() async throws -> CustomizationsCatalog {
+        guard channel == .cloudRelay else {
+            throw AntigravityRPCError.httpError(statusCode: 503, body: "Cloud plugins require Google sign-in.")
+        }
+        let listReq = DirectOnePlatformCodec.encodeListPluginsRequest()
+        let installedReq = DirectOnePlatformCodec.encodeListInstalledPluginsRequest()
+
+        async let remoteTask: Result<DirectOnePlatformUnaryResult, Error> = {
+            do {
+                let res = try await callDirectOnePlatformUnary(
+                    rpcMethod: "ListPlugins",
+                    requestBody: listReq,
+                    timeoutInterval: 12.0
+                )
+                return .success(res)
+            } catch is CancellationError {
+                return .failure(CancellationError())
+            } catch {
+                return .failure(error)
+            }
+        }()
+        async let installedTask: Result<DirectOnePlatformUnaryResult, Error> = {
+            do {
+                let res = try await callDirectOnePlatformUnary(
+                    rpcMethod: "ListInstalledPlugins",
+                    requestBody: installedReq,
+                    timeoutInterval: 12.0
+                )
+                return .success(res)
+            } catch is CancellationError {
+                return .failure(CancellationError())
+            } catch {
+                return .failure(error)
+            }
+        }()
+
+        let remoteResult = await remoteTask
+        let installedResult = await installedTask
+
+        var remoteErr: Error?
+        var installedErr: Error?
+        if case .failure(let e) = remoteResult {
+            if e is CancellationError { throw CancellationError() }
+            remoteErr = e
+        }
+        if case .failure(let e) = installedResult {
+            if e is CancellationError { throw CancellationError() }
+            installedErr = e
+        }
+
+        // Never swallow 401/403 auth errors into an empty or partial catalog.
+        for err in [remoteErr, installedErr].compactMap({ $0 }) {
+            if let rpcErr = err as? AntigravityRPCError {
+                switch rpcErr {
+                case .unauthorized:
+                    throw rpcErr
+                case .httpError(let code, _) where code == 401 || code == 403:
+                    throw rpcErr
+                default:
+                    break
+                }
+            }
+        }
+        for res in [remoteResult, installedResult] {
+            if case .success(.unavailable(let reason)) = res,
+               reason.hasPrefix("auth-401") || reason.hasPrefix("auth-403") || reason == "no-cookie" {
+                throw AntigravityRPCError.unauthorized("Sign in to Google to load Cloud plugins (\(reason)).")
+            }
+        }
+
+        let remoteOkData: Data? = {
+            if case .success(.ok(let data)) = remoteResult { return data }
+            return nil
+        }()
+        let installedOkData: Data? = {
+            if case .success(.ok(let data)) = installedResult { return data }
+            return nil
+        }()
+
+        if remoteOkData == nil && installedOkData == nil {
+            if let remoteErr { throw remoteErr }
+            if let installedErr { throw installedErr }
+            let reason: String = {
+                if case .success(.unavailable(let r)) = remoteResult { return r }
+                if case .success(.unavailable(let r)) = installedResult { return r }
+                return "unavailable"
+            }()
+            if reason == "timeout" {
+                throw AntigravityRPCError.httpError(statusCode: 504, body: "Cloud plugins request timed out.")
+            }
+            if reason.hasPrefix("http-501") || reason == "route-404" {
+                throw AntigravityRPCError.httpError(statusCode: 501, body: "Cloud plugins RPC unavailable (\(reason)).")
+            }
+            if reason.hasPrefix("http-") {
+                let codeStr = reason.dropFirst(5).prefix { $0.isNumber }
+                let code = Int(codeStr) ?? 503
+                throw AntigravityRPCError.httpError(statusCode: code, body: "Cloud plugins request failed (\(reason)).")
+            }
+            throw AntigravityRPCError.httpError(statusCode: 503, body: "Cloud plugins RPC unavailable (\(reason)).")
+        }
+
+        let remotePlugins = remoteOkData.map { DirectOnePlatformCodec.decodeListPluginsResponse($0) } ?? []
+        let installedPlugins = installedOkData.map { DirectOnePlatformCodec.decodeListInstalledPluginsResponse($0) } ?? []
+        return DirectOnePlatformCodec.mergeCloudPluginCatalog(
+            remotePlugins: remotePlugins,
+            installedPlugins: installedPlugins
+        )
+    }
+
     public static func mergeCatalogSkills(
         standalone: [SkillSummary],
         pluginSkills: [SkillSummary]
