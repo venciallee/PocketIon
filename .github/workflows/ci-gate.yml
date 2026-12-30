@@ -6,7 +6,7 @@ name: CI Gate
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] runs only main's own script, nothing from the run
-    types: [completed]
+    types: [requested, in_progress, completed]
     workflows:
       - "Android Native Compose Verification (PR Fast Debug/Lint/JVM E2E; Opt-in Full Emulator)"
       - "Client & Security Compliance CR Agent (Gemini CLI)"
@@ -18,7 +18,7 @@ on:
       - "GitHub Actions Security Audit (zizmor)"
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited, ready_for_review, labeled, converted_to_draft]
   workflow_dispatch:
     inputs:
       pr_number:
