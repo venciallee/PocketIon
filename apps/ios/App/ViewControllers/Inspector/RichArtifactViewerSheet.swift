@@ -23,6 +23,7 @@ private struct PocketIonZoomDestinationModifier<SourceID: Hashable>: ViewModifie
         #if os(iOS)
         if #available(iOS 18.0, *), !reduceMotion {
             content
+                .environment(\.pocketIonHasSystemZoomDismiss, true)
                 .navigationTransition(.zoom(sourceID: sourceID, in: namespace))
         } else if #available(iOS 27.0, *) {
             content

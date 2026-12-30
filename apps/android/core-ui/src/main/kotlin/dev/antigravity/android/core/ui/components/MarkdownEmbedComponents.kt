@@ -965,12 +965,6 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
         onClose = onDismiss,
         closeTag = "embed-close",
         containerTag = "dialog-remote-artifact-preview",
-        onShare = if (resource?.hasSomethingToShare == true) {
-            { toast.shareEmbed(context, resource, name, shareTitle) }
-        } else {
-            null
-        },
-        shareTag = "embed-share",
         menu = {
             Box {
                 PocketIonFrameButton(
@@ -980,6 +974,12 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                     modifier = Modifier.testTag("embed-more"),
                 )
                 if (showsMenu) {
+                    val share = ReplyHoldAction(
+                        label = shareTitle,
+                        tag = "embed-share",
+                    ) {
+                        if (resource != null) toast.shareEmbed(context, resource, name, shareTitle)
+                    }
                     val source = ReplyHoldAction(
                         label = if (showsSource) tr("View page", "查看页面") else tr("View source", "查看源码"),
                         tag = "embed-source",
@@ -995,6 +995,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                     val reload = ReplyHoldAction(label = tr("Reload", "重新加载"), onAction = load::retry)
                     ReplyActionMenu(
                         actions = listOfNotNull(
+                            share.takeIf { resource?.hasSomethingToShare == true },
                             source.takeIf { hasSource },
                             copy,
                             reload.takeIf { LocalEmbedResourceResolver.current != null },
