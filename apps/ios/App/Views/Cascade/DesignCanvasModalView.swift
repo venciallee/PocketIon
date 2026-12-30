@@ -95,7 +95,7 @@ internal struct DesignCanvasModalView: View {
         AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
             HStack(spacing: PocketIonSpacing.s8) {
                 Button {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     if let onCloseOverride {
                         onCloseOverride()
                     } else {
@@ -118,7 +118,7 @@ internal struct DesignCanvasModalView: View {
                 // Right floating Liquid Glass pill: [Comment | Share | ...]
                 HStack(spacing: 0) {
                     Button {
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         if selectedCommentBoardId == nil {
                             selectedCommentBoardId = controller.boards.first?.id
                         }
@@ -143,7 +143,7 @@ internal struct DesignCanvasModalView: View {
                     .accessibilityIdentifier("design-canvas-comment")
 
                     Button {
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         activeSheet = .exportPicker
                     } label: {
                         Group {
@@ -274,7 +274,7 @@ internal struct DesignCanvasModalView: View {
                     role: .prominent,
                     size: .regular
                 ) {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     controller.retryAfterFailure(colorScheme: colorScheme)
                 }
                 .accessibilityIdentifier("design-canvas-retry")
@@ -309,7 +309,7 @@ internal struct DesignCanvasModalView: View {
                             ForEach(controller.boards) { board in
                                 let selected = selectedCommentBoardId == board.id
                                 Button {
-                                    AntigravityHaptics.selection()
+                                    AntigravityHaptics.changed()
                                     selectedCommentBoardId = board.id
                                 } label: {
                                     Text(verbatim: board.label)
@@ -370,7 +370,7 @@ internal struct DesignCanvasModalView: View {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                 ForEach(DesignCanvasExportFormatChoice.allCases) { format in
                     Button {
-                        AntigravityHaptics.selection()
+                        AntigravityHaptics.changed()
                         activeSheet = nil
                         isExporting = true
                         Task {
