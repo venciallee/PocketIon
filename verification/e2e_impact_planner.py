@@ -80,6 +80,7 @@ ALL_XCUITESTS: list[str] = [
     "testLongTextMessageCardOpenCopyAndPreserveScroll",
     "testDemoChatOpensWithApprovalButtonsUncovered",
     "testLongPasteBecomesComposerCardEditRemoveAndSend",
+    "testSyncToNotebookLmMenuAndConnectSheet",
     # AntigravityMediaEmbedUITests.swift, an extension of the same class
     "testShareDiagramAsPictureThroughSystemShareSheet",
     "testVideoInlineHeightFullScreenLoopBackgroundAndRotation",
@@ -288,11 +289,18 @@ APP_CORE_PATTERNS: list[tuple[str, str, list[str]]] = [
         "testHomeDrawsTheMarkInItsColours",
         "testAboutShowsTheMarkInItsColours",
     ]),
+    ("apps/ios/App/Views/NotebookLm/*", "Sync to NotebookLM iOS views", [
+        "testSyncToNotebookLmMenuAndConnectSheet",
+    ]),
+    ("apps/ios/App/Services/NotebookLmService.swift", "Sync to NotebookLM iOS service", [
+        "testSyncToNotebookLmMenuAndConnectSheet",
+    ]),
 ]
 
 # What a Store/ file adds to the core tests, by its name.
 STORE_EXTRA_XCUITESTS: list[tuple[str, list[str]]] = [
     ("Echo", ["testLongPasteBecomesComposerCardEditRemoveAndSend"]),
+    ("NotebookLm", ["testSyncToNotebookLmMenuAndConnectSheet"]),
     ("Failed", ["testFailedMessageSaysSoUnderItAndNotInTheComposer", "testAMessageWithASkillThatIsGoneCanBeEdited"]),
     ("TurnFold", ["testStepsV4RailRunningDoneOpenAndWaiting"]),
     ("Chat", ["testLongTextMessageCardOpenCopyAndPreserveScroll", "testLongRunningTurnKeepsStatusAtTheTopAndToDoUnderTheSteps"]),
