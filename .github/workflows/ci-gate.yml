@@ -1,0 +1,78 @@
+name: CI Gate
+
+# Single required status check for `main` (context: "CI Gate").
+# Evaluates all always-on PR workflows plus path-filtered workflows matched by the PR's changed
+# files, so path-filtered workflows never stall unrelated PRs yet still block matching PRs.
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs only main's own script, nothing from the run
+    types: [completed]
+    workflows:
+      - "Android Native Compose Verification (PR Fast Debug/Lint/JVM E2E; Opt-in Full Emulator)"
+      - "Client & Security Compliance CR Agent (Gemini CLI)"
+      - "Documentation Audit & Hygiene Gate (PR, Commit, Release & Weekly)"
+      - "History Integrity Guard (block purged pre-rewrite history)"
+      - "KMP Shared Core Verification (PR Fast JVM; Full iOS XCFramework on Release/Batch)"
+      - "iOS PR Checks (Linux; macOS Build & Simulator Tests on Demand)"
+      - "Test Gap Guard (stale UI-test IDs + changes that need tests)"
+      - "GitHub Actions Security Audit (zizmor)"
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional PR number to evaluate (blank = evaluate all open PRs targeting main)"
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+# Never cancel an in-progress evaluation; coalesce bursts so the final completion always runs.
+concurrency:
+  group: ci-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    name: Evaluate PR CI Gate
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
+
+    steps:
+      # Always run trusted main code and GitHub API metadata; never execute PR code.
+      - name: Checkout main (no persisted credentials)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Evaluate CI Gate and update commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/ci_gate.py ]; then
+            echo "scripts/ci_gate.py is not on main yet; skipping bootstrap pull_request evaluation."
+            exit 0
+          fi
+          if [ -n "${PR_NUMBER}" ]; then
+            python3 scripts/ci_gate.py evaluate --pr "${PR_NUMBER}"
+          elif [ "${EVENT_NAME}" = "workflow_run" ] && [ -n "${WORKFLOW_RUN_SHA}" ]; then
+            python3 scripts/ci_gate.py evaluate --sha "${WORKFLOW_RUN_SHA}"
+          else
+            python3 scripts/ci_gate.py evaluate --all-open
+          fi

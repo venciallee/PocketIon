@@ -27,7 +27,7 @@ What the pipeline enforces automatically before touching Git/GitHub:
 1. **Git safety**: refuses committing on `main` (pass `--branch <name>` to branch off `origin/main`), checks history root against `origin/main`, verifies repo-local personal Git identity, and checks `gh auth status`.
 2. **Repo gates**: secret scan on added lines + `scripts/verify.py` (`spec`, `rpc`, `v233`, `compat`, UI standard, UI perf guardrails, doc hygiene).
 3. **Affected local builds & tests**: auto-runs `AntigravityData` `swift test`, iOS Simulator `xcodebuild`, and Android/KMP Gradle compile/tests based on changed paths (pass `--swift-filter` or `--android-tests` for targeted suites; use `--skip-builds` only when identical builds just passed on the exact final diff).
-4. **Test-gap & PR delivery**: runs `scripts/test-gap-guard.py` (add tests, or pass `--test-gap-waiver "<reason>"` only when genuinely covered), commits staged files, pushes `origin/<branch>`, and creates a new PR or idempotently updates an existing open PR via REST API.
+4. **Test-gap & PR delivery**: runs `scripts/test-gap-guard.py` (add tests, or pass `--test-gap-waiver "<reason>"` only when genuinely covered), commits staged files, pushes `origin/<branch>`, creates/updates the PR via REST API, and arms GitHub native squash auto-merge (`gh pr merge --auto --squash`, opt out with `--no-auto-merge`) so the PR merges automatically once `CI Gate` is green.
 
 ## 3. When to Stop Instead of Shipping
 Stop and report to the user **only** if:
@@ -36,4 +36,4 @@ Stop and report to the user **only** if:
 - The user explicitly asked not to commit or open a PR for this task.
 
 ## 4. Reporting
-Report the PR URL, commit SHA, key changes, and the verification summary directly. Never merge automatically before required CI checks are green.
+Report the PR URL, commit SHA, key changes, and the verification summary directly. Native GitHub auto-merge waits for the required `CI Gate` status check; never bypass CI to merge before required checks are green.
