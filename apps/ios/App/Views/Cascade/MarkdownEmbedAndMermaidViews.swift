@@ -364,7 +364,7 @@ internal struct EmbedFullScreenModalView: View {
                 swipeToClose: isWebPageShown ? .bar : .everywhere,
                 closeIdentifier: "embed-fullscreen-done",
                 shareIdentifier: "embed-fullscreen-share",
-                onShare: resource == nil ? nil : { share() },
+                onShare: nil,
                 menu: { if resource != nil { moreMenu } },
                 content: { content }
             )
@@ -382,6 +382,14 @@ internal struct EmbedFullScreenModalView: View {
 
     private var moreMenu: some View {
         Menu {
+            if resource != nil {
+                Button {
+                    share()
+                } label: {
+                    Label(lang.t("Share", "分享"), systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("embed-fullscreen-share")
+            }
             if isPage {
                 Button {
                     showsSource.toggle()
@@ -410,6 +418,7 @@ internal struct EmbedFullScreenModalView: View {
             PocketIonPageBarButtonFace(systemImage: "ellipsis")
         }
         .accessibilityLabel(PocketIonWords.moreOptions(lang))
+        .accessibilityIdentifier("embed-fullscreen-more")
     }
 
     @ViewBuilder

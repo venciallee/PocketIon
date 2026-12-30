@@ -47,9 +47,12 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguage) private var lang
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pocketIonToastStore) private var toastStore
+    @Environment(\.pocketIonHasSystemZoomDismiss) private var hasSystemZoomDismiss
     @State private var pulledDown: CGFloat = 0
+    @State private var edgeSwiped: CGFloat = 0
     @State private var barBottom: CGFloat = 0
     @State private var bottomBarHeight: CGFloat = 0
     @State private var buttonsWidth: CGFloat = PocketIonSpec.Button.bar
@@ -97,7 +100,9 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
     }
 
     public var body: some View {
+        let horizontalOffset = layoutDirection == .rightToLeft ? -edgeSwiped : edgeSwiped
         framed
+            .offset(x: horizontalOffset)
             .background(canvas.ignoresSafeArea())
             .overlay(alignment: .bottom) {
                 if let toastStore {
@@ -114,6 +119,14 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
                     barBottom: barBottom,
                     onPull: { pulledDown = $0 },
                     onEnd: finishPull
+                )
+            )
+            .gesture(
+                PocketIonEdgeSwipeCloseGesture(
+                    isEnabled: edgeSwipeEnabled,
+                    isRTL: layoutDirection == .rightToLeft,
+                    onSwipe: { edgeSwiped = $0 },
+                    onEnd: finishEdgeSwipe
                 )
             )
             .toolbar(.hidden, for: .navigationBar)
@@ -153,6 +166,12 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
     private var canvas: Color { look == .picture ? .black : AntigravityTheme.canvasObsidian }
     private var ink: Color { look == .picture ? .white : AntigravityTheme.inkReading }
 
+    /// Leading-edge swipe-to-close is active for all standalone full-screen covers that do not already
+    /// receive iOS 18+ `.navigationTransition(.zoom)` interactive edge dismissal.
+    private var edgeSwipeEnabled: Bool {
+        !isPushed && swipeToClose != .never && !hasSystemZoomDismiss
+    }
+
     /// Fades the buttons while the page follows the finger.
     private var chromeOpacity: Double { max(0, 1 - Double(pulledDown) / 140) }
 
@@ -170,6 +189,16 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
             pulledDown = 0
         } else {
             withAnimation(.spring(duration: 0.28, bounce: 0.12)) { pulledDown = 0 }
+        }
+    }
+
+    private func finishEdgeSwipe(closes: Bool) {
+        if closes {
+            close()
+        } else if reduceMotion {
+            edgeSwiped = 0
+        } else {
+            withAnimation(.spring(duration: 0.28, bounce: 0.12)) { edgeSwiped = 0 }
         }
     }
 
@@ -226,9 +255,27 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
         }
     }
 
-    /// In the middle of the screen, and never under the buttons.
+    /// Centered on screen whenever it fits without truncating; if trailing buttons are wider than the
+    /// leading button and a long title would truncate, centers within the actual space between buttons.
     private var titles: some View {
-        VStack(spacing: 0) {
+        let leadingClearance = PocketIonSpec.Button.bar + PocketIonSpec.Distance.inline
+        let trailingClearance = buttonsWidth > 0 ? buttonsWidth + PocketIonSpec.Distance.inline : 0
+        let symmetricClearance = max(leadingClearance, trailingClearance)
+
+        return ViewThatFits(in: .horizontal) {
+            titleStack
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, symmetricClearance)
+            titleStack
+                .frame(maxWidth: .infinity)
+                .padding(.leading, leadingClearance)
+                .padding(.trailing, trailingClearance)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var titleStack: some View {
+        VStack(alignment: .center, spacing: 0) {
             Text(verbatim: title)
                 .pocketIonFont(.headline, maxPointSize: 22)
                 .foregroundStyle(ink)
@@ -240,10 +287,9 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
         }
+        .multilineTextAlignment(.center)
         .lineLimit(1)
         .truncationMode(.middle)
-        .padding(.horizontal, max(PocketIonSpec.Button.bar, buttonsWidth) + PocketIonSpec.Distance.inline)
-        .accessibilityElement(children: .contain)
     }
 
     private var bottom: some View {
@@ -402,4 +448,120 @@ private struct PocketIonPullDownGesture: UIGestureRecognizerRepresentable {
         }
     }
 }
+
+/// Leading-edge swipe right (or trailing-edge swipe left in RTL) to close standalone full-screen covers
+/// that are not presented with iOS 18+ `.navigationTransition(.zoom)`.
+private struct PocketIonEdgeSwipeCloseGesture: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let isRTL: Bool
+    let onSwipe: (CGFloat) -> Void
+    let onEnd: (Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let pan = UIScreenEdgePanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        update(pan, coordinator: context.coordinator)
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIScreenEdgePanGestureRecognizer, context: Context) {
+        update(pan, coordinator: context.coordinator)
+    }
+
+    private func update(_ pan: UIScreenEdgePanGestureRecognizer, coordinator: Coordinator) {
+        let expectedEdges: UIRectEdge = isRTL ? .right : .left
+        if pan.edges != expectedEdges { pan.edges = expectedEdges }
+        pan.isEnabled = isEnabled
+        coordinator.isEnabled = isEnabled
+        coordinator.isRTL = isRTL
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIScreenEdgePanGestureRecognizer, context: Context) {
+        let translationX = pan.translation(in: pan.view).x
+        let velocityX = pan.velocity(in: pan.view).x
+        let swiped = max(0, isRTL ? -translationX : translationX)
+        let inwardVelocity = isRTL ? -velocityX : velocityX
+        switch pan.state {
+        case .began, .changed:
+            onSwipe(swiped)
+        case .ended:
+            onEnd(swiped > Self.farEnough || inwardVelocity > Self.fastEnough)
+        case .cancelled, .failed:
+            onEnd(false)
+        default:
+            break
+        }
+    }
+
+    private static let farEnough: CGFloat = 100
+    private static let fastEnough: CGFloat = 650
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isEnabled: Bool = true
+        var isRTL: Bool = false
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard isEnabled,
+                  let pan = recognizer as? UIScreenEdgePanGestureRecognizer,
+                  let host = pan.view else { return false }
+            let velocity = pan.velocity(in: host)
+            let inward = isRTL ? -velocity.x : velocity.x
+            guard inward > 0, inward >= abs(velocity.y) * 0.8 else { return false }
+            return isAtLeadingEdgeOfPagingScroller(under: pan.location(in: host), in: host)
+        }
+
+        /// Wait briefly for the edge gesture so `WKWebView` and scrollable content do not hijack a
+        /// leading-edge back swipe. Touches away from the physical edge fail immediately on began.
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            guard isEnabled, let scroller = other.view as? UIScrollView else { return false }
+            guard other === scroller.panGestureRecognizer else { return false }
+            if scroller.isPagingEnabled, !isAtLeadingEdge(scroller) { return false }
+            return true
+        }
+
+        private func isAtLeadingEdgeOfPagingScroller(under point: CGPoint, in host: UIView) -> Bool {
+            var view = host.hitTest(point, with: nil)
+            while let current = view {
+                if let scroller = current as? UIScrollView, scroller.isPagingEnabled {
+                    guard isAtLeadingEdge(scroller) else { return false }
+                }
+                if current === host { break }
+                view = current.superview
+            }
+            return true
+        }
+
+        private func isAtLeadingEdge(_ scroller: UIScrollView) -> Bool {
+            if isRTL {
+                let maxX = max(
+                    -scroller.adjustedContentInset.left,
+                    scroller.contentSize.width - scroller.bounds.width + scroller.adjustedContentInset.right
+                )
+                return scroller.contentOffset.x >= maxX - 1
+            }
+            return scroller.contentOffset.x <= -scroller.adjustedContentInset.left + 1
+        }
+    }
+}
 #endif
+
+private struct PocketIonHasSystemZoomDismissKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+public extension EnvironmentValues {
+    /// `true` when iOS 18+ `.navigationTransition(.zoom)` already provides system interactive edge-swipe
+    /// dismissal, so `PocketIonFullScreenFrame` avoids installing a duplicate leading-edge gesture.
+    var pocketIonHasSystemZoomDismiss: Bool {
+        get { self[PocketIonHasSystemZoomDismissKey.self] }
+        set { self[PocketIonHasSystemZoomDismissKey.self] = newValue }
+    }
+}
+

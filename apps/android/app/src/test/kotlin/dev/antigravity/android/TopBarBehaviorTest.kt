@@ -524,6 +524,29 @@ class TopBarBehaviorTest {
         assertEquals(TextOverflow.MiddleEllipsis, layout(PAGE_BAR_TITLE_TAG).layoutInput.overflow)
     }
 
+    @Test
+    fun `web page viewer merges Share into the overflow menu instead of a standalone top-bar button`() {
+        show {
+            RemoteArtifactPreviewDialog(
+                uri = "file:///Users/dev/ledger-svc/$FILE.html",
+                initialResolved = ResolvedEmbedResource(
+                    uri = "file:///Users/dev/ledger-svc/$FILE.html",
+                    mimeType = "text/html",
+                    textContent = "<p>Settlement</p>",
+                    source = EmbedResourceSource.REMOTE_HOST,
+                ),
+                onDismiss = {},
+            )
+        }
+        composeRule.onNodeWithTag("embed-close").assertIsDisplayed()
+        composeRule.onNodeWithTag("embed-more").assertIsDisplayed()
+        composeRule.onNodeWithTag("embed-share").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("embed-more").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("embed-share").assertIsDisplayed()
+    }
+
     private fun open(scene: EsddVerifySceneCase, height: Dp = 915.dp) = show {
         Box(Modifier.size(width = 412.dp, height = height).testTag("page")) {
             AntigravityAppRoot(
