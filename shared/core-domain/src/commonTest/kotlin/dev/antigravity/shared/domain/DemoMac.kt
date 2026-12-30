@@ -96,6 +96,7 @@ internal suspend fun coordinatorFor(mac: DemoMac): AntigravityCoreCoordinator {
         projectionStorage = InMemoryProjectionStorage(),
         autoPreloadConversations = false,
         enableForegroundHeartbeatLoop = false,
+        enablePostConnectHydration = false,
         clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
             AntigravityKmpRpcClient(
                 host = host,
