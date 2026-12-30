@@ -6492,4 +6492,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Sending a 214-line message must display a long-text card in the conversation"
         )
     }
+
+    /// Domain: Sync to NotebookLM — Conversation overflow menu opens the Connect sheet with PDF fallback.
+    func testSyncToNotebookLmMenuAndConnectSheet() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        XCTAssertTrue(openSampleReviewFromHome(in: app), "Expected seeded conversation row on Home")
+
+        let moreButton = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton].firstMatch
+        XCTAssertTrue(moreButton.waitForExistence(timeout: 8), "Expected conversation overflow menu button")
+        moreButton.tap()
+
+        let syncMenuItem = app.descendants(matching: .any)[PocketIonAccessibilityID.ChatMenu.syncToNotebookLM].firstMatch
+        XCTAssertTrue(syncMenuItem.waitForExistence(timeout: 5), "Expected Sync to NotebookLM in overflow menu")
+        syncMenuItem.tap()
+
+        let connectButton = app.buttons["btn-notebooklm-connect"].firstMatch
+        XCTAssertTrue(connectButton.waitForExistence(timeout: 8), "Expected Connect Google primary CTA on first-time sheet")
+        let sharePdfButton = app.buttons["btn-notebooklm-share-pdf"].firstMatch
+        XCTAssertTrue(sharePdfButton.waitForExistence(timeout: 4), "Expected Share as PDF instead fallback action")
+    }
 }
