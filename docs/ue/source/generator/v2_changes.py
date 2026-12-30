@@ -56,14 +56,14 @@ def window(k, files, at=0, big=False):
     return (f'<div style="position: relative"><div style="height: {z["list"]}px; overflow: hidden; -webkit-mask-image: {g}; mask-image: {g}"><div style="transform: translateY({-at}px)">{rows(k, files, big)}</div></div>{bar}</div>')
 
 
-def card(k, n=N_, add=ADD, rem=DEL, files=None, at=0, zh=False, why='', big=False, arrow=None, body=None):
+def card(k, n=N_, add=ADD, rem=DEL, files=None, at=0, zh=False, why='', big=False, two=False, arrow=None, body=None):
     """The line (v2_chat_kit), and under it the list when it is open. One surface, no line between the two."""
     t, word = k.t, UE['words']['fixed']['retry' if why else 'review'][1 if zh else 0]
     under = body or (window(k, files, at, big) if files else '')
     if why:
         under = f'<div style="padding: 0 16px 14px; margin-top: -2px; font-size: {k.z["foot"]}px; line-height: {k.z["footl"]}px; color: {t["sec"]}">{why}</div>' + under
         arrow = f'<span style="display: flex; flex: none">{ic("chev_r", 12, t["muted"], 2.4)}</span>'
-    if not big and add < 10000:
+    if not big and not two and add < 10000:
         return k.changes(n, add, rem, zh, word, arrow, under)
     # Too wide: the count and the arrow, then the numbers and the button
     m = 2 if big else 1
@@ -75,13 +75,13 @@ def card(k, n=N_, add=ADD, rem=DEL, files=None, at=0, zh=False, why='', big=Fals
 
 # ---------------------------------------------------------------- in a conversation
 def link(k):
-    """The pull request the agent left as a link: a file row of its own."""
-    return k.files(k.row(fi('pr', 20, k.t['sec']), 'Add a rate limiter per tenant', 'Pull request #42 · github.com'))
+    """The pull request the agent left as a link: a card like all that a turn made (v2_cards)."""
+    return k.card('pr', 'Rate limits per tenant', UE['words']['patterns']['pullRequest'][0].replace('{what}', '#42') + ' · github.com')
 
 
 def turn(k, c):
     return (k.bubble('Limit requests per tenant, then open a PR') + k.work('Worked for 12m 40s · 21 edits, 9 commands')
-            + flow(k.p('Each tenant has its own bucket now, and a 429 says when to try again. All 214 tests pass; CI is still running.'), link(k), c) + k.actions())
+            + flow(k.p('Each tenant has its own bucket now, and a 429 says when to try again. All 214 tests pass; CI is still running.'), k.stack(link(k), c)) + k.actions())
 
 
 @contextlib.contextmanager
@@ -187,7 +187,7 @@ def spec():
     tr = lambda c, h=False: '<div style="display: flex; gap: 24px; padding: 10px 0; border-top: 1px solid ' + D['hair'] + '; font-size: 13px; line-height: 19px">' + ''.join(f'<span style="{"width: 160px; flex: none; font-weight: 600" if not n else "width: 112px; flex: none; white-space: nowrap" if n < len(c) - 1 else "flex: 1"}; color: {D["sec"] if h else D["ink"] if not n else D["body"]}">{x}</span>' for n, x in enumerate(c)) + '</div>'
     s = lambda g, n: ' · '.join(str(x) for x in UE['size'][g][n][1:3])
     sizes = [('', 'iPhone, Android', ''), ('Surface', s('corner', 'reply'), 'Corner.reply. Card on iPhone, the tonal surface on Android. No border, no line under the first row'),
-             ('Edges', f'{s("distance", "inset")}', 'Distance.inset inside; the card itself stands on the text’s margin. 16 to what is above, 8 to the actions'),
+             ('Edges', f'{s("distance", "inset")}', 'Distance.inset inside; the card itself stands on the text’s margin. 16 to the answer, 8 to a card above it (v2-ds-turn-cards), 8 to the actions'),
              ('The line', s('row', 'one'), 'Row.one. Count in ink, semibold (Android medium); numbers in the same size, even digits; arrow 12, muted; 8 between them. Subhead 15 · body medium 14'),
              ('Review', s('button', 'row'), 'Button.row, 16 beside the word, ink at 7 % in light and 11 % in dark like Expand: “well” has nearly the colour of Android’s surface and would not show. To touch 44 · 48'),
              ('A file', '60 · 64', 'The file row of a reply: icon in 24, name 17 · 16, folder 13 · 12, numbers 15 · 14. Lines only between rows, from where the names start'),

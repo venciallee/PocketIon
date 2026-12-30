@@ -46,7 +46,7 @@
       "box": ["A box", 22, 20],
       "between": ["Between the rows of a box", 0, 4],
       "content": ["Picture, code block, anywhere but in a reply", 12, 12],
-      "reply": ["What stands in a reply: code, a file, a picture, the changed files", 16, 12],
+      "reply": ["What stands in a reply: code, a file, a picture, what a turn made, the changed files", 16, 12],
       "inText": ["Code in a sentence", 5, 4],
       "sheet": ["A sheet", 44, 28]
     },
@@ -90,6 +90,10 @@
     "changes": {
       "list": ["The changed files of a turn, opened: at most this high. Four rows and a half", 274, 292],
       "fade": ["The end of that list that is cut fades over", 32, 32]
+    },
+    "cards": {
+      "between": ["Between the cards at the end of a turn. The first is 16 under the answer, the last 8 above the actions", 8, 8],
+      "words": ["The words beside a card’s button are at least this wide, more with larger text. Without that room the button goes under them", 144, 144]
     },
     "suggestion": {
       "row": ["A row of the suggestions above the composer", 50, 56]
@@ -185,6 +189,7 @@
     "toastLines": ["Lines of a toast", 2],
     "toastLinesLargeText": ["Lines of a toast in the accessibility text sizes, on Android from 150 %", 3],
     "chipName": ["A long name on a chip is shortened in the middle and keeps at least this many characters", 12],
+    "cards": ["Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts", 3],
     "chipLines": ["Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls", 3]
   },
   "color": {
@@ -547,6 +552,7 @@
       "Delete a conversation, remove a computer, revert a file"
     ],
     ["You asked for just that", "Don’t ask again", "Stop, Sign out with nothing unsent"],
+    ["It wants your word on its plan", "Proceed, on the plan’s card. No panel: what you want changed you write in the composer", "An implementation plan"],
     ["The agent wants to do it", "The panel on the composer: Allow or Deny. Risky ones say why", "Commands, files outside the project"]
   ],
   "touch": {
@@ -809,8 +815,12 @@
       "video": ["Video", "视频", "The same", "Movie, MP4"],
       "audio": ["Audio", "音频", "The same", "Sound, MP3"],
       "preview": ["Preview", "预览", "A page that runs, with its site under it", "URL, Link"],
-      "planFile": ["Plan", "计划", "The plan of the agent, as a card", "Implementation plan, implementation_plan.md"],
+      "planFile": ["Plan", "计划", "The plan of the agent, as a card on the Watch", "implementation_plan.md"],
+      "implementationPlan": ["Implementation plan", "实施计划", "The same on the phone: its card in a conversation, its page", "Implementation Plan, implementation_plan.md"],
       "walkthroughFile": ["Walkthrough", "变更说明", "What the agent says it did, as a card", "walkthrough.md"],
+      "open": ["Open", "打开", "Opens the card it stands on: a page, a document, a link", "View, Launch, Preview · 查看"],
+      "proceed": ["Proceed", "开始执行", "The plan is fine, the agent starts on it. Antigravity’s own word, on the plan’s card and on its page", "Approve plan, Continue · 批准计划, 继续"],
+      "proceeded": ["Proceeded", "已开始执行", "Under the plan’s name after that", "Approved · 已批准"],
       "turnChanges": ["Changes in this turn", "这一轮的改动", "Title of the review page, opened from one turn", "Conversation changes, Turn diff"],
       "tasksFile": ["Tasks", "任务", "The agent’s list, as a card", "task.md, Todo"],
       "table": ["Table", "表格", "A table in an answer, before it is opened", "Data"],
@@ -967,6 +977,7 @@
       "partDone": ["{what} done", "已完成 {what}", "How far the plan is. what: 1 of 3", "Step 1 of 3, Progress"],
       "stoppedAfter": ["Stopped after {what}", "工作 {what} 后停止", "A turn that was ended. what: 12s", "Cancelled, Aborted"],
       "failedAfter": ["Failed after {what}", "工作 {what} 后失败", "A turn that ended with an error. what: 12s", "Error"],
+      "pullRequest": ["Pull request {what}", "拉取请求 {what}", "The kind of a link, under its name. what: #42 · github.com", "PR, Merge request"],
       "whatDocument": ["{what} document", "{what} 文档", "The kind of a file, under its name. what: Word", ".docx"],
       "whatPlugin": ["{what} plugin", "{what} 插件", "A plugin the agent offers, as a card. what: its name", "Extension"],
       "addInAntigravity": ["Add them in Antigravity on {what}.", "请在 {what} 的 Antigravity 中添加。", "The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name", "The title alone"]

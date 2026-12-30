@@ -121,7 +121,7 @@ internal struct DesignCanvasArtifactCardView: View {
             HStack(spacing: PocketIonSpacing.s4) {
                 Image(systemName: "hand.tap.fill")
                     .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                Text(lang.t("Open", "打开"))
+                Text(PocketIonWords.open(lang))
                     .pocketIonFont(.caption2Bold)
             }
             .foregroundStyle(AntigravityTheme.inkReading)

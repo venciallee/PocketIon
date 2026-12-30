@@ -302,7 +302,7 @@ internal struct MarkdownPluginCardView: View {
                         openURL(url)
                     }
                 } label: {
-                    MarkdownTonalPill(title: lang.t("Open", "打开"))
+                    MarkdownTonalPill(title: PocketIonWords.open(lang))
                 }
                 .buttonStyle(.plain)
             }

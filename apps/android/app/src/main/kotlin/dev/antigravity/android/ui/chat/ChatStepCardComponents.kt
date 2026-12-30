@@ -4142,7 +4142,7 @@ private fun PlannerResponseStepView(
                         verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
                     ) {
                         Text(
-                            text = tr("Implementation plan", "实施计划"),
+                            text = UeWords.implementationPlan(LocalAppLanguage.current),
                             style = style.typography.titleSmall,
                             color = colors.inkReading,
                         )

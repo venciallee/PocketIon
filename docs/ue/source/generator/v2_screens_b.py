@@ -596,19 +596,19 @@ def doc_body(plat):
 
 
 def artifact_viewer(plat, review=False):
-    title = 'Implementation Plan'
+    title = 'Implementation plan'
     if plat == 'ios':
         top = f'''<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">{gbtn(th, ic('close', 18, sw=2.4), 'Close')}<span style="flex: 1; text-align: center; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 700">{title}</span><span style="font-size: 12px; color: {t['sec']}">Add rate limiter</span></span>{gbtn(th, ic('share', 19), 'Share')}</div>'''
         content = f'<div style="position: absolute; left: 20px; right: 20px; top: 116px; bottom: 120px; overflow: hidden">{doc_body("ios")}</div>'
         if review:
-            bar = f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; display: flex; flex-direction: column; gap: 8px; z-index: 3"><span style="text-align: center; font-size: 12.5px; color: {t["sec"]}">Want changes? Reply in the conversation.</span>{btn("Approve plan", "mono", "ios", h=52, fs=16)}</div>'
+            bar = f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; display: flex; flex-direction: column; gap: 8px; z-index: 3"><span style="text-align: center; font-size: 12.5px; color: {t["sec"]}">Want changes? Reply in the conversation.</span>{btn("Proceed", "mono", "ios", h=52, fs=16)}</div>'
         else:
             bar = f'<div style="position: absolute; right: 12px; bottom: 28px; height: 52px; border-radius: 26px; padding: 0 6px; display: flex; align-items: center; gap: 4px; box-sizing: border-box; z-index: 3; {glass(th)}">{gbtn(th, ic("copy", 18), "Copy", size=40, nested=True)}{gbtn(th, ic("doc", 19), "Versions", size=40, nested=True)}</div>'
         return mist(th, 110) + content + top + bar
     top = f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">{A.icon_btn(ic("close", 24, sw=2), "Close")}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 20px">{title}</span><span style="font-size: 13px; color: {t["sec"]}">Add rate limiter</span></span>{A.icon_btn(fi("share_and", 22), "Share")}{A.icon_btn(ic("more_v", 22), "More")}</div>'
     content = f'<div style="position: absolute; left: 20px; right: 20px; top: 116px; bottom: 120px; overflow: hidden">{doc_body("and")}</div>'
     if review:
-        bar = f'<div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 28px; background: {A_CONT}; display: flex; flex-direction: column; gap: 8px"><span style="text-align: center; font-size: 13px; color: {t["sec"]}">Want changes? Reply in the conversation.</span>{btn("Approve plan", "mono", "and", h=52)}</div>'
+        bar = f'<div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 28px; background: {A_CONT}; display: flex; flex-direction: column; gap: 8px"><span style="text-align: center; font-size: 13px; color: {t["sec"]}">Want changes? Reply in the conversation.</span>{btn("Proceed", "mono", "and", h=52)}</div>'
     else:
         bar = f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 80px; padding: 0 8px 12px; background: {A_CONT}; display: flex; align-items: center; justify-content: space-around">{A.icon_btn(ic("copy", 22), "Copy")}{A.icon_btn(ic("doc", 22), "Versions")}{A.icon_btn(fi("share_and", 22), "Share")}</div>'
     return content + top + bar

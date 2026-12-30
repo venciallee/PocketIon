@@ -53,7 +53,7 @@ public enum PocketIonSpec {
         public static let between: CGFloat = 0
         /// Picture, code block, anywhere but in a reply
         public static let content: CGFloat = 12
-        /// What stands in a reply: code, a file, a picture, the changed files
+        /// What stands in a reply: code, a file, a picture, what a turn made, the changed files
         public static let reply: CGFloat = 16
         /// Code in a sentence
         public static let inText: CGFloat = 5
@@ -144,6 +144,13 @@ public enum PocketIonSpec {
         public static let list: CGFloat = 274
         /// The end of that list that is cut fades over
         public static let fade: CGFloat = 32
+    }
+
+    public enum Cards {
+        /// Between the cards at the end of a turn. The first is 16 under the answer, the last 8 above the actions
+        public static let between: CGFloat = 8
+        /// The words beside a card’s button are at least this wide, more with larger text. Without that room the button goes under them
+        public static let words: CGFloat = 144
     }
 
     public enum Suggestion {
@@ -304,6 +311,8 @@ public enum PocketIonSpec {
         public static let toastLinesLargeText: Int = 3
         /// A long name on a chip is shortened in the middle and keeps at least this many characters
         public static let chipName: Int = 12
+        /// Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts
+        public static let cards: Int = 3
         /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
         public static let chipLines: Int = 3
     }
@@ -1122,10 +1131,18 @@ public enum PocketIonWords {
     public static func audio(_ language: AppLanguage) -> String { language.t("Audio", "音频") }
     /// A page that runs, with its site under it. Not: URL, Link
     public static func preview(_ language: AppLanguage) -> String { language.t("Preview", "预览") }
-    /// The plan of the agent, as a card. Not: Implementation plan, implementation_plan.md
+    /// The plan of the agent, as a card on the Watch. Not: implementation_plan.md
     public static func planFile(_ language: AppLanguage) -> String { language.t("Plan", "计划") }
+    /// The same on the phone: its card in a conversation, its page. Not: Implementation Plan, implementation_plan.md
+    public static func implementationPlan(_ language: AppLanguage) -> String { language.t("Implementation plan", "实施计划") }
     /// What the agent says it did, as a card. Not: walkthrough.md
     public static func walkthroughFile(_ language: AppLanguage) -> String { language.t("Walkthrough", "变更说明") }
+    /// Opens the card it stands on: a page, a document, a link. Not: View, Launch, Preview · 查看
+    public static func open(_ language: AppLanguage) -> String { language.t("Open", "打开") }
+    /// The plan is fine, the agent starts on it. Antigravity’s own word, on the plan’s card and on its page. Not: Approve plan, Continue · 批准计划, 继续
+    public static func proceed(_ language: AppLanguage) -> String { language.t("Proceed", "开始执行") }
+    /// Under the plan’s name after that. Not: Approved · 已批准
+    public static func proceeded(_ language: AppLanguage) -> String { language.t("Proceeded", "已开始执行") }
     /// Title of the review page, opened from one turn. Not: Conversation changes, Turn diff
     public static func turnChanges(_ language: AppLanguage) -> String { language.t("Changes in this turn", "这一轮的改动") }
     /// The agent’s list, as a card. Not: task.md, Todo
@@ -1393,6 +1410,8 @@ public enum PocketIonWords {
     public static func stoppedAfter(_ what: String, _ language: AppLanguage) -> String { language.t("Stopped after \(what)", "工作 \(what) 后停止") }
     /// A turn that ended with an error. what: 12s. Not: Error
     public static func failedAfter(_ what: String, _ language: AppLanguage) -> String { language.t("Failed after \(what)", "工作 \(what) 后失败") }
+    /// The kind of a link, under its name. what: #42 · github.com. Not: PR, Merge request
+    public static func pullRequest(_ what: String, _ language: AppLanguage) -> String { language.t("Pull request \(what)", "拉取请求 \(what)") }
     /// The kind of a file, under its name. what: Word. Not: .docx
     public static func whatDocument(_ what: String, _ language: AppLanguage) -> String { language.t("\(what) document", "\(what) 文档") }
     /// A plugin the agent offers, as a card. what: its name. Not: Extension
