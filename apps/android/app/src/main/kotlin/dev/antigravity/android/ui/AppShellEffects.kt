@@ -466,6 +466,7 @@ internal fun AppShellLifecycleEffects(
 
     LaunchedEffect(currentRoute) {
         val chatRoute = currentRoute as? AppRoute.CascadeChat
+        coordinator.setForegroundViewedCascadeId(chatRoute?.cascadeId)
         if (chatRoute != null && chatRoute.cascadeId.isNotBlank()) {
             AndroidNotificationDispatcher.clearAlertNotification(appContext, chatRoute.cascadeId)
             if (!coordinator.isVerificationMode) {

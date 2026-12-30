@@ -2968,6 +2968,7 @@ extension AntigravitySessionStore {
         let now = Date()
         var shouldResyncActiveCascade = false
         var matchedExistingIds = Set<String>()
+        var foregroundViewedToSync: [CascadeSummary] = []
 
         var mergedList: [CascadeSummary] = result.summaries.map { remote in
             var copy = remote
@@ -3065,15 +3066,23 @@ extension AntigravitySessionStore {
                         hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : activeHost.instanceId)
                     )
                 }
-                if hasNewActivity {
-                    if activeRoute != .cascadeChat(copy.cascadeId) {
-                        copy.isUnread = (copy.status != .inProgress && copy.status != .pending)
-                        locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
-                    } else {
-                        copy.isUnread = false
-                        locallyViewedAtByCascadeId[copy.cascadeId] = now
+                let isForegroundViewing = activeRoute == .cascadeChat(copy.cascadeId)
+                    || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(copy.cascadeId, activeCascadeId))
+                if isForegroundViewing && !copy.isEffectivelyRunning && copy.status != .waiting && copy.status != .blocked {
+                    copy.isUnread = false
+                    if hasNewActivity || remote.isUnread || existing.isEffectivelyRunning {
+                        let viewedStamp = max(now, copy.updatedAt)
+                        copy.lastUserViewTime = max(copy.lastUserViewTime ?? .distantPast, viewedStamp)
+                        locallyViewedAtByCascadeId[copy.cascadeId] = viewedStamp
+                        foregroundViewedToSync.append(copy)
                     }
-                } else if copy.status == .inProgress || copy.status == .pending {
+                } else if hasNewActivity {
+                    let nextUnread = resolveUnreadForNewSummaryActivity(merged: copy, incoming: remote)
+                    copy.isUnread = nextUnread
+                    if nextUnread {
+                        locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
+                    }
+                } else if copy.isEffectivelyRunning {
                     copy.isUnread = false
                 } else if remote.lastUserViewTime == nil && existing.isUnread {
                     copy.isUnread = true
@@ -3175,6 +3184,9 @@ extension AntigravitySessionStore {
         }
         if mergedList != summaries {
             summaries = mergedList
+        }
+        for viewedSummary in foregroundViewedToSync {
+            syncViewedReadStateToBackend(cascadeId: viewedSummary.cascadeId, summary: viewedSummary)
         }
 
         reconcileSelectedProjectForCurrentHostScope()
@@ -4092,33 +4104,24 @@ extension AntigravitySessionStore {
         let viewedNow = Date()
         locallyViewedAtByCascadeId[cascadeId] = viewedNow
         var shouldSyncViewedAnnotation = false
-        var originUuidForViewSync: String? = nil
         var canonicalCascadeIdForViewSync = cascadeId
-        var viewedSummaryUpdatedAt: Date? = nil
+        var viewedSummarySnapshot: CascadeSummary? = nil
         if let idx = resolvedIdx {
             canonicalCascadeIdForViewSync = summaries[idx].cascadeId
-            viewedSummaryUpdatedAt = summaries[idx].updatedAt
+            viewedSummarySnapshot = summaries[idx]
             shouldSyncViewedAnnotation = summaries[idx].isUnread
-            originUuidForViewSync = summaries[idx].originInstanceUuid
             locallyViewedAtByCascadeId[canonicalCascadeIdForViewSync] = viewedNow
-            if shouldSyncViewedAnnotation {
-                recordPendingUnreadOverride(cascadeId: canonicalCascadeIdForViewSync, isUnread: false)
-                onMarkReadNotificationClear?(canonicalCascadeIdForViewSync)
-            }
-            summaries[idx].isUnread = false
-            summaries[idx].lastUserViewTime = viewedNow
-            if hasPairedBackend || isLiveBackendConnected {
-                summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
-                    status: summaries[idx].status,
-                    stepCount: summaries[idx].stepCount,
-                    isUnread: false
-                )
-            }
-            if shouldSyncViewedAnnotation && !isVerificationMode {
-                let snapshot = summaries
-                let storeRef = projectionStore
-                Task {
-                    await storeRef.saveProjectedSummaries(snapshot)
+            if !shouldSyncViewedAnnotation {
+                summaries[idx].lastUserViewTime = max(summaries[idx].lastUserViewTime ?? .distantPast, viewedNow)
+            } else {
+                summaries[idx].isUnread = false
+                summaries[idx].lastUserViewTime = max(viewedNow, summaries[idx].updatedAt)
+                if hasPairedBackend || isLiveBackendConnected {
+                    summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                        status: summaries[idx].status,
+                        stepCount: summaries[idx].stepCount,
+                        isUnread: false
+                    )
                 }
             }
         }
@@ -4148,6 +4151,14 @@ extension AntigravitySessionStore {
         if let failed = lastFailedSendByCascadeId[cascadeId] {
             stepLoadErrorText = Self.formatSendBannerMessage(failed.errorMessage)
         }
+        if shouldSyncViewedAnnotation, !isUnsentLocalNewConversation(cascadeId) {
+            let selectedSummary = routingSummary(for: cascadeId) ?? viewedSummarySnapshot
+            syncViewedReadStateToBackend(
+                cascadeId: canonicalCascadeIdForViewSync,
+                summary: selectedSummary,
+                force: true
+            )
+        }
         if hasPairedBackend || isLiveBackendConnected {
             if isUnsentLocalNewConversation(cascadeId) {
                 cancelActiveStepSyncAndResetLoading()
@@ -4165,35 +4176,6 @@ extension AntigravitySessionStore {
                 return
             }
             let selectedSummary = routingSummary(for: cascadeId)
-            if shouldSyncViewedAnnotation,
-               !isVerificationMode,
-               isSummaryHostOnline(selectedSummary),
-               !canonicalCascadeIdForViewSync.hasPrefix("cas-") || Self.esddFixtureCascadeIds.contains(canonicalCascadeIdForViewSync) {
-                let targetUuid = selectedSummary?.originInstanceUuid ?? originUuidForViewSync
-                let clientRef = rpcClient
-                let engineRef = kmpEngine
-                let updatedAtForSync = selectedSummary?.updatedAt ?? viewedSummaryUpdatedAt
-                Task { [weak self] in
-                    do {
-                        if let activeClient = self?.rpcClient ?? clientRef {
-                            try await activeClient.setCascadeUnread(
-                                cascadeId: canonicalCascadeIdForViewSync,
-                                isUnread: false,
-                                updatedAt: updatedAtForSync,
-                                instanceUuidOverride: targetUuid
-                            )
-                        } else if let engineRef, engineRef.supportsNativePinSync {
-                            try await engineRef.setConversationUnread(
-                                cascadeId: canonicalCascadeIdForViewSync,
-                                isUnread: false,
-                                instanceUuidOverride: targetUuid
-                            )
-                        }
-                    } catch {
-                        await self?.refreshHostCapabilitiesFromClient()
-                    }
-                }
-            }
             if prioritizeLatestRefresh && !isVerificationMode {
                 let isCloudTarget = resolveEffectiveCloudRuntime(for: cascadeId, summary: selectedSummary)
                 let isActivelyConnecting = !isLiveBackendConnected

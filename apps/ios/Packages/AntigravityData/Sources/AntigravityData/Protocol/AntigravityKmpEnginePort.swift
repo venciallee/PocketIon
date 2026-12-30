@@ -833,6 +833,24 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws
 
+    /// Synchronizes batched conversation read/unread state via the shared KMP coordinator.
+    func setConversationsUnreadBatch(
+        cascadeIds: [String],
+        isUnread: Bool,
+        instanceUuidOverride: String?
+    ) async throws
+
+    /// Updates which conversation is currently visible in the foreground so replies settling while
+    /// open stay read and sync `lastUserViewTime` back to the host.
+    func setForegroundViewedCascadeId(_ cascadeId: String?)
+
+    /// Marks an opened/viewed conversation as read in KMP and syncs `lastUserViewTime` to the host
+    /// without reverting local read state on legacy host refusal.
+    func syncConversationViewed(
+        cascadeId: String,
+        instanceUuidOverride: String?
+    ) async throws -> KmpMarkReadOutcome
+
     /// Idempotently marks a conversation read via the shared KMP coordinator.
     func markRead(
         cascadeId: String,
@@ -1247,6 +1265,31 @@ public extension AntigravityKmpEnginePort {
         isUnread: Bool,
         instanceUuidOverride: String?
     ) async throws {}
+    func setConversationsUnreadBatch(
+        cascadeIds: [String],
+        isUnread: Bool,
+        instanceUuidOverride: String?
+    ) async throws {
+        for cid in cascadeIds {
+            try await setConversationUnread(
+                cascadeId: cid,
+                isUnread: isUnread,
+                instanceUuidOverride: instanceUuidOverride
+            )
+        }
+    }
+    func setForegroundViewedCascadeId(_ cascadeId: String?) {}
+    func syncConversationViewed(
+        cascadeId: String,
+        instanceUuidOverride: String?
+    ) async throws -> KmpMarkReadOutcome {
+        try await setConversationUnread(
+            cascadeId: cascadeId,
+            isUnread: false,
+            instanceUuidOverride: instanceUuidOverride
+        )
+        return .confirmed
+    }
     func markRead(
         cascadeId: String,
         instanceUuidOverride: String?

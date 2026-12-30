@@ -4858,12 +4858,54 @@ extension AntigravitySessionStore {
                         hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : updatedHost.instanceId)
                     )
                 }
+                let handshakeNow = Date()
+                if copy.isEffectivelyRunning {
+                    copy.isUnread = false
+                } else if let localViewed = locallyViewedAtByCascadeId[copy.cascadeId] ?? locallyViewedAtByCascadeId[existing.cascadeId],
+                          copy.updatedAt <= localViewed {
+                    copy.isUnread = false
+                } else if let latestViewed = copy.lastUserViewTime,
+                          copy.hasKnownTime,
+                          copy.updatedAt.timeIntervalSince(latestViewed) <= 0.5,
+                          copy.status != .waiting,
+                          copy.status != .blocked,
+                          !remote.isUnread {
+                    copy.isUnread = false
+                }
+                copy.isUnread = resolveMergedUnreadState(
+                    cascadeId: copy.cascadeId,
+                    fallbackUnread: copy.isUnread,
+                    incoming: remote,
+                    now: handshakeNow
+                )
                 if copy.isUnread != remote.isUnread
                     || copy.status != remote.status
                     || copy.stepCount != remote.stepCount
                     || copy.isBackgroundWorking != remote.isBackgroundWorking
                     || copy.backgroundTaskCount != remote.backgroundTaskCount
                     || copy.hasRunningSubagents != remote.hasRunningSubagents {
+                    copy.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                        status: copy.status,
+                        stepCount: copy.stepCount,
+                        isUnread: copy.isUnread,
+                        isBackgroundWorking: copy.isBackgroundWorking,
+                        backgroundTaskCount: copy.backgroundTaskCount,
+                        hasRunningSubagents: copy.hasRunningSubagents
+                    )
+                }
+            } else {
+                let handshakeNow = Date()
+                if let localViewed = locallyViewedAtByCascadeId[copy.cascadeId],
+                   copy.updatedAt <= localViewed {
+                    copy.isUnread = false
+                }
+                copy.isUnread = resolveMergedUnreadState(
+                    cascadeId: copy.cascadeId,
+                    fallbackUnread: copy.isUnread,
+                    incoming: remote,
+                    now: handshakeNow
+                )
+                if copy.isUnread != remote.isUnread {
                     copy.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                         status: copy.status,
                         stepCount: copy.stepCount,

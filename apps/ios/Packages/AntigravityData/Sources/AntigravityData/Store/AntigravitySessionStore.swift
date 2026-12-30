@@ -120,7 +120,12 @@ public final class AntigravitySessionStore {
 
     // MARK: - Top-Level Navigation & Sheet State
     public var selectedTab: PrimaryTab = .agents
-    public var activeRoute: AntigravityNavigationRoute = .tabRoot
+    public var activeRoute: AntigravityNavigationRoute = .tabRoot {
+        didSet {
+            guard activeRoute != oldValue else { return }
+            handleForegroundRouteChange(from: oldValue, to: activeRoute)
+        }
+    }
     public var presentedSheet: AntigravityModalSheet? = nil
     public var isSidebarPresented: Bool = false
     public var isGlobalSearchPresented: Bool = false
@@ -669,6 +674,16 @@ public final class AntigravitySessionStore {
         withMutation(keyPath: \.knownCloudCascadeIds) {
             for id in missing {
                 _knownCloudCascadeIds.insert(id)
+            }
+        }
+        if let client = rpcClient {
+            let discoveredCloudIds = items.filter { $0.isCloud && !$0.cascadeId.isEmpty }.map(\.cascadeId)
+            if !discoveredCloudIds.isEmpty {
+                Task {
+                    for id in discoveredCloudIds {
+                        await client.recordQualifiedCloudConversationId(id, fromDirectCloud: false)
+                    }
+                }
             }
         }
     }
@@ -2055,6 +2070,8 @@ public final class AntigravitySessionStore {
     /// Scopes whose full `/` catalog was loaded since sign-in.
     @ObservationIgnored internal var activeRefreshCount: Int = 0
     @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]
+    @ObservationIgnored internal var lastSyncedViewedMarkerByCascadeId: [String: (updatedAt: Date, stepCount: Int)] = [:]
+    @ObservationIgnored internal var openedWhileRunningCascadeIds: Set<String> = []
     internal var optimisticActiveUntilByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var recentlyCreatedCascadeExpiryById: [String: Date] = [:]
     @ObservationIgnored private var _knownCloudCascadeIds: Set<String> = []
@@ -4646,6 +4663,7 @@ public final class AntigravitySessionStore {
                 let hadPriorSummaries = !byId.isEmpty
                 var pendingNotificationTransitions: [(previous: CascadeSummary?, updated: CascadeSummary)] = []
                 var newlyUnreadCascadeIds: [String] = []
+                var foregroundViewedToSync: [CascadeSummary] = []
                 var shouldSyncActiveChat = false
 
                 for incoming in updatedSummaries {
@@ -4784,16 +4802,24 @@ public final class AntigravitySessionStore {
                         let hasNewActivity = stepCountAdvanced || timestampAdvanced
                         let isViewingThisChat = self.activeCascadeId == preferredCid
                             || AntigravityCloudDetector.matchesCascadeIdentifier(preferredCid, self.activeCascadeId)
+                        let isForegroundViewingThisChat = isViewingThisChat
+                            && self.activeRoute == .cascadeChat(self.activeCascadeId)
 
-                        if hasNewActivity {
-                            if !isViewingThisChat || self.activeRoute != .cascadeChat(self.activeCascadeId) {
-                                merged.isUnread = (merged.status != .inProgress && merged.status != .pending)
-                                self.locallyViewedAtByCascadeId.removeValue(forKey: preferredCid)
-                            } else {
-                                merged.isUnread = false
-                                self.locallyViewedAtByCascadeId[preferredCid] = max(now, merged.updatedAt)
+                        if isForegroundViewingThisChat && !merged.isEffectivelyRunning && merged.status != .waiting && merged.status != .blocked {
+                            merged.isUnread = false
+                            if hasNewActivity || incoming.isUnread || existing.isEffectivelyRunning {
+                                let viewedStamp = max(now, merged.updatedAt)
+                                merged.lastUserViewTime = max(latestViewed ?? .distantPast, viewedStamp)
+                                self.locallyViewedAtByCascadeId[preferredCid] = viewedStamp
+                                foregroundViewedToSync.append(merged)
                             }
-                        } else if merged.status == .inProgress || merged.status == .pending {
+                        } else if hasNewActivity {
+                            let nextUnread = self.resolveUnreadForNewSummaryActivity(merged: merged, incoming: incoming)
+                            merged.isUnread = nextUnread
+                            if nextUnread {
+                                self.locallyViewedAtByCascadeId.removeValue(forKey: preferredCid)
+                            }
+                        } else if merged.isEffectivelyRunning {
                             merged.isUnread = false
                         } else if let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey], merged.updatedAt <= localViewed {
                             merged.isUnread = false
@@ -4993,6 +5019,9 @@ public final class AntigravitySessionStore {
                 }
                 if !newlyUnreadCascadeIds.isEmpty {
                     self.scheduleConversationPreload(priorityCascadeIds: newlyUnreadCascadeIds)
+                }
+                for viewedSummary in foregroundViewedToSync {
+                    self.syncViewedReadStateToBackend(cascadeId: viewedSummary.cascadeId, summary: viewedSummary)
                 }
     }
 
@@ -5585,6 +5614,8 @@ public final class AntigravitySessionStore {
 
     internal func clearAllPendingMarkReadsOnDisconnect() {
         pendingMarkReadByCascadeId.removeAll()
+        lastSyncedViewedMarkerByCascadeId.removeAll()
+        openedWhileRunningCascadeIds.removeAll()
         preferencesStore.set(nil, forKey: Self.pendingMarkReadPrefKey)
     }
 
@@ -5916,6 +5947,175 @@ public final class AntigravitySessionStore {
             }
         }
         return fallbackUnread
+    }
+
+    /// Resolves whether a summary with newer `stepCount` or `updatedAt` should become unread when
+    /// the user is not currently viewing that conversation. Respects authoritative server-read
+    /// annotations (`lastUserViewTime >= updatedAt`, `isUnread == false`) and running states so
+    /// Cloud metadata updates never resurrect an already-read conversation as unread.
+    internal func resolveUnreadForNewSummaryActivity(
+        merged: CascadeSummary,
+        incoming: CascadeSummary
+    ) -> Bool {
+        if merged.isEffectivelyRunning {
+            return false
+        }
+        if merged.status == .waiting || merged.status == .blocked {
+            return true
+        }
+        if incoming.hasAuthoritativeAnnotations && !incoming.isUnread {
+            return false
+        }
+        if let incomingViewed = incoming.lastUserViewTime,
+           merged.hasKnownTime,
+           merged.updatedAt.timeIntervalSince(incomingViewed) <= 0.5,
+           !incoming.isUnread {
+            return false
+        }
+        return true
+    }
+
+    internal func handleForegroundRouteChange(
+        from oldRoute: AntigravityNavigationRoute,
+        to newRoute: AntigravityNavigationRoute
+    ) {
+        let oldViewedId: String? = {
+            if case .cascadeChat(let cid) = oldRoute, !cid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return cid
+            }
+            return nil
+        }()
+        let newViewedId: String? = {
+            if case .cascadeChat(let cid) = newRoute, !cid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return cid
+            }
+            return nil
+        }()
+
+        kmpEngine?.setForegroundViewedCascadeId(newViewedId)
+
+        if let newViewedId,
+           let nextSummary = summaries.first(where: {
+               $0.cascadeId == newViewedId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, newViewedId)
+           }),
+           nextSummary.isEffectivelyRunning {
+            openedWhileRunningCascadeIds.insert(nextSummary.cascadeId)
+        }
+
+        if let oldViewedId,
+           newViewedId == nil || (oldViewedId != newViewedId && !AntigravityCloudDetector.matchesCascadeIdentifier(oldViewedId, newViewedId ?? "")) {
+            let prevSummary = summaries.first(where: {
+                $0.cascadeId == oldViewedId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, oldViewedId)
+            })
+            let canonicalPrev = prevSummary?.cascadeId ?? oldViewedId
+            let matchedRunningKeys = openedWhileRunningCascadeIds.filter {
+                $0 == canonicalPrev || AntigravityCloudDetector.matchesCascadeIdentifier($0, canonicalPrev)
+            }
+            let wasOpenedRunning = !matchedRunningKeys.isEmpty
+            for key in matchedRunningKeys {
+                openedWhileRunningCascadeIds.remove(key)
+            }
+            if let prevSummary,
+               !prevSummary.isEffectivelyRunning,
+               prevSummary.status != .waiting,
+               prevSummary.status != .blocked,
+               (prevSummary.isUnread || wasOpenedRunning) {
+                syncViewedReadStateToBackend(cascadeId: canonicalPrev, summary: prevSummary, force: prevSummary.isUnread)
+            }
+        }
+    }
+
+    /// Persists a durable local read record and synchronizes `lastUserViewTime` back to the host,
+    /// preferring the shared KMP engine when active (so KMP `ConversationSyncStore` and live Cloud
+    /// auth stay in sync) with fallback to the Swift RPC client.
+    ///
+    /// Unlike `markRead`, explicit host refusals (such as legacy Direct LAN 404 lacking
+    /// `UpdateConversationAnnotations`) clear the pending retry record while preserving local read state.
+    internal func syncViewedReadStateToBackend(
+        cascadeId: String,
+        summary: CascadeSummary?,
+        force: Bool = false
+    ) {
+        let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let matchedSummary = summary ?? summaries.first(where: {
+            $0.cascadeId == trimmed || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, trimmed)
+        })
+        let canonicalId = matchedSummary?.cascadeId ?? trimmed
+        guard !canonicalId.hasPrefix("cas-") || Self.esddFixtureCascadeIds.contains(canonicalId) else { return }
+
+        let markerUpdatedAt = matchedSummary?.updatedAt ?? Date(timeIntervalSince1970: 0)
+        let markerStepCount = matchedSummary?.stepCount ?? 0
+        if !force,
+           let prevSynced = lastSyncedViewedMarkerByCascadeId[canonicalId],
+           prevSynced.updatedAt >= markerUpdatedAt,
+           prevSynced.stepCount >= markerStepCount {
+            return
+        }
+
+        let viewedNow = Date()
+        let record = applyPendingMarkReadLocally(
+            cascadeId: canonicalId,
+            now: viewedNow,
+            instanceUuidOverride: matchedSummary?.originInstanceUuid
+        )
+        onMarkReadNotificationClear?(canonicalId)
+
+        guard !isVerificationMode else {
+            clearPendingMarkRead(cascadeId: canonicalId)
+            return
+        }
+        let snapshot = summaries
+        let storeRef = projectionStore
+        Task {
+            await storeRef.saveProjectedSummaries(snapshot)
+        }
+
+        guard hasPairedBackend || isLiveBackendConnected,
+              isSummaryHostOnline(matchedSummary) else { return }
+        let targetUuid = matchedSummary?.originInstanceUuid ?? record.instanceUuidOverride
+        let updatedAtForSync = max(markerUpdatedAt, record.baselineUpdatedAt)
+        let clientRef = rpcClient
+        let engineRef = kmpEngine
+
+        Task { [weak self] in
+            do {
+                if let engineRef, engineRef.supportsNativePinSync {
+                    let outcome = try await engineRef.syncConversationViewed(
+                        cascadeId: canonicalId,
+                        instanceUuidOverride: targetUuid
+                    )
+                    guard let self else { return }
+                    switch outcome {
+                    case .confirmed:
+                        self.clearPendingMarkRead(cascadeId: canonicalId)
+                        self.lastSyncedViewedMarkerByCascadeId[canonicalId] = (updatedAt: updatedAtForSync, stepCount: max(markerStepCount, record.baselineStepCount))
+                    case .refused:
+                        // Legacy host (e.g. Direct LAN 404): drop retry record while preserving local read state.
+                        self.clearPendingMarkRead(cascadeId: canonicalId)
+                    case .queuedPending:
+                        // Keep pending record persisted until reconnect flushes it.
+                        break
+                    }
+                } else if let activeClient = self?.rpcClient ?? clientRef {
+                    try await activeClient.setCascadeUnread(
+                        cascadeId: canonicalId,
+                        isUnread: false,
+                        updatedAt: updatedAtForSync.timeIntervalSince1970 > 0 ? updatedAtForSync : nil,
+                        instanceUuidOverride: targetUuid
+                    )
+                    guard let self else { return }
+                    self.clearPendingMarkRead(cascadeId: canonicalId)
+                    self.lastSyncedViewedMarkerByCascadeId[canonicalId] = (updatedAt: updatedAtForSync, stepCount: max(markerStepCount, record.baselineStepCount))
+                }
+            } catch {
+                guard let self else { return }
+                if Self.isExplicitHostRefusalForMarkRead(error) {
+                    self.clearPendingMarkRead(cascadeId: canonicalId)
+                }
+                await self.refreshHostCapabilitiesFromClient()
+            }
+        }
     }
 
     internal func resolveMergedPermissionPreset(
