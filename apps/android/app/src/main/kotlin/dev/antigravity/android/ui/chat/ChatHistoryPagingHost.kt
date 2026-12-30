@@ -25,6 +25,7 @@ import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatHistoryTriggerSource
+import dev.antigravity.shared.domain.ChatOpenScreenFillState
 import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.HistoryPaginationPhase
@@ -81,6 +82,12 @@ internal class ChatHistoryPagingState(
     var hasConfirmedReachedEarliestInSession by mutableStateOf(false)
     var isPullRefreshing by mutableStateOf(false)
     var isTimelineContentScrollable by mutableStateOf(true)
+    var measuredScrollabilityCascadeId by mutableStateOf("")
+    var measuredScrollabilityTotalItems by mutableIntStateOf(-1)
+    var measuredScrollabilityOldestStep by mutableIntStateOf(-1)
+    var openScreenFillState by mutableStateOf(
+        ChatOpenScreenFillState(isSettled = returnPlace != null),
+    )
     var hasSettledInitialScroll by mutableStateOf(false)
     var hasExploredHistoryInSession by mutableStateOf(false)
     var boundedWindowFirstVisibleDisplayIndex by mutableIntStateOf(returnPlace?.windowDisplayIndex ?: 0)
@@ -207,10 +214,11 @@ internal class ChatHistoryPagingState(
         isProgrammaticScroll: Boolean = false,
         beforeStepIndexOverride: Int? = null,
         initialRemainingSearchSteps: Int = ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS,
-    ) {
+        preserveBottomPin: Boolean = false,
+    ): Boolean {
         val scopeKey = latestPagingScopeKey
         val targetCid = scopeKey.cascadeId
-        if (targetCid.isBlank()) return
+        if (targetCid.isBlank()) return false
         val signal = signalOverride ?: latestQuantizedSignal ?: defaultIdleViewportSignal()
         val connNow = latestConnectionState
         val budgetNow = cachedNetworkBudget
@@ -261,10 +269,16 @@ internal class ChatHistoryPagingState(
                 estimatedPrepTimeMs = prepEstimateMs,
             ),
         )
-        when (decision.action) {
-            ChatRemotePagingActionKind.NONE -> return
-            ChatRemotePagingActionKind.CANCEL_SPECULATIVE -> handleCancelSpeculative(scopeKey, targetCid, budgetNow)
-            ChatRemotePagingActionKind.ADOPT_IN_FLIGHT_AS_EXPLICIT -> handleAdoptInFlight(targetCid, decision)
+        return when (decision.action) {
+            ChatRemotePagingActionKind.NONE -> false
+            ChatRemotePagingActionKind.CANCEL_SPECULATIVE -> {
+                handleCancelSpeculative(scopeKey, targetCid, budgetNow)
+                false
+            }
+            ChatRemotePagingActionKind.ADOPT_IN_FLIGHT_AS_EXPLICIT -> {
+                handleAdoptInFlight(targetCid, decision, preserveBottomPin = preserveBottomPin)
+                true
+            }
             ChatRemotePagingActionKind.PREFETCH_TO_CACHE,
             ChatRemotePagingActionKind.EXPLICIT_LOAD,
             -> launchRemotePagingJob(
@@ -276,7 +290,36 @@ internal class ChatHistoryPagingState(
                 summaryNow = summaryNow,
                 isCloudNow = isCloudNow,
                 initialRemainingSearchSteps = initialRemainingSearchSteps,
+                preserveBottomPin = preserveBottomPin,
             )
+        }
+    }
+
+    fun revealCachedEarlierHistoryForOpenFill(beforeStepIndex: Int, maxSteps: Int) {
+        val targetCid = latestPagingScopeKey.cascadeId
+        if (targetCid.isBlank() || beforeStepIndex <= 0 || maxSteps <= 0 || isPreparingLocalBatch) return
+        val knownStepCount = latestActiveSummary?.stepCount ?: 0
+        isPreparingLocalBatch = true
+        isExplicitRemoteRevealPending = true
+        scope.launch {
+            try {
+                val revealed = coordinator.revealCachedEarlierHistoryPage(
+                    cascadeId = targetCid,
+                    beforeStepIndex = beforeStepIndex,
+                    pageSize = minOf(ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS, maxSteps),
+                    knownStepCount = knownStepCount,
+                )
+                yield()
+                if (revealed.isEmpty()) {
+                    openScreenFillState = openScreenFillState.copy(
+                        isSettled = true,
+                        activeRemotePageBeforeStepIndex = null,
+                    )
+                }
+            } finally {
+                isPreparingLocalBatch = false
+                isExplicitRemoteRevealPending = false
+            }
         }
     }
 
@@ -346,6 +389,7 @@ internal class ChatHistoryPagingState(
     private fun handleAdoptInFlight(
         targetCid: String,
         decision: ChatRemotePagingDecision,
+        preserveBottomPin: Boolean = false,
     ) {
         remoteRelayTracker.promoteInFlightToExplicit()
         coordinator.promoteInFlightHistoryPrefetch(
@@ -358,7 +402,10 @@ internal class ChatHistoryPagingState(
             activeExplicitEarlierPageToken = activeSpeculativePrefetchToken
             activeSpeculativePrefetchJob = null
         }
-        setAutoScrollPinnedToBottom(false)
+        if (!preserveBottomPin) {
+            setAutoScrollPinnedToBottom(false)
+            hasExploredHistoryInSession = true
+        }
         isExplicitRemoteRevealPending = true
         isLoadingEarlierServerHistory = true
         isSilentIdlePreloadingEarlierHistory = false
@@ -366,7 +413,6 @@ internal class ChatHistoryPagingState(
         activeRemoteRequestRange = decision.targetRange ?: remoteRelayTracker.inFlightRange
         failedEarlierServerHistoryBeforeStepIndex = null
         earlierServerHistoryErrorMessage = null
-        hasExploredHistoryInSession = true
         pagingInstrumentation.recordRemotePrefetchHit()
     }
 
@@ -379,19 +425,20 @@ internal class ChatHistoryPagingState(
         summaryNow: CascadeSummary?,
         isCloudNow: Boolean,
         initialRemainingSearchSteps: Int,
-    ) {
+        preserveBottomPin: Boolean = false,
+    ): Boolean {
         val isSpeculative = decision.action == ChatRemotePagingActionKind.PREFETCH_TO_CACHE
         if (isSpeculative && triggerSource == ChatHistoryPagingTriggerSource.SCROLL_PROGRESS &&
             !remoteRelayTracker.allowViewportChange(SystemClock.elapsedRealtime())
-        ) return
+        ) return false
         val initialBeforeIdx = decision.beforeStepIndex
-        if (initialBeforeIdx <= 0) return
+        if (initialBeforeIdx <= 0) return false
         if (isSpeculative && (
                 remoteRelayTracker.isBoundaryAlreadySpeculativelyCached(initialBeforeIdx) ||
                     coordinator.cachedContiguousFloorBefore(targetCid, initialBeforeIdx) < initialBeforeIdx
                 )
         ) {
-            return
+            return false
         }
         if (!isSpeculative && decision.reason == "supersede_incompatible_speculative") {
             val supersededBefore = remoteRelayTracker.inFlightBeforeStepIndex
@@ -424,12 +471,14 @@ internal class ChatHistoryPagingState(
             isSilentIdlePreloadingEarlierHistory = true
             pagingInstrumentation.recordRemotePrefetchIssued()
         } else {
-            setAutoScrollPinnedToBottom(false)
+            if (!preserveBottomPin) {
+                setAutoScrollPinnedToBottom(false)
+                hasExploredHistoryInSession = true
+            }
             isExplicitRemoteRevealPending = true
             isLoadingEarlierServerHistory = true
             failedEarlierServerHistoryBeforeStepIndex = null
             earlierServerHistoryErrorMessage = null
-            hasExploredHistoryInSession = true
             pagingInstrumentation.recordTopStallStart(SystemClock.elapsedRealtime())
         }
         val job = scope.launch {
@@ -444,6 +493,7 @@ internal class ChatHistoryPagingState(
                 summaryNow = summaryNow,
                 isCloudNow = isCloudNow,
                 initialRemainingSearchSteps = initialRemainingSearchSteps,
+                preserveBottomPin = preserveBottomPin,
             )
         }
         if (isSpeculative) {
@@ -451,6 +501,7 @@ internal class ChatHistoryPagingState(
         } else {
             activeExplicitEarlierPageJob = job
         }
+        return true
     }
 
     private suspend fun executeRemotePagingJob(
@@ -464,6 +515,7 @@ internal class ChatHistoryPagingState(
         summaryNow: CascadeSummary?,
         isCloudNow: Boolean,
         initialRemainingSearchSteps: Int,
+        preserveBottomPin: Boolean = false,
     ) {
         val startedAtMs = SystemClock.elapsedRealtime()
         var beforeIdx = initialBeforeIdx
@@ -491,20 +543,22 @@ internal class ChatHistoryPagingState(
                 isCloudNow = isCloudNow,
                 originInstanceUuid = summaryNow?.originInstanceUuid,
             )
-            val followUpResult = runProcessOnlyFollowUpPages(
-                scopeKey = scopeKey,
-                targetCid = targetCid,
-                requestToken = requestToken,
-                initialBeforeIdx = beforeIdx,
-                initialContiguousAfter = contiguousAfter,
-                authoritativeKnownStepCount = authoritativeKnownStepCount,
-                isCloudNow = isCloudNow,
-                originInstanceUuid = summaryNow?.originInstanceUuid,
-                initialRemainingSearchSteps = initialRemainingSearchSteps,
-                isActiveToken = ::isActiveToken,
-            )
-            beforeIdx = followUpResult.first
-            contiguousAfter = followUpResult.second
+            if (!preserveBottomPin) {
+                val followUpResult = runProcessOnlyFollowUpPages(
+                    scopeKey = scopeKey,
+                    targetCid = targetCid,
+                    requestToken = requestToken,
+                    initialBeforeIdx = beforeIdx,
+                    initialContiguousAfter = contiguousAfter,
+                    authoritativeKnownStepCount = authoritativeKnownStepCount,
+                    isCloudNow = isCloudNow,
+                    originInstanceUuid = summaryNow?.originInstanceUuid,
+                    initialRemainingSearchSteps = initialRemainingSearchSteps,
+                    isActiveToken = ::isActiveToken,
+                )
+                beforeIdx = followUpResult.first
+                contiguousAfter = followUpResult.second
+            }
             completeRemotePagingSuccess(
                 scopeKey = scopeKey,
                 targetCid = targetCid,
@@ -910,6 +964,7 @@ internal fun computeChatPagingDerivedSnapshot(
     }
 
     val allItemIds = remember(projectionVersionKey) { displayItems.map { it.id } }
+    val isOpenFillActive = !coordinator.isVerificationMode && pagingState.openScreenFillState.isActive
     val tailWindow = remember(
         allItemIds,
         pagingState.anchoredTopItemId,
@@ -918,6 +973,7 @@ internal fun computeChatPagingDerivedSnapshot(
         coordinator.isVerificationMode,
         isAutoScrollPinnedToBottom,
         pagingState.isExplicitRemoteRevealPending,
+        isOpenFillActive,
     ) {
         resolveChatTailWindow(
             itemIds = allItemIds,
@@ -926,7 +982,7 @@ internal fun computeChatPagingDerivedSnapshot(
             previousTotalCount = pagingState.lastTotalDisplayItemCount,
             pageSize = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
             disableWindowing = coordinator.isVerificationMode,
-            revealPrependedPrefix = !isAutoScrollPinnedToBottom && pagingState.isExplicitRemoteRevealPending,
+            revealPrependedPrefix = (!isAutoScrollPinnedToBottom || isOpenFillActive) && pagingState.isExplicitRemoteRevealPending,
             isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
         )
     }
@@ -1070,10 +1126,12 @@ internal fun computeChatPagingDerivedSnapshot(
         (knownHistoryStepCount > 0 ||
             pagingState.hasConfirmedReachedEarliestInSession ||
             (!isHydratedTailSlice && bodyCompleteness.isRemoteCaughtUp && !connectionState.hasPairedBackend))
+    val isAtTopBoundaryForTopState = isAtTopBoundaryNow ||
+        (!pagingState.isTimelineContentScrollable && !pagingState.isPullRefreshing)
     val topPaginationState = resolveHistoryPaginationTopState(
         hiddenPrefixCount = hiddenPrefixCount,
         hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
-        isAtTopBoundary = isAtTopBoundaryNow,
+        isAtTopBoundary = isAtTopBoundaryForTopState,
         isPreparingLocalBatch = pagingState.isPreparingLocalBatch,
         localExpandStartedAtMonotonicMs = pagingState.localExpandStartedAtMs,
         nowMonotonicMs = SystemClock.elapsedRealtime(),
@@ -1096,6 +1154,7 @@ internal fun computeChatPagingDerivedSnapshot(
         isVerificationMode = coordinator.isVerificationMode,
         isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
         isUnsentLocalDraft = isUnsentLocalDraft,
+        isContentScrollable = pagingState.isTimelineContentScrollable,
     )
     LaunchedEffect(activeCascadeId, topPaginationState, isUnsentLocalDraft) {
         if (activeCascadeId.isNotBlank() && !isUnsentLocalDraft) {
@@ -1106,7 +1165,7 @@ internal fun computeChatPagingDerivedSnapshot(
         val isLocal = topPaginationState.phase == HistoryPaginationPhase.LOADING_LOCAL_DELAYED
         pagingState.earlierMessagesTimer.follow(topPaginationState.phase, pagingState.localExpandStartedAtMs.takeIf { isLocal })
     }
-    val showExplicitLoadEarlierPill = ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
+    val showExplicitLoadEarlierPill = !isOpenFillActive && ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
         hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
         hasReadableBody = bodyCompleteness.hasReadableBody,
         visibleDisplayItemCount = renderedItems.size,

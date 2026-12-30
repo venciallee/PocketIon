@@ -665,4 +665,93 @@ struct ChatHistoryPagingPolicyTests {
         #expect(snap.remotePrefetchWastedBytes == 40_960)
         #expect(snap.coalescedInFlightHitCount == 1)
     }
+
+    @Test("Open-screen fill fetches up to 3 pages until scrollable and never restarts while open")
+    func openScreenFillPolicyMatchesFullScreenStandard() {
+        func makeInput(
+            hasMeasuredScrollability: Bool = true,
+            isContentScrollable: Bool = false,
+            isPinnedToBottom: Bool = true,
+            isUserDragging: Bool = false,
+            hiddenLocalPrefixCount: Int = 0,
+            bufferedCachedSteps: Int = 0,
+            hasUnloadedServerHistoryPrefix: Bool = true,
+            oldestLoadedStepIndex: Int = 300,
+            isConnecting: Bool = false,
+            isRemoteLoadInFlight: Bool = false,
+            hasFailedBoundary: Bool = false,
+            canFetchFromServer: Bool = true
+        ) -> ChatOpenScreenFillInput {
+            ChatOpenScreenFillInput(
+                hasRenderedItems: true,
+                hasSettledInitialScroll: true,
+                hasMeasuredScrollability: hasMeasuredScrollability,
+                isContentScrollable: isContentScrollable,
+                isPinnedToBottom: isPinnedToBottom,
+                isUserDragging: isUserDragging,
+                hiddenLocalPrefixCount: hiddenLocalPrefixCount,
+                bufferedCachedSteps: bufferedCachedSteps,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                oldestLoadedStepIndex: oldestLoadedStepIndex,
+                isInitialStepsLoading: false,
+                isAwaitingHistoricalPrefix: false,
+                isConnecting: isConnecting,
+                isRemoteLoadInFlight: isRemoteLoadInFlight,
+                isLocalExpandInFlight: false,
+                isPullRefreshing: false,
+                hasFailedBoundary: hasFailedBoundary,
+                canFetchFromServer: canFetchFromServer,
+                isVerificationMode: false
+            )
+        }
+
+        var state = ChatOpenScreenFillState()
+        #expect(ChatOpenScreenFillPolicy.step(state: state, input: makeInput(hasMeasuredScrollability: false)).action == .wait)
+
+        let local = ChatOpenScreenFillPolicy.step(state: state, input: makeInput(hiddenLocalPrefixCount: 4))
+        #expect(local.action == .revealLocal)
+        #expect(local.nextState.remotePagesFetched == 0)
+        state = local.nextState
+
+        let cached = ChatOpenScreenFillPolicy.step(state: state, input: makeInput(bufferedCachedSteps: 25))
+        #expect(cached.action == .revealCached)
+        #expect(cached.nextState.remotePagesFetched == 0)
+        state = cached.nextState
+
+        let p1 = ChatOpenScreenFillPolicy.step(state: state, input: makeInput(oldestLoadedStepIndex: 300))
+        #expect(p1.action == .fetchRemotePage)
+        #expect(p1.nextState.remotePagesFetched == 1)
+        state = p1.nextState
+
+        #expect(ChatOpenScreenFillPolicy.step(state: state, input: makeInput(oldestLoadedStepIndex: 300, isRemoteLoadInFlight: true)).action == .wait)
+
+        let p2 = ChatOpenScreenFillPolicy.step(state: state, input: makeInput(oldestLoadedStepIndex: 220))
+        #expect(p2.action == .fetchRemotePage)
+        #expect(p2.nextState.remotePagesFetched == 2)
+        state = p2.nextState
+
+        let p3 = ChatOpenScreenFillPolicy.step(state: state, input: makeInput(oldestLoadedStepIndex: 140))
+        #expect(p3.action == .fetchRemotePage)
+        #expect(p3.nextState.remotePagesFetched == 3)
+        state = p3.nextState
+
+        let capped = ChatOpenScreenFillPolicy.step(state: state, input: makeInput(oldestLoadedStepIndex: 60))
+        #expect(capped.action == .settle)
+        #expect(capped.nextState.isSettled)
+        state = capped.nextState
+
+        #expect(ChatOpenScreenFillPolicy.step(state: state, input: makeInput(oldestLoadedStepIndex: 60)).action == .settle)
+
+        let started = ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(oldestLoadedStepIndex: 200)).nextState
+        let filled = ChatOpenScreenFillPolicy.step(state: started, input: makeInput(isContentScrollable: true, oldestLoadedStepIndex: 120))
+        #expect(filled.action == .settle)
+        #expect(filled.nextState.remotePagesFetched == 1)
+        #expect(filled.nextState.isSettled)
+
+        #expect(ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(isConnecting: true, canFetchFromServer: false)).action == .wait)
+        #expect(ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(isConnecting: false, canFetchFromServer: false)).action == .settle)
+        let stalled = ChatOpenScreenFillPolicy.step(state: started, input: makeInput(oldestLoadedStepIndex: 200))
+        #expect(stalled.action == .settle)
+        #expect(stalled.nextState.isSettled)
+    }
 }

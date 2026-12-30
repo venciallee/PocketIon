@@ -223,12 +223,17 @@ class ChatTurnFoldUiTest {
     }
 
     @Test
-    fun theStatusOfAShortConversationStaysAtTheTop() {
+    fun theStatusOfAShortConversationSitsDirectlyAboveTheOldestMessage() {
         val coordinator = open(work + answer, isRunning = false)
         val list = composeRule.onNodeWithTag("chat-steps-list").getUnclippedBoundsInRoot()
         val slot = composeRule.onNodeWithTag(CHAT_TOP_STATUS_SLOT_KEY).getUnclippedBoundsInRoot()
-        assertNear(list.top + TopBarPolicy.contentTop().dp, slot.top)
-        assertTrue("the messages are not at the input box", top("Fix the race") > slot.bottom + 100.dp)
+        val oldestTop = top("Fix the race")
+        assertTrue("top slot (${slot.top}) should sit below the top bar", slot.top >= list.top + TopBarPolicy.contentTop().dp)
+        assertTrue("the messages are not at the input box", oldestTop > list.bottom / 2)
+        assertTrue(
+            "top slot (${slot.bottom}) should sit directly above oldest message ($oldestTop)",
+            oldestTop >= slot.bottom - 1.dp && oldestTop - slot.bottom <= 40.dp,
+        )
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 

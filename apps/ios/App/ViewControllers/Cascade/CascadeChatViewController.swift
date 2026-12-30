@@ -153,7 +153,16 @@ public struct CascadeChatViewController: View {
     @State private var reconnectingCascadeId: String? = nil
     /// The conversation whose grey bars have the room: messages that came in the meantime are laid out under them, unseen.
     @State private var messageBarsCascadeId: String? = nil
+    private struct MeasuredScrollability: Equatable {
+        let cascadeId: String
+        let oldestStep: Int
+        let entryCount: Int
+        let isScrollable: Bool
+    }
     @State private var isTimelineContentScrollable: Bool = true
+    @State private var measuredScrollability: MeasuredScrollability? = nil
+    @State private var openScreenFillState = ChatOpenScreenFillState()
+    @State private var openScreenFillCascadeId: String = ""
     @State private var hasSettledInitialScroll: Bool = false
     @State private var idlePreloadedCascadeId: String? = nil
     @State private var anchoredCascadeId: String? = nil
@@ -493,7 +502,9 @@ public struct CascadeChatViewController: View {
             stored: storedState,
             failure: activeEarlierHistoryFailure,
             isOffline: !store.canAskForEarlierMessages(of: cid),
-            saysBeginning: allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize && !store.isAutoScrollPinnedToBottom,
+            saysBeginning: isTimelineContentScrollable
+                && allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize
+                && !store.isAutoScrollPinnedToBottom,
             steps: store.evaluateStepWindowMetrics(
                 for: cid,
                 hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
@@ -666,7 +677,8 @@ public struct CascadeChatViewController: View {
         currentHiddenPrefixCount: Int,
         anchorItemId: String?,
         pageSize: Int = ChatTailWindowPolicy.defaultPageSize,
-        triggerDistanceFromTopPts: Double? = nil
+        triggerDistanceFromTopPts: Double? = nil,
+        preserveBottomPin: Bool = false
     ) {
         guard !isPullRefreshing else { return }
         guard !scrollBookkeeping.isLocalPagePrepInFlight else { return }
@@ -682,13 +694,15 @@ public struct CascadeChatViewController: View {
         let prepToken = scrollBookkeeping.localPagePrepToken
         scrollBookkeeping.isLocalPagePrepInFlight = true
         isLoadingOlderMessages = true
-        scrollBookkeeping.autoScrollSettleTask?.cancel()
-        scrollBookkeeping.autoScrollSettleTask = nil
-        scrollBookkeeping.isSettlingAutoScroll = false
-        scrollBookkeeping.isForceSettlingAutoScroll = false
-        scrollBookkeeping.settlingSnapCount = 0
-        scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-        store.isAutoScrollPinnedToBottom = false
+        if !preserveBottomPin {
+            scrollBookkeeping.autoScrollSettleTask?.cancel()
+            scrollBookkeeping.autoScrollSettleTask = nil
+            scrollBookkeeping.isSettlingAutoScroll = false
+            scrollBookkeeping.isForceSettlingAutoScroll = false
+            scrollBookkeeping.settlingSnapCount = 0
+            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+            store.isAutoScrollPinnedToBottom = false
+        }
         scrollBookkeeping.olderMessagesLoadTask?.cancel()
         scrollBookkeeping.localPagePrepTask?.cancel()
 
@@ -705,7 +719,7 @@ public struct CascadeChatViewController: View {
             isPullRefreshing: isPullRefreshing,
             isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix
         )
-        let nextHiddenSuffix = ChatTailWindowPolicy.boundedHiddenSuffixCount(
+        let nextHiddenSuffix = preserveBottomPin ? 0 : ChatTailWindowPolicy.boundedHiddenSuffixCount(
             totalItemCount: allItemIds.count,
             hiddenPrefixCount: expanded.hiddenPrefixCount,
             currentHiddenSuffixCount: hiddenSuffixCount,
@@ -1392,7 +1406,8 @@ public struct CascadeChatViewController: View {
         let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
         if !renderedRows.isEmpty {
             // Persistent constant-ID, constant-height top status slot:
-            // never inserted/removed across phase transitions -> 0pt jump & 0 inertia interruption.
+            // always stands directly above the oldest message, never apart from it,
+            // and never inserts/deletes cells across phase transitions -> 0pt jump.
             entries.append(
                 .historyTopStatusSlot(
                     topState: resolvedTopPaginationState,
@@ -1400,9 +1415,7 @@ public struct CascadeChatViewController: View {
                     bufferedCachedSteps: bufferedCachedSteps,
                     earlierCount: firstStepIdx,
                     showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
-                    computer: store.openConversationComputerName(lang),
-                    isPinnedToTop: !isTimelineContentScrollable
-                        && (resolvedTopPaginationState.phase != .idle || showExplicitLoadEarlierPill)
+                    computer: store.openConversationComputerName(lang)
                 )
             )
         }
@@ -2077,9 +2090,18 @@ public struct CascadeChatViewController: View {
                     scrollOverlayState.isContentOccludedBelowComposer = occluded
                 }
             },
-            onScrollabilityChanged: { scrollable in
+            onScrollabilityChanged: { scrollable, measuredCid, measuredOldestStep, measuredEntryCount in
                 if isTimelineContentScrollable != scrollable {
                     isTimelineContentScrollable = scrollable
+                }
+                let nextMeasured = MeasuredScrollability(
+                    cascadeId: measuredCid,
+                    oldestStep: measuredOldestStep,
+                    entryCount: measuredEntryCount,
+                    isScrollable: scrollable
+                )
+                if measuredScrollability != nextMeasured {
+                    measuredScrollability = nextMeasured
                 }
             },
             onLiveLineVisibilityChanged: { isVisible in
@@ -2152,18 +2174,202 @@ public struct CascadeChatViewController: View {
             }
         )
         .antigravitySoftTopScrollEdge(fadeHeight: 24)
-        .overlay(alignment: .top) {
-            pinnedHistoryTopStatus(
-                timelineEntries.first,
-                topInset: effectiveTopInset,
+        .task(id: earlierMessagesWait(timelineEntries.first)) {
+            guard let wait = earlierMessagesWait(timelineEntries.first) else { return }
+            await earlierMessagesTimer.follow(wait.phase, in: wait.conversation, began: wait.began)
+        }
+        .task(id: openScreenFillTrigger(
+            timelineEntryCount: timelineEntries.count,
+            hiddenPrefixCount: hiddenPrefixCount,
+            bufferedCachedSteps: store.bufferedCachedStepsAboveLoaded(for: store.activeCascadeId)
+        )) {
+            stepOpenScreenFillIfNeeded(
+                timelineEntryCount: timelineEntries.count,
+                hiddenPrefixCount: hiddenPrefixCount,
+                bufferedCachedSteps: store.bufferedCachedStepsAboveLoaded(for: store.activeCascadeId),
                 scrollProxy: scrollProxy,
                 allItemIds: allItemIds,
                 firstRenderedItemId: firstRenderedItemId
             )
         }
-        .task(id: earlierMessagesWait(timelineEntries.first)) {
-            guard let wait = earlierMessagesWait(timelineEntries.first) else { return }
-            await earlierMessagesTimer.follow(wait.phase, in: wait.conversation, began: wait.began)
+    }
+
+    private struct OpenScreenFillTrigger: Equatable {
+        let cascadeId: String
+        let fillState: ChatOpenScreenFillState
+        let hasSettledInitialScroll: Bool
+        let measuredScrollability: MeasuredScrollability?
+        let isPinnedToBottom: Bool
+        let isUserDragging: Bool
+        let hiddenPrefixCount: Int
+        let bufferedCachedSteps: Int
+        let hasUnloadedServerHistoryPrefix: Bool
+        let oldestLoadedStepIndex: Int
+        let timelineEntryCount: Int
+        let isInitialStepsLoading: Bool
+        let isAwaitingHistoricalPrefix: Bool
+        let isConnecting: Bool
+        let isRemoteLoadInFlight: Bool
+        let isLocalExpandInFlight: Bool
+        let isPullRefreshing: Bool
+        let hasFailedBoundary: Bool
+        let canFetchFromServer: Bool
+    }
+
+    private func openScreenFillTrigger(
+        timelineEntryCount: Int,
+        hiddenPrefixCount: Int,
+        bufferedCachedSteps: Int
+    ) -> OpenScreenFillTrigger {
+        let cid = store.activeCascadeId
+        return OpenScreenFillTrigger(
+            cascadeId: cid,
+            fillState: openScreenFillCascadeId == cid ? openScreenFillState : ChatOpenScreenFillState(),
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            measuredScrollability: measuredScrollability,
+            isPinnedToBottom: store.isAutoScrollPinnedToBottom,
+            isUserDragging: scrollBookkeeping.isUserScrolling,
+            hiddenPrefixCount: hiddenPrefixCount,
+            bufferedCachedSteps: bufferedCachedSteps,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex: store.activeSteps.first?.stepIndex ?? 0,
+            timelineEntryCount: timelineEntryCount,
+            isInitialStepsLoading: store.isLoadingSteps,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isConnecting: isActivelyConnectingForChat,
+            isRemoteLoadInFlight: isLoadingEarlierServerHistoryForActiveCascade,
+            isLocalExpandInFlight: isLoadingOlderMessages || scrollBookkeeping.isLocalPagePrepInFlight,
+            isPullRefreshing: isPullRefreshing,
+            hasFailedBoundary: activeEarlierHistoryFailure != nil,
+            canFetchFromServer: store.isAppInForegroundForPaging
+                && store.canAskForEarlierMessages(of: cid)
+                && !isActiveSessionCloud
+                && !store.isVerificationMode
+        )
+    }
+
+    @MainActor
+    private func stepOpenScreenFillIfNeeded(
+        timelineEntryCount: Int,
+        hiddenPrefixCount: Int,
+        bufferedCachedSteps: Int,
+        scrollProxy: ScrollViewProxy,
+        allItemIds: [String],
+        firstRenderedItemId: String?
+    ) {
+        let targetCid = store.activeCascadeId
+        guard !targetCid.isEmpty, !isStaticESDDFixtureView else { return }
+        if openScreenFillCascadeId != targetCid {
+            openScreenFillCascadeId = targetCid
+            openScreenFillState = ChatOpenScreenFillState()
+        }
+        let oldestStep = store.activeSteps.first?.stepIndex ?? 0
+        let hasMeasuredCurrentLayout = measuredScrollability?.cascadeId == targetCid
+            && measuredScrollability?.oldestStep == oldestStep
+            && measuredScrollability?.entryCount == timelineEntryCount
+        let input = ChatOpenScreenFillInput(
+            hasRenderedItems: timelineEntryCount > 1,
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            hasMeasuredScrollability: hasMeasuredCurrentLayout,
+            isContentScrollable: measuredScrollability?.isScrollable ?? isTimelineContentScrollable,
+            isPinnedToBottom: store.isAutoScrollPinnedToBottom,
+            isUserDragging: scrollBookkeeping.isUserScrolling,
+            hiddenLocalPrefixCount: hiddenPrefixCount,
+            bufferedCachedSteps: bufferedCachedSteps,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex: oldestStep,
+            isInitialStepsLoading: store.isLoadingSteps,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isConnecting: isActivelyConnectingForChat,
+            isRemoteLoadInFlight: isLoadingEarlierServerHistoryForActiveCascade,
+            isLocalExpandInFlight: isLoadingOlderMessages || scrollBookkeeping.isLocalPagePrepInFlight,
+            isPullRefreshing: isPullRefreshing,
+            hasFailedBoundary: activeEarlierHistoryFailure != nil,
+            canFetchFromServer: store.isAppInForegroundForPaging
+                && store.canAskForEarlierMessages(of: targetCid)
+                && !isActiveSessionCloud
+                && !store.isVerificationMode,
+            isVerificationMode: store.isVerificationMode || isStaticESDDFixtureView
+        )
+        let decision = ChatOpenScreenFillPolicy.step(state: openScreenFillState, input: input)
+        if openScreenFillState != decision.nextState {
+            openScreenFillState = decision.nextState
+        }
+        switch decision.action {
+        case .wait, .settle:
+            break
+        case .revealLocal:
+            loadOlderMessages(
+                scrollProxy: scrollProxy,
+                allItemIds: allItemIds,
+                currentHiddenPrefixCount: hiddenPrefixCount,
+                anchorItemId: firstRenderedItemId,
+                preserveBottomPin: true
+            )
+        case .revealCached:
+            revealCachedEarlierHistoryForOpenFill(cascadeId: targetCid, maxSteps: bufferedCachedSteps)
+        case .fetchRemotePage:
+            dispatchOpenScreenFillRemotePage(cascadeId: targetCid)
+        }
+    }
+
+    @MainActor
+    private func revealCachedEarlierHistoryForOpenFill(cascadeId: String, maxSteps: Int) {
+        guard maxSteps > 0, !scrollBookkeeping.isLocalPagePrepInFlight else { return }
+        scrollBookkeeping.localPagePrepToken &+= 1
+        let prepToken = scrollBookkeeping.localPagePrepToken
+        let revealToken = scrollBookkeeping.beginTopRevealWindow()
+        scrollBookkeeping.isLocalPagePrepInFlight = true
+        isLoadingOlderMessages = true
+        scrollBookkeeping.localPagePrepTask?.cancel()
+        scrollBookkeeping.localPagePrepTask = Task { @MainActor in
+            defer {
+                if scrollBookkeeping.localPagePrepToken == prepToken {
+                    scrollBookkeeping.isLocalPagePrepInFlight = false
+                    isLoadingOlderMessages = false
+                }
+                scrollBookkeeping.endTopRevealWindow(token: revealToken)
+            }
+            let revealed = await store.revealCachedEarlierHistoryPage(
+                cascadeId: cascadeId,
+                maxSteps: min(ChatHistoryPagingConstants.processSpanSearchBudgetSteps, maxSteps)
+            )
+            await Task.yield()
+            if !revealed && openScreenFillCascadeId == cascadeId {
+                openScreenFillState = ChatOpenScreenFillState(
+                    remotePagesFetched: openScreenFillState.remotePagesFetched,
+                    localRevealsUsed: openScreenFillState.localRevealsUsed,
+                    isSettled: true,
+                    activeRemotePageBeforeStepIndex: nil
+                )
+            }
+        }
+    }
+
+    @MainActor
+    private func dispatchOpenScreenFillRemotePage(cascadeId: String) {
+        let revealToken = scrollBookkeeping.beginTopRevealWindow()
+        let loadTask = store.requestEarlierHistoryPage(
+            cascadeId: cascadeId,
+            triggerSource: .explicitTopOrRetry,
+            applyToVisibleTimeline: true
+        )
+        guard let loadTask else {
+            scrollBookkeeping.endTopRevealWindow(token: revealToken)
+            if openScreenFillCascadeId == cascadeId {
+                openScreenFillState = ChatOpenScreenFillState(
+                    remotePagesFetched: openScreenFillState.remotePagesFetched,
+                    localRevealsUsed: openScreenFillState.localRevealsUsed,
+                    isSettled: true,
+                    activeRemotePageBeforeStepIndex: nil
+                )
+            }
+            return
+        }
+        scrollBookkeeping.topRevealWatcherTask = Task { @MainActor in
+            await loadTask.value
+            await Task.yield()
+            scrollBookkeeping.endTopRevealWindow(token: revealToken)
         }
     }
 
@@ -2175,42 +2381,12 @@ public struct CascadeChatViewController: View {
     }
 
     private func earlierMessagesWait(_ entry: ChatTimelineEntry?) -> EarlierMessagesWait? {
-        guard case .historyTopStatusSlot(let topState, _, _, _, _, _, _) = entry else { return nil }
+        guard case .historyTopStatusSlot(let topState, _, _, _, _, _) = entry else { return nil }
         return EarlierMessagesWait(
             conversation: store.activeCascadeId,
             phase: topState.phase,
             began: topState.phase == .loadingLocalDelayed ? topState.localExpandStartedAtMonotonicMs : nil
         )
-    }
-
-    /// The status about earlier messages, right under the header, while the messages themselves are too few to reach it.
-    @ViewBuilder
-    private func pinnedHistoryTopStatus(
-        _ entry: ChatTimelineEntry?,
-        topInset: CGFloat,
-        scrollProxy: ScrollViewProxy,
-        allItemIds: [String],
-        firstRenderedItemId: String?
-    ) -> some View {
-        // A pull shows its own indicator in the same place.
-        if !isPullRefreshing,
-           case .historyTopStatusSlot(
-               let topState, let hiddenPrefix, let bufferedCached, _, let showExplicitPill, let computer, isPinnedToTop: true
-           ) = entry {
-            historyTopStatusSlotView(
-                topState: topState,
-                hiddenPrefixCount: hiddenPrefix,
-                bufferedCachedSteps: bufferedCached,
-                showExplicitLoadEarlierPill: showExplicitPill,
-                computer: computer,
-                scrollProxy: scrollProxy,
-                allItemIds: allItemIds,
-                firstRenderedItemId: firstRenderedItemId
-            )
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .antigravityReadableContentWidth()
-            .padding(.top, topInset)
-        }
     }
     #endif
 
@@ -2285,10 +2461,7 @@ public struct CascadeChatViewController: View {
         firstRenderedItemId: String?
     ) -> some View {
         switch entry {
-        case .historyTopStatusSlot(_, _, _, _, _, let computer, isPinnedToTop: true):
-            // Drawn over the list instead (`pinnedHistoryTopStatus`); the row keeps its height.
-            EarlierMessagesPlace(computer: computer, language: lang)
-        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let computer, _):
+        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _, let slotShowExplicitPill, let computer):
             historyTopStatusSlotView(
                 topState: topState,
                 hiddenPrefixCount: slotHiddenPrefix,
@@ -2891,6 +3064,9 @@ public struct CascadeChatViewController: View {
         let allDisplayItems = store.timelineDisplayItems
         let allItemIds = allDisplayItems.map(\.id)
         let isSameWindowCascade = windowStateCascadeId == store.activeCascadeId
+        let isOpenFillActive = !isStaticESDDFixtureView
+            && !store.isVerificationMode
+            && (openScreenFillCascadeId != store.activeCascadeId || !openScreenFillState.isSettled)
         let tailWindow = ChatTailWindowPolicy.resolve(
             itemIds: allItemIds,
             anchoredTopItemId: isSameWindowCascade ? anchoredTopItemId : nil,
@@ -2898,7 +3074,7 @@ public struct CascadeChatViewController: View {
             previousTotalCount: isSameWindowCascade ? lastTotalDisplayItemCount : 0,
             pageSize: ChatTailWindowPolicy.defaultPageSize,
             disableWindowing: store.isVerificationMode && !store.isLiveBackendConnected,
-            revealPrependedPrefix: !store.isAutoScrollPinnedToBottom && scrollBookkeeping.isAwaitingTopReveal
+            revealPrependedPrefix: (!store.isAutoScrollPinnedToBottom || isOpenFillActive) && scrollBookkeeping.isAwaitingTopReveal
         )
         let hiddenPrefixCount = tailWindow.hiddenPrefixCount
         let effectiveHiddenSuffixCount: Int = {
@@ -2951,12 +3127,13 @@ public struct CascadeChatViewController: View {
         let hasReadableBodyInDisplayItems = allDisplayItems.contains(where: {
             CascadeTimelineCompleteness.displayItemHasReadableBody($0)
         })
-        let showExplicitLoadEarlierPill = StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-            hasReadableBody: hasReadableBodyInDisplayItems,
-            visibleDisplayItemCount: renderedItems.count,
-            isContentScrollable: isTimelineContentScrollable
-        )
+        let showExplicitLoadEarlierPill = !isOpenFillActive
+            && StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                hasReadableBody: hasReadableBodyInDisplayItems,
+                visibleDisplayItemCount: renderedItems.count,
+                isContentScrollable: isTimelineContentScrollable
+            )
         let pullToRefreshPolicy = currentPullToRefreshPolicy(
             hiddenPrefixCount: hiddenPrefixCount,
             hasUnloadedPrefixOnShortList: hasUnloadedServerHistoryPrefix
@@ -3755,6 +3932,7 @@ public struct CascadeChatViewController: View {
         if isMigratedInPlace {
             windowStateCascadeId = store.activeCascadeId
             anchoredCascadeId = store.activeCascadeId
+            openScreenFillCascadeId = store.activeCascadeId
         } else {
             isTurnStopped = false
             isHostInfoPopoverPresented = false
@@ -3772,6 +3950,9 @@ public struct CascadeChatViewController: View {
                 && windowStateCascadeId == store.activeCascadeId
             if !isBackAtReadingPosition {
                 isTimelineContentScrollable = true
+                measuredScrollability = nil
+                openScreenFillState = ChatOpenScreenFillState()
+                openScreenFillCascadeId = store.activeCascadeId
                 scrollBookkeeping.isAutoScrollPinnedSnapshot = true
                 store.isAutoScrollPinnedToBottom = true
                 scrollOverlayState.isLiveLineVisible = false
@@ -5785,9 +5966,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         bufferedCachedSteps: Int,
         earlierCount: Int,
         showExplicitLoadEarlierPill: Bool = false,
-        computer: String = "",
-        /// A short conversation: the messages are down at the input box, the status stays under the header.
-        isPinnedToTop: Bool = false
+        computer: String = ""
     )
     case singleStep(
         step: CascadeStep,
@@ -6139,7 +6318,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var isInLayoutCallback: Bool = false
     private var isUserDragging: Bool = false
     private var lastReportedOccluded: Bool?
-    private var lastReportedScrollable: Bool?
+    private struct ReportedScrollabilityKey: Equatable {
+        let scrollable: Bool
+        let cascadeId: String
+        let oldestStep: Int
+        let entryCount: Int
+    }
+    private var lastReportedScrollable: ReportedScrollabilityKey?
     private var lastReportedLiveLineVisible: Bool?
     private var lastBoundsHeight: CGFloat = 0
     /// Height of the header over the list.
@@ -6187,7 +6372,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     var onPullToRefresh: (@MainActor () async -> Void)?
     var onOcclusionChanged: (@MainActor (Bool) -> Void)?
-    var onScrollabilityChanged: (@MainActor (Bool) -> Void)?
+    var onScrollabilityChanged: (@MainActor (Bool, String, Int, Int) -> Void)?
     var onLiveLineVisibilityChanged: (@MainActor (Bool) -> Void)?
     var onUserScrollingChanged: (@MainActor (Bool) -> Void)?
     var onAutoScrollPinnedChanged: (@MainActor (Bool) -> Void)?
@@ -7212,8 +7397,14 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 if case .tailAppend = transitionMode, !isRefreshControlSettling {
                     // Defer offset glide to the smooth GPU transition block right after `CATransaction.commit()`.
                 } else if !isRefreshControlSettling || didRequestExplicitScroll {
+                    applyTopInset()
                     scrollToBottom(targetId: nil, animated: false)
                 }
+            } else if isAutoScrollPinnedToBottom && !isUserDragging && !isRefreshControlSettling && newIds != previousIds {
+                // Earlier messages arrived above while pinned to bottom (open-fill): shrink top room and keep
+                // the newest answer flush at the exact same screen point without animation.
+                applyTopInset()
+                snapContentOffsetFlushToBottomIfNeeded()
             }
         }
         CATransaction.commit()
@@ -7573,15 +7764,23 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             collectionView.bounds.height - topContentInset - safeTopInset - collectionView.adjustedContentInset.bottom
         )
         let scrollable = collectionView.contentSize.height > visibleViewportHeight + 2
-        if lastReportedScrollable != scrollable {
-            lastReportedScrollable = scrollable
-            if deferCallback || isUpdatingFromSwiftUI {
-                Task { @MainActor [weak self] in
-                    guard let self, let latest = self.lastReportedScrollable else { return }
-                    self.onScrollabilityChanged?(latest)
+        if collectionView.bounds.height > 0 && !currentItemIds.isEmpty {
+            let scrollabilityKey = ReportedScrollabilityKey(
+                scrollable: scrollable,
+                cascadeId: lastCascadeId,
+                oldestStep: oldestLoadedStepIndex,
+                entryCount: currentItemIds.count
+            )
+            if lastReportedScrollable != scrollabilityKey {
+                lastReportedScrollable = scrollabilityKey
+                if deferCallback || isUpdatingFromSwiftUI {
+                    Task { @MainActor [weak self] in
+                        guard let self, let latest = self.lastReportedScrollable else { return }
+                        self.onScrollabilityChanged?(latest.scrollable, latest.cascadeId, latest.oldestStep, latest.entryCount)
+                    }
+                } else {
+                    onScrollabilityChanged?(scrollabilityKey.scrollable, scrollabilityKey.cascadeId, scrollabilityKey.oldestStep, scrollabilityKey.entryCount)
                 }
-            } else {
-                onScrollabilityChanged?(scrollable)
             }
         }
 
@@ -7852,7 +8051,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let onAttachController: @MainActor (ChatTimelineViewController?) -> Void
     let onPullToRefresh: @MainActor () async -> Void
     let onOcclusionChanged: @MainActor (Bool) -> Void
-    let onScrollabilityChanged: @MainActor (Bool) -> Void
+    let onScrollabilityChanged: @MainActor (Bool, String, Int, Int) -> Void
     let onLiveLineVisibilityChanged: @MainActor (Bool) -> Void
     let onUserScrollingChanged: @MainActor (Bool) -> Void
     let onAutoScrollPinnedChanged: @MainActor (Bool) -> Void

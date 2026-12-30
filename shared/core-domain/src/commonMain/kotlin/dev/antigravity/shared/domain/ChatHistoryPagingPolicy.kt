@@ -138,6 +138,160 @@ public object ChatViewportHistory {
     }
 }
 
+/**
+ * Deterministic action emitted by [ChatOpenScreenFillPolicy] for filling an underfilled viewport
+ * on conversation open (`v2-ds-top-of-list` — "A full screen").
+ * Swift twin: `ChatOpenScreenFillAction`.
+ */
+public enum class ChatOpenScreenFillAction {
+    /** Wait for initial layout/scrollability measurement, connection, or an in-flight load. */
+    WAIT,
+
+    /** Reveal hidden local display items already on the device (0 network, does not spend remote budget). */
+    REVEAL_LOCAL,
+
+    /** Reveal contiguous prefetched steps already buffered in memory (0 network, does not spend remote budget). */
+    REVEAL_CACHED,
+
+    /** Fetch one bounded earlier page from the computer (spends 1 of [ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES]). */
+    FETCH_REMOTE_PAGE,
+
+    /** Done for this conversation open; subsequent live updates must not restart open-fill. */
+    SETTLE,
+}
+
+public data class ChatOpenScreenFillInput(
+    public val hasRenderedItems: Boolean,
+    public val hasSettledInitialScroll: Boolean,
+    public val hasMeasuredScrollability: Boolean,
+    public val isContentScrollable: Boolean,
+    public val isPinnedToBottom: Boolean,
+    public val isUserDragging: Boolean,
+    public val hiddenLocalPrefixCount: Int,
+    public val bufferedCachedSteps: Int,
+    public val hasUnloadedServerHistoryPrefix: Boolean,
+    public val oldestLoadedStepIndex: Int,
+    public val isInitialStepsLoading: Boolean,
+    public val isAwaitingHistoricalPrefix: Boolean,
+    public val isConnecting: Boolean,
+    public val isRemoteLoadInFlight: Boolean,
+    public val isLocalExpandInFlight: Boolean,
+    public val isPullRefreshing: Boolean,
+    public val hasFailedBoundary: Boolean,
+    public val canFetchFromServer: Boolean,
+    public val isVerificationMode: Boolean,
+)
+
+public data class ChatOpenScreenFillState(
+    public val remotePagesFetched: Int = 0,
+    public val localRevealsUsed: Int = 0,
+    public val isSettled: Boolean = false,
+    public val activeRemotePageBeforeStepIndex: Int? = null,
+) {
+    /** True while this conversation open has not yet settled its initial screen-fill pass. */
+    public val isActive: Boolean get() = !isSettled
+}
+
+public data class ChatOpenScreenFillDecision(
+    public val action: ChatOpenScreenFillAction,
+    public val nextState: ChatOpenScreenFillState,
+)
+
+/**
+ * Pure, deterministic state machine implementing the UE "A full screen" rule:
+ * - Judges strictly by viewport scrollability (`isContentScrollable`), never by raw step count.
+ * - Reveals already-stored local/cached pages first before issuing network requests.
+ * - Fetches at most [ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES] (3) remote pages per open.
+ * - Stops immediately on scrollability, reaching step 0, failure, offline, user scroll/drag, or zero progress.
+ * - Once settled, never restarts when live messages arrive while the conversation remains open.
+ *
+ * Swift twin: `ChatOpenScreenFillPolicy`.
+ */
+public object ChatOpenScreenFillPolicy {
+    public fun step(
+        state: ChatOpenScreenFillState,
+        input: ChatOpenScreenFillInput,
+    ): ChatOpenScreenFillDecision {
+        if (state.isSettled) {
+            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.SETTLE, state)
+        }
+        if (input.isVerificationMode) {
+            return settle(state)
+        }
+        if (input.isUserDragging || !input.isPinnedToBottom) {
+            return settle(state)
+        }
+        if (!input.hasRenderedItems ||
+            !input.hasSettledInitialScroll ||
+            !input.hasMeasuredScrollability ||
+            input.isInitialStepsLoading ||
+            input.isAwaitingHistoricalPrefix ||
+            input.isPullRefreshing
+        ) {
+            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, state)
+        }
+        if (input.isContentScrollable) {
+            return settle(state)
+        }
+        if (input.isLocalExpandInFlight || input.isRemoteLoadInFlight) {
+            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, state)
+        }
+
+        val workingState = if (state.activeRemotePageBeforeStepIndex != null) {
+            if (input.hasFailedBoundary || input.oldestLoadedStepIndex >= state.activeRemotePageBeforeStepIndex) {
+                return settle(state)
+            }
+            state.copy(activeRemotePageBeforeStepIndex = null)
+        } else {
+            state
+        }
+
+        if (input.hiddenLocalPrefixCount > 0 &&
+            workingState.localRevealsUsed < ChatHistoryPagingConstants.MAX_OPEN_FILL_LOCAL_REVEALS
+        ) {
+            return ChatOpenScreenFillDecision(
+                action = ChatOpenScreenFillAction.REVEAL_LOCAL,
+                nextState = workingState.copy(localRevealsUsed = workingState.localRevealsUsed + 1),
+            )
+        }
+        if (input.bufferedCachedSteps > 0 &&
+            workingState.localRevealsUsed < ChatHistoryPagingConstants.MAX_OPEN_FILL_LOCAL_REVEALS
+        ) {
+            return ChatOpenScreenFillDecision(
+                action = ChatOpenScreenFillAction.REVEAL_CACHED,
+                nextState = workingState.copy(localRevealsUsed = workingState.localRevealsUsed + 1),
+            )
+        }
+
+        if (!input.hasUnloadedServerHistoryPrefix || input.oldestLoadedStepIndex <= 0) {
+            return settle(workingState)
+        }
+        if (input.isConnecting && !input.canFetchFromServer) {
+            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, workingState)
+        }
+        if (input.hasFailedBoundary || !input.canFetchFromServer) {
+            return settle(workingState)
+        }
+        if (workingState.remotePagesFetched >= ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES) {
+            return settle(workingState)
+        }
+
+        return ChatOpenScreenFillDecision(
+            action = ChatOpenScreenFillAction.FETCH_REMOTE_PAGE,
+            nextState = workingState.copy(
+                remotePagesFetched = workingState.remotePagesFetched + 1,
+                activeRemotePageBeforeStepIndex = input.oldestLoadedStepIndex,
+            ),
+        )
+    }
+
+    private fun settle(state: ChatOpenScreenFillState): ChatOpenScreenFillDecision =
+        ChatOpenScreenFillDecision(
+            action = ChatOpenScreenFillAction.SETTLE,
+            nextState = state.copy(isSettled = true, activeRemotePageBeforeStepIndex = null),
+        )
+}
+
 internal object DomainMonotonicClock {
     private val origin = TimeSource.Monotonic.markNow()
 
@@ -169,6 +323,15 @@ public object ChatHistoryPagingConstants {
 
     /** Maximum bounded follow-up pages per explicit user demand when bridging process-only steps. */
     public const val MAX_PROCESS_SPAN_FOLLOW_UP_PAGES: Int = 3
+
+    /**
+     * Maximum bounded remote pages automatically fetched on conversation open to fill an underfilled
+     * viewport until it scrolls (`v2-ds-top-of-list`: "for three pages at most, once each time it is opened").
+     */
+    public const val MAX_OPEN_FILL_PAGES: Int = 3
+
+    /** Safety cap on local/cache reveal iterations during a single conversation open-fill pass. */
+    public const val MAX_OPEN_FILL_LOCAL_REVEALS: Int = 6
 
     /** Local display-item reveal chunk (strictly display items, NEVER server step count). */
     public const val DEFAULT_LOCAL_PAGE_ITEMS: Int = 60
