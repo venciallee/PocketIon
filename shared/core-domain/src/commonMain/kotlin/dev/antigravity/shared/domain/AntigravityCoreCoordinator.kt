@@ -56,6 +56,7 @@ import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.NotificationTransitionPolicy
 import dev.antigravity.shared.model.PendingAgentMessage
 import dev.antigravity.shared.model.PendingDraftConversation
+import dev.antigravity.shared.model.PendingMarkReadRecord
 import dev.antigravity.shared.model.PermissionPresetWriteResult
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
