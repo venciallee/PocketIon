@@ -426,4 +426,87 @@ final class MarkdownHTMLTagsTests: XCTestCase {
             XCTAssertLinearTime(start + sample, from: 500, time: time)
         }
     }
+
+    func testBareHTTPURLStopsBeforeFullwidthPunctuationAndCJKText() {
+        let blocks = AntigravityMarkdownParser.parse(
+            "- **PR**：https://github.com/acme/demo-app/pull/913（squash merge commit `b4770b6`）"
+        )
+        XCTAssertEqual(blocks.count, 1)
+        guard case .listItem(_, _, _, let inlines) = blocks[0] else {
+            XCTFail("Expected list item")
+            return
+        }
+        XCTAssertEqual(
+            inlines,
+            [
+                .strong([.text("PR")]),
+                .text("："),
+                .link(
+                    label: [.text("https://github.com/acme/demo-app/pull/913")],
+                    destination: "https://github.com/acme/demo-app/pull/913"
+                ),
+                .text("（squash merge commit "),
+                .code("b4770b6"),
+                .text("）"),
+            ]
+        )
+
+        XCTAssertEqual(
+            inlines("查看https://github.com/acme/demo-app/pull/913、https://github.com/acme/demo-app/pull/914，已合并。"),
+            [
+                .text("查看"),
+                .link(
+                    label: [.text("https://github.com/acme/demo-app/pull/913")],
+                    destination: "https://github.com/acme/demo-app/pull/913"
+                ),
+                .text("、"),
+                .link(
+                    label: [.text("https://github.com/acme/demo-app/pull/914")],
+                    destination: "https://github.com/acme/demo-app/pull/914"
+                ),
+                .text("，已合并。"),
+            ]
+        )
+    }
+
+    func testBareHTTPURLBalancesParenthesesBracketsAndRejectsInvalidHosts() {
+        XCTAssertEqual(
+            inlines("See https://en.wikipedia.org/wiki/Swift_(programming_language)."),
+            [
+                .text("See "),
+                .link(
+                    label: [.text("https://en.wikipedia.org/wiki/Swift_(programming_language)")],
+                    destination: "https://en.wikipedia.org/wiki/Swift_(programming_language)"
+                ),
+                .text("."),
+            ]
+        )
+        XCTAssertEqual(
+            inlines("PR: https://github.com/acme/demo-app/pull/913(squash merge)"),
+            [
+                .text("PR: "),
+                .link(
+                    label: [.text("https://github.com/acme/demo-app/pull/913")],
+                    destination: "https://github.com/acme/demo-app/pull/913"
+                ),
+                .text("(squash merge)"),
+            ]
+        )
+        XCTAssertEqual(
+            inlines("Health http://[::1]:8080/health!"),
+            [
+                .text("Health "),
+                .link(
+                    label: [.text("http://[::1]:8080/health")],
+                    destination: "http://[::1]:8080/health"
+                ),
+                .text("!"),
+            ]
+        )
+        XCTAssertEqual(
+            inlines("Skip https://... and foohttps://example.com."),
+            [.text("Skip https://... and foohttps://example.com.")]
+        )
+    }
 }
+
