@@ -447,6 +447,7 @@ private fun CascadeChatRouteContent(
                 onDismissArtifact = { onSetPreviewArtifactSnapshot(null) },
                 onOpenFullReview = {
                     onSetPreviewFileDiffTarget(null)
+                    coordinator.clearTurnDiffReviewScope()
                     onNavigateTo(AppRoute.TurnDiffReview)
                 },
             )
@@ -578,7 +579,10 @@ private fun ChatOverlayContent(
             ConversationOverviewSheet(
                 coordinator = coordinator,
                 onDismiss = onDismissOverlay,
-                onOpenDiffReview = { onNavigateTo(AppRoute.TurnDiffReview) },
+                onOpenDiffReview = {
+                    coordinator.clearTurnDiffReviewScope()
+                    onNavigateTo(AppRoute.TurnDiffReview)
+                },
                 onOpenFileDiff = { path -> onSetPreviewFileDiffTarget(path to null) },
                 onOpenArtifact = { artifact -> onSetPreviewArtifactSnapshot(artifact) },
             )

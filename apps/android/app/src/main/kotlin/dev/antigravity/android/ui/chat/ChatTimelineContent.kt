@@ -276,6 +276,7 @@ internal fun ChatTimelineListContent(
     scope: CoroutineScope,
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenDiffReview: () -> Unit = {},
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -450,6 +451,15 @@ internal fun ChatTimelineListContent(
     }
     val firstKnownStepIndex = chatState.activeSteps.firstOrNull()?.stepIndex
     val hasWorkspaceUri = !activeSummary?.workspaceUri.isNullOrBlank()
+    val turnChangesAnchorsByStepId = remember(chatState.activeSteps, isCascadeStreamingForDisplay) {
+        dev.antigravity.shared.model.TurnChangesAnchorResolver.resolve(
+            steps = chatState.activeSteps,
+            isConversationRunning = isCascadeStreamingForDisplay,
+        ).associateBy { it.anchorStepId }
+    }
+    val turnChangesAnchorStepIds = remember(turnChangesAnchorsByStepId) {
+        turnChangesAnchorsByStepId.values.filter { it.hasEditOrCommand }.map { it.anchorStepId }.toHashSet()
+    }
     val virtualEntries = remember(
         renderedRows,
         rowTopGaps,
@@ -467,6 +477,7 @@ internal fun ChatTimelineListContent(
         automationsComputer,
         activeComputerId,
         firstKnownStepIndex,
+        turnChangesAnchorStepIds,
     ) {
         flattenChatTimelineEntries(
             renderedRows = renderedRows,
@@ -486,6 +497,7 @@ internal fun ChatTimelineListContent(
             activeComputerId = activeComputerId,
             firstKnownStepIndex = firstKnownStepIndex,
             stepsProvider = { coordinator.chatState.value.activeSteps },
+            turnChangesAnchorStepIds = turnChangesAnchorStepIds,
         )
     }
     val renderedRowIds = remember(virtualEntries) { virtualEntries.map { it.key } }
@@ -808,6 +820,7 @@ internal fun ChatTimelineListContent(
                                 onUnpinBottomFollow = { isAutoScrollPinnedToBottomState.value = false },
                                 onPinAndScrollForSend = onPinAndScrollForSend,
                                 onOpenPlanReview = onOpenPlanReview,
+                                onOpenDiffReview = onOpenDiffReview,
                                 onOpenFileDiff = onOpenFileDiff,
                                 onOpenSwarmBoard = onOpenSwarmBoard,
                                 onOpenActivityCenter = onOpenActivityCenter,
@@ -821,6 +834,10 @@ internal fun ChatTimelineListContent(
                                 onDispatchWaitingDecision = onDispatchWaitingDecision,
                                 renderAssistantProse = !isTrailingChrome,
                                 overrideTopGapDp = if (isTrailingChrome) 0 else null,
+                                turnChangesAnchor = (resolvedRow as? CascadeTimelineRow.SingleStep)?.let {
+                                    turnChangesAnchorsByStepId[it.step.id]
+                                },
+                                isTimelineScrolling = listState.isScrollInProgress,
                             )
                         }
                     }

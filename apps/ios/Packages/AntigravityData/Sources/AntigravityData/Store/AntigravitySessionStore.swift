@@ -958,6 +958,20 @@ public final class AntigravitySessionStore {
     public var diffComments: [DiffLineComment] = []
     public var lastDispatchedInteraction: CascadeUserInteractionPayload? = nil
 
+    // MARK: - Per-Turn Changed Files Card & Scoped Turn Review State (isolated from `activeTurnDiffs`)
+    public var turnChangesSummaries: [TurnChangesKey: TurnChangesEntry] = [:]
+    public var scopedTurnDiffs: [TurnChangesKey: ScopedTurnDiffState] = [:]
+    public var expandedTurnChangesKeys: Set<TurnChangesKey> = []
+    public var turnChangesOfflineNoticeByKey: [TurnChangesKey: String] = [:]
+    public var activeTurnDiffReviewScope: TurnDiffReviewScope? = nil
+    @ObservationIgnored internal var inFlightTurnChangesKeys: Set<TurnChangesKey> = []
+    @ObservationIgnored internal var turnChangesFetchQueue: [(key: TurnChangesKey, cascadeId: String, stepIndex: Int, instanceUuid: String?, isCloud: Bool)] = []
+    @ObservationIgnored internal var turnChangesQueueTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var turnChangesSummaryOrder: [TurnChangesKey] = []
+    @ObservationIgnored internal var scopedTurnDiffOrder: [TurnChangesKey] = []
+    @ObservationIgnored internal var cachedTurnAnchorsKey: (cascadeId: String, stepCount: Int, lastStepIndex: Int, isRunning: Bool) = ("", -1, -1, false)
+    @ObservationIgnored internal var cachedTurnAnchorsByStepId: [String: TurnChangesAnchor] = [:]
+
     // MARK: - Antigravity 2.0 (v2.33) State: Quota, Permissions, Overview, /btw, Voice, Git VCS, Customizations & Appearance
     public var usageQuota: ModelUsageQuota = ModelUsageQuota(
         geminiWeeklyRemaining: 0.86,

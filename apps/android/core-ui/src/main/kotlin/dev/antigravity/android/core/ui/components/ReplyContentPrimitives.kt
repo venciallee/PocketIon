@@ -103,7 +103,7 @@ internal fun embedHostReason(refusal: EmbedSignInException? = null): String {
 }
 
 internal object ReplyContentMetrics {
-    val SurfaceShape = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
+    val SurfaceShape = RoundedCornerShape(UeSpec.Corner.REPLY.dp)
     val SurfacePadding = 16.dp
     val CaptionGap = 8.dp
     val CodeHeader = 44.dp
@@ -242,6 +242,8 @@ internal fun ReplyRow(
     onClick: (() -> Unit)? = null,
     onHold: (() -> Unit)? = null,
     holdLabel: String? = null,
+    /** Set when [name] must never be cut (e.g. a file name in a turn's changed files). */
+    wrapsTitle: Boolean = false,
     /** Set when [detail] says why the file isn't here: a reason is never cut. */
     wrapsDetail: Boolean = false,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -269,16 +271,18 @@ internal fun ReplyRow(
                 text = name,
                 style = style.reply.rowTitle,
                 color = colors.inkReading,
-                maxLines = 1,
+                maxLines = if (wrapsTitle) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = detail,
-                style = style.reply.note,
-                color = colors.inkMuted,
-                maxLines = if (wrapsDetail) Int.MAX_VALUE else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (detail.isNotEmpty()) {
+                Text(
+                    text = detail,
+                    style = style.reply.note,
+                    color = colors.inkMuted,
+                    maxLines = if (wrapsDetail) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         trailing?.invoke(this)
     }

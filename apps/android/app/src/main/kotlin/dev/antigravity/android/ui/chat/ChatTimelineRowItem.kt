@@ -46,6 +46,7 @@ import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.TurnChangesAnchor
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
@@ -136,6 +137,7 @@ internal fun ChatTimelineRowItem(
     onUnpinBottomFollow: () -> Unit,
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenDiffReview: () -> Unit = {},
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -149,6 +151,8 @@ internal fun ChatTimelineRowItem(
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     renderAssistantProse: Boolean = true,
     overrideTopGapDp: Int? = null,
+    turnChangesAnchor: dev.antigravity.shared.model.TurnChangesAnchor? = null,
+    isTimelineScrolling: Boolean = false,
 ) {
     when (row) {
         is CascadeTimelineRow.EvidenceGroupHeader -> {
@@ -321,6 +325,7 @@ internal fun ChatTimelineRowItem(
                 scope = scope,
                 onPinAndScrollForSend = onPinAndScrollForSend,
                 onOpenPlanReview = onOpenPlanReview,
+                onOpenDiffReview = onOpenDiffReview,
                 onOpenFileDiff = onOpenFileDiff,
                 onOpenSwarmBoard = onOpenSwarmBoard,
                 onOpenActivityCenter = onOpenActivityCenter,
@@ -333,6 +338,8 @@ internal fun ChatTimelineRowItem(
                 onFork = onFork,
                 onDispatchWaitingDecision = onDispatchWaitingDecision,
                 openLinkInText = openLinkInText,
+                turnChangesAnchor = turnChangesAnchor,
+                isTimelineScrolling = isTimelineScrolling,
             )
         }
     }
@@ -379,6 +386,7 @@ private fun ChatSingleStepTimelineRow(
     scope: CoroutineScope,
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenDiffReview: () -> Unit,
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -391,6 +399,8 @@ private fun ChatSingleStepTimelineRow(
     onFork: (Int, ForkConversationTarget) -> Unit,
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     openLinkInText: (String) -> Unit,
+    turnChangesAnchor: TurnChangesAnchor?,
+    isTimelineScrolling: Boolean,
 ) {
     val step = row.step
     val isTrailingItem = row.isTrailingItem
@@ -658,6 +668,21 @@ private fun ChatSingleStepTimelineRow(
                 )
                 draftState.updateDraft(restoredDraft)
                 coordinator.chatStore.setDraft(restoredDraft)
+            },
+            turnChangesSlot = if (turnChangesAnchor != null) {
+                { hasFooterActionsBelow ->
+                    TurnChangedFilesSlot(
+                        coordinator = coordinator,
+                        step = step,
+                        anchor = turnChangesAnchor,
+                        projectRoot = activeSummary?.workspaceUri,
+                        isTimelineScrolling = isTimelineScrolling,
+                        hasFooterActionsBelow = hasFooterActionsBelow,
+                        onOpenDiffReview = onOpenDiffReview,
+                    )
+                }
+            } else {
+                null
             },
         )
     }

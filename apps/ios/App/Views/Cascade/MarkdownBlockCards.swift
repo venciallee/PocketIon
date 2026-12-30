@@ -495,7 +495,7 @@ internal struct MarkdownImageBlockView: View {
     /// Whole and at most as wide as it really is, or filling its place among several.
     @ViewBuilder
     private func picture(_ image: Image, pixelWidth: CGFloat?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.reply, style: .continuous)
         Button {
             openPreview()
         } label: {
