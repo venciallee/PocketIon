@@ -4757,9 +4757,11 @@ public final class AntigravitySessionStore {
                             || existing.status == .pending
                             || existing.status == .waiting
                             || existing.status == .blocked
+                            || existing.isEffectivelyRunning
                         let isStalePeerIdle = !sameOrigin
                             && incoming.stepCount <= existing.stepCount
                             && existingIsActive
+                            && !incoming.isEffectivelyRunning
                             && (merged.status == .unspecified || merged.status == .done)
                         let isOmittedStatusDelta = !incoming.hasExplicitStatus && existing.status != .unspecified
                         if isStalePeerIdle {

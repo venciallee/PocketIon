@@ -4519,6 +4519,7 @@ public data class CascadeSummary(
      */
     public val effectiveRunningBackgroundTaskCount: Int
         get() = when {
+            status == CortexStepStatus.ERROR || status == CortexStepStatus.CANCELLED -> 0
             backgroundTaskCount > 0 -> backgroundTaskCount
             isBackgroundWorking -> 1
             else -> 0

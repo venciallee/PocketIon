@@ -334,7 +334,6 @@ public enum DirectOnePlatformCodec: Sendable {
         var rawHasActivity = false
         var rawBackgroundTaskCount = 0
         var rawHasRunningSubagents = false
-        var hasExplicitActivityField = false
         var lastUserInputStepIndex = 0
 
         while r.hasRemaining {
@@ -466,25 +465,20 @@ public enum DirectOnePlatformCodec: Sendable {
                 }
             case (18, 0):
                 rawHasActiveChildren = (r.readVarint() ?? 0) != 0
-                hasExplicitActivityField = true
             case (20, 0):
                 trajectorySource = Int(r.readVarint() ?? 0)
             case (21, 0):
                 rawNotFullyIdle = (r.readVarint() ?? 0) != 0
-                hasExplicitActivityField = true
             case (22, 0):
                 trajectoryType = Int(r.readVarint() ?? 0)
             case (23, 0):
                 killed = (r.readVarint() ?? 0) != 0
             case (26, 0):
                 rawHasActivity = (r.readVarint() ?? 0) != 0
-                hasExplicitActivityField = true
             case (29, 0):
                 rawBackgroundTaskCount = max(0, Int(r.readVarint() ?? 0))
-                hasExplicitActivityField = true
             case (30, 0):
                 rawHasRunningSubagents = (r.readVarint() ?? 0) != 0
-                hasExplicitActivityField = true
             default:
                 r.skipField(wireType: wire)
             }
@@ -645,7 +639,7 @@ public enum DirectOnePlatformCodec: Sendable {
                 hasRunningSubagents: hasRunningSubagents,
                 backgroundTaskCount: backgroundTaskCount,
                 hasAuthoritativeAnnotations: true,
-                hasAuthoritativeActivityState: hasExplicitActivityField
+                hasAuthoritativeActivityState: true
             )
         )
     }

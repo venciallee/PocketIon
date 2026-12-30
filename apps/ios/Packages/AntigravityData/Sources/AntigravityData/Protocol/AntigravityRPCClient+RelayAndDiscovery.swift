@@ -3448,7 +3448,40 @@ extension AntigravityRPCClient {
         let latestViewed = [existing.lastUserViewTime, resolved.lastUserViewTime].compactMap { $0 }.max()
         merged.lastUserViewTime = latestViewed
 
-        if merged.status == .inProgress || merged.status == .pending {
+        let chosenIsTerminalErrorOrCancel = merged.status == .error || merged.status == .cancelled
+        merged.hasAuthoritativeActivityState = existing.hasAuthoritativeActivityState || resolved.hasAuthoritativeActivityState
+        let takeIncomingActivity: Bool
+        if chosenIsTerminalErrorOrCancel {
+            takeIncomingActivity = false
+        } else if resolved.hasAuthoritativeActivityState && !existing.hasAuthoritativeActivityState {
+            takeIncomingActivity = true
+        } else if !resolved.hasAuthoritativeActivityState && existing.hasAuthoritativeActivityState {
+            takeIncomingActivity = false
+        } else {
+            takeIncomingActivity = incomingAt >= existingAt
+        }
+        if chosenIsTerminalErrorOrCancel {
+            merged.notFullyIdle = false
+            merged.hasActivity = false
+            merged.hasRunningSubagents = false
+            merged.backgroundTaskCount = 0
+        } else if takeIncomingActivity {
+            merged.notFullyIdle = resolved.notFullyIdle
+            merged.hasActivity = resolved.hasActivity
+            merged.hasRunningSubagents = resolved.hasRunningSubagents
+            merged.backgroundTaskCount = resolved.backgroundTaskCount
+        } else {
+            merged.notFullyIdle = existing.notFullyIdle
+            merged.hasActivity = existing.hasActivity
+            merged.hasRunningSubagents = existing.hasRunningSubagents
+            merged.backgroundTaskCount = existing.backgroundTaskCount
+        }
+
+        if merged.status == .inProgress
+            || merged.status == .pending
+            || merged.notFullyIdle
+            || merged.hasRunningSubagents
+            || merged.backgroundTaskCount > 0 {
             merged.isUnread = false
         } else if let latestViewed, merged.hasKnownTime {
             merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
@@ -3463,7 +3496,10 @@ extension AntigravityRPCClient {
         merged.statusSubtitle = Self.buildLiveStatusSubtitle(
             status: merged.status,
             stepCount: merged.stepCount,
-            isUnread: merged.isUnread
+            isUnread: merged.isUnread,
+            isBackgroundWorking: merged.isBackgroundWorking,
+            backgroundTaskCount: merged.backgroundTaskCount,
+            hasRunningSubagents: merged.hasRunningSubagents
         )
         map[existingKey] = merged
     }
@@ -3492,6 +3528,9 @@ extension AntigravityRPCClient {
                       s.status != .inProgress,
                       s.status != .pending,
                       s.status != .cancelled,
+                      !s.notFullyIdle,
+                      !s.hasRunningSubagents,
+                      s.backgroundTaskCount == 0,
                       now.timeIntervalSince(s.updatedAt) <= maxInferredUnreadAgeSeconds else {
                     continue
                 }

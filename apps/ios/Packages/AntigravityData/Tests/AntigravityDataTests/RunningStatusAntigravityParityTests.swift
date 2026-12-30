@@ -420,4 +420,205 @@ struct RunningStatusAntigravityParityTests {
         #expect(demoted?.hasRunningSubagents == false)
         #expect(demoted?.backgroundTaskCount == 0)
     }
+
+    @Test
+    @MainActor
+    func cloudListConversationsProto3OmittedActivityClearsStuckBackgroundLoading() async throws {
+        func pbVarint(_ field: Int, _ value: UInt64) -> Data {
+            var out = Data()
+            out.append(contentsOf: ProtobufStepCodec.encodeVarint(UInt64(field << 3)))
+            out.append(contentsOf: ProtobufStepCodec.encodeVarint(value))
+            return out
+        }
+        func pbLen(_ field: Int, _ payload: Data) -> Data {
+            var out = Data()
+            out.append(contentsOf: ProtobufStepCodec.encodeVarint(UInt64((field << 3) | 2)))
+            out.append(contentsOf: ProtobufStepCodec.encodeVarint(UInt64(payload.count)))
+            out.append(payload)
+            return out
+        }
+        func pbStr(_ field: Int, _ text: String) -> Data {
+            pbLen(field, Data(text.utf8))
+        }
+
+        let cloudId = "v1/default/jetski_remote_agents_3p_devbox/cloud-proto3-clear-1"
+        var runningEntry = Data()
+        runningEntry.append(pbStr(1, "Sync repo changes"))
+        runningEntry.append(pbVarint(2, 18))
+        runningEntry.append(pbStr(4, cloudId))
+        runningEntry.append(pbVarint(5, 2)) // RUNNING
+        runningEntry.append(pbVarint(21, 1)) // not_fully_idle = true
+        runningEntry.append(pbVarint(26, 1)) // has_activity = true
+        let runningPage = DirectOnePlatformCodec.decodeListConversationsResponse(pbLen(1, runningEntry))
+        let runningSummary = try #require(runningPage.summaries.first)
+        #expect(runningSummary.hasAuthoritativeActivityState == true)
+        #expect(runningSummary.notFullyIdle == true)
+
+        let host = RemoteHostInstance(
+            instanceId: "cloud-host-proto3",
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/cloud")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.selectedHostScope = .antigravityCloud
+        store.summaries = [runningSummary]
+
+        // Task finishes on Cloud: status = 1 (DONE), and proto3 omits all false/0 activity fields (18/21/26/29/30).
+        var doneEntry = Data()
+        doneEntry.append(pbStr(1, "Sync repo changes"))
+        doneEntry.append(pbVarint(2, 19))
+        doneEntry.append(pbStr(4, cloudId))
+        doneEntry.append(pbVarint(5, 1)) // DONE
+        let donePage = DirectOnePlatformCodec.decodeListConversationsResponse(pbLen(1, doneEntry))
+        let doneSummary = try #require(donePage.summaries.first)
+        #expect(doneSummary.hasAuthoritativeActivityState == true)
+        #expect(doneSummary.notFullyIdle == false)
+        #expect(doneSummary.isBackgroundWorking == false)
+        #expect(doneSummary.effectiveRunningBackgroundTaskCount == 0)
+
+        let refreshResult = ScopedWorkspaceSyncResult(
+            workspaces: [],
+            summaries: [doneSummary],
+            cloudProjects: [],
+            cloudWarmingUp: false,
+            relayInstances: [],
+            refreshedLocalHostUuids: [],
+            refreshedLocalHostNames: [],
+            refreshedCloud: true,
+            targetReachable: true,
+            latencyMs: 30,
+            hasMoreCloudPages: false
+        )
+        await store.applyScopedHostRefreshResult(refreshResult, for: .antigravityCloud)
+
+        let afterDone = try #require(store.summaries.first(where: { $0.cascadeId == cloudId }))
+        #expect(afterDone.status == .done)
+        #expect(afterDone.notFullyIdle == false)
+        #expect(afterDone.hasActivity == false)
+        #expect(afterDone.backgroundTaskCount == 0)
+        #expect(afterDone.isBackgroundWorking == false)
+        #expect(afterDone.effectiveRunningBackgroundTaskCount == 0)
+        #expect(afterDone.isEffectivelyRunning == false)
+    }
+
+    @Test
+    @MainActor
+    func mergeSummaryEntryUnreadReconcileAndTerminalCountsStayConsistent() async throws {
+        let now = Date()
+        let authoritativeBg = CascadeSummary(
+            cascadeId: "cid-merge-bg",
+            title: "Background compile",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .done,
+            stepCount: 25,
+            updatedAt: now.addingTimeInterval(-10),
+            isUnread: false,
+            originInstanceUuid: "host-a",
+            originHostName: "Dev Mac",
+            notFullyIdle: true,
+            hasActivity: true,
+            backgroundTaskCount: 2,
+            hasAuthoritativeActivityState: true
+        )
+        let nonAuthRestSnapshot = CascadeSummary(
+            cascadeId: "cid-merge-bg",
+            title: "Background compile",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .done,
+            stepCount: 26,
+            updatedAt: now,
+            isUnread: true,
+            originInstanceUuid: "host-a",
+            originHostName: "Dev Mac",
+            hasAuthoritativeActivityState: false
+        )
+
+        var mergedMap: [String: CascadeSummary] = [:]
+        AntigravityRPCClient.mergeSummaryEntry(authoritativeBg, into: &mergedMap, cloudProjectsById: [:])
+        AntigravityRPCClient.mergeSummaryEntry(nonAuthRestSnapshot, into: &mergedMap, cloudProjectsById: [:])
+        let merged = try #require(mergedMap["cid-merge-bg"])
+        #expect(merged.notFullyIdle == true)
+        #expect(merged.backgroundTaskCount == 2)
+        #expect(merged.isBackgroundWorking == true)
+        #expect(merged.isUnread == false)
+        #expect(merged.statusSubtitle == "2 tasks running")
+
+        // reconcileBatchUnreadStates must NOT mark active background tasks unread or overwrite subtitle.
+        var batchMap: [String: CascadeSummary] = [
+            "cid-viewed": CascadeSummary(
+                cascadeId: "cid-viewed",
+                title: "Viewed sibling",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                status: .done,
+                stepCount: 5,
+                updatedAt: now.addingTimeInterval(-30),
+                originInstanceUuid: "host-a",
+                originHostName: "Dev Mac",
+                lastUserViewTime: now
+            ),
+            "cid-merge-bg": merged
+        ]
+        AntigravityRPCClient.reconcileBatchUnreadStates(&batchMap, now: now)
+        let afterReconcile = try #require(batchMap["cid-merge-bg"])
+        #expect(afterReconcile.isUnread == false)
+        #expect(afterReconcile.statusSubtitle == "2 tasks running")
+
+        // Terminal error/cancelled summaries never report a positive background task count.
+        var errored = merged
+        errored.status = .error
+        #expect(errored.effectiveRunningBackgroundTaskCount == 0)
+        var cancelled = merged
+        cancelled.status = .cancelled
+        #expect(cancelled.effectiveRunningBackgroundTaskCount == 0)
+
+        // Scoped refresh advancing steps while background task runs must suppress unread badge.
+        let host = RemoteHostInstance(
+            instanceId: "host-a",
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/host-a")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.summaries = [authoritativeBg]
+        let advancedBg = CascadeSummary(
+            cascadeId: "cid-merge-bg",
+            title: "Background compile",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .done,
+            stepCount: 27,
+            updatedAt: now.addingTimeInterval(5),
+            originInstanceUuid: "host-a",
+            originHostName: "Dev Mac",
+            notFullyIdle: true,
+            hasActivity: true,
+            backgroundTaskCount: 2,
+            hasAuthoritativeActivityState: true
+        )
+        await store.applyScopedHostRefreshResult(
+            ScopedWorkspaceSyncResult(
+                workspaces: [],
+                summaries: [advancedBg],
+                cloudProjects: [],
+                cloudWarmingUp: false,
+                relayInstances: [],
+                refreshedLocalHostUuids: ["host-a"],
+                refreshedLocalHostNames: ["Dev Mac"],
+                refreshedCloud: false,
+                targetReachable: true,
+                latencyMs: 20,
+                hasMoreCloudPages: false
+            ),
+            for: .localHost(id: "host-a", name: "Dev Mac")
+        )
+        let refreshed = try #require(store.summaries.first(where: { $0.cascadeId == "cid-merge-bg" }))
+        #expect(refreshed.isUnread == false)
+        #expect(refreshed.effectiveRunningBackgroundTaskCount == 2)
+    }
 }
