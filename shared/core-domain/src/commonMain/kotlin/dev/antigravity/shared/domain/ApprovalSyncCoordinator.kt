@@ -449,6 +449,7 @@ public class ApprovalSyncCoordinator(
                     isRunning -> "running"
                     else -> "idle"
                 }
+                val isCompletedWithoutApproval = isAuthoritativeTerminal && activeForCid == 0
                 val nextCatchUpState = when {
                     activeForCid > 0 && records.values.any {
                         it.identity.hostId == effectiveHost && matchesCascade(it.identity.cascadeId, cid) && it.isStaleUnverified
@@ -456,6 +457,9 @@ public class ApprovalSyncCoordinator(
                     coveredByPush && activeForCid == 0 && existingConv.catchUpState == ConversationCatchUpState.QUEUED ->
                         ConversationCatchUpState.IDLE
                     isRunning && !coveredByPush && hasUnfetchedStepGap -> ConversationCatchUpState.QUEUED
+                    isCompletedWithoutApproval &&
+                        (existingConv.catchUpState == ConversationCatchUpState.QUEUED ||
+                            existingConv.catchUpState == ConversationCatchUpState.FAILED) -> ConversationCatchUpState.DONE
                     else -> existingConv.catchUpState
                 }
                 convs[convKey] = existingConv.copy(
@@ -463,6 +467,9 @@ public class ApprovalSyncCoordinator(
                     summaryStepCount = max(existingConv.summaryStepCount, summary.stepCount),
                     pendingWaitingCount = activeForCid,
                     catchUpState = nextCatchUpState,
+                    lastFailure = if (isCompletedWithoutApproval) null else existingConv.lastFailure,
+                    nextRetryAtMs = if (isCompletedWithoutApproval) null else existingConv.nextRetryAtMs,
+                    consecutiveFailures = if (isCompletedWithoutApproval) 0 else existingConv.consecutiveFailures,
                     homePresentation = presentation,
                     // An isolated update can be the only signal that the existing last step changed.
                     // Snapshot batches must leave unrelated tails alone.
@@ -472,9 +479,19 @@ public class ApprovalSyncCoordinator(
                 )
             }
 
+            val nextDebt = prev.pendingDebtHostIds.filterTo(linkedSetOf()) { debtHost ->
+                convs.values.any {
+                    it.hostId == debtHost &&
+                        (it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED)
+                } || records.values.any {
+                    it.identity.hostId == debtHost && it.state.isActiveOnUi && it.isStaleUnverified
+                }
+            }
+
             prev.copy(
                 recordsByKey = records,
                 conversationsByKey = convs,
+                pendingDebtHostIds = nextDebt,
                 discoveredTotal = prev.discoveredTotal + discoveredDelta,
                 resolvedTotal = prev.resolvedTotal + resolvedDelta,
                 suppressedDuplicates = prev.suppressedDuplicates + duplicateDelta,
@@ -1287,8 +1304,9 @@ public class ApprovalSyncCoordinator(
                 val approvalDue = conv?.lastApprovalVerifiedAtMs?.let {
                     nowMs - it !in 0L until runningQueueStaleMs
                 } ?: true
-                val urgent = activeSummary.status == CortexStepStatus.WAITING ||
-                    activeSummary.status == CortexStepStatus.BLOCKED
+                val hasTrackedApproval = snap.activeApprovals(hostId = cleanHost, cascadeId = activeSummary.cascadeId).isNotEmpty()
+                val urgent = (activeSummary.status == CortexStepStatus.WAITING ||
+                    activeSummary.status == CortexStepStatus.BLOCKED) && !hasTrackedApproval
                 if (canRetry && (hasGap || urgent || (isActiveStatus && approvalDue) || forceOnRecovery)) {
                     val (start, count) = computeBoundedDeltaRange(
                         localExtent = localExtent,
@@ -1321,9 +1339,13 @@ public class ApprovalSyncCoordinator(
                 reason == CatchUpReason.STREAM_RECONNECT ||
                 // One failed sibling keeps host debt outstanding. It cannot invalidate a verified tail.
                 (cleanHost in snap.pendingDebtHostIds && conv?.catchUpState != ConversationCatchUpState.DONE)
+            val isWaitingOrBlocked = summary.status == CortexStepStatus.WAITING ||
+                summary.status == CortexStepStatus.BLOCKED
+            val hasTrackedApproval = isWaitingOrBlocked &&
+                snap.activeApprovals(hostId = cleanHost, cascadeId = summary.cascadeId).isNotEmpty()
+            val needsUnverifiedWaitingDiscovery = isWaitingOrBlocked && !hasTrackedApproval
             val shouldCheck = hasStepGap ||
-                summary.status == CortexStepStatus.WAITING ||
-                summary.status == CortexStepStatus.BLOCKED ||
+                needsUnverifiedWaitingDiscovery ||
                 isRecoveryTrigger ||
                 ageSinceVerify >= runningPriorityVerifyStaleMs ||
                 (ageSinceVerify >= runningQueueStaleMs && conv?.catchUpState == ConversationCatchUpState.QUEUED)
@@ -1801,6 +1823,7 @@ public class ApprovalSyncCoordinator(
 
     private fun belongsToHost(summary: CascadeSummary, hostId: String): Boolean {
         if (hostId == "cloud") return summary.isCloud
+        if (summary.isCloud) return false
         val origin = summary.originInstanceUuid?.trim().orEmpty()
         return origin.isEmpty() || origin == hostId
     }

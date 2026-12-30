@@ -493,4 +493,134 @@ class P0ApprovalSyncReliabilityTest {
         assertFalse(report.contains("cas-raw-sample"))
         assertNotNull(stale.lastTargetRpcSuccessAt)
     }
+
+    @Test
+    fun cloudRunningSummariesNeverPolluteLocalHostCatchUpOrDebt() {
+        val nowMs = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+        val cloudZero = makeSummary(
+            cascadeId = "cas-cloud-0",
+            hostId = "",
+            hostName = "Antigravity Cloud",
+            status = CortexStepStatus.IN_PROGRESS,
+            stepCount = 0,
+            updatedAtMs = nowMs,
+        ).copy(originInstanceUuid = null, isCloud = true)
+        val cloudActive = makeSummary(
+            cascadeId = "cas-cloud-active",
+            hostId = "",
+            hostName = "Antigravity Cloud",
+            status = CortexStepStatus.IN_PROGRESS,
+            stepCount = 651,
+            updatedAtMs = nowMs,
+        ).copy(originInstanceUuid = null, isCloud = true)
+        val localRunning = makeSummary(
+            cascadeId = "cas-local-run",
+            hostId = "host-a",
+            status = CortexStepStatus.IN_PROGRESS,
+            stepCount = 42,
+            updatedAtMs = nowMs,
+        )
+
+        coordinator.onSummaryBatchReceived("cloud", listOf(cloudZero, cloudActive), nowMs = nowMs)
+        coordinator.onSummaryBatchReceived("host-a", listOf(localRunning), nowMs = nowMs)
+
+        val localPlan = coordinator.planBoundedCatchUp(
+            hostId = "host-a",
+            activeCascadeId = null,
+            summaries = listOf(cloudZero, cloudActive, localRunning),
+            reason = CatchUpReason.RUNNING_STEP_DELTA,
+            nowMs = nowMs,
+        )
+        assertEquals(listOf("cas-local-run"), localPlan.map { it.cascadeId })
+        val hostAConvs = coordinator.state.value.conversationsByKey.values.filter { it.hostId == "host-a" }
+        assertTrue(hostAConvs.none { it.cascadeId.startsWith("cas-cloud-") })
+    }
+
+    @Test
+    fun freshlyVerifiedWaitingSummaryDoesNotLoopCatchUpUntilStaleOrStepAdvance() {
+        val baseMs = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { baseMs })
+        val cid = "cas-waiting-cooldown"
+        val waitingStep = makeWaitingStep(cid, stepIndex = 370, commandLine = "make check")
+        val waitingSummary = makeSummary(
+            cascadeId = cid,
+            hostId = "host-a",
+            status = CortexStepStatus.WAITING,
+            stepCount = 371,
+            updatedAtMs = baseMs,
+        )
+
+        // Before any tracked approval exists, a WAITING summary must be scheduled immediately.
+        val discoveryPlan = coordinator.planBoundedCatchUp(
+            hostId = "host-a",
+            activeCascadeId = null,
+            summaries = listOf(waitingSummary),
+            reason = CatchUpReason.RUNNING_STALE_CHECK,
+            nowMs = baseMs,
+        )
+        assertEquals(listOf(cid), discoveryPlan.map { it.cascadeId })
+
+        // Once live steps confirm step 370 at stepCount=371, repeated checks within 30s must not loop.
+        coordinator.onStepPageReceived(
+            hostId = "host-a",
+            cascadeId = cid,
+            steps = listOf(waitingStep),
+            coveredStartIndex = 369,
+            coveredEndExclusive = 371,
+            totalStepCount = 371,
+            nowMs = baseMs,
+        )
+        coordinator.onSummaryBatchReceived("host-a", listOf(waitingSummary), nowMs = baseMs + 1_000L)
+
+        assertTrue(
+            coordinator.planBoundedCatchUp(
+                hostId = "host-a",
+                activeCascadeId = null,
+                summaries = listOf(waitingSummary),
+                reason = CatchUpReason.RUNNING_STALE_CHECK,
+                nowMs = baseMs + 12_000L,
+            ).isEmpty(),
+            "Freshly verified WAITING conversation with unchanged stepCount must not be refetched every 12s",
+        )
+        assertTrue(
+            coordinator.planBoundedCatchUp(
+                hostId = "host-a",
+                activeCascadeId = cid,
+                summaries = listOf(waitingSummary),
+                reason = CatchUpReason.RUNNING_STALE_CHECK,
+                nowMs = baseMs + 5_000L,
+            ).isEmpty(),
+            "Active WAITING conversation with freshly verified approval must respect approvalDue cooldown",
+        )
+
+        // After 30s staleness window, periodic re-verification resumes.
+        val stalePlan = coordinator.planBoundedCatchUp(
+            hostId = "host-a",
+            activeCascadeId = null,
+            summaries = listOf(waitingSummary),
+            reason = CatchUpReason.RUNNING_STALE_CHECK,
+            nowMs = baseMs + 35_000L,
+        )
+        assertEquals(listOf(cid), stalePlan.map { it.cascadeId })
+    }
+
+    @Test
+    fun terminalSummaryClearsQueuedAndFailedCatchUpDebt() {
+        val baseMs = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { baseMs })
+        val cid = "cas-done-clears-debt"
+        val running = makeSummary(cid, hostId = "host-a", status = CortexStepStatus.IN_PROGRESS, stepCount = 20, updatedAtMs = baseMs)
+        coordinator.onSummaryBatchReceived("host-a", listOf(running), nowMs = baseMs)
+        coordinator.recordCatchUpOutcome("host-a", cid, succeeded = false, failureReason = "client-timeout", nowMs = baseMs + 1_000L)
+        assertTrue("host-a" in coordinator.state.value.pendingDebtHostIds)
+
+        val done = running.copy(status = CortexStepStatus.DONE, stepCount = 21, updatedAtEpochMs = baseMs + 2_000L)
+        coordinator.onSummaryBatchReceived("host-a", listOf(done), nowMs = baseMs + 2_000L)
+
+        val record = coordinator.state.value.conversationsByKey["host-a|$cid"]
+        assertEquals(ConversationCatchUpState.DONE, record?.catchUpState)
+        assertNull(record?.lastFailure)
+        assertFalse("host-a" in coordinator.state.value.pendingDebtHostIds)
+    }
 }

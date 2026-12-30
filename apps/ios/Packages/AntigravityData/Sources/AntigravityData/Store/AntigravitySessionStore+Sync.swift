@@ -2925,7 +2925,7 @@ extension AntigravitySessionStore {
                         && !hasFreshRunningTail(cid, summary: merged)
                     if cid == activeCascadeId && (isShowingFailedEmptyLoad ? (needsActivityRead || statusChanged) : (needsActivityRead || hasUnfetchedSteps || statusChanged)) {
                         activeChatNeedsStepSync = true
-                    } else if cid != activeCascadeId && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
+                    } else if cid != activeCascadeId && !merged.isCloud && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
                         scheduleBoundedRunningApprovalCatchUp(
                             reason: .runningStepDelta,
                             targetHostId: merged.originInstanceUuid
@@ -3306,6 +3306,7 @@ extension AntigravitySessionStore {
             }
             return activeHost.instanceId.isEmpty ? "default-host" : activeHost.instanceId
         }()
+        if resolvedHostId == "cloud" { return 0 }
 
         let generation = hostSyncHealthTracker.currentGeneration(hostId: resolvedHostId)
         let plan = approvalSyncCoordinator.planBoundedCatchUp(

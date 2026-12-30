@@ -826,6 +826,104 @@ class ApprovalLatencyAndSubmissionLockTest {
     }
 
     @Test
+    fun runningCloudSummariesDoNotBlockLocalHostFromReachingFresh() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-cloud-isolation"
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> awaitCancellation()
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        val body = if (method == "GetCascadeTrajectorySteps") {
+                            """{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_IN_PROGRESS","plannerResponse":{"response":"Working"}}]}"""
+                        } else {
+                            """{"workspaceInfos":[],"trajectorySummaries":{}}"""
+                        }
+                        respond(
+                            content = proxyOk(body),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                coordinator.hostSyncHealthTracker.recordStreamFrame(hostId = hostUuid, hasBusinessPayload = true)
+                val cloudRunning = listOf(
+                    CascadeSummary(
+                        cascadeId = "cas-cloud-run-1",
+                        title = "Cloud Task 1",
+                        workspaceUri = "",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 0,
+                        isCloud = true,
+                        originInstanceUuid = null,
+                        originHostName = "Antigravity Cloud",
+                    ),
+                    CascadeSummary(
+                        cascadeId = "cas-cloud-run-2",
+                        title = "Cloud Task 2",
+                        workspaceUri = "",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 651,
+                        isCloud = true,
+                        originInstanceUuid = null,
+                        originHostName = "Antigravity Cloud",
+                    ),
+                )
+                val localRunning = CascadeSummary(
+                    cascadeId = "cas-local-run-1",
+                    title = "Local Task",
+                    workspaceUri = "file:///Users/dev/demo-repo",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 12,
+                    originInstanceUuid = hostUuid,
+                    originHostName = "Demo-Mac",
+                )
+                (cloudRunning + localRunning).forEach { coordinator.conversationSyncStore.upsertSummary(it) }
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(hostId = "cloud", summaries = cloudRunning)
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(hostId = hostUuid, summaries = listOf(localRunning))
+
+                val verified = coordinator.runBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.RUNNING_STEP_DELTA,
+                    targetHostId = hostUuid,
+                )
+                assertEquals(1, verified)
+                val health = coordinator.hostSyncHealthTracker.snapshot(hostUuid)
+                assertEquals(0, health.pendingCatchUpCount, "Cloud summaries must never leave queued catch-up debt on local host")
+                assertEquals(HostBusinessSyncState.FRESH, health.syncState, "Local host must return to FRESH instead of locking in Delayed")
+                val anomalies = coordinator.approvalSyncCoordinator.detectAnomalies(
+                    selectedHostId = hostUuid,
+                    activeHostId = hostUuid,
+                    resolvedHostId = hostUuid,
+                    streamHostId = hostUuid,
+                    hostHealth = health,
+                )
+                assertFalse(SyncDiagnosticAnomaly.RECOVERY_INCOMPLETE in anomalies)
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
     fun boundedRunningApprovalCatchUpSkipsDispatchWhenHostCircuitIsOpen() = runTest {
         withContext(Dispatchers.Default) {
             val hostUuid = "host-circuit-open-catchup"

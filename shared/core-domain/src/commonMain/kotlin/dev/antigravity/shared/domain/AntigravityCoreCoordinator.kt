@@ -1728,6 +1728,7 @@ public class AntigravityCoreCoordinator(
             ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
             ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
             ?: return 0
+        if (resolvedHostId == "cloud") return 0
         val generation = hostSyncHealthTracker.currentGeneration(resolvedHostId)
         // Drain one recovery in the owning job. A full batch plus an unrelated failed row must
         // never launch a fresh recovery that starts again at the same first six conversations.
@@ -5621,12 +5622,18 @@ public class AntigravityCoreCoordinator(
                 nowMs = syncNowMs,
             )
         }
-        val targetHostForCatchUp = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
-            ?: effectiveHost.instanceId.takeIf { it.isNotBlank() && it != "unpaired" }
+        val targetHostForCatchUp = when (effectiveScope) {
+            AgentsHostFilterScope.AntigravityCloud -> null
+            is AgentsHostFilterScope.LocalHost -> effectiveScope.id.takeIf { it.isNotBlank() }
+            AgentsHostFilterScope.AllHosts -> effectiveHost.instanceId.takeIf { it.isNotBlank() && it != "unpaired" }
+        }
         val allowAutoBackgroundCatchUp = enableForegroundHeartbeatLoop || conversationSyncStore.hasActiveSummaryStream()
         if (allowAutoBackgroundCatchUp && targetHostForCatchUp != null &&
             currentSummariesAfterRefresh.any {
-                !it.isArchived && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
+                !it.isArchived &&
+                    !it.isCloud &&
+                    (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == targetHostForCatchUp) &&
+                    (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
             }
         ) {
             scheduleBoundedRunningApprovalCatchUp(
@@ -12970,7 +12977,7 @@ public class AntigravityCoreCoordinator(
                     previous?.status != updated.status && updated.pendingWaitingSteps.none { it.isWaitingForUser }
                 val allowAutoStreamCatchUp = enableForegroundHeartbeatLoop || conversationSyncStore.hasActiveSummaryStream()
                 val pushCovered = updated.originInstanceUuid?.let(approvalSyncCoordinator.hasApprovalPush) == true
-                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && isRunningOrWaiting &&
+                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && !updated.isCloud && isRunningOrWaiting &&
                     ((stepAdvanced && !pushCovered) || missingApproval)
                 ) {
                     scheduleBoundedRunningApprovalCatchUp(
