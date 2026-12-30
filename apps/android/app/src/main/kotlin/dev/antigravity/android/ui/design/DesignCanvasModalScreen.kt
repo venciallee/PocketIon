@@ -95,6 +95,8 @@ import dev.antigravity.android.core.ui.components.PocketIonFullScreenCanvasHost
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.SheetHeader
+import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -888,79 +890,82 @@ private fun DesignCanvasCommentSheet(
     var commentText by remember { mutableStateOf("") }
 
     PocketIonModalSheet(
-        title = tr("Comment on $title", "评论 $title"),
+        kind = SheetKind.Short,
+        header = SheetHeader.Title(tr("Comment on $title", "评论 $title")),
         onDismiss = onDismiss,
         isDirty = commentText.isNotBlank(),
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(spacing.s12),
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding(),
-        ) {
-            if (boards.isNotEmpty()) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                ) {
-                    FilterChip(
-                        selected = selectedBoardId == null,
-                        onClick = { selectedBoardId = null },
-                        label = { Text(tr("All boards", "全部画板")) },
-                    )
-                    boards.forEach { board ->
+        item(key = "design-canvas-comment-body") {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding(),
+            ) {
+                if (boards.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
                         FilterChip(
-                            selected = selectedBoardId == board.id,
-                            onClick = { selectedBoardId = board.id },
-                            label = {
-                                Text(
-                                    text = board.label.ifBlank { board.id },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
+                            selected = selectedBoardId == null,
+                            onClick = { selectedBoardId = null },
+                            label = { Text(tr("All boards", "全部画板")) },
                         )
+                        boards.forEach { board ->
+                            FilterChip(
+                                selected = selectedBoardId == board.id,
+                                onClick = { selectedBoardId = board.id },
+                                label = {
+                                    Text(
+                                        text = board.label.ifBlank { board.id },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
+
+                OutlinedTextField(
+                    value = commentText,
+                    onValueChange = { commentText = it },
+                    placeholder = {
+                        Text(
+                            text = tr(
+                                "Describe a visual change or note for the agent…",
+                                "描述需要调整的视觉细节或反馈…",
+                            ),
+                            color = colors.inkMuted,
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.slotIonBlue,
+                        unfocusedBorderColor = colors.cardBorder,
+                        focusedTextColor = colors.inkReading,
+                        unfocusedTextColor = colors.inkReading,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("design-canvas-comment-input"),
+                )
+
+                PocketIonPrimaryButton(
+                    text = tr("Send to conversation", "发送到对话"),
+                    onClick = { onSubmit(commentText, selectedBoardId) },
+                    enabled = commentText.isNotBlank(),
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("design-canvas-comment-send"),
+                )
             }
-
-            OutlinedTextField(
-                value = commentText,
-                onValueChange = { commentText = it },
-                placeholder = {
-                    Text(
-                        text = tr(
-                            "Describe a visual change or note for the agent…",
-                            "描述需要调整的视觉细节或反馈…",
-                        ),
-                        color = colors.inkMuted,
-                    )
-                },
-                minLines = 3,
-                maxLines = 6,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.slotIonBlue,
-                    unfocusedBorderColor = colors.cardBorder,
-                    focusedTextColor = colors.inkReading,
-                    unfocusedTextColor = colors.inkReading,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("design-canvas-comment-input"),
-            )
-
-            PocketIonPrimaryButton(
-                text = tr("Send to conversation", "发送到对话"),
-                onClick = { onSubmit(commentText, selectedBoardId) },
-                enabled = commentText.isNotBlank(),
-                size = PocketIonButtonSize.REGULAR_48,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("design-canvas-comment-send"),
-            )
         }
     }
 }
@@ -1003,23 +1008,26 @@ private fun DesignCanvasExportPickerSheet(
     )
 
     PocketIonModalSheet(
-        title = tr("Export $title", "导出 $title"),
+        kind = SheetKind.Short,
+        header = SheetHeader.Title(tr("Export $title", "导出 $title")),
         onDismiss = onDismiss,
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
-            options.forEach { (format, icon, labels) ->
-                DesignExportOptionRow(
-                    icon = icon,
-                    title = labels.first,
-                    subtitle = labels.second,
-                    onClick = { onSelectFormat(format) },
-                    modifier = Modifier.testTag("design-canvas-export-${format.wireValue()}"),
-                )
+        item(key = "design-canvas-export-options") {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+            ) {
+                options.forEach { (format, icon, labels) ->
+                    DesignExportOptionRow(
+                        icon = icon,
+                        title = labels.first,
+                        subtitle = labels.second,
+                        onClick = { onSelectFormat(format) },
+                        modifier = Modifier.testTag("design-canvas-export-${format.wireValue()}"),
+                    )
+                }
             }
         }
     }
