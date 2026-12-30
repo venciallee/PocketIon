@@ -317,10 +317,10 @@ internal struct MarkdownAgentEmbedCardView: View {
             if let explicitTitle, !explicitTitle.isEmpty { return explicitTitle }
             return MarkdownFileDetail.typeName(of: src, language: lang)
         }
-        let badge = src.isWebAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)
-        return badge.isEmpty
+        let fileName = src.isWebAddress ? "" : ResolvedEmbedResource.fileName(for: src)
+        return fileName.isEmpty
             ? AntigravityMarkdownParser.humanReadableEmbedTitle(src: src, explicitTitle: explicitTitle)
-            : badge
+            : fileName
     }
 
     private var isWaiting: Bool { isStreamingIncomplete || !didTry }
@@ -666,7 +666,14 @@ internal struct MarkdownAgentEmbedCardView: View {
                 }
             }
         } else if let resource = known?.resource, resource.isDocument, let data = resource.binaryData, !data.isEmpty {
-            QuickLookDocumentLauncher(data: data, fileName: name) { openRow }
+            QuickLookDocumentLauncher(
+                data: data,
+                fileName: ResolvedEmbedResource.shareableFileName(
+                    for: src,
+                    mimeType: resource.mimeType,
+                    fallbackTitle: name
+                )
+            ) { openRow }
         } else {
             Button {
                 openFullScreen()

@@ -99,6 +99,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.EmbedHtmlWrapper
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
 import dev.antigravity.shared.model.UeWords
@@ -719,7 +720,8 @@ fun SandboxedVideoPreviewPlayer(
             return@LaunchedEffect
         }
         val file = withContext(Dispatchers.IO) {
-            val ext = fileNameHint.substringAfterLast('.', "mp4").lowercase()
+            val cleanHint = ResolvedEmbedResource.sanitizeShareFileName(fileNameHint).ifBlank { fileNameHint }
+            val ext = cleanHint.substringAfterLast('.', "mp4").lowercase()
             val safeExt = if (ext in setOf("mp4", "mov", "m4v", "webm", "mp3", "wav", "m4a", "aac", "ogg")) ext else "mp4"
             val f = File(context.cacheDir, "agy-video-${UUID.randomUUID()}.$safeExt")
             f.writeBytes(bytes)

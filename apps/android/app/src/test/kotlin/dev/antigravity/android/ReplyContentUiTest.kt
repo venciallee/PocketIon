@@ -34,6 +34,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import dev.antigravity.android.core.ui.components.AndroidMarkdownAstCache
+import dev.antigravity.android.core.ui.components.ArtifactPreviewFileProvider
 import dev.antigravity.android.core.ui.components.EmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedHost
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
@@ -50,6 +51,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** What a reply is made of: words, code, tables and files, as `v2-ds-chat-render` draws them for Android. */
@@ -296,6 +298,39 @@ class ReplyContentUiTest {
         // Section 60 and footer must not be eagerly composed off-screen on Frame 0.
         composeRule.onAllNodesWithText("Section Marker 60").assertCountEquals(0)
         composeRule.onAllNodesWithText("Document Footer End").assertCountEquals(0)
+    }
+
+    @Test
+    fun shareableFileProviderStripsUriFragmentsAndPreservesExtensions() {
+        val context = RuntimeEnvironment.getApplication()
+        val html = ArtifactPreviewFileProvider.writeShareableFile(
+            context,
+            "mcp_architecture_explorer.html#L693",
+            "<h1>ok</h1>".encodeToByteArray(),
+        )
+        assertEquals("mcp_architecture_explorer.html", html.name)
+
+        val docx = ArtifactPreviewFileProvider.writeShareableFile(
+            context,
+            "Report #1.docx",
+            byteArrayOf(1, 2, 3),
+        )
+        assertEquals("Report #1.docx", docx.name)
+
+        val dotfile = ArtifactPreviewFileProvider.writeShareableFile(
+            context,
+            "file:///w/.hidden#L1",
+            byteArrayOf(1),
+        )
+        assertEquals("document.hidden", dotfile.name)
+
+        show(
+            "<agent-embed src=\"file:///w/mcp_architecture_explorer.html#L693\"></agent-embed>",
+            host = EmbedHost(name = "MacBook Pro", isOnline = false),
+            resolver = { null },
+        )
+        composeRule.onNodeWithText("mcp_architecture_explorer.html").assertIsDisplayed()
+        composeRule.onAllNodesWithText("mcp_architecture_explorer.html#L693").assertCountEquals(0)
     }
 
     private fun file(uri: String, text: String) =

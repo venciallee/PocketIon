@@ -3337,6 +3337,117 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertEqual(path("  "), "")
     }
 
+    func testEmbedShareableFileNameStripsURIFragmentsAndQueries() {
+        // fileName strips file://, #fragment, ?query, and directories.
+        XCTAssertEqual(
+            ResolvedEmbedResource.fileName(for: "file:///Users/dev/mcp_architecture_explorer.html#L693"),
+            "mcp_architecture_explorer.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.fileName(for: "/Users/dev/mcp_architecture_explorer.html?v=2#L10-L20"),
+            "mcp_architecture_explorer.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.fileName(for: "file:///Users/dev/My%20Report.docx#page=3"),
+            "My Report.docx"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.fileName(for: "C:\\Users\\dev\\spec.pdf#page=2"),
+            "spec.pdf"
+        )
+        XCTAssertEqual(ResolvedEmbedResource.fileName(for: "https://example.com/assets/chart.png?w=2#top"), "chart.png")
+        XCTAssertEqual(ResolvedEmbedResource.fileName(for: "https://example.com/"), "")
+        XCTAssertEqual(ResolvedEmbedResource.fileName(for: "https://example.com"), "")
+        XCTAssertEqual(ResolvedEmbedResource.fileName(for: "sidecar://panel.png#v1"), "panel.png")
+        XCTAssertEqual(ResolvedEmbedResource.fileName(for: "data:text/html;base64,PGgxPkhpPC9oMT4="), "")
+        XCTAssertEqual(ResolvedEmbedResource.fileName(for: ".."), "")
+
+        // shareableFileName preserves valid file extensions without line-anchor fragments.
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "file:///Users/dev/mcp_architecture_explorer.html#L693",
+                mimeType: "text/html",
+                fallbackTitle: "mcp_architecture_explorer.html#L693"
+            ),
+            "mcp_architecture_explorer.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(for: "file:///Users/dev/Makefile#L12", mimeType: "text/plain"),
+            "Makefile"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "data:text/html;base64,PGgxPkhpPC9oMT4=",
+                mimeType: "text/html",
+                fallbackTitle: "Load test"
+            ),
+            "Load test.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "data:text/html;base64,PGgxPkhpPC9oMT4=",
+                mimeType: "text/html",
+                fallbackTitle: "Load test.html"
+            ),
+            "Load test.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "data:text/html;base64,PGgxPkhpPC9oMT4=",
+                mimeType: "text/html",
+                fallbackTitle: "a/b"
+            ),
+            "a-b.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "data:text/html;base64,PGgxPkhpPC9oMT4=",
+                mimeType: "text/html",
+                fallbackTitle: nil
+            ),
+            "page.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "data:image/svg+xml;base64,AAAA",
+                mimeType: "image/svg+xml",
+                fallbackTitle: nil
+            ),
+            "image.svg"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "file:///Users/dev/.hidden#L1",
+                mimeType: "text/plain",
+                fallbackTitle: nil
+            ),
+            "file.txt"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.shareableFileName(
+                for: "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,AAAA",
+                mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                fallbackTitle: "Report"
+            ),
+            "Report.docx"
+        )
+
+        // sanitizeShareFileName strips trailing fragments/queries while keeping legitimate `#` in filenames.
+        XCTAssertEqual(
+            ResolvedEmbedResource.sanitizeShareFileName("mcp_architecture_explorer.html#L693"),
+            "mcp_architecture_explorer.html"
+        )
+        XCTAssertEqual(
+            ResolvedEmbedResource.sanitizeShareFileName("spec.docx?download=1#page=2"),
+            "spec.docx"
+        )
+        XCTAssertEqual(ResolvedEmbedResource.sanitizeShareFileName("Makefile#L10-L20"), "Makefile")
+        XCTAssertEqual(ResolvedEmbedResource.sanitizeShareFileName("Report #1.docx"), "Report #1.docx")
+        XCTAssertEqual(ResolvedEmbedResource.sanitizeShareFileName("C#_notes.md"), "C#_notes.md")
+        XCTAssertEqual(ResolvedEmbedResource.sanitizeShareFileName("v1.2 #3.pdf"), "v1.2 #3.pdf")
+        XCTAssertEqual(ResolvedEmbedResource.sanitizeShareFileName("/tmp/clip.mov#t=10"), "clip.mov")
+    }
+
     func testEmbedFileTypeTableDrivesPreviewMimeAndLimits() {
         XCTAssertEqual(ResolvedEmbedResource.fileCategory(for: "file:///Users/dev/demo-agent/main.py"), .text)
         XCTAssertEqual(ResolvedEmbedResource.fileCategory(for: "/Users/dev/sample-svc/build.log?line=4#L4"), .text)
