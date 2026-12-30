@@ -575,6 +575,8 @@ internal struct MarkdownAgentEmbedCardView: View {
             let hasWarmWebView = SandboxedHTMLWidgetWebView.hasWarmEntry(
                 htmlContent: html,
                 remoteURL: remoteURL,
+                entrySourceURI: resource.uri,
+                boundHostID: store?.activeHost.id,
                 scaleToFitWidth: true,
                 isDarkMode: colorScheme == .dark
             )
@@ -585,6 +587,8 @@ internal struct MarkdownAgentEmbedCardView: View {
                         SandboxedHTMLWidgetWebView(
                             htmlContent: html,
                             remoteURL: remoteURL,
+                            entrySourceURI: resource.uri,
+                            store: store,
                             allowInternalScroll: false,
                             scaleToFitWidth: true,
                             isDarkMode: colorScheme == .dark,

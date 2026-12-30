@@ -748,6 +748,7 @@ private fun EmbedPage(src: String, name: String, resource: ResolvedEmbedResource
             SandboxedHtmlWidgetWebView(
                 htmlContent = html,
                 remoteUrl = if (html == null) resource.uri else null,
+                entrySourceUri = resource.uri,
                 isDarkMode = colors.isDark,
                 allowInternalScroll = false,
                 onMeasuredHeight = { height ->
@@ -1110,6 +1111,7 @@ private fun EmbedFullScreenContent(
                 SandboxedHtmlWidgetWebView(
                     htmlContent = html,
                     remoteUrl = if (html == null) resource.uri else null,
+                    entrySourceUri = resource.uri,
                     isDarkMode = colors.isDark,
                     allowInternalScroll = true,
                     modifier = Modifier

@@ -99,6 +99,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.EmbedHtmlWrapper
 import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.model.CloudRelayWebNavigationPolicy
+import dev.antigravity.shared.model.EmbedSubresourceProxyPolicy
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeTime
@@ -106,13 +107,24 @@ import dev.antigravity.shared.model.UeWords
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Signals to inline rich-media embeds (e.g., pooled HTML/SVG WebViews) that their enclosing
@@ -193,6 +205,275 @@ object AndroidEmbedHtmlWrapper {
             scaleToFitWidth = scaleToFitWidth,
             platform = EmbedHtmlWrapper.Platform.ANDROID,
         )
+
+    /**
+     * Prepends a strict `<meta http-equiv="Content-Security-Policy">` tag right inside `<head>`
+     * when a host-backed subresource proxy session is active.
+     */
+    fun injectSandboxCsp(csp: String, html: String): String {
+        val escaped = csp.replace("\"", "&quot;")
+        val meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"$escaped\">"
+        val headIdx = html.indexOf("<head>", ignoreCase = true)
+        if (headIdx >= 0) {
+            val insertAt = headIdx + "<head>".length
+            return html.substring(0, insertAt) + "\n" + meta + "\n" + html.substring(insertAt)
+        }
+        return "$meta\n$html"
+    }
+}
+
+/**
+ * Process-local `shouldInterceptRequest` router for PocketIon's same-origin HTML subresource proxy
+ * (1:1 parity with iOS `EmbedSubresourceSchemeRouter`).
+ *
+ * Serves both the entry HTML document and validated relative subresources (`styles.css`, `app.js`,
+ * local images/fonts/audio) over `https://<random-token>.embed.pocketion.invalid/...` by routing
+ * cache-missed assets through the frozen preview session's `LocalEmbedResourceResolver`.
+ */
+object AndroidEmbedSubresourceProxyRouter {
+    private const val SUBRESOURCE_TIMEOUT_MS = 12_000L
+
+    data class RegisteredSession(
+        val token: String,
+        val entryUrl: String,
+    )
+
+    private data class CachedSubresource(
+        val statusCode: Int,
+        val reasonPhrase: String,
+        val mimeBase: String,
+        val encoding: String?,
+        val bytes: ByteArray,
+    )
+
+    private class PreviewSession(
+        val token: String,
+        val jail: EmbedSubresourceProxyPolicy.SubresourceJail,
+        val entryPath: String,
+        val entryHtmlBytes: ByteArray,
+        val virtualOrigin: String,
+        val cspHeader: String,
+        val resolver: suspend (String) -> ResolvedEmbedResource?,
+    ) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rpcSemaphore = Semaphore(EmbedSubresourceProxyPolicy.MAX_CONCURRENT_REQUESTS_PER_SESSION)
+        val cache = ConcurrentHashMap<String, CachedSubresource>()
+        val inFlight = ConcurrentHashMap<String, CompletableDeferred<CachedSubresource>>()
+        val uniquePaths = ConcurrentHashMap.newKeySet<String>()
+        val totalBytesServed = AtomicLong(0L)
+        val revoked = AtomicBoolean(false)
+
+        fun revoke() {
+            if (revoked.compareAndSet(false, true)) {
+                scope.cancel()
+                val expired = errorResult(403, "Forbidden")
+                inFlight.values.forEach { it.complete(expired) }
+                inFlight.clear()
+            }
+        }
+    }
+
+    private val sessions = ConcurrentHashMap<String, PreviewSession>()
+
+    fun registerSession(
+        wrappedHtml: String,
+        jail: EmbedSubresourceProxyPolicy.SubresourceJail,
+        resolver: suspend (String) -> ResolvedEmbedResource?,
+    ): RegisteredSession {
+        val token = UUID.randomUUID().toString().replace("-", "").lowercase()
+        val entryUrl = EmbedSubresourceProxyPolicy.buildAndroidEntryUrl(token, jail)
+        val virtualOrigin = "https://$token${EmbedSubresourceProxyPolicy.ANDROID_VIRTUAL_HOST_SUFFIX}"
+        val csp = EmbedSubresourceProxyPolicy.buildSandboxCsp(virtualOrigin)
+        val securedHtml = AndroidEmbedHtmlWrapper.injectSandboxCsp(csp, wrappedHtml)
+        val entryPath = EmbedSubresourceProxyPolicy.buildEntryPath(jail)
+        val session = PreviewSession(
+            token = token,
+            jail = jail,
+            entryPath = entryPath,
+            entryHtmlBytes = securedHtml.toByteArray(Charsets.UTF_8),
+            virtualOrigin = virtualOrigin,
+            cspHeader = csp,
+            resolver = resolver,
+        )
+        sessions[token] = session
+        return RegisteredSession(token = token, entryUrl = entryUrl)
+    }
+
+    fun unregisterSession(token: String) {
+        sessions.remove(token)?.revoke()
+    }
+
+    /**
+     * Intercepts requests to `https://<token>.embed.pocketion.invalid/...`.
+     * Returns `null` only for unrelated origins; virtual-origin requests are ALWAYS handled in-process
+     * and never fall through to the network stack.
+     */
+    fun intercept(rawUrl: String?): WebResourceResponse? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val host = EmbedSubresourceProxyPolicy.extractAndroidVirtualHost(trimmed) ?: return null
+
+        val token = EmbedSubresourceProxyPolicy.extractAndroidSessionToken(host)
+            ?: return toWebResourceResponse(errorResult(403, "Forbidden"))
+        val session = sessions[token]?.takeIf { !it.revoked.get() }
+            ?: return toWebResourceResponse(errorResult(403, "Forbidden"))
+
+        val rawPath = extractRawPath(trimmed)
+        if (rawPath == session.entryPath) {
+            return WebResourceResponse(
+                "text/html",
+                "utf-8",
+                200,
+                "OK",
+                mapOf(
+                    "Content-Security-Policy" to session.cspHeader,
+                    "X-Content-Type-Options" to "nosniff",
+                    "Cache-Control" to "no-store",
+                ),
+                ByteArrayInputStream(session.entryHtmlBytes),
+            )
+        }
+
+        return when (val resolution = EmbedSubresourceProxyPolicy.resolveRequest(session.jail, rawPath)) {
+            is EmbedSubresourceProxyPolicy.SubresourceResolution.Blocked ->
+                toWebResourceResponse(errorResult(resolution.httpStatus, reasonForStatus(resolution.httpStatus)))
+
+            is EmbedSubresourceProxyPolicy.SubresourceResolution.Allowed -> {
+                val cached = session.cache[resolution.relativePath]
+                if (cached != null) {
+                    toWebResourceResponse(cached, origin = session.virtualOrigin)
+                } else {
+                    val fetched = fetchSubresourceBlocking(session, resolution)
+                    toWebResourceResponse(fetched, origin = session.virtualOrigin)
+                }
+            }
+        }
+    }
+
+    private fun fetchSubresourceBlocking(
+        session: PreviewSession,
+        allowed: EmbedSubresourceProxyPolicy.SubresourceResolution.Allowed,
+    ): CachedSubresource {
+        if (session.revoked.get()) return errorResult(403, "Forbidden")
+        session.cache[allowed.relativePath]?.let { return it }
+
+        val candidate = CompletableDeferred<CachedSubresource>()
+        val existing = session.inFlight.putIfAbsent(allowed.relativePath, candidate)
+        if (existing != null) {
+            return runCatching {
+                runBlocking { withTimeoutOrNull(SUBRESOURCE_TIMEOUT_MS) { existing.await() } }
+            }.getOrNull() ?: errorResult(504, "Gateway Timeout")
+        }
+
+        val outcome = try {
+            val isNewPath = session.uniquePaths.add(allowed.relativePath)
+            if (isNewPath && session.uniquePaths.size > EmbedSubresourceProxyPolicy.MAX_SUBRESOURCES_PER_SESSION) {
+                session.uniquePaths.remove(allowed.relativePath)
+                errorResult(429, "Too Many Requests")
+            } else {
+                runBlocking {
+                    withTimeoutOrNull(SUBRESOURCE_TIMEOUT_MS) {
+                        session.rpcSemaphore.withPermit {
+                            if (session.revoked.get()) {
+                                errorResult(403, "Forbidden")
+                            } else {
+                                val resolved = withContext(session.scope.coroutineContext) {
+                                    runCatching { session.resolver(allowed.hostUri) }.getOrNull()
+                                }
+                                buildCachedResponse(session, allowed, resolved)
+                            }
+                        }
+                    } ?: errorResult(504, "Gateway Timeout")
+                }
+            }
+        } catch (_: CancellationException) {
+            errorResult(403, "Forbidden")
+        } catch (_: Throwable) {
+            errorResult(502, "Bad Gateway")
+        } finally {
+            session.inFlight.remove(allowed.relativePath, candidate)
+        }
+
+        if (outcome.statusCode == 200) {
+            session.cache[allowed.relativePath] = outcome
+        }
+        candidate.complete(outcome)
+        return outcome
+    }
+
+    private fun buildCachedResponse(
+        session: PreviewSession,
+        allowed: EmbedSubresourceProxyPolicy.SubresourceResolution.Allowed,
+        resolved: ResolvedEmbedResource?,
+    ): CachedSubresource {
+        if (resolved == null) return errorResult(404, "Not Found")
+        val bytes = resolved.binaryData ?: resolved.textContent?.toByteArray(Charsets.UTF_8)
+            ?: return errorResult(404, "Not Found")
+        if (resolved.isTruncated || bytes.size > EmbedSubresourceProxyPolicy.MAX_SINGLE_SUBRESOURCE_BYTES) {
+            return errorResult(413, "Payload Too Large")
+        }
+        val newTotal = session.totalBytesServed.addAndGet(bytes.size.toLong())
+        if (newTotal > EmbedSubresourceProxyPolicy.MAX_TOTAL_SESSION_BYTES) {
+            session.totalBytesServed.addAndGet(-bytes.size.toLong())
+            return errorResult(413, "Payload Too Large")
+        }
+        val mimeBase = allowed.mimeType.substringBefore(';').trim()
+        return CachedSubresource(
+            statusCode = 200,
+            reasonPhrase = "OK",
+            mimeBase = mimeBase,
+            encoding = if (allowed.isText) "utf-8" else null,
+            bytes = bytes,
+        )
+    }
+
+    private fun extractRawPath(rawUrl: String): String {
+        val noFrag = rawUrl.substringBefore('#')
+        val noQuery = noFrag.substringBefore('?')
+        val schemeIdx = noQuery.indexOf("://")
+        if (schemeIdx < 0) return "/"
+        val afterScheme = noQuery.substring(schemeIdx + 3)
+        val slashIdx = afterScheme.indexOf('/')
+        return if (slashIdx < 0) "/" else afterScheme.substring(slashIdx)
+    }
+
+    private fun errorResult(statusCode: Int, reason: String): CachedSubresource = CachedSubresource(
+        statusCode = statusCode,
+        reasonPhrase = reason,
+        mimeBase = "text/plain",
+        encoding = "utf-8",
+        bytes = ByteArray(0),
+    )
+
+    private fun reasonForStatus(statusCode: Int): String = when (statusCode) {
+        400 -> "Bad Request"
+        403 -> "Forbidden"
+        404 -> "Not Found"
+        413 -> "Payload Too Large"
+        429 -> "Too Many Requests"
+        else -> "Error"
+    }
+
+    private fun toWebResourceResponse(
+        cached: CachedSubresource,
+        origin: String? = null,
+    ): WebResourceResponse {
+        val headers = buildMap {
+            put("X-Content-Type-Options", "nosniff")
+            put("Cache-Control", if (cached.statusCode == 200) "private, max-age=300" else "no-store")
+            if (!origin.isNullOrEmpty()) {
+                put("Access-Control-Allow-Origin", origin)
+            }
+        }
+        return WebResourceResponse(
+            cached.mimeBase,
+            cached.encoding,
+            cached.statusCode,
+            cached.reasonPhrase,
+            headers,
+            ByteArrayInputStream(cached.bytes),
+        )
+    }
 }
 
 private val opaqueRgb = Regex("rgba?\\((\\d{1,3}), ?(\\d{1,3}), ?(\\d{1,3})(?:, ?1(?:\\.0)?)?\\)")
@@ -290,6 +571,7 @@ object AndroidInlineWebViewPool {
             request: WebResourceRequest?,
         ): WebResourceResponse? {
             val url = request?.url?.toString()
+            AndroidEmbedSubresourceProxyRouter.intercept(url)?.let { return it }
             if (CloudRelayWebNavigationPolicy.shouldBlockSandboxedSubresource(url, allowedRemoteUrl)) {
                 return WebResourceResponse(
                     "text/plain",
@@ -444,6 +726,8 @@ object AndroidInlineWebViewPool {
 fun SandboxedHtmlWidgetWebView(
     htmlContent: String?,
     remoteUrl: String?,
+    entrySourceUri: String? = null,
+    embedResourceResolver: (suspend (String) -> ResolvedEmbedResource?)? = null,
     isDarkMode: Boolean = isSystemInDarkTheme(),
     allowInternalScroll: Boolean = true,
     onMeasuredHeight: ((Int) -> Unit)? = null,
@@ -455,10 +739,13 @@ fun SandboxedHtmlWidgetWebView(
     val context = LocalContext.current
     val style = LocalPocketIonStyle.current
     val isParentListScrolling = LocalIsParentListScrolling.current
+    val effectiveResolver = embedResourceResolver ?: LocalEmbedResourceResolver.current
+    val boundHostName = LocalEmbedHost.current?.name
     var pooledEntryRef by remember { mutableStateOf<AndroidInlineWebViewPool.PooledEntry?>(null) }
     var standaloneWebViewRef by remember { mutableStateOf<WebView?>(null) }
-    val signature = remember(htmlContent, remoteUrl, isDarkMode) {
-        "$isDarkMode|${EmbedHtmlWrapper.contentFingerprint(htmlContent)}|${remoteUrl.orEmpty()}"
+    var activeProxyToken by remember { mutableStateOf<String?>(null) }
+    val signature = remember(htmlContent, remoteUrl, entrySourceUri, boundHostName, isDarkMode) {
+        "$isDarkMode|${EmbedHtmlWrapper.contentFingerprint(htmlContent)}|${remoteUrl.orEmpty()}|${entrySourceUri.orEmpty()}|${boundHostName.orEmpty()}"
     }
     val surfaceBgColor = style.colors.canvasObsidian.toArgb()
     var lastLoadedSignature by remember { mutableStateOf("") }
@@ -479,6 +766,10 @@ fun SandboxedHtmlWidgetWebView(
 
     DisposableEffect(allowInternalScroll) {
         onDispose {
+            activeProxyToken?.let { token ->
+                activeProxyToken = null
+                AndroidEmbedSubresourceProxyRouter.unregisterSession(token)
+            }
             val pooled = pooledEntryRef
             if (pooled != null) {
                 pooledEntryRef = null
@@ -591,6 +882,7 @@ fun SandboxedHtmlWidgetWebView(
                             request: WebResourceRequest?,
                         ): WebResourceResponse? {
                             val url = request?.url?.toString()
+                            AndroidEmbedSubresourceProxyRouter.intercept(url)?.let { return it }
                             if (CloudRelayWebNavigationPolicy.shouldBlockSandboxedSubresource(url, remoteUrl)) {
                                 return WebResourceResponse(
                                     "text/plain",
@@ -623,16 +915,31 @@ fun SandboxedHtmlWidgetWebView(
                 entry.client.onFailed = onPageFailed
             }
             if (lastLoadedSignature != signature && (allowInternalScroll || !isParentListScrolling)) {
+                activeProxyToken?.let { oldToken ->
+                    activeProxyToken = null
+                    AndroidEmbedSubresourceProxyRouter.unregisterSession(oldToken)
+                }
                 lastLoadedSignature = signature
                 when {
                     !htmlContent.isNullOrEmpty() -> {
-                        wv.loadDataWithBaseURL(
-                            "https://antigravity.local/",
-                            htmlContent,
-                            "text/html",
-                            "utf-8",
-                            null,
-                        )
+                        val jail = EmbedSubresourceProxyPolicy.deriveJail(entrySourceUri)
+                        if (jail != null && effectiveResolver != null) {
+                            val registered = AndroidEmbedSubresourceProxyRouter.registerSession(
+                                wrappedHtml = htmlContent,
+                                jail = jail,
+                                resolver = effectiveResolver,
+                            )
+                            activeProxyToken = registered.token
+                            wv.loadUrl(registered.entryUrl)
+                        } else {
+                            wv.loadDataWithBaseURL(
+                                "https://antigravity.local/",
+                                htmlContent,
+                                "text/html",
+                                "utf-8",
+                                null,
+                            )
+                        }
                     }
                     !remoteUrl.isNullOrEmpty() -> {
                         wv.loadUrl(remoteUrl)

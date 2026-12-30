@@ -117,6 +117,9 @@ public object CloudRelayWebNavigationPolicy {
             if (scheme == "data" || scheme == "blob") {
                 return EmbedNavigationDecision.ALLOW_IN_WEBVIEW
             }
+            if (EmbedSubresourceProxyPolicy.isVirtualPreviewOriginUrl(trimmed)) {
+                return EmbedNavigationDecision.ALLOW_IN_WEBVIEW
+            }
             if (scheme == "https") {
                 val host = SimpleUriParts.parse(trimmed)?.host?.lowercase()
                 if (host == "antigravity.local") {
@@ -124,6 +127,10 @@ public object CloudRelayWebNavigationPolicy {
                 }
             }
             return EmbedNavigationDecision.BLOCK
+        }
+
+        if (EmbedSubresourceProxyPolicy.isVirtualPreviewOriginUrl(trimmed)) {
+            return EmbedNavigationDecision.ALLOW_IN_WEBVIEW
         }
 
         if (scheme == "https") {

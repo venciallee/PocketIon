@@ -1438,6 +1438,7 @@ fun RichArtifactViewerSheet(
                             dev.antigravity.android.core.ui.components.AndroidEmbedHtmlWrapper.wrapHtml(text, isDark)
                         },
                         remoteUrl = if (isRemoteUrl) text.trim() else null,
+                        entrySourceUri = if (isRemoteUrl) null else artifact.artifactPath,
                         isDarkMode = isDark,
                         modifier = Modifier
                             .fillMaxWidth()

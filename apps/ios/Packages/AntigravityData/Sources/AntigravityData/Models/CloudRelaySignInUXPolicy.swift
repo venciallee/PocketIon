@@ -431,10 +431,18 @@ public enum CloudRelaySignInUXPolicy {
             if scheme == "data" || scheme == "blob" {
                 return .allowInWebView
             }
+            if EmbedSubresourceProxyPolicy.isVirtualPreviewOriginURL(url) {
+                return .allowInWebView
+            }
             if scheme == "https", (url.host ?? "").lowercased() == "antigravity.local" {
                 return .allowInWebView
             }
             return .block
+        }
+
+        // Main-frame per-session virtual origin (`pocketion-embed://<token>/...` or `https://<token>.embed.pocketion.invalid/...`)
+        if EmbedSubresourceProxyPolicy.isVirtualPreviewOriginURL(url) {
+            return .allowInWebView
         }
 
         // Main-frame virtual origin (`https://antigravity.local/...`, exact host match — never prefix)

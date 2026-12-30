@@ -765,6 +765,8 @@ public struct RichArtifactViewerSheet: View {
                             )
                             : nil,
                         remoteURL: remoteURL,
+                        entrySourceURI: art.artifactPath,
+                        store: store,
                         allowInternalScroll: true,
                         isDarkMode: colorScheme == .dark,
                         measuredHeight: .constant(0)
