@@ -102,6 +102,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.DesignBoardSummary
 import dev.antigravity.shared.model.DesignCameraState
 import dev.antigravity.shared.model.DesignExportFormat
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -293,7 +294,7 @@ fun DesignCanvasModalScreen(
             // 3. Renderer crash / load failure recovery card
             if (uiState.loadPhase == DesignCanvasLoadPhase.FAILED) {
                 DesignCanvasFailureOverlay(
-                    title = tr("Couldn’t load", "无法加载"),
+                    title = UeWords.couldntLoad(language),
                     reason = uiState.authRefusal?.let { refusal ->
                         if (refusal.isHostRefusal) {
                             tr(
@@ -851,7 +852,7 @@ private fun DesignCanvasFailureOverlay(
             )
             Spacer(modifier = Modifier.height(spacing.s4))
             PocketIonPrimaryButton(
-                text = tr("Retry", "重试"),
+                text = UeWords.retry(LocalAppLanguage.current),
                 onClick = onRetry,
                 size = PocketIonButtonSize.REGULAR_48,
                 modifier = Modifier
@@ -1081,7 +1082,7 @@ private fun DesignExportOptionRow(
                 )
                 Text(
                     text = subtitle,
-                    style = style.typography.secondary,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

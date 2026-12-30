@@ -281,7 +281,7 @@ fun DesignCanvasArtifactCard(
                     )
                     Text(
                         text = detection.subtitle,
-                        style = style.typography.secondary,
+                        style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

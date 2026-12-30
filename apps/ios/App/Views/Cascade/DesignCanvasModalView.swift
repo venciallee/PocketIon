@@ -110,7 +110,7 @@ internal struct DesignCanvasModalView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Close", "关闭"))
+                .accessibilityLabel(PocketIonWords.close(lang))
                 .accessibilityIdentifier("design-canvas-close")
 
                 Spacer(minLength: PocketIonSpacing.s8)
@@ -205,7 +205,7 @@ internal struct DesignCanvasModalView: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(lang.t("More options", "更多操作"))
+                    .accessibilityLabel(PocketIonWords.moreOptions(lang))
                     .accessibilityIdentifier("design-canvas-more")
                 }
                 .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
@@ -270,7 +270,7 @@ internal struct DesignCanvasModalView: View {
 
             HStack(spacing: PocketIonSpacing.s12) {
                 PocketIonCapsuleButton(
-                    lang.t("Retry", "重试"),
+                    PocketIonWords.retry(lang),
                     role: .prominent,
                     size: .regular
                 ) {
