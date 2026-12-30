@@ -5831,8 +5831,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertGreaterThan(server.stepRequestCount(), readsBefore + 5, "Without checks behind the capsule this proves nothing")
     }
 
-    /// After 10 s of failed checks the computer is Delayed, and its menu offers Retry.
-    func testDelayedComputerOffersRetryInItsMenu() throws {
+    /// After 10 s of failed checks the computer is Delayed; its menu stays free of Retry and pulling recovers it.
+    func testDelayedComputerHidesRetryInMenuAndRecoversOnPull() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
 
@@ -5851,18 +5851,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "Host_Delayed")
 
-        let retry = app.buttons["Retry"].firstMatch
+        let allComputers = app.buttons["All computers"].firstMatch
         // On a busy Mac the simulator can miss the end of the pull above. The first tap then only ends the pull.
         hostPill.tap()
-        if !retry.waitForExistence(timeout: 5) { hostPill.tap() }
-        XCTAssertTrue(retry.waitForExistence(timeout: 5), "The menu of a delayed computer must offer Retry")
+        if !allComputers.waitForExistence(timeout: 5) { hostPill.tap() }
+        XCTAssertTrue(allComputers.waitForExistence(timeout: 5), "The host switcher menu must open")
+        let menuRetry = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@", "Retry", "pocketion-action-toast-button")
+        ).firstMatch
+        XCTAssertFalse(menuRetry.exists, "The menu of a delayed computer must not show Retry")
         attachScreenshot(named: "Host_Delayed_Menu")
+        allComputers.tap()
+        XCTAssertTrue(waitForNonExistence(allComputers, timeout: 4), "The menu must close")
+
         server.setConversationListFailing(false)
-        let requestsBeforeRetry = server.trajectoriesRefreshRequestCount()
-        retry.tap()
+        let requestsBeforePull = server.trajectoriesRefreshRequestCount()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78)))
         XCTAssertTrue(
-            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforeRetry },
-            "Retry must ask the computer again"
+            waitUntilCondition(timeout: 10) { server.trajectoriesRefreshRequestCount() > requestsBeforePull },
+            "Pulling down must ask the computer again"
         )
         XCTAssertTrue(
             waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
@@ -6056,7 +6064,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// A computer that is online but whose conversation list does not load stays quiet (no redundant red banner;
-    /// pull-to-refresh and the Delayed capsule menu handle manual retry), keeps loaded conversations readable, and
+    /// pull-to-refresh handles manual retry), keeps loaded conversations readable, and
     /// pulls the list again in the background once it answers.
     func testFailedConversationListStaysQuietAndRecoversInBackground() throws {
         let server = try EmbeddedDesktopMockServer()

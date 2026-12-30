@@ -1845,7 +1845,6 @@ private struct HomeHostSwitcherMenuView: View {
                 hostName: store.selectedComputerName,
                 needsGoogleSignIn: store.isCloudReauthRequired
             ),
-            isLate: shownStatus.state == .delayed,
             isAllHostsSelected: isHostSelected(.allHosts),
             isCloudSelected: isHostSelected(.antigravityCloud),
             hosts: store.hasPairedBackend ? pairedLocalHosts.map { menuHost($0) } : [unpairedMenuHost],
@@ -1905,9 +1904,6 @@ private struct HomeHostSwitcherMenuView: View {
                     Task {
                         await store.reconnectNow(userInitiated: true)
                     }
-                },
-                onRetry: {
-                    Task { await store.refreshFromHomePull() }
                 }
             )
             .equatable()

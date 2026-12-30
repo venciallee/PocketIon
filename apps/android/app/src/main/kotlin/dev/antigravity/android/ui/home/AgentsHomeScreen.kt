@@ -1605,25 +1605,6 @@ fun AgentsHomeScreen(
                                     modifier = Modifier.testTag("host-option-reconnect"),
                                 )
                                 HorizontalDivider(color = colors.subtleDivider)
-                            } else if (shownStatus.state == HostShown.DELAYED) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(text = UeWords.retry(lang), color = colors.accentPeriwinkle, fontWeight = FontWeight.Medium)
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = colors.accentPeriwinkle,
-                                        )
-                                    },
-                                    onClick = {
-                                        hostMenuExpanded = false
-                                        triggerHomePullRefresh()
-                                    },
-                                    modifier = Modifier.testTag("host-option-retry"),
-                                )
-                                HorizontalDivider(color = colors.subtleDivider)
                             }
                             val isAllHostsSelected = hostScope is AgentsHostFilterScope.AllHosts
                             DropdownMenuItem(

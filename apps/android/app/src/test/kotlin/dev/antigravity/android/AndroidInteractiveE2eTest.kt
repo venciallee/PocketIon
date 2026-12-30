@@ -13597,7 +13597,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("home-running-item-cascade-home-pull-1").assertIsDisplayed()
             composeRule.onNodeWithText("Home pull synced task", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-            // 3. After 10 s of failed checks the computer is Delayed, and only then the menu offers Retry.
+            // 3. After 10 s of failed checks the computer is Delayed; its menu stays free of Retry and pulling recovers it.
             fun waitForPill(state: String) = composeRule.waitUntil(20_000L) {
                 composeRule.onAllNodes(hasTestTag("host-switcher-pill") and hasStateDescription(state)).fetchSemanticsNodes().isNotEmpty()
             }
@@ -13605,8 +13605,16 @@ class AndroidInteractiveE2eTest {
             repeat(2) { coordinator.hostSyncHealthTracker.recordSyncFailure(hostId, reason = "test") }
             waitForPill("Delayed")
             composeRule.onNodeWithTag("host-switcher-pill").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Retry", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("重试", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("host-option-all", useUnmergedTree = true).assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+
             val callsBeforeRetry = trajectoryCalls.get()
-            composeRule.onNodeWithTag("host-option-retry").assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("home-pull-refresh").performTouchInput {
+                swipeDown(startY = height * 0.25f, endY = height * 0.90f, durationMillis = 300L)
+            }
             composeRule.waitUntil(10_000L) { trajectoryCalls.get() > callsBeforeRetry }
             waitForPill("Online")
         } finally {
