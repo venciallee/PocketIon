@@ -4094,8 +4094,18 @@ public struct ComposerAttachmentChip: Codable, Sendable, Equatable, Identifiable
     public var byteSize: Int?
     public var inlineBase64Data: String?
 
+    public static let replyQuoteURIPrefix = "reply-quote://"
+
     public var isPastedText: Bool {
         kind == .pastedText
+    }
+
+    public var isReplyQuote: Bool {
+        kind == .codeQuote && targetUri.hasPrefix(Self.replyQuoteURIPrefix)
+    }
+
+    public var isInlineTextCard: Bool {
+        isPastedText || isReplyQuote
     }
 
     /// True for named context references that live inline inside the composer sentence
@@ -4132,6 +4142,40 @@ public struct ComposerAttachmentChip: Codable, Sendable, Equatable, Identifiable
         return String(data: data, encoding: .utf8)
     }
 
+    /// Decodes UTF-8 quoted passage stored in `inlineBase64Data` when `isReplyQuote` is true.
+    public var decodedReplyQuote: String? {
+        guard isReplyQuote,
+              let payload = inlineBase64Data,
+              !payload.isEmpty,
+              let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+              let raw = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Formats a staged reply quote as a Markdown blockquote (`> ...`) for outgoing prompt assembly.
+    public var formattedReplyQuoteBlock: String? {
+        guard let raw = decodedReplyQuote else { return nil }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        return normalized
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line in
+                line.trimmingCharacters(in: .whitespaces).isEmpty ? ">" : "> \(line)"
+            }
+            .joined(separator: "\n")
+    }
+
+    /// Returns the outgoing prompt text block for inline text cards (pasted long text or reply quotes).
+    public var decodedPromptTextItem: String? {
+        if isPastedText { return decodedPastedText }
+        if isReplyQuote { return formattedReplyQuoteBlock }
+        return nil
+    }
+
     /// Creates a `ComposerAttachmentChip` representing a long pasted text card.
     public static func pastedText(
         id: String = "paste-\(UUID().uuidString.lowercased())",
@@ -4143,6 +4187,25 @@ public struct ComposerAttachmentChip: Codable, Sendable, Equatable, Identifiable
             kind: .pastedText,
             label: LongText.title(text),
             targetUri: "pasted-text://\(id)",
+            mimeType: "text/plain",
+            byteSize: data.count,
+            inlineBase64Data: data.base64EncodedString()
+        )
+    }
+
+    /// Creates a `ComposerAttachmentChip` representing a quoted passage from an assistant reply
+    /// staged above the composer with its dismiss button.
+    public static func replyQuote(
+        id: String = "quote-\(UUID().uuidString.lowercased())",
+        text: String
+    ) -> ComposerAttachmentChip {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let data = Data(cleaned.utf8)
+        return ComposerAttachmentChip(
+            id: id,
+            kind: .codeQuote,
+            label: LongText.title(cleaned),
+            targetUri: "\(replyQuoteURIPrefix)\(id)",
             mimeType: "text/plain",
             byteSize: data.count,
             inlineBase64Data: data.base64EncodedString()

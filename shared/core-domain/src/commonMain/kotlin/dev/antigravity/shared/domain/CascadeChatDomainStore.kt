@@ -1888,7 +1888,7 @@ public class CascadeChatDomainStore(
                         if (existingPending.any { it.clientMessageId == failedClientId || it.step.stepIndex == protectedStep.stepIndex }) {
                             prev
                         } else {
-                            val failedPasted = failed.attachments.mapNotNull { it.decodedPastedText() }
+                            val failedPasted = failed.attachments.mapNotNull { it.decodedPromptTextItem() }
                             val failedAssembled = LongText.assemblePrompt(typedText = failed.message, pastedTexts = failedPasted)
                             val failedFull = if (failedAssembled.hasPastedTexts) failedAssembled.fullPromptText else failed.message
                             prev + (cid to (existingPending + PendingMessageRecord(
@@ -5104,7 +5104,7 @@ public class CascadeChatDomainStore(
         if (trimmed.isEmpty() && attachments.isEmpty() && draftParts.isEmpty()) {
             return SendMessageOutcome(cascadeId, dispatchedLive = false, queuedInOutbox = false)
         }
-        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val pastedTexts = attachments.mapNotNull { it.decodedPromptTextItem() }
         val assembledPrompt = LongText.assemblePrompt(typedText = trimmed, pastedTexts = pastedTexts)
         val effectiveMessage = when {
             assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText

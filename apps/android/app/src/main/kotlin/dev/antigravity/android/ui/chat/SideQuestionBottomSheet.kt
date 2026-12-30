@@ -69,6 +69,7 @@ fun SideQuestionBottomSheet(
     val language = LocalAppLanguage.current
     val orchestration by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
     val chat by coordinator.chatState.collectAsStateWithLifecycle()
+    val sync by coordinator.conversationSyncStore.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val haptics = rememberAntigravityHaptics()
     val cascadeId = chat.activeCascadeId.ifBlank { "cas-rate-limiter" }
@@ -76,8 +77,14 @@ fun SideQuestionBottomSheet(
 
     var draft by remember { mutableStateOf("") }
     val messages = orchestration.sideQuestionThread.messages
-    // No computer answers these yet; only the demo does.
-    val isSupported = coordinator.isVerificationMode
+    val activeSummary = remember(coordinator, chat.activeCascadeId, sync.summaries) {
+        coordinator.routingSummary(chat.activeCascadeId)
+    }
+    val isCloudConversation = coordinator.isSummaryCloudRuntime(chat.activeCascadeId, activeSummary) ||
+        chat.pendingDraftConversation?.isCloud == true
+    val selectedModelId = coordinator.settingsStore.state.value.selectedModelId.ifBlank { null }
+    // Cloud sessions support real JetskiRemoteAgentProxyService/AskSideQuestion; Desktop remains demo-only.
+    val isSupported = coordinator.isVerificationMode || (isCloudConversation && chat.activeCascadeId.isNotBlank())
 
     fun send() {
         val text = draft.trim()
@@ -89,6 +96,8 @@ fun SideQuestionBottomSheet(
                 client = coordinator.connectionStore.activeClient(),
                 prompt = text,
                 cascadeId = cascadeId,
+                isCloud = isCloudConversation,
+                modelId = selectedModelId,
             )
         }
     }

@@ -930,6 +930,10 @@ That is iPhone. Android has the ripple.
 | Speech recognition is temporarily unavailable on this phone. | 这部手机的语音识别服务暂不可用。 | Speaking didn’t start | Recognizer unavailable |
 | The microphone is temporarily unavailable. Retry in a moment. | 麦克风暂不可用，请稍后重试。 | The same, when there is no sound | Microphone audio input |
 | Update app | 更新应用 | In Settings, when this app is behind the computer | 更新 App |
+| Quote | 引用 | Quotes a passage from a reply above the composer | Quote in reply · 引用回复 |
+| Quote selection | 引用所选 | Quotes the text selected in the reply | Quote highlighted text |
+| Quote all | 引用全文 | Quotes the whole reply when nothing is selected | Quote full reply |
+| Select text to quote | 划选要引用的文本 | Hint under the title while picking a passage from a reply | Drag to select |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

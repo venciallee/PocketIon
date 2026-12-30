@@ -3162,6 +3162,19 @@ public data class ComposerAttachmentChip(
         get() = kind == Kind.PASTED_TEXT
 
     /**
+     * True when this chip holds a quoted passage from an assistant reply staged above the composer.
+     */
+    public val isReplyQuote: Boolean
+        get() = kind == Kind.DIFF_QUOTE && targetUri?.startsWith(REPLY_QUOTE_URI_PREFIX) == true
+
+    /**
+     * True for inline UTF-8 text cards (pasted long text or reply quotes) that travel as text items
+     * rather than binary media attachments.
+     */
+    public val isInlineTextCard: Boolean
+        get() = isPastedText || isReplyQuote
+
+    /**
      * True for named context references that live inline inside the composer sentence
      * (computer files/folders, rules, conversations, plugins, skills, workflows).
      * False for things handed over above the text (pictures, video, sound, pasted text, quotes,
@@ -3206,6 +3219,35 @@ public data class ComposerAttachmentChip(
         return bytes.decodeToString()
     }
 
+    /**
+     * Decodes UTF-8 quoted passage stored in [inlinePayload] when [isReplyQuote] is true.
+     */
+    public fun decodedReplyQuote(): String? {
+        if (!isReplyQuote) return null
+        val payload = inlinePayload?.takeIf { it.isNotEmpty() } ?: return null
+        val bytes = decodeBase64FlexibleBytes(payload) ?: return null
+        return bytes.decodeToString().trim().takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Formats a staged reply quote as a Markdown blockquote (`> ...`) for outgoing prompt assembly.
+     */
+    public fun formattedReplyQuoteBlock(): String? {
+        val raw = decodedReplyQuote() ?: return null
+        return raw.replace("\r\n", "\n").replace("\r", "\n")
+            .split('\n')
+            .joinToString("\n") { line -> if (line.isBlank()) ">" else "> $line" }
+    }
+
+    /**
+     * Returns the outgoing prompt text block for inline text cards (pasted long text or reply quotes).
+     */
+    public fun decodedPromptTextItem(): String? = when {
+        isPastedText -> decodedPastedText()
+        isReplyQuote -> formattedReplyQuoteBlock()
+        else -> null
+    }
+
     public object KindSerializer : ResilientEnumSerializer<Kind>(
         serialName = "dev.antigravity.shared.model.ComposerAttachmentChip.Kind",
         entriesProvider = { Kind.entries },
@@ -3213,6 +3255,8 @@ public data class ComposerAttachmentChip(
     )
 
     public companion object {
+        public const val REPLY_QUOTE_URI_PREFIX: String = "reply-quote://"
+
         private const val BASE64_ALPHABET =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -3232,6 +3276,25 @@ public data class ComposerAttachmentChip(
             mimeType = "text/plain",
             inlinePayload = encodeUtf8Base64(text),
         )
+
+        /**
+         * Creates a [ComposerAttachmentChip] representing a quoted passage from an assistant reply
+         * staged above the composer with its dismiss button.
+         */
+        public fun replyQuote(
+            id: String,
+            text: String,
+        ): ComposerAttachmentChip {
+            val cleaned = text.trim()
+            return ComposerAttachmentChip(
+                id = id,
+                kind = Kind.DIFF_QUOTE,
+                label = LongText.title(cleaned),
+                targetUri = "$REPLY_QUOTE_URI_PREFIX$id",
+                mimeType = "text/plain",
+                inlinePayload = encodeUtf8Base64(cleaned),
+            )
+        }
 
         public fun encodeUtf8Base64(text: String): String {
             val bytes = text.encodeToByteArray()

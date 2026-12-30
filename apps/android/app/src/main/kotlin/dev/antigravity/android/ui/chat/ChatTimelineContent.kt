@@ -751,6 +751,7 @@ internal fun ChatTimelineListContent(
                                     }
                                 },
                                 onForkConversation = { forkTarget -> onFork(entry.step.stepIndex, forkTarget) },
+                                onQuoteReply = { text -> dialogState.pendingQuoteReplyText = text },
                             )
                         } else {
                             val resolvedRow = when (entry) {

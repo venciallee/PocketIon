@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -250,6 +251,7 @@ internal fun CascadeStepItemView(
     isHistoricalFork: Boolean = false,
     isForkingConversation: Boolean = false,
     onForkConversation: (ForkConversationTarget) -> Unit = {},
+    onQuoteReply: (String) -> Unit = {},
     isCloudConversation: Boolean = false,
     isPendingOptimistic: Boolean = false,
     onRevertToStep: (Int) -> Unit = {},
@@ -606,6 +608,7 @@ internal fun CascadeStepItemView(
                     isHistoricalFork = isHistoricalFork,
                     isForkingConversation = isForkingConversation,
                     onForkConversation = onForkConversation,
+                    onQuoteReply = onQuoteReply,
                     isVerificationMode = isVerificationMode,
                     isTrailingItem = isTrailingItem,
                     isSessionStreaming = isSessionStreaming,
@@ -3645,6 +3648,7 @@ private fun PlannerResponseStepView(
     isHistoricalFork: Boolean = false,
     isForkingConversation: Boolean = false,
     onForkConversation: (ForkConversationTarget) -> Unit = {},
+    onQuoteReply: (String) -> Unit = {},
     isVerificationMode: Boolean = false,
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
@@ -3653,6 +3657,7 @@ private fun PlannerResponseStepView(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -3832,6 +3837,15 @@ private fun PlannerResponseStepView(
                                 },
                                 modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
                             )
+                            DropdownMenuItem(
+                                text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                leadingIcon = { Icon(Icons.Rounded.FormatQuote, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    olderReplyMenuExpanded = false
+                                    onQuoteReply(planner.response)
+                                },
+                                modifier = Modifier.testTag("menu-assistant-quote-${step.stepIndex}"),
+                            )
                             if (forkTargets.isNotEmpty()) {
                                 DropdownMenuItem(
                                     text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
@@ -3869,7 +3883,7 @@ private fun PlannerResponseStepView(
                 }
             }
 
-            // 32dp round action buttons (Copy · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
+            // 32dp round action buttons (Copy · Quote · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
             if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
                     val isTurningOn = selectedFeedback != kind
@@ -3919,6 +3933,28 @@ private fun PlannerResponseStepView(
                                 imageVector = if (didCopyProse) Icons.Rounded.Check else ChatGlyphs.Copy,
                                 contentDescription = if (didCopyProse) tr("Copied", "已复制") else tr("Copy", "复制"),
                                 tint = if (didCopyProse) colors.statusDone else colors.inkSecondary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+
+                        // Quote
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clickable(
+                                    interactionSource = null,
+                                    indication = actionRipple,
+                                    role = Role.Button,
+                                ) {
+                                    onQuoteReply(planner.response)
+                                }
+                                .testTag("btn-assistant-quote-${step.stepIndex}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FormatQuote,
+                                contentDescription = UeWords.quote(lang),
+                                tint = colors.inkSecondary,
                                 modifier = Modifier.size(17.dp),
                             )
                         }

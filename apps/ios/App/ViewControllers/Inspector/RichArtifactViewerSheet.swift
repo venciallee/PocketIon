@@ -400,7 +400,7 @@ public struct RichArtifactViewerSheet: View {
                 ArtifactCommentField(example: lang.t("Comment or quote PDF passage…", "评论或引用 PDF 段落…"), text: $commentDraft)
 
                 PocketIonCapsuleButton(
-                    lang.t("Quote", "引用"),
+                    PocketIonWords.quote(lang),
                     role: .prominent,
                     size: .regular
                 ) {

@@ -1844,10 +1844,10 @@ public struct CascadeChatViewController: View {
                         )
                         elements.append(
                             UIAction(
-                                title: lang.t("Quote in reply", "引用回复"),
+                                title: PocketIonWords.quote(lang),
                                 image: UIImage(systemName: "text.quote")
                             ) { _ in
-                                store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
+                                store.presentedSheet = .replyQuote(text: responseText)
                             }
                         )
                     }

@@ -217,7 +217,7 @@ extension AntigravitySessionStore {
             )
         }
 
-        let pastedTexts = composerAttachments.compactMap(\.decodedPastedText)
+        let pastedTexts = composerAttachments.compactMap(\.decodedPromptTextItem)
         let assembledPrompt = LongText.assemblePrompt(typedText: combinedText, pastedTexts: pastedTexts)
         let messageBody: String = {
             if assembledPrompt.hasPastedTexts {
@@ -2496,7 +2496,7 @@ extension AntigravitySessionStore {
                 || targetCascadeId.isEmpty
                 || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
             let entryBaseline = entry.baselineMaxStepIndex
-            let replayPastedTexts = entry.attachments.compactMap(\.decodedPastedText)
+            let replayPastedTexts = entry.attachments.compactMap(\.decodedPromptTextItem)
             let replayAssembled = LongText.assemblePrompt(typedText: messageBody, pastedTexts: replayPastedTexts)
             let entryPromptNorm = Self.normalizeOptimisticPrompt(
                 replayAssembled.hasPastedTexts ? replayAssembled.fullPromptText : messageBody
@@ -3063,7 +3063,7 @@ extension AntigravitySessionStore {
                         sendSequence: allocateSendSequence(),
                         localDisplayId: protectedStep.localDisplayId
                     )
-                    let failedPasted = failed.attachments.compactMap(\.decodedPastedText)
+                    let failedPasted = failed.attachments.compactMap(\.decodedPromptTextItem)
                     let failedAssembled = LongText.assemblePrompt(typedText: failed.message, pastedTexts: failedPasted)
                     let failedFull = failedAssembled.hasPastedTexts ? failedAssembled.fullPromptText : failed.message
                     pendingOptimisticTurnsByCascadeId[cid, default: []].append(
@@ -5240,6 +5240,15 @@ extension AntigravitySessionStore {
         )
     }
 
+    public var isSideQuestionSupportedForActiveConversation: Bool {
+        if isVerificationMode { return true }
+        guard !activeCascadeId.isEmpty else { return false }
+        if activeSummary?.isCloud == true {
+            return true
+        }
+        return pendingDraftConversation?.isCloud == true
+    }
+
     public func sendSideQuestion(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -5252,13 +5261,21 @@ extension AntigravitySessionStore {
         let cid = activeCascadeId
         let threadId = sideQuestionThread.threadId
         let clientRef = rpcClient
+        let isCloud = activeSummary?.isCloud == true
+        let modelId = selectedModelConfig.resolvedModelId().trimmingCharacters(in: .whitespacesAndNewlines)
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
 
         Task { [weak self] in
             let reply: SideQuestionMessage
             if isLive, let clientRef, !cid.isEmpty {
                 do {
-                    reply = try await clientRef.sendSideQuestion(cascadeId: cid, question: trimmed, threadId: threadId)
+                    reply = try await clientRef.sendSideQuestion(
+                        cascadeId: cid,
+                        question: trimmed,
+                        threadId: threadId,
+                        isCloud: isCloud,
+                        modelId: modelId.isEmpty ? nil : modelId
+                    )
                     await self?.refreshHostCapabilitiesFromClient()
                 } catch {
                     guard let self else { return }
@@ -5274,6 +5291,15 @@ extension AntigravitySessionStore {
             }
             self?.sideQuestionThread.messages.append(reply)
             self?.sideQuestionThread.isStreaming = false
+        }
+    }
+
+    public func quoteReplyToComposer(_ passage: String) {
+        let cleaned = passage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let chip = ComposerAttachmentChip.replyQuote(text: cleaned)
+        if !composerAttachments.contains(where: { $0.isReplyQuote && $0.decodedReplyQuote == cleaned }) {
+            composerAttachments.append(chip)
         }
     }
 

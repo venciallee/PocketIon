@@ -25,6 +25,7 @@ import dev.antigravity.android.ui.chat.ChatLocationSheet
 import dev.antigravity.android.ui.chat.ConversationActivitySheet
 import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
 import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
+import dev.antigravity.android.ui.chat.ReplyQuoteSheet
 import dev.antigravity.android.ui.chat.SideQuestionBottomSheet
 import dev.antigravity.android.ui.chat.sampleCommand
 import dev.antigravity.android.ui.chat.sampleLocation
@@ -129,6 +130,13 @@ internal val sheetsUnderTest: List<SheetUnderTest> = listOf(
     SheetUnderTest("running", SheetKind.List, opens = "home-running-overflow") { HomeWith(CortexStepStatus.IN_PROGRESS) },
     SheetUnderTest("side-question", SheetKind.List, isLong = false, hasBoxes = false) {
         SideQuestionBottomSheet(coordinator = rememberDemo(), onDismiss = it)
+    },
+    SheetUnderTest("reply-quote", SheetKind.List, isLong = false, hasBoxes = false) {
+        ReplyQuoteSheet(
+            replyText = "Each tenant owns an isolated token bucket.",
+            onQuote = {},
+            onDismiss = it,
+        )
     },
     SheetUnderTest("app-update", SheetKind.List, isLong = false) {
         UpdateAvailableSheet(sampleUpdate, AppDistributionChannel.ANDROID_GITHUB_APK, onDismiss = it)

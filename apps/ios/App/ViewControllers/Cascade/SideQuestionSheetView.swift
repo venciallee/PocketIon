@@ -16,7 +16,7 @@ public struct SideQuestionSheetView: View {
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
-    private var isLiveDesktopUnsupported: Bool { !store.isVerificationMode }
+    private var isLiveDesktopUnsupported: Bool { !store.isSideQuestionSupportedForActiveConversation }
     private var messages: [SideQuestionMessage] { store.sideQuestionThread.messages }
 
     private var trimmedDraft: String {

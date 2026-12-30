@@ -76,6 +76,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     )
     case customizationsSettings
     case feedbackIssue(initialTitle: String?)
+    case replyQuote(text: String)
 
     public var id: String {
         switch self {
@@ -103,6 +104,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
             return "command-output-\(commandLine.hashValue)-\(exitCode ?? -1)"
         case .customizationsSettings: return "customizations-settings"
         case .feedbackIssue(let initialTitle): return "feedback-issue-\(initialTitle ?? "")"
+        case .replyQuote(let text): return "reply-quote-\(text.hashValue)"
         }
     }
 }
@@ -3439,7 +3441,7 @@ public final class AntigravitySessionStore {
                     sendSequence: allocateSendSequence(),
                     localDisplayId: protectedStep.localDisplayId
                 )
-                let failedPastedTexts = failed.attachments.compactMap(\.decodedPastedText)
+                let failedPastedTexts = failed.attachments.compactMap(\.decodedPromptTextItem)
                 let failedAssembled = LongText.assemblePrompt(typedText: failed.message, pastedTexts: failedPastedTexts)
                 let failedFullPrompt = failedAssembled.hasPastedTexts ? failedAssembled.fullPromptText : failed.message
                 pendingOptimisticTurnsByCascadeId[cid, default: []].append(

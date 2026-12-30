@@ -293,7 +293,7 @@ public class AntigravityKmpRpcClient(
             knownSlashCommands: List<SlashCommandItem> = emptyList(),
             draftParts: List<ComposerDraftPart> = emptyList(),
         ): EncodedUserCascadeMessagePayload {
-            val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+            val pastedTexts = attachments.mapNotNull { it.decodedPromptTextItem() }
             val assembled = LongText.assemblePrompt(typedText = message, pastedTexts = pastedTexts)
             val seenSlashCommandNames = mutableSetOf<String>()
             val emittedInlineAddresses = mutableSetOf<String>()
@@ -340,7 +340,7 @@ public class AntigravityKmpRpcClient(
                     }
                 }
                 for (chip in attachments) {
-                    if (chip.isPastedText) continue
+                    if (chip.isInlineTextCard) continue
                     if (draftParts.isNotEmpty() && chip.isInlineName) {
                         val addr = chip.targetUri?.lowercase().orEmpty()
                         val cleanLabel = chip.label.trim().removePrefix("@").lowercase()
@@ -20501,16 +20501,107 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    /**
+     * Sends a read-only `/btw` side question beside an existing conversation.
+     *
+     * - Cloud sessions dispatch 1-hop Direct OnePlatform
+     *   `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/AskSideQuestion`.
+     * - Desktop / Direct LAN sessions retain legacy `SendSideQuestion` compatibility fallback.
+     */
+    @Throws(Throwable::class)
     public suspend fun sendSideQuestion(
         cascadeId: String,
         question: String,
         threadId: String = "btw-${randomUuidV4().take(8)}",
+        isCloud: Boolean = false,
+        modelId: String? = null,
         instanceUuidOverride: String? = null,
     ): String {
+        val trimmed = cascadeId.trim()
+        val isRemoteCloud = isCloud || isKnownCloudCascade(trimmed, isCloud = isCloud)
+        val allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY && isRemoteCloud) {
+            if (stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+                if (!allowDesktopFallback) {
+                    throw toDirectCloudRpcError("ask the side question", "disabled")
+                }
+            } else {
+                val candidates = buildDirectCloudConversationCandidates(trimmed)
+                if (candidates.isEmpty() && !allowDesktopFallback) {
+                    throw toDirectCloudRpcError("ask the side question", "http-404:conversation-not-found")
+                }
+                val modelEnum = modelId?.trim()?.takeIf { it.isNotEmpty() }?.let { rawModel ->
+                    ProtobufStepCodec.modelEnumNumber(JsonStepAndSummaryDecoder.normalizeProtoModelEnum(rawModel))
+                        ?.takeIf { ProtobufStepCodec.isValidDirectOnePlatformModelEnum(it) }
+                }
+                val startMs = currentTimeMillis()
+                var lastReason = "not-found"
+                for (candidate in candidates) {
+                    val reqBytes = DirectOnePlatformCodec.encodeAskSideQuestionRequest(
+                        conversationId = candidate,
+                        question = question,
+                        modelEnumNumber = modelEnum,
+                    )
+                    try {
+                        when (
+                            val res = callDirectOnePlatformUnary(
+                                rpcMethod = "AskSideQuestion",
+                                requestBody = reqBytes,
+                                perCallTimeoutMs = 45_000L,
+                                allowNotFoundOn400 = true,
+                            )
+                        ) {
+                            is DirectOnePlatformUnaryResult.Ok -> {
+                                val answer = DirectOnePlatformCodec.decodeAskSideQuestionResponse(res.payload).trim()
+                                if (answer.isEmpty()) {
+                                    throw AntigravityRpcError.HttpError(
+                                        502,
+                                        "The server returned no answer for the side question.",
+                                    )
+                                }
+                                recordDirectCloudConversationMatch(trimmed, candidate)
+                                logStepSyncDiag("CloudSideQuestion(directCloud) OK cid=${trimmed.take(28)} len=${answer.length} t=${currentTimeMillis() - startMs}ms")
+                                return answer
+                            }
+                            is DirectOnePlatformUnaryResult.NotFound -> {
+                                lastReason = res.detail
+                            }
+                            is DirectOnePlatformUnaryResult.Unavailable -> {
+                                lastReason = res.reason
+                                break
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: AntigravityRpcError) {
+                        throw e
+                    } catch (e: Throwable) {
+                        lastReason = if (isTransportTimeoutError(e)) "timeout" else (e.message ?: e::class.simpleName ?: "error").take(80)
+                        break
+                    }
+                    if (stateMutex.withLock { directOnePlatformCloudUnsupported }) break
+                }
+                logStepSyncDiag("CloudSideQuestion(directCloud) failed cid=${trimmed.take(28)} reason=$lastReason t=${currentTimeMillis() - startMs}ms")
+                if (!allowDesktopFallback) {
+                    throw toDirectCloudRpcError("ask the side question", lastReason, timedOut = lastReason == "timeout")
+                }
+                val (allKnownDesktopsOffline, directDisabled) = stateMutex.withLock {
+                    (cachedRelayInstances.isNotEmpty() && cachedRelayInstances.none { it.status.isReachable }) to
+                        directOnePlatformCloudUnsupported
+                }
+                if (allKnownDesktopsOffline && !directDisabled) {
+                    throw AntigravityRpcError.HttpError(
+                        502,
+                        "Antigravity Cloud could not answer the side question ($lastReason).",
+                    )
+                }
+            }
+        }
+
         val res = callUnaryJson(
             method = "SendSideQuestion",
             body = buildJsonObject {
-                put("cascadeId", cascadeId)
+                put("cascadeId", trimmed)
                 put("threadId", threadId)
                 put("question", question)
             },

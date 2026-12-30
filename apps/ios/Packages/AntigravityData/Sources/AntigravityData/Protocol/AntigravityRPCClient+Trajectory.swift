@@ -6880,7 +6880,7 @@ extension AntigravityRPCClient {
         knownSlashCommands: [SlashCommandItem] = [],
         draftParts: [ComposerDraftPart] = []
     ) -> (items: [JSONValue], mediaItems: [JSONValue]) {
-        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let pastedTexts = attachments.compactMap(\.decodedPromptTextItem)
         let assembled = LongText.assemblePrompt(typedText: message, pastedTexts: pastedTexts)
         var items: [JSONValue] = assembled.pastedTextItems.map { .object(["text": .string($0)]) }
         var emittedSlashCommandNamesLower: Set<String> = []
@@ -6920,7 +6920,7 @@ extension AntigravityRPCClient {
         }
         var mediaItems: [JSONValue] = []
         for chip in attachments {
-            if chip.isPastedText {
+            if chip.isInlineTextCard {
                 continue
             }
             if !draftParts.isEmpty && chip.isInlineName {

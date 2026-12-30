@@ -561,6 +561,8 @@ private fun ChatOverlayContent(
         }
 
         ChatOverlaySheet.SLASH_MENU -> {
+            val summary = remember(coordinator, cascadeId) { coordinator.routingSummary(cascadeId) }
+            val isCloud = coordinator.isSummaryCloudRuntime(cascadeId, summary)
             SlashMenuOverlayScreen(
                 coordinator = coordinator,
                 onSelectCommand = { cmd ->
@@ -568,6 +570,7 @@ private fun ChatOverlayContent(
                     onDismissOverlay()
                 },
                 onDismiss = onDismissOverlay,
+                includeSideQuestionPreview = isCloud,
             )
         }
 

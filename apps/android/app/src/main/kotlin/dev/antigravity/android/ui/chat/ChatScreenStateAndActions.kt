@@ -112,6 +112,7 @@ internal class ChatDialogUiState {
     var feedbackInitialTitle by mutableStateOf<String?>(null)
     var activeLongTextPresentation by mutableStateOf<LongTextViewerPresentation?>(null)
     var activeComposerPastedTextChip by mutableStateOf<ComposerAttachmentChip?>(null)
+    var pendingQuoteReplyText by mutableStateOf<String?>(null)
     var dismissedCompatKeys by mutableStateOf(setOf<String>())
     var showCompatGuideSheet by mutableStateOf(false)
 }
