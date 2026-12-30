@@ -2853,6 +2853,9 @@ extension AntigravitySessionStore {
                         || merged.status == .waiting
                         || merged.status == .blocked
                     let hasNewActivity = stepCountAdvanced || timestampAdvanced
+                    let settledFromRunning = existing.isEffectivelyRunning
+                        && !merged.isEffectivelyRunning
+                        && merged.status != .cancelled
                     let isForegroundViewing = activeRoute == .cascadeChat(cid)
                         || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(cid, activeCascadeId))
                     if isForegroundViewing && !merged.isEffectivelyRunning && merged.status != .waiting && merged.status != .blocked {
@@ -2863,8 +2866,13 @@ extension AntigravitySessionStore {
                             locallyViewedAtByCascadeId[cid] = viewedStamp
                             foregroundViewedToSync.append(merged)
                         }
-                    } else if hasNewActivity {
-                        let nextUnread = resolveUnreadForNewSummaryActivity(merged: merged, incoming: decoded)
+                    } else if hasNewActivity || settledFromRunning {
+                        let nextUnread = resolveUnreadForNewSummaryActivity(
+                            existing: existing,
+                            merged: merged,
+                            incoming: decoded,
+                            stepCountAdvanced: stepCountAdvanced
+                        )
                         merged.isUnread = nextUnread
                         if nextUnread {
                             locallyViewedAtByCascadeId.removeValue(forKey: cid)

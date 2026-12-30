@@ -1105,6 +1105,7 @@ extension AntigravityRPCClient {
                 self.cachedCloudProjectsById.removeAll()
                 self.directCloudMissingCascadeIds.removeAll()
                 self.pendingCloudNextPageToken = nil
+                self.knownViewTimeTrackedBuckets.removeAll()
                 self.lastCloudListHadMorePages = false
             }
             resolvedName = resolution.selected.name
@@ -2675,7 +2676,10 @@ extension AntigravityRPCClient {
         self.lastTrajectorySucceededInstanceUuids = trajectorySucceededInstanceUuids
         let cloudProjects = cloudProjectOutcome.projects
 
-        Self.reconcileBatchUnreadStates(&mergedSummariesById)
+        knownViewTimeTrackedBuckets = Self.reconcileBatchUnreadStates(
+            &mergedSummariesById,
+            knownTrackedBuckets: knownViewTimeTrackedBuckets
+        )
 
         let sortedSummaries = mergedSummariesById.values.sorted { lhs, rhs in
             if lhs.updatedAt != rhs.updatedAt {
@@ -2942,7 +2946,10 @@ extension AntigravityRPCClient {
                         preferredInstanceUuid: resolvedUuid
                     )
                 }
-                Self.reconcileBatchUnreadStates(&mergedSummariesById)
+                knownViewTimeTrackedBuckets = Self.reconcileBatchUnreadStates(
+                    &mergedSummariesById,
+                    knownTrackedBuckets: knownViewTimeTrackedBuckets
+                )
                 let sortedSummaries = mergedSummariesById.values.sorted { lhs, rhs in
                     if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
                     return lhs.cascadeId < rhs.cascadeId
@@ -3048,6 +3055,10 @@ extension AntigravityRPCClient {
             }
             pendingCloudNextPageToken = decoded.nextPageToken.isEmpty ? nil : decoded.nextPageToken
             lastCloudListHadMorePages = !decoded.nextPageToken.isEmpty
+            knownViewTimeTrackedBuckets = Self.reconcileBatchUnreadStates(
+                &combined,
+                knownTrackedBuckets: knownViewTimeTrackedBuckets
+            )
             return Array(combined.values)
         } catch {
             return []
@@ -3116,6 +3127,10 @@ extension AntigravityRPCClient {
             }
 
             if succeededDirect {
+                knownViewTimeTrackedBuckets = Self.reconcileBatchUnreadStates(
+                    &combined,
+                    knownTrackedBuckets: knownViewTimeTrackedBuckets
+                )
                 let ms = Int(Date().timeIntervalSince(startTs) * 1000)
                 Self.logStepSyncDiagnostic("CloudList(directCloud) OK count=\(combined.count) pages=1 more=\(hasMorePages) t=\(ms)ms")
                 return (Array(combined.values), true)
@@ -3151,6 +3166,10 @@ extension AntigravityRPCClient {
             }
             if !combined.isEmpty {
                 self.preferredCloudInstanceUuid = inst.uuid
+                knownViewTimeTrackedBuckets = Self.reconcileBatchUnreadStates(
+                    &combined,
+                    knownTrackedBuckets: knownViewTimeTrackedBuckets
+                )
                 return (Array(combined.values), true)
             }
         }
@@ -3504,27 +3523,33 @@ extension AntigravityRPCClient {
         map[existingKey] = merged
     }
 
-    /// Reconciles unread flags per host/cloud bucket when Desktop emits `lastUserViewTime` on viewed
+    /// Reconciles unread flags per host/cloud bucket when Desktop or Cloud emits `lastUserViewTime` on viewed
     /// conversations and omits `lastUserViewTime` on newly completed conversations never opened yet.
+    @discardableResult
     internal static func reconcileBatchUnreadStates(
         _ map: inout [String: CascadeSummary],
-        now: Date = Date()
-    ) {
+        now: Date = Date(),
+        knownTrackedBuckets: Set<String> = []
+    ) -> Set<String> {
         var buckets: [String: [String]] = [:]
         for (cid, summary) in map {
             let bucketKey = summary.isCloud ? "__cloud__" : (summary.originInstanceUuid ?? "__local__")
             buckets[bucketKey, default: []].append(cid)
         }
+        var trackedBuckets = knownTrackedBuckets
         let maxInferredUnreadAgeSeconds: TimeInterval = 7 * 86_400
-        for (_, cids) in buckets {
-            let bucketTracksViewTime = cids.contains { map[$0]?.lastUserViewTime != nil }
+        for (bucketKey, cids) in buckets {
+            let bucketTracksViewTime = trackedBuckets.contains(bucketKey)
+                || cids.contains { map[$0]?.lastUserViewTime != nil }
             guard bucketTracksViewTime else { continue }
+            trackedBuckets.insert(bucketKey)
             for cid in cids {
                 guard var s = map[cid] else { continue }
                 guard s.lastUserViewTime == nil,
                       !s.isUnread,
                       !s.isArchived,
                       s.stepCount > 0,
+                      s.hasKnownTime,
                       s.status != .inProgress,
                       s.status != .pending,
                       s.status != .cancelled,
@@ -3538,11 +3563,15 @@ extension AntigravityRPCClient {
                 s.statusSubtitle = Self.buildLiveStatusSubtitle(
                     status: s.status,
                     stepCount: s.stepCount,
-                    isUnread: true
+                    isUnread: true,
+                    isBackgroundWorking: s.isBackgroundWorking,
+                    backgroundTaskCount: s.backgroundTaskCount,
+                    hasRunningSubagents: s.hasRunningSubagents
                 )
                 map[cid] = s
             }
         }
+        return trackedBuckets
     }
 
     internal func getWorkspaceInfosOptional(timeoutInterval: TimeInterval?) async throws -> [WorkspaceInfo] {

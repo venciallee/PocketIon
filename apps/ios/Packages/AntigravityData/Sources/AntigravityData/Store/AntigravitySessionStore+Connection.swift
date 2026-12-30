@@ -4866,7 +4866,15 @@ extension AntigravitySessionStore {
                     )
                 }
                 let handshakeNow = Date()
+                let isForegroundViewingHandshake = activeRoute == .cascadeChat(copy.cascadeId)
+                    || (activeRoute == .cascadeChat(activeCascadeId)
+                        && AntigravityCloudDetector.matchesCascadeIdentifier(copy.cascadeId, activeCascadeId))
+                let settledFromRunningOnReconnect = existing.isEffectivelyRunning
+                    && !copy.isEffectivelyRunning
+                    && copy.status != .cancelled
                 if copy.isEffectivelyRunning {
+                    copy.isUnread = false
+                } else if isForegroundViewingHandshake && copy.status != .waiting && copy.status != .blocked {
                     copy.isUnread = false
                 } else if let localViewed = locallyViewedAtByCascadeId[copy.cascadeId] ?? locallyViewedAtByCascadeId[existing.cascadeId],
                           copy.updatedAt <= localViewed {
@@ -4878,6 +4886,8 @@ extension AntigravitySessionStore {
                           copy.status != .blocked,
                           !remote.isUnread {
                     copy.isUnread = false
+                } else if settledFromRunningOnReconnect {
+                    copy.isUnread = true
                 }
                 copy.isUnread = resolveMergedUnreadState(
                     cascadeId: copy.cascadeId,

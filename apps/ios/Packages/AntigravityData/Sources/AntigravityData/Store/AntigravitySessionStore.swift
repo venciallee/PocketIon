@@ -4819,6 +4819,9 @@ public final class AntigravitySessionStore {
                             || isTerminalFailureStatus
                             || rawLeftActiveRun
                         let hasNewActivity = stepCountAdvanced || timestampAdvanced
+                        let settledFromRunning = existing.isEffectivelyRunning
+                            && !merged.isEffectivelyRunning
+                            && merged.status != .cancelled
                         let isViewingThisChat = self.activeCascadeId == preferredCid
                             || AntigravityCloudDetector.matchesCascadeIdentifier(preferredCid, self.activeCascadeId)
                         let isForegroundViewingThisChat = isViewingThisChat
@@ -4832,11 +4835,17 @@ public final class AntigravitySessionStore {
                                 self.locallyViewedAtByCascadeId[preferredCid] = viewedStamp
                                 foregroundViewedToSync.append(merged)
                             }
-                        } else if hasNewActivity {
-                            let nextUnread = self.resolveUnreadForNewSummaryActivity(merged: merged, incoming: incoming)
+                        } else if hasNewActivity || settledFromRunning {
+                            let nextUnread = self.resolveUnreadForNewSummaryActivity(
+                                existing: existing,
+                                merged: merged,
+                                incoming: incoming,
+                                stepCountAdvanced: stepCountAdvanced
+                            )
                             merged.isUnread = nextUnread
                             if nextUnread {
                                 self.locallyViewedAtByCascadeId.removeValue(forKey: preferredCid)
+                                self.locallyViewedAtByCascadeId.removeValue(forKey: matchedKey)
                             }
                         } else if merged.isEffectivelyRunning {
                             merged.isUnread = false
@@ -6024,13 +6033,16 @@ public final class AntigravitySessionStore {
         return fallbackUnread
     }
 
-    /// Resolves whether a summary with newer `stepCount` or `updatedAt` should become unread when
-    /// the user is not currently viewing that conversation. Respects authoritative server-read
-    /// annotations (`lastUserViewTime >= updatedAt`, `isUnread == false`) and running states so
-    /// Cloud metadata updates never resurrect an already-read conversation as unread.
+    /// Resolves whether a summary with newer `stepCount`, `updatedAt`, or a background
+    /// running-to-settled transition should become unread when the user is not currently viewing
+    /// that conversation. Respects server/local view timestamps (`lastUserViewTime >= updatedAt`),
+    /// cancelled runs, and pure metadata updates so neither brand-new Cloud completions stay read
+    /// nor already-read conversations resurrect as unread.
     internal func resolveUnreadForNewSummaryActivity(
+        existing: CascadeSummary? = nil,
         merged: CascadeSummary,
-        incoming: CascadeSummary
+        incoming: CascadeSummary,
+        stepCountAdvanced: Bool = false
     ) -> Bool {
         if merged.isEffectivelyRunning {
             return false
@@ -6038,13 +6050,27 @@ public final class AntigravitySessionStore {
         if merged.status == .waiting || merged.status == .blocked {
             return true
         }
-        if incoming.hasAuthoritativeAnnotations && !incoming.isUnread {
+        if merged.status == .cancelled {
+            return incoming.isUnread
+        }
+        let latestViewed = [existing?.lastUserViewTime, incoming.lastUserViewTime, merged.lastUserViewTime]
+            .compactMap { $0 }
+            .max()
+        let coveredByViewTime: Bool = {
+            guard let latestViewed, merged.hasKnownTime else { return false }
+            return merged.updatedAt.timeIntervalSince(latestViewed) <= 0.5
+        }()
+        let settledFromRunning = (existing?.isEffectivelyRunning == true) && !merged.isEffectivelyRunning
+        if settledFromRunning || stepCountAdvanced {
+            if coveredByViewTime {
+                return incoming.isUnread
+            }
+            return true
+        }
+        if coveredByViewTime && !incoming.isUnread {
             return false
         }
-        if let incomingViewed = incoming.lastUserViewTime,
-           merged.hasKnownTime,
-           merged.updatedAt.timeIntervalSince(incomingViewed) <= 0.5,
-           !incoming.isUnread {
+        if incoming.hasAuthoritativeAnnotations && !incoming.isUnread {
             return false
         }
         return true

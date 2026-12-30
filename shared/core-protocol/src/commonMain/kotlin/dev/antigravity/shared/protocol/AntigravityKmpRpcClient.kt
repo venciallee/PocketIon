@@ -281,6 +281,63 @@ public class AntigravityKmpRpcClient(
     )
 
     public companion object {
+        internal const val MAX_INFERRED_UNREAD_AGE_MS: Long = 7L * 86_400_000L
+
+        /**
+         * Reconciles unread flags per host/cloud bucket when Desktop or Cloud emits `lastUserViewTime`
+         * on viewed conversations and omits `lastUserViewTime` on newly completed conversations never
+         * opened yet. Returns the updated set of bucket keys known to track `lastUserViewTime`.
+         */
+        internal fun reconcileBatchUnreadStates(
+            map: MutableMap<String, CascadeSummary>,
+            nowMs: Long = currentTimeMillis(),
+            knownTrackedBuckets: Set<String> = emptySet(),
+        ): Set<String> {
+            val buckets = linkedMapOf<String, MutableList<String>>()
+            for ((cid, summary) in map) {
+                val bucketKey = if (summary.isCloud) "__cloud__" else (summary.originInstanceUuid ?: "__local__")
+                buckets.getOrPut(bucketKey) { mutableListOf() }.add(cid)
+            }
+            val trackedBuckets = linkedSetOf<String>()
+            trackedBuckets.addAll(knownTrackedBuckets)
+            for ((bucketKey, cids) in buckets) {
+                val bucketTracksViewTime = bucketKey in trackedBuckets ||
+                    cids.any { map[it]?.lastUserViewTimeEpochMs != null }
+                if (!bucketTracksViewTime) continue
+                trackedBuckets.add(bucketKey)
+                for (cid in cids) {
+                    val s = map[cid] ?: continue
+                    if (s.lastUserViewTimeEpochMs != null ||
+                        s.isUnread ||
+                        s.isArchived ||
+                        s.stepCount <= 0 ||
+                        s.updatedAtEpochMs <= 0L ||
+                        s.status == CortexStepStatus.IN_PROGRESS ||
+                        s.status == CortexStepStatus.PENDING ||
+                        s.status == CortexStepStatus.CANCELLED ||
+                        s.notFullyIdle ||
+                        s.hasRunningSubagents ||
+                        s.backgroundTaskCount > 0 ||
+                        (nowMs - s.updatedAtEpochMs) > MAX_INFERRED_UNREAD_AGE_MS
+                    ) {
+                        continue
+                    }
+                    map[cid] = s.copy(
+                        isUnread = true,
+                        statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                            status = s.status,
+                            stepCount = s.stepCount,
+                            isUnread = true,
+                            isBackgroundWorking = s.isBackgroundWorking,
+                            backgroundTaskCount = s.backgroundTaskCount,
+                            hasRunningSubagents = s.hasRunningSubagents,
+                        ),
+                    )
+                }
+            }
+            return trackedBuckets
+        }
+
         /**
          * Pure helper encoding a user message + composer attachments into JSON-RPC `items` and
          * `media` arrays. Checks `PASTED_TEXT` BEFORE `inlinePayload` so pasted-text cards are
@@ -1676,6 +1733,7 @@ public class AntigravityKmpRpcClient(
     private val directCloudMissingCascadeIds: LinkedHashSet<String> = linkedSetOf()
     private val knownCloudHintIds: LinkedHashSet<String> = linkedSetOf()
     private var pendingCloudNextPageToken: String? = null
+    private val knownViewTimeTrackedBuckets: MutableSet<String> = linkedSetOf()
     private val cachedDirectCloudTriggerIds: MutableSet<String> = linkedSetOf()
     private data class CachedLocalProjectInfo(
         val id: String,
@@ -5011,6 +5069,7 @@ public class AntigravityKmpRpcClient(
                         cachedCloudProjectsById.clear()
                         directCloudMissingCascadeIds.clear()
                         pendingCloudNextPageToken = null
+                        knownViewTimeTrackedBuckets.clear()
                     }
                 }
                 resolvedName = resolution.selected.name
@@ -5498,9 +5557,14 @@ public class AntigravityKmpRpcClient(
                     recordHandshakeTrace("sync:cloudOnly(sum=${resultCloudSummaries.size},proj=${resultCloudProjects.size})")
                 }
 
+                val handshakeCombined = linkedMapOf<String, CascadeSummary>()
+                for (s in resultSummaries + resultCloudSummaries) {
+                    handshakeCombined[s.cascadeId] = s
+                }
+                reconcileBatchUnreadStatesWithTrackedBuckets(handshakeCombined)
                 FederatedWorkspaceSyncResult(
                     workspaces = resultWorkspaces,
-                    summaries = resultSummaries + resultCloudSummaries,
+                    summaries = handshakeCombined.values.toList(),
                     cloudProjects = resultCloudProjects,
                     availableRelayInstances = allRelayInstances,
                     succeededInstanceUuids = resultSucceededUuids,
@@ -8153,6 +8217,7 @@ public class AntigravityKmpRpcClient(
             for (s in trajSummaries + jbOutcome.summaries) {
                 mergeSummaryInto(s, mergedDirectSummaries)
             }
+            reconcileBatchUnreadStatesWithTrackedBuckets(mergedDirectSummaries)
             val summaries = mergedDirectSummaries.values.sortedWith(
                 compareByDescending<CascadeSummary> { it.updatedAtEpochMs }.thenBy { it.cascadeId }
             )
@@ -8652,6 +8717,7 @@ public class AntigravityKmpRpcClient(
                 syncedLocalHostNames[effectiveUuid] = effectiveName
             }
         }
+        reconcileBatchUnreadStatesWithTrackedBuckets(mergedSummaries)
         val sortedSummaries = mergedSummaries.values.sortedWith(
             compareByDescending<CascadeSummary> { it.updatedAtEpochMs }.thenBy { it.cascadeId }
         )
@@ -9304,6 +9370,7 @@ public class AntigravityKmpRpcClient(
                     stateMutex.withLock {
                         pendingCloudNextPageToken = nextTok.takeIf { it.isNotEmpty() }
                     }
+                    reconcileBatchUnreadStatesWithTrackedBuckets(combined)
                     combined.values.toList()
                 }
                 else -> emptyList()
@@ -9312,6 +9379,24 @@ public class AntigravityKmpRpcClient(
             throw e
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    private suspend fun reconcileBatchUnreadStatesWithTrackedBuckets(
+        map: MutableMap<String, CascadeSummary>,
+        nowMs: Long = currentTimeMillis(),
+    ) {
+        if (map.isEmpty()) return
+        val known = stateMutex.withLock { knownViewTimeTrackedBuckets.toSet() }
+        val updated = reconcileBatchUnreadStates(
+            map = map,
+            nowMs = nowMs,
+            knownTrackedBuckets = known,
+        )
+        if (updated.size > known.size) {
+            stateMutex.withLock {
+                knownViewTimeTrackedBuckets.addAll(updated)
+            }
         }
     }
 
@@ -9377,6 +9462,7 @@ public class AntigravityKmpRpcClient(
             }
 
             if (succeededDirect) {
+                reconcileBatchUnreadStatesWithTrackedBuckets(combined)
                 logStepSyncDiag("CloudList(directCloud) OK count=${combined.size} pages=1 more=$hasMorePages t=${currentTimeMillis() - startMs}ms")
                 return Triple(combined.values.toList(), true, hasMorePages)
             } else if (fallbackReason.isNotEmpty()) {
@@ -9411,6 +9497,7 @@ public class AntigravityKmpRpcClient(
                 mergeSummaryInto(s, combined)
             }
             if (combined.isNotEmpty()) {
+                reconcileBatchUnreadStatesWithTrackedBuckets(combined)
                 return Triple(combined.values.toList(), true, false)
             }
         }
