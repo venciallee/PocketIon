@@ -341,4 +341,162 @@ class AutomationDeleteAndCloud403CoordinatorTest {
             )
         }
     }
+
+    @Test
+    fun testExplicitRefreshLatestStepsBypassesDirectCloudMissingCacheWhilePreloadHonorsIt() = runTest {
+        withContext(Dispatchers.Default) {
+            val bareCloudUuid = "11111111-2222-3333-4444-555555555555"
+            val macUuid = "mac-dev-01"
+            var getConvCalls = 0
+            val pb404Status = pbVarint(1, 5L) + pbStr(2, "Conversation not found")
+
+            val engine = MockEngine { req ->
+                val url = req.url.toString()
+                val method = req.url.encodedPath.substringAfterLast('/')
+                when {
+                    url.contains("ApiService/ListInstances") -> respond(
+                        content = """[[["$macUuid",["dev-mac","2.36.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    req.url.host == "aicode.clients6.google.com" && method == "GetConversation" -> {
+                        getConvCalls += 1
+                        respond(pb404Status, HttpStatusCode.NotFound, headersOf(HttpHeaders.ContentType, "application/x-protobuf"))
+                    }
+                    req.url.host == "aicode.clients6.google.com" -> respond(
+                        content = ByteArray(0),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                    )
+                    else -> respond("Desktop offline", HttpStatusCode.ServiceUnavailable)
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+
+            coordinator.connectCloudRelay(
+                relayUrlString = "https://antigravity.google.com/r/$macUuid",
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                startSummaryStream = false,
+            )
+
+            // 1. Initial sync hits Direct Cloud -> 404 -> marks bareCloudUuid missing in cache
+            val firstErr = assertFailsWith<AntigravityRpcError.HttpError> {
+                coordinator.syncSteps(cascadeId = bareCloudUuid, isCloud = true)
+            }
+            assertEquals(404, firstErr.statusCode)
+            val callsAfterFirst = getConvCalls
+            assertTrue(callsAfterFirst >= 1, "Initial fetch must probe GetConversation")
+
+            // 2. Background preload must honor directCloudMissingCascadeIds (0 extra HTTP probes)
+            runCatching {
+                coordinator.preloadSteps(cascadeId = bareCloudUuid, isCloud = true)
+            }
+            assertEquals(callsAfterFirst, getConvCalls, "Background preload must stay short-circuited by missing cache")
+
+            // 3. Explicit user retry (`refreshLatestSteps`) must clear missing cache and re-probe Cloud
+            val retryErr = assertFailsWith<AntigravityRpcError.HttpError> {
+                coordinator.refreshLatestSteps(cascadeId = bareCloudUuid, isCloud = true)
+            }
+            assertEquals(404, retryErr.statusCode)
+            assertTrue(
+                getConvCalls > callsAfterFirst,
+                "Explicit Retry (refreshLatestSteps) must clear directCloudMissingCascadeIds and probe GetConversation again",
+            )
+        }
+    }
+
+    @Test
+    fun testLocalFileWorkspaceNeverHijackedBySameNameCloudProjectOrStaleCloudHint() = runTest {
+        withContext(Dispatchers.Default) {
+            val localCid = "22222222-3333-4444-5555-666666666666"
+            val macUuid = "mac-dev-01"
+            val cloudProj = ProjectWorkspace(
+                id = "cloud:sample-repo",
+                name = "SampleRepo",
+                pathDisplay = "Antigravity Cloud",
+                workspaceUri = "cloud://sample-repo",
+                runtime = ProjectRuntimeTarget.CLOUD,
+                hostName = "Antigravity Cloud",
+                cloudProjectId = "projects/demo/locations/global/projects/sample-repo",
+            )
+            val localProj = ProjectWorkspace(
+                id = "local:sample-repo",
+                name = "SampleRepo",
+                pathDisplay = "~/code/SampleRepo",
+                workspaceUri = "file:///Users/dev/code/SampleRepo",
+                runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+                hostName = "dev-mac",
+                originInstanceUuid = macUuid,
+            )
+            val localSummary = CascadeSummary(
+                cascadeId = localCid,
+                title = "Network Troubleshooting",
+                workspaceUri = "file:///Users/dev/code/SampleRepo",
+                projectSlug = "SampleRepo",
+                branchName = "main",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 4,
+                updatedAtEpochMs = 1_740_000_200_000L,
+                isCloud = false,
+                originInstanceUuid = macUuid,
+                originHostName = "dev-mac",
+            )
+
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+            )
+            coordinator.workspaceStore.seedFixture(
+                projects = listOf(cloudProj, localProj),
+                automations = emptyList(),
+                availableRepos = emptyList(),
+                contextCandidates = emptyList(),
+            )
+            val host = RemoteHostInstance(
+                instanceId = macUuid,
+                hostname = "dev-mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$macUuid",
+                isOnline = true,
+            )
+            coordinator.conversationSyncStore.applyHandshake(
+                host = host,
+                handshake = BackendHandshakeResult(
+                    latencyMs = 10,
+                    workspaces = emptyList(),
+                    summaries = listOf(localSummary),
+                ),
+            )
+            // Even if a caller passes a stale `isCloud = true` hint to startLiveChatStream, the concrete local
+            // `file://` summary must stay local and never be classified as Cloud.
+            coordinator.startLiveChatStream(cascadeId = localCid, isCloud = true, instanceUuidOverride = macUuid)
+            coordinator.stopLiveChatStream()
+
+            assertFalse(
+                coordinator.isSummaryCloudRuntime(localCid, localSummary),
+                "Concrete local file:// summary must never be hijacked by a same-name Cloud project or stale Cloud hint",
+            )
+        }
+    }
 }

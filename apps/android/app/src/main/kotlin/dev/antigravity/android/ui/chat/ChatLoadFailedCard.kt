@@ -61,9 +61,13 @@ internal class ChatLoadRetry {
         retried = problem
     }
 
+    fun clear() {
+        retried = null
+    }
+
     suspend fun awaitEnd(state: StateFlow<CascadeChatState>) {
         // The read starts a moment after the tap. When none starts, the button is free again.
-        withTimeoutOrNull(UeSpec.Wait.SAY.toLong()) { state.first { it.isReadingMessages } }
+        withTimeoutOrNull(UeSpec.Wait.SAY.toLong()) { state.first { it.isReadingMessages || it.stepLoadErrorText != null } }
         state.first { !it.isReadingMessages || it.stepLoadErrorText != null }
         retried = null
     }

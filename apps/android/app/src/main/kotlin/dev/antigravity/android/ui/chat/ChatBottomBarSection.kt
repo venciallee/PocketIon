@@ -77,6 +77,7 @@ internal fun ChatBottomBarSection(
     coordinator: AntigravityCoreCoordinator,
     connectionState: ConnectionState,
     chatState: CascadeChatState,
+    chatLoadRetry: ChatLoadRetry,
     activeCascadeId: String,
     activePendingDraft: PendingDraftConversation?,
     unsentPage: PendingDraftConversation?,
@@ -187,18 +188,23 @@ internal fun ChatBottomBarSection(
             dockInteraction?.kind == RequestedInteraction.MemberKind.ELICITATION
         val hasDockedApprovalCard = waitingForDock != null && dockInteraction != null && !isQuestionGate
 
+        val effectiveStepLoadErrorText = chatLoadRetry.retried?.text ?: chatState.stepLoadErrorText
+        val isRetryingStepLoad = chatLoadRetry.retried != null
         val hideDuplicateApprovalBanner = hasDockedApprovalCard &&
-            chatState.stepLoadErrorText?.startsWith("Approval failed:") == true &&
+            effectiveStepLoadErrorText?.startsWith("Approval failed:") == true &&
             chatState.approvalFailureMessage(activeCascadeId, waitingForDock) != null
         val saysOnlyWhatTheOfflineLineSays = isOfflineReconnectingTopLevel && activeFailedSend == null &&
-            StoredErrorWords.saysOnlyThatTheComputerIsAway(chatState.stepLoadErrorText)
+            StoredErrorWords.saysOnlyThatTheComputerIsAway(effectiveStepLoadErrorText)
         if (displayItems.isNotEmpty() && !hasInlineFailedBubble && !hideDuplicateApprovalBanner &&
-            !saysOnlyWhatTheOfflineLineSays && !chatState.stepLoadErrorText.isNullOrBlank()
+            !saysOnlyWhatTheOfflineLineSays && !effectiveStepLoadErrorText.isNullOrBlank()
         ) {
             ChatStepLoadErrorBanner(
                 coordinator = coordinator,
                 activeCascadeId = activeCascadeId,
-                stepLoadErrorText = chatState.stepLoadErrorText,
+                stepLoadErrorText = effectiveStepLoadErrorText,
+                stepLoadFailure = chatLoadRetry.retried?.failure ?: chatState.stepLoadFailure,
+                isRetryingLoad = isRetryingStepLoad,
+                chatLoadRetry = chatLoadRetry,
                 activeFailedSend = activeFailedSend,
                 hostNameInSentences = hostNameInSentences,
                 isCloudRelay = isCloudRelay,
@@ -546,6 +552,9 @@ private fun ChatStepLoadErrorBanner(
     coordinator: AntigravityCoreCoordinator,
     activeCascadeId: String,
     stepLoadErrorText: String?,
+    stepLoadFailure: dev.antigravity.shared.model.SheetListFailure?,
+    isRetryingLoad: Boolean,
+    chatLoadRetry: ChatLoadRetry,
     activeFailedSend: dev.antigravity.shared.domain.FailedSendRequest?,
     hostNameInSentences: String,
     isCloudRelay: Boolean,
@@ -589,6 +598,8 @@ private fun ChatStepLoadErrorBanner(
         ) {
             PocketIonTextActionButton(
                 text = if (missingSkill != null) UeWords.edit(lang) else UeWords.retry(lang),
+                isLoading = isRetryingLoad && missingSkill == null && !hasFailedSend,
+                workingLabel = UeWords.retrying(lang),
                 onClick = {
                     if (missingSkill != null) {
                         onEditFailedSend()
@@ -601,6 +612,12 @@ private fun ChatStepLoadErrorBanner(
                             onRetryLoadSteps = onRetryLoadSteps,
                         )
                     } else {
+                        chatLoadRetry.start(
+                            ChatLoadProblem(
+                                failure = stepLoadFailure,
+                                text = stepLoadErrorText.orEmpty(),
+                            ),
+                        )
                         coordinator.chatStore.clearStepLoadError()
                         onRetryLoadSteps()
                     }
@@ -612,6 +629,7 @@ private fun ChatStepLoadErrorBanner(
             )
             ChatBannerCloseButton(
                 onClick = {
+                    chatLoadRetry.clear()
                     if (hasFailedSend) {
                         dismissChatFailedSend(
                             coordinator = coordinator,

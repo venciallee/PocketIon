@@ -758,11 +758,7 @@ public final class AntigravitySessionStore {
         }
 
         public func isSummaryCloudRuntime(_ summary: CascadeSummary) -> Bool {
-            if summary.isCloud || knownCloudIds.contains(summary.cascadeId) {
-                return true
-            }
-            let bareId = AntigravityCloudDetector.bareCascadeIdentifier(summary.cascadeId)
-            if bareId != summary.cascadeId && knownCloudIds.contains(bareId) {
+            if summary.isCloud {
                 return true
             }
             if AntigravityCloudDetector.isCloudWorkspaceURI(summary.workspaceUri, cascadeId: summary.cascadeId) {
@@ -771,6 +767,13 @@ public final class AntigravitySessionStore {
             if summary.workspaceUri.hasPrefix("file://")
                 && !AntigravityCloudDetector.isPlaygroundScratchURI(summary.workspaceUri) {
                 return false
+            }
+            if knownCloudIds.contains(summary.cascadeId) {
+                return true
+            }
+            let bareId = AntigravityCloudDetector.bareCascadeIdentifier(summary.cascadeId)
+            if bareId != summary.cascadeId && knownCloudIds.contains(bareId) {
+                return true
             }
             if let cpid = summary.cloudProjectId, !cpid.isEmpty,
                let matched = cloudIdIsCloud[cpid] {
@@ -797,11 +800,7 @@ public final class AntigravitySessionStore {
     /// Determines accurately whether a conversation summary targets Antigravity Cloud vs a paired local Mac/PC,
     /// without letting a same-name Cloud project or stale Home selection hijack a local workspace.
     public func isSummaryCloudRuntime(_ summary: CascadeSummary) -> Bool {
-        if summary.isCloud || knownCloudCascadeIds.contains(summary.cascadeId) {
-            return true
-        }
-        let bareId = AntigravityCloudDetector.bareCascadeIdentifier(summary.cascadeId)
-        if bareId != summary.cascadeId && knownCloudCascadeIds.contains(bareId) {
+        if summary.isCloud {
             return true
         }
         if AntigravityCloudDetector.isCloudWorkspaceURI(summary.workspaceUri, cascadeId: summary.cascadeId) {
@@ -810,6 +809,13 @@ public final class AntigravitySessionStore {
         if summary.workspaceUri.hasPrefix("file://")
             && !AntigravityCloudDetector.isPlaygroundScratchURI(summary.workspaceUri) {
             return false
+        }
+        if knownCloudCascadeIds.contains(summary.cascadeId) {
+            return true
+        }
+        let bareId = AntigravityCloudDetector.bareCascadeIdentifier(summary.cascadeId)
+        if bareId != summary.cascadeId && knownCloudCascadeIds.contains(bareId) {
+            return true
         }
         if let cpid = summary.cloudProjectId, !cpid.isEmpty,
            let matchedCloud = projects.first(where: { $0.cloudProjectId == cpid || $0.id == cpid }) {

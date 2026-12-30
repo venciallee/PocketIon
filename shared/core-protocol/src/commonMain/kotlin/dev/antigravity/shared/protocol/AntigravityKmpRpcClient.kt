@@ -11556,6 +11556,7 @@ public class AntigravityKmpRpcClient(
         knownStepCount: Int,
         existingSteps: List<CascadeStep> = emptyList(),
         isBackgroundPreload: Boolean,
+        bypassMissingCache: Boolean = false,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)?,
         onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)? = null,
     ): DirectCloudStepsOutcome {
@@ -11564,6 +11565,14 @@ public class AntigravityKmpRpcClient(
         }
         if (stateMutex.withLock { directOnePlatformCloudUnsupported }) {
             return DirectCloudStepsOutcome.Fallback("disabled", timedOut = false)
+        }
+        if (bypassMissingCache) {
+            val trimmedId = cascadeId.trim()
+            val bareId = AntigravityCloudDetector.bareCascadeIdentifier(trimmedId)
+            stateMutex.withLock {
+                directCloudMissingCascadeIds.remove(trimmedId)
+                if (bareId.isNotEmpty()) directCloudMissingCascadeIds.remove(bareId)
+            }
         }
 
         val candidates = buildDirectCloudConversationCandidates(cascadeId)
@@ -12968,6 +12977,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         requestPriority: SchedulerPriority? = null,
         forceFreshRead: Boolean = false,
+        bypassDirectCloudMissingCache: Boolean = forceRefresh,
         deferNonCriticalWireRepair: Boolean = false,
         onDeferredRepairCandidates: ((List<CascadeStep>) -> Unit)? = null,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
@@ -13006,6 +13016,7 @@ public class AntigravityKmpRpcClient(
                 knownStepCount = knownStepCount,
                 existingSteps = existingSteps,
                 isBackgroundPreload = isBackgroundPreload,
+                bypassMissingCache = !isBackgroundPreload && (forceRefresh || bypassDirectCloudMissingCache),
                 onPartialSteps = onPartialSteps,
                 onPartialStatus = onPartialStatus,
             )

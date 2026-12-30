@@ -2288,12 +2288,21 @@ extension AntigravityRPCClient {
         knownStepCount: Int,
         existingSteps: [CascadeStep] = [],
         isBackgroundPreload: Bool,
+        bypassMissingCache: Bool = false,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)?,
         onPartialStatus: (@Sendable (CortexStepStatus?, Int?) async -> Void)? = nil
     ) async throws -> DirectCloudStepsOutcome {
         guard channel == .cloudRelay,
               !directOnePlatformCloudUnsupported else {
             return .fallback(reason: "disabled", timedOut: false)
+        }
+        if bypassMissingCache {
+            let trimmedId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bareId = AntigravityCloudDetector.bareCascadeIdentifier(trimmedId)
+            directCloudMissingCascadeIds.remove(trimmedId)
+            if !bareId.isEmpty {
+                directCloudMissingCascadeIds.remove(bareId)
+            }
         }
         let candidates = buildDirectCloudConversationCandidates(for: cascadeId)
         guard !candidates.isEmpty else {
@@ -2598,6 +2607,7 @@ extension AntigravityRPCClient {
         isBackgroundPreload: Bool = false,
         preferTailOnly: Bool = true,
         forceRefresh: Bool = false,
+        bypassDirectCloudMissingCache: Bool = false,
         allowFullHistory: Bool = false,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil,
         onPartialStatus: (@Sendable (CortexStepStatus?, Int?) async -> Void)? = nil,
@@ -2623,6 +2633,7 @@ extension AntigravityRPCClient {
                 knownStepCount: knownStepCount,
                 existingSteps: existingSteps,
                 isBackgroundPreload: isBackgroundPreload,
+                bypassMissingCache: !isBackgroundPreload && (forceRefresh || bypassDirectCloudMissingCache),
                 onPartialSteps: onPartialSteps,
                 onPartialStatus: onPartialStatus
             )

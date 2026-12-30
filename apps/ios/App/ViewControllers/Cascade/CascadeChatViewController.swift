@@ -3611,16 +3611,20 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-fork-warning-banner")
                 }
 
+                let inlineErrorText: String? = isRetryingLoad
+                    ? (retriedLoad?.text ?? store.stepLoadErrorText)
+                    : store.stepLoadErrorText
                 let hasInlineDockedApprovalFailure = !isStaticESDDFixtureView
                     && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
                 let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
-                    && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
+                    && (inlineErrorText?.hasPrefix("Approval failed:") == true)
                 // The line at the end of the conversation says that the computer is away, and what waits to be sent.
                 let saysOnlyWhatTheOfflineLineSays = isHeaderOffline && unsentPage == nil && store.activeFailedSend == nil
-                    && PocketIonStoredErrorWords.saysOnlyThatTheComputerIsAway(store.stepLoadErrorText)
+                    && PocketIonStoredErrorWords.saysOnlyThatTheComputerIsAway(inlineErrorText)
                 if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner,
-                   !saysOnlyWhatTheOfflineLineSays, let errText = store.stepLoadErrorText {
+                   !saysOnlyWhatTheOfflineLineSays, let errText = inlineErrorText {
                     let missingSkill = MissingSkill.name(in: store.activeFailedSend?.errorMessage)
+                    let isRetryingInlineLoad = isRetryingLoad && missingSkill == nil && store.activeFailedSend == nil
                     HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                         Circle()
                             .fill(AntigravityTheme.statusError)
@@ -3639,28 +3643,36 @@ public struct CascadeChatViewController: View {
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: PocketIonSpacing.s4)
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            Button(missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang)) {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            PocketIonCapsuleButton(
+                                missingSkill == nil ? PocketIonWords.retry(lang) : PocketIonWords.edit(lang),
+                                role: .quiet,
+                                size: .compact,
+                                horizontalPadding: PocketIonSpacing.s8,
+                                isLoading: isRetryingInlineLoad,
+                                workingLabel: PocketIonWords.retrying(lang),
+                                accessibilityIdentifier: missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit"
+                            ) {
                                 if missingSkill != nil {
                                     editFailedSend(for: store.activeCascadeId)
                                 } else if store.activeFailedSend != nil {
                                     store.retryLastFailedSend()
                                 } else {
-                                    store.stepLoadErrorText = nil
-                                    store.syncStepsForCascade(
-                                        store.activeCascadeId,
-                                        pollUntilIdle: true,
-                                        forceRefresh: true,
-                                        showLatestSyncIndicator: true
-                                    )
+                                    // Keep the banner mounted in place while retrying so the VStack
+                                    // never collapses and bounces the timeline UIScrollView.
+                                    let cascadeId = store.activeCascadeId
+                                    retriedLoad = (cascadeId, store.stepLoadFailure, errText)
+                                    Task {
+                                        await store.refreshStepsForCascade(cascadeId)
+                                        if retriedLoad?.cascadeId == cascadeId { retriedLoad = nil }
+                                    }
                                 }
                             }
-                            .pocketIonFont(.caption1Bold)
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier(missingSkill == nil ? "chat-inline-error-retry" : "chat-inline-error-edit")
 
                             PocketIonBannerCloseButton(language: lang, identifier: "chat-inline-error-dismiss") {
+                                if retriedLoad?.cascadeId == store.activeCascadeId {
+                                    retriedLoad = nil
+                                }
                                 if store.activeFailedSend != nil {
                                     store.dismissFailedSend()
                                 } else {

@@ -4503,19 +4503,22 @@ public class AntigravityCoreCoordinator(
             null
         }
         if (effectiveSummary?.isCloud == true) return true
+        val uri = effectiveSummary?.workspaceUri.orEmpty()
+        if (AntigravityCloudDetector.isCloudWorkspaceUri(uri, cascadeId = cascadeId)) {
+            return true
+        }
+        if (effectiveSummary != null &&
+            uri.startsWith("file://") &&
+            !AntigravityCloudDetector.isPlaygroundScratchUri(uri)
+        ) {
+            return false
+        }
         if (cascadeId.isNotBlank()) {
             val bareId = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
             val knownIds = knownCloudCascadeIds.value
             if (cascadeId in knownIds || bareId in knownIds || conversationSyncStore.isKnownCloudCascadeId(cascadeId)) {
                 return true
             }
-        }
-        val uri = effectiveSummary?.workspaceUri.orEmpty()
-        if (AntigravityCloudDetector.isCloudWorkspaceUri(uri, cascadeId = cascadeId)) {
-            return true
-        }
-        if (uri.startsWith("file://") && !AntigravityCloudDetector.isPlaygroundScratchUri(uri)) {
-            return false
         }
         if (effectiveSummary == null) {
             conversationSyncStore.sentConversationRuntime(cascadeId)?.let { return it.isCloud }
@@ -7019,7 +7022,12 @@ public class AntigravityCoreCoordinator(
             cascadeId.isBlank() ||
             isOptimisticLocalDraftId(cascadeId)
         ) return
-        val effectiveCloudHint = isCloud || cascadeId in knownCloudCascadeIds.value
+        val summaryAtStart = routingSummary(cascadeId)
+        val isDefiniteLocalFileSummary = summaryAtStart != null &&
+            !summaryAtStart.isCloud &&
+            summaryAtStart.workspaceUri.startsWith("file://") &&
+            !AntigravityCloudDetector.isPlaygroundScratchUri(summaryAtStart.workspaceUri)
+        val effectiveCloudHint = !isDefiniteLocalFileSummary && (isCloud || cascadeId in knownCloudCascadeIds.value)
         if (effectiveCloudHint) {
             knownCloudCascadeIds.update { it + cascadeId }
         }
@@ -7053,9 +7061,15 @@ public class AntigravityCoreCoordinator(
                     val conn = connectionStore.state.value
                     val client = connectionStore.activeClient()
                     val summary = routingSummary(cascadeId)
-                    val resolvedIsCloud = effectiveCloudHint ||
-                        cascadeId in knownCloudCascadeIds.value ||
-                        (summary != null && isSummaryCloud(summary))
+                    val isSummaryDefiniteLocalFile = summary != null &&
+                        !summary.isCloud &&
+                        summary.workspaceUri.startsWith("file://") &&
+                        !AntigravityCloudDetector.isPlaygroundScratchUri(summary.workspaceUri)
+                    val resolvedIsCloud = !isSummaryDefiniteLocalFile && (
+                        effectiveCloudHint ||
+                            cascadeId in knownCloudCascadeIds.value ||
+                            (summary != null && isSummaryCloud(summary))
+                        )
                     val canRunDirectCloudStream = resolvedIsCloud &&
                         client?.canUseDirectOnePlatformCloud() == true
                     val rawTargetUuid = instanceUuidOverride ?: summary?.originInstanceUuid
@@ -8027,7 +8041,11 @@ public class AntigravityCoreCoordinator(
             return emptyList()
         }
         val summary = routingSummary(cascadeId)
-        val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
+        val isDefiniteLocalFileSummary = summary != null &&
+            !summary.isCloud &&
+            summary.workspaceUri.startsWith("file://") &&
+            !AntigravityCloudDetector.isPlaygroundScratchUri(summary.workspaceUri)
+        val resolvedCloud = !isDefiniteLocalFileSummary && (isCloud || isSummaryCloudRuntime(cascadeId, summary))
         if (!resolvedCloud && summary != null) {
             var connNow = connectionStore.state.value
             if (connNow.hasPairedBackend && !isSummaryHostReachable(summary, connNow)) {
@@ -9184,17 +9202,8 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    private fun isSummaryCloud(summary: CascadeSummary): Boolean {
-        if (summary.isCloud) return true
-        if (AntigravityCloudDetector.isCloudWorkspaceUri(summary.workspaceUri, cascadeId = summary.cascadeId)) return true
-        val proj = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects).firstOrNull {
-            (!summary.cloudProjectId.isNullOrBlank() && (it.cloudProjectId == summary.cloudProjectId || it.id == summary.cloudProjectId)) ||
-                (summary.workspaceUri.isNotBlank() && it.workspaceUri == summary.workspaceUri) ||
-                it.id == summary.projectSlug ||
-                it.name.equals(summary.projectSlug, ignoreCase = true)
-        }
-        return proj?.runtime == ProjectRuntimeTarget.CLOUD
-    }
+    private fun isSummaryCloud(summary: CascadeSummary): Boolean =
+        isSummaryCloudRuntime(summary.cascadeId, summary)
 
     private fun resolveLiveRelayTargetUuid(
         rawUuid: String?,
