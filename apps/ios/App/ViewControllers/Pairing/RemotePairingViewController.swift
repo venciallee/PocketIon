@@ -229,7 +229,7 @@ public struct RemotePairingViewController: View {
                 return lang.t("Offline demo", "离线演示")
             }
             if conn.isUnpaired {
-                return lang.t("Not connected", "未连接")
+                return PocketIonWords.notConnected(lang)
             }
             if shown.reason == .noNetwork {
                 return PocketIonWords.noNetwork(lang)
@@ -863,12 +863,12 @@ public struct RemotePairingViewController: View {
             if displayedHosts.isEmpty && !store.isCloudOnlyConnected && !store.isVerificationMode {
                 PocketIonListRow(
                     leading: .badge(systemName: "qrcode", slot: .neutral),
-                    title: lang.t("Not connected", "未连接"),
+                    title: PocketIonWords.notConnected(lang),
                     subtitle: RemoteControlPairingGuide.fullPath
                 )
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
-                    "\(lang.t("Not connected", "未连接")), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
+                    "\(PocketIonWords.notConnected(lang)), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
                 )
             } else {
                 let allSortedHosts = displayedHosts

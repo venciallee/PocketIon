@@ -201,7 +201,7 @@ public struct AddContextSheetView: View {
             ? store.permissionPreset(isRemote: isCloudSession)
             : store.effectivePermissionPreset(for: store.activeCascadeId, isRemoteOverride: isCloudSession)
         return PocketIonSheetSection(
-            isNewConversationContext ? lang.t("New conversations", "新对话") : lang.t("This conversation", "当前对话"),
+            isNewConversationContext ? lang.t("New conversations", "新对话") : PocketIonWords.thisConversation(lang),
             isLazy: false
         ) {
             Button {

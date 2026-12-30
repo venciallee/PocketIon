@@ -437,7 +437,7 @@ fun SettingsAndCustomizationsScreen(
                 val hostTitle = if (isCloudOnlyOnline) UeWords.cloud(lang) else hostDisplayName
                 val hostSubtitleText = when {
                     isDemoMode -> tr("Offline demo", "离线演示")
-                    isUnpaired -> tr("Not connected", "未连接")
+                    isUnpaired -> UeWords.notConnected(lang)
                     shownStatus.state == HostShown.TRYING && shownStatus.reason == HostStatusReason.NONE ||
                         isConnectingHero && !connectionState.hasPairedBackend -> "${UeWords.connecting(lang)}…"
                     shownStatus.reason == HostStatusReason.NO_NETWORK -> UeWords.noNetwork(lang)

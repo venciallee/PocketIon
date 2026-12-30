@@ -97,7 +97,7 @@ public enum PocketIonComputerWords: Sendable {
 public enum PocketIonPluginWords: Sendable {
     public static func disconnectedTitle(_ hostName: String?, _ language: AppLanguage) -> String {
         let raw = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if raw.isEmpty { return language.t("Not connected", "未连接") }
+        if raw.isEmpty { return PocketIonWords.notConnected(language) }
         if PocketIonComputerWords.label(raw, language) == PocketIonWords.cloud(language) {
             return language.t("Plugins live on your computers", "插件在你的电脑上")
         }

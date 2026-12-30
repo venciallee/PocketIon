@@ -1127,6 +1127,198 @@ public object UeWords {
     public fun proceeded(language: AppLanguage): String = language.t("Proceeded", "已开始执行")
     /** Title of the review page, opened from one turn. Not: Conversation changes, Turn diff */
     public fun turnChanges(language: AppLanguage): String = language.t("Changes in this turn", "这一轮的改动")
+    /** Google’s name for the app, in one place. Since July 2026 Google says Gemini Notebook. Not: Google NotebookLM */
+    public fun notebookApp(language: AppLanguage): String = language.t("NotebookLM", "NotebookLM")
+    /** The one button before the first sync. Not: Sign in with Google, Authorize */
+    public fun connectGoogle(language: AppLanguage): String = language.t("Connect Google", "连接 Google 账号")
+    /** The title over it. Not: Link account */
+    public fun connectGoogleTitle(language: AppLanguage): String = language.t("Connect your Google account", "连接你的 Google 账号")
+    /** The line under it. Not: Get started */
+    public fun connectGoogleWhy(language: AppLanguage): String = language.t("Once. After that a conversation becomes notes in your notebook.", "只需一次。之后就能把对话变成笔记本里的笔记。")
+    /** What Google is asked for. Not: Permissions, Scopes */
+    public fun onlyNotebooks(language: AppLanguage): String = language.t("Only your notebooks", "只涉及你的笔记本")
+    /** The line under it. Not: Read and write access */
+    public fun onlyNotebooksWhy(language: AppLanguage): String = language.t("PocketIon can see them and add to them. Nothing else in your account.", "PocketIon 可以查看并添加内容，碰不到账号里的其他东西。")
+    /** Where the token is. Not: Encrypted token */
+    public fun signInStaysHere(language: AppLanguage): String = language.t("The sign-in stays on this phone", "登录信息只保存在这部手机上")
+    /** The line under it. Not: Zero servers */
+    public fun signInStaysHereWhy(language: AppLanguage): String = language.t("It goes to Google and nowhere else.", "只会发给 Google，不经过其他服务器。")
+    /** Said before the sign-in, so nobody fails there. Not: Consumer account */
+    public fun personalAccount(language: AppLanguage): String = language.t("A personal account", "需要个人账号")
+    /** The line under it. Not: Workspace not supported */
+    public fun personalAccountWhy(language: AppLanguage): String = language.t("Google doesn’t let work and school accounts in yet.", "Google 暂不支持工作和学校账号。")
+    /** Under the button, because the next page is Google’s and says the new name. Not: formerly */
+    public fun notebookRenamed(language: AppLanguage): String = language.t("NotebookLM is now called Gemini Notebook.", "NotebookLM 现已更名为 Gemini Notebook。")
+    /** The way without an account. Not: Export PDF */
+    public fun sharePdfInstead(language: AppLanguage): String = language.t("Share as PDF instead", "改为分享 PDF")
+    /** The title over the four. Not: Output type */
+    public fun syncFormat(language: AppLanguage): String = language.t("Format", "格式")
+    /** The first format, picked the first time. Not: Notes, Study guide */
+    public fun studyNotes(language: AppLanguage): String = language.t("Study notes", "学习笔记")
+    /** Under Format while it is picked, and in the menu. Not: For flashcards and quizzes */
+    public fun studyNotesWhy(language: AppLanguage): String = language.t("Glossary, deep dive, Q&A", "术语表、深入讲解、问答")
+    /** The second. Not: TL;DR */
+    public fun summaryFormat(language: AppLanguage): String = language.t("Summary", "精炼总结")
+    /** The same for it. Not: Short version */
+    public fun summaryWhy(language: AppLanguage): String = language.t("The gist, on one page", "一页纸的要点")
+    /** The third. Not: Doc, Reference */
+    public fun documentFormat(language: AppLanguage): String = language.t("Document", "技术文档")
+    /** The same for it. Not: Timeless */
+    public fun documentWhy(language: AppLanguage): String = language.t("A reference for later", "留作以后参考")
+    /** The fourth. Not: Article */
+    public fun blogPost(language: AppLanguage): String = language.t("Blog post", "博客文章")
+    /** The same for it. Not: Narrative */
+    public fun blogPostWhy(language: AppLanguage): String = language.t("For readers who weren’t there", "写给没参与的人看")
+    /** Over the four formats the agent writes. Not: AI mode, Smart */
+    public fun aiDistill(language: AppLanguage): String = language.t("AI distill", "AI 提炼")
+    /** Under the card, while one of the four is picked. Not: Best quality */
+    public fun aiDistillWhy(language: AppLanguage): String = language.t("Your agent writes it in about a minute. Uses quota.", "由 Agent 撰写，约一分钟，会消耗额度。")
+    /** The last format: the phone takes out the noise, no agent. Not: Raw, Fast mode */
+    public fun quickClean(language: AppLanguage): String = language.t("Quick clean", "直接清洗")
+    /** The same as under the others. Not: 0 tokens */
+    public fun quickCleanWhy(language: AppLanguage): String = language.t("At once, nothing rewritten", "立即完成，不改写")
+    /** The title over what goes in. Not: Content, Scope */
+    public fun include(language: AppLanguage): String = language.t("Include", "包含内容")
+    /** The first row. Off when an artifact was opened. Not: Chat, Session · 当前会话 */
+    public fun thisConversation(language: AppLanguage): String = language.t("This conversation", "当前对话")
+    /** Under This conversation, after its turns. Not: Noise filtered */
+    public fun toolOutputLeftOut(language: AppLanguage): String = language.t("Tool output left out", "不含工具输出")
+    /** The addresses in it, each a source. Not: Primary URLs, References */
+    public fun webLinks(language: AppLanguage): String = language.t("Web links", "网页链接")
+    /** Goes all the way, without a stop. Not: Start, Submit */
+    public fun distillAndSync(language: AppLanguage): String = language.t("Distill & sync", "整理并同步")
+    /** The same button while Preview every time is on: it stops there. Not: Next, Continue */
+    public fun distillAndPreview(language: AppLanguage): String = language.t("Distill & preview", "整理并预览")
+    /** On until you turn it off. Not: Skip preview, Don’t show again */
+    public fun previewEveryTime(language: AppLanguage): String = language.t("Preview every time", "每次都先预览")
+    /** Under Preview. Not: Review draft, Edit mode */
+    public fun tapToEdit(language: AppLanguage): String = language.t("Tap the text to edit", "点文字即可修改")
+    /** Read aloud: the first button over the keyboard. It shows what the block is. Not: Style, Format */
+    public fun turnInto(language: AppLanguage): String = language.t("Turn into", "转换为")
+    /** A kind of block. Not: Title, H1 */
+    public fun heading(language: AppLanguage): String = language.t("Heading", "标题")
+    /** The same. Not: Unordered list */
+    public fun bulletedList(language: AppLanguage): String = language.t("Bulleted list", "项目列表")
+    /** The same. Not: Ordered list */
+    public fun numberedList(language: AppLanguage): String = language.t("Numbered list", "编号列表")
+    /** The same. Not: To-do list, Tasks */
+    public fun checklist(language: AppLanguage): String = language.t("Checklist", "清单")
+    /** Read aloud, over the keyboard. Not: Strong */
+    public fun bold(language: AppLanguage): String = language.t("Bold", "加粗")
+    /** The same. Not: Repeat */
+    public fun redo(language: AppLanguage): String = language.t("Redo", "重做")
+    /** The same, at the end of the row. Not: Done, Close */
+    public fun hideKeyboard(language: AppLanguage): String = language.t("Hide keyboard", "收起键盘")
+    /** Under the name of a note that was changed after its sync. Not: Unsaved changes */
+    public fun editedNotSynced(language: AppLanguage): String = language.t("Edited, not synced", "已修改，未同步")
+    /** Over the button, after such a change. Not: Overwrite */
+    public fun cantReplace(language: AppLanguage): String = language.t("NotebookLM can’t replace a source. This goes there as a new one; remove the old one there.", "NotebookLM 不支持替换来源。这份会作为新来源添加，旧的请在那边移除。")
+    /** The button then. Not: Update, Push changes */
+    public fun syncAsNew(language: AppLanguage): String = language.t("Sync as a new source", "作为新来源同步")
+    /** In the sheet, once something was synced. Opens the text of it. Not: History */
+    public fun lastNote(language: AppLanguage): String = language.t("Last note", "上次的笔记")
+    /** Read aloud before the title of the note. Stands there while it is empty. Not: Source name */
+    public fun sourceTitle(language: AppLanguage): String = language.t("Title in NotebookLM", "在 NotebookLM 中的标题")
+    /** The files and pages beside the note. Not: Attachments */
+    public fun goesWithIt(language: AppLanguage): String = language.t("Goes with it", "一起同步")
+    /** The field over the list. Not: Find */
+    public fun searchNotebooks(language: AppLanguage): String = language.t("Search notebooks", "搜索笔记本")
+    /** Pinned under the list. Not: Create notebook, Add */
+    public fun newNotebook(language: AppLanguage): String = language.t("New notebook", "新建笔记本")
+    /** The notebooks this phone has synced to, newest first. Not: Recent, Frequent */
+    public fun usedHere(language: AppLanguage): String = language.t("Used here", "用过的")
+    /** The rest. Not: Other */
+    public fun allNotebooks(language: AppLanguage): String = language.t("All notebooks", "全部笔记本")
+    /** In place of the name while none is picked. Not: Select notebook */
+    public fun chooseNotebook(language: AppLanguage): String = language.t("Choose", "选择")
+    /** Under a Markdown file or a picture in the list of artifacts. Not: Goes into the note */
+    public fun intoTheNote(language: AppLanguage): String = language.t("Merged into note", "合并入笔记")
+    /** The other choice for those two. Not: Standalone */
+    public fun ownSource(language: AppLanguage): String = language.t("Separate source", "单独作为来源")
+    /** The first line of that list, with the menu for the two. Not: Text and media */
+    public fun markdownAndImages(language: AppLanguage): String = language.t("Markdown, images", "Markdown、图片")
+    /** Under a sound. NotebookLM keeps the words, not the sound. Not: Audio file */
+    public fun audioTranscribed(language: AppLanguage): String = language.t("Audio · Auto-transcribed (speech only)", "音频 · 自动转写（需含人声）")
+    /** Under a saved address, YouTube too. Not: Bookmark */
+    public fun linkAsSource(language: AppLanguage): String = language.t("Web link · Added as source", "网页链接 · 作为独立来源")
+    /** Under an HTML page. The phone opens it and makes the PDF. Not: Converted, Exported */
+    public fun asPdf(language: AppLanguage): String = language.t("HTML · Converts to PDF", "HTML · 自动转 PDF")
+    /** The same for a drawing. Not: Rasterized */
+    public fun asPng(language: AppLanguage): String = language.t("SVG · Converts to PNG", "SVG · 自动转 PNG")
+    /** The same for .ipynb. Not: Jupyter */
+    public fun notebookAsMarkdown(language: AppLanguage): String = language.t("Notebook · Converts to Markdown", "Notebook · 自动转 Markdown")
+    /** The same for code, JSON, YAML and a diff. Not: Plain text */
+    public fun codeAsMarkdown(language: AppLanguage): String = language.t("Code · Sent as Markdown", "代码 · 转为 Markdown 同步")
+    /** The title over what can’t be picked, at the end. Not: Unsupported */
+    public fun cantSyncYet(language: AppLanguage): String = language.t("Can’t sync yet", "暂不支持同步")
+    /** Why: a video file. Not: Unsupported MIME type */
+    public fun videoNotTaken(language: AppLanguage): String = language.t("Local video isn’t supported by the API", "API 暂不支持本地视频")
+    /** Why: Excel, Pages, Numbers, old Word and PowerPoint. Not: The same */
+    public fun formatNotTaken(language: AppLanguage): String = language.t("Format isn’t supported. Export as PDF first", "暂不支持此格式，建议先转 PDF")
+    /** Why: a Google Drive address or one of this network. Not: Invalid URL */
+    public fun linkNotTaken(language: AppLanguage): String = language.t("Drive & local links can’t be imported via API", "API 暂不支持 Drive 或本地链接")
+    /** Why: too big. Not: File too large */
+    public fun overLimit(language: AppLanguage): String = language.t("Over NotebookLM’s 200 MB limit", "超过 200 MB 上限")
+    /** Why: anything else, an archive or a program. Not: Unsupported MIME type */
+    public fun kindNotTaken(language: AppLanguage): String = language.t("NotebookLM doesn’t take this kind of file", "NotebookLM 不支持这种文件")
+    /** Under the ring, while the agent writes. Not: Please wait, Processing */
+    public fun aboutAMinute(language: AppLanguage): String = language.t("About a minute.", "约一分钟。")
+    /** After it, and under the sources on their way. Not: Running in background */
+    public fun goesOnWithoutYou(language: AppLanguage): String = language.t("You can close this, it goes on.", "可以先关掉，会继续进行。")
+    /** Under the note, before it is sent. Not: Generating */
+    public fun sourceWriting(language: AppLanguage): String = language.t("Your agent is writing", "Agent 正在撰写")
+    /** A source on its way. Not: Uploading */
+    public fun sourceSending(language: AppLanguage): String = language.t("Sending", "正在发送")
+    /** It has arrived and isn’t ready. Not: Processing, Indexing */
+    public fun sourceReading(language: AppLanguage): String = language.t("NotebookLM is reading", "NotebookLM 正在读取")
+    /** You can ask about it there. Not: Active, Synced */
+    public fun sourceReady(language: AppLanguage): String = language.t("Ready", "已就绪")
+    /** NotebookLM got the address and could not read it. Under it, with Retry. Not: Source failed */
+    public fun sourcePageFailed(language: AppLanguage): String = language.t("Couldn’t open this page", "无法打开这个网页")
+    /** The same for a file, as a recording without speech. Not: Processing failed */
+    public fun sourceFailed(language: AppLanguage): String = language.t("NotebookLM couldn’t read this", "NotebookLM 无法读取")
+    /** A work or school account. Not: 403, Workspace not supported */
+    public fun accountNotTaken(language: AppLanguage): String = language.t("This account can’t be used yet", "这个账号暂时不能用")
+    /** The line under it. Not: API preview */
+    public fun accountNotTakenWhy(language: AppLanguage): String = language.t("NotebookLM lets other apps in only with a personal Google account for now.", "NotebookLM 目前只允许个人 Google 账号连接其他应用。")
+    /** Google’s page again, with the list of accounts. Not: Switch account */
+    public fun useAnotherAccount(language: AppLanguage): String = language.t("Use another account", "换一个账号")
+    /** The token is gone. Not: Session expired, 401 */
+    public fun googleSignedOut(language: AppLanguage): String = language.t("Google signed you out", "Google 登录已过期")
+    /** The line under it. Not: Draft saved */
+    public fun noteIsKept(language: AppLanguage): String = language.t("Your note is kept. Connect again and it goes on.", "笔记已保留，重新连接后继续。")
+    /** After the reason, when nothing went there. Not: Draft saved */
+    public fun noteKept(language: AppLanguage): String = language.t("Your note is kept.", "笔记已保留。")
+    /** Something is there, something failed. Not: Completed with errors */
+    public fun partlySynced(language: AppLanguage): String = language.t("Partly synced", "部分已同步")
+    /** The button for it. Not: Reconnect, Reauthorize */
+    public fun connectAgain(language: AppLanguage): String = language.t("Connect again", "重新连接")
+    /** The account has never been there. Not: Account not found */
+    public fun openItOnce(language: AppLanguage): String = language.t("Open NotebookLM once with this account", "先用这个账号打开一次 NotebookLM")
+    /** The line under it. Not: Initialize */
+    public fun openItOnceWhy(language: AppLanguage): String = language.t("It sets itself up. Then come back, it goes on by itself.", "它会完成初始化，回来后会自动继续。")
+    /** No more sources fit. Not: Quota exceeded, 429 */
+    public fun notebookFull(language: AppLanguage): String = language.t("This notebook is full", "这个笔记本已满")
+    /** The line under it. Not: Limit reached */
+    public fun notebookFullWhy(language: AppLanguage): String = language.t("Take another one, or remove sources in NotebookLM.", "换一个，或在 NotebookLM 里删掉一些来源。")
+    /** The button for it. Not: Pick another */
+    public fun anotherNotebook(language: AppLanguage): String = language.t("Another notebook", "换一个笔记本")
+    /** The way without the computer. Not: Switch */
+    public fun useQuickClean(language: AppLanguage): String = language.t("Use quick clean", "改用直接清洗")
+    /** A conversation that was synced before. Picked then. Not: Incremental */
+    public fun onlyNew(language: AppLanguage): String = language.t("Only what’s new", "只同步新内容")
+    /** The other choice. NotebookLM keeps the older note, too. Not: Full */
+    public fun allOfIt(language: AppLanguage): String = language.t("All of it", "全部内容")
+    /** In Settings, before the first time. Not: Disconnected */
+    public fun notConnected(language: AppLanguage): String = language.t("Not connected", "未连接")
+    /** In Settings. Not: Preferred */
+    public fun defaultNotebook(language: AppLanguage): String = language.t("Default notebook", "默认笔记本")
+    /** In Settings, in coral. Not: Unlink, Log out */
+    public fun disconnect(language: AppLanguage): String = language.t("Disconnect", "断开连接")
+    /** Under it. Not: Revoke token */
+    public fun disconnectGoogleWhy(language: AppLanguage): String = language.t("Forgets the sign-in on this phone. To take it back everywhere, remove PocketIon in your Google Account.", "删除这部手机上的登录信息。如需彻底撤销，请在 Google 账号中移除 PocketIon。")
+    /** Under No notebooks yet. Not: Get started */
+    public fun firstNotebook(language: AppLanguage): String = language.t("The first one is made in your Google account.", "第一个会创建在你的 Google 账号里。")
     /** The agent’s list, as a card. Not: task.md, Todo */
     public fun tasksFile(language: AppLanguage): String = language.t("Tasks", "任务")
     /** A table in an answer, before it is opened. Not: Data */
@@ -1290,6 +1482,12 @@ public object UeWords {
     public fun commandsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 个失败")
     public fun edits(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count edit" else "$count edits", "$count 处编辑")
     public fun filesChanged(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count file changed" else "$count files changed", "已更改 $count 个文件")
+    public fun turns(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count turn" else "$count turns", "$count 轮")
+    public fun sources(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count source" else "$count sources", "$count 个来源")
+    public fun sourcesReady(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count source ready" else "$count sources ready", "$count 个来源已就绪")
+    public fun webPages(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count web page" else "$count web pages", "$count 个网页")
+    public fun selected(count: Int, language: AppLanguage): String = language.t("$count selected", "已选 $count 个")
+    public fun newTurns(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count new turn" else "$count new turns", "$count 轮新对话")
     public fun questions(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count question" else "$count questions", "$count 个问题")
     public fun pickAnyOf(count: Int, language: AppLanguage): String = language.t("Pick any of $count", "$count 项中任选")
     public fun subagentsBlocked(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count subagent blocked" else "$count subagents blocked", "$count 个子 Agent 受阻")
@@ -1402,6 +1600,26 @@ public object UeWords {
     public fun failedAfter(what: String, language: AppLanguage): String = language.t("Failed after ${what}", "工作 ${what} 后失败")
     /** The kind of a link, under its name. what: #42 · github.com. Not: PR, Merge request */
     public fun pullRequest(what: String, language: AppLanguage): String = language.t("Pull request ${what}", "拉取请求 ${what}")
+    /** The menu, the sheet, its button. what: NotebookLM. Not: Export to, Send to */
+    public fun syncTo(what: String, language: AppLanguage): String = language.t("Sync to ${what}", "同步到 ${what}")
+    /** It is there and ready. what: the notebook. Not: Success, Completed */
+    public fun syncedTo(what: String, language: AppLanguage): String = language.t("Synced to ${what}", "已同步到 ${what}")
+    /** While the sources go there. what: the notebook. Not: Uploading, Pushing */
+    public fun syncingTo(what: String, language: AppLanguage): String = language.t("Adding to ${what}", "正在添加到 ${what}")
+    /** what: NotebookLM. Not: Launch, Go to */
+    public fun openWhat(what: String, language: AppLanguage): String = language.t("Open ${what}", "打开 ${what}")
+    /** what: NotebookLM. Not: Launch, View */
+    public fun openIn(what: String, language: AppLanguage): String = language.t("Open in ${what}", "在 ${what} 中打开")
+    /** While the agent writes. what: study notes · 学习笔记. Not: Generating, Processing */
+    public fun distilling(what: String, language: AppLanguage): String = language.t("Distilling ${what}", "正在提炼${spaced(what, before = true, after = false)}")
+    /** Under a notebook this phone hasn’t used. Google tells no more. what: Dec 3. Not: Updated */
+    public fun createdOn(what: String, language: AppLanguage): String = language.t("Created ${what}", "创建于 ${what}")
+    /** Under a notebook it has. what: 2h ago. Not: Last sync */
+    public fun syncedAgo(what: String, language: AppLanguage): String = language.t("Synced ${what}", "${spaced(what, before = false, after = true)}同步过")
+    /** Under the two ways. what: the computer. Not: Host offline */
+    public fun distillNeeds(what: String, language: AppLanguage): String = language.t("${what} is offline. AI distill needs it.", "${what} 已离线，AI 提炼需要它。")
+    /** Too many at once. It waits by itself. what: 15s. Not: Rate limit, Too many requests */
+    public fun googleBusy(what: String, language: AppLanguage): String = language.t("Google is busy. Trying again in ${what}", "Google 正忙，${spaced(what, before = false, after = true)}后重试")
     /** The kind of a file, under its name. what: Word. Not: .docx */
     public fun whatDocument(what: String, language: AppLanguage): String = language.t("${what} document", "${what} 文档")
     /** A plugin the agent offers, as a card. what: its name. Not: Extension */

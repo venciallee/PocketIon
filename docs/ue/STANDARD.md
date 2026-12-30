@@ -882,6 +882,102 @@ That is iPhone. Android has the ripple.
 | Proceed | 开始执行 | The plan is fine, the agent starts on it. Antigravity’s own word, on the plan’s card and on its page | Approve plan, Continue · 批准计划, 继续 |
 | Proceeded | 已开始执行 | Under the plan’s name after that | Approved · 已批准 |
 | Changes in this turn | 这一轮的改动 | Title of the review page, opened from one turn | Conversation changes, Turn diff |
+| NotebookLM | NotebookLM | Google’s name for the app, in one place. Since July 2026 Google says Gemini Notebook | Google NotebookLM |
+| Connect Google | 连接 Google 账号 | The one button before the first sync | Sign in with Google, Authorize |
+| Connect your Google account | 连接你的 Google 账号 | The title over it | Link account |
+| Once. After that a conversation becomes notes in your notebook. | 只需一次。之后就能把对话变成笔记本里的笔记。 | The line under it | Get started |
+| Only your notebooks | 只涉及你的笔记本 | What Google is asked for | Permissions, Scopes |
+| PocketIon can see them and add to them. Nothing else in your account. | PocketIon 可以查看并添加内容，碰不到账号里的其他东西。 | The line under it | Read and write access |
+| The sign-in stays on this phone | 登录信息只保存在这部手机上 | Where the token is | Encrypted token |
+| It goes to Google and nowhere else. | 只会发给 Google，不经过其他服务器。 | The line under it | Zero servers |
+| A personal account | 需要个人账号 | Said before the sign-in, so nobody fails there | Consumer account |
+| Google doesn’t let work and school accounts in yet. | Google 暂不支持工作和学校账号。 | The line under it | Workspace not supported |
+| NotebookLM is now called Gemini Notebook. | NotebookLM 现已更名为 Gemini Notebook。 | Under the button, because the next page is Google’s and says the new name | formerly |
+| Share as PDF instead | 改为分享 PDF | The way without an account | Export PDF |
+| Format | 格式 | The title over the four | Output type |
+| Study notes | 学习笔记 | The first format, picked the first time | Notes, Study guide |
+| Glossary, deep dive, Q&A | 术语表、深入讲解、问答 | Under Format while it is picked, and in the menu | For flashcards and quizzes |
+| Summary | 精炼总结 | The second | TL;DR |
+| The gist, on one page | 一页纸的要点 | The same for it | Short version |
+| Document | 技术文档 | The third | Doc, Reference |
+| A reference for later | 留作以后参考 | The same for it | Timeless |
+| Blog post | 博客文章 | The fourth | Article |
+| For readers who weren’t there | 写给没参与的人看 | The same for it | Narrative |
+| AI distill | AI 提炼 | Over the four formats the agent writes | AI mode, Smart |
+| Your agent writes it in about a minute. Uses quota. | 由 Agent 撰写，约一分钟，会消耗额度。 | Under the card, while one of the four is picked | Best quality |
+| Quick clean | 直接清洗 | The last format: the phone takes out the noise, no agent | Raw, Fast mode |
+| At once, nothing rewritten | 立即完成，不改写 | The same as under the others | 0 tokens |
+| Include | 包含内容 | The title over what goes in | Content, Scope |
+| This conversation | 当前对话 | The first row. Off when an artifact was opened | Chat, Session · 当前会话 |
+| Tool output left out | 不含工具输出 | Under This conversation, after its turns | Noise filtered |
+| Web links | 网页链接 | The addresses in it, each a source | Primary URLs, References |
+| Distill & sync | 整理并同步 | Goes all the way, without a stop | Start, Submit |
+| Distill & preview | 整理并预览 | The same button while Preview every time is on: it stops there | Next, Continue |
+| Preview every time | 每次都先预览 | On until you turn it off | Skip preview, Don’t show again |
+| Tap the text to edit | 点文字即可修改 | Under Preview | Review draft, Edit mode |
+| Turn into | 转换为 | Read aloud: the first button over the keyboard. It shows what the block is | Style, Format |
+| Heading | 标题 | A kind of block | Title, H1 |
+| Bulleted list | 项目列表 | The same | Unordered list |
+| Numbered list | 编号列表 | The same | Ordered list |
+| Checklist | 清单 | The same | To-do list, Tasks |
+| Bold | 加粗 | Read aloud, over the keyboard | Strong |
+| Redo | 重做 | The same | Repeat |
+| Hide keyboard | 收起键盘 | The same, at the end of the row | Done, Close |
+| Edited, not synced | 已修改，未同步 | Under the name of a note that was changed after its sync | Unsaved changes |
+| NotebookLM can’t replace a source. This goes there as a new one; remove the old one there. | NotebookLM 不支持替换来源。这份会作为新来源添加，旧的请在那边移除。 | Over the button, after such a change | Overwrite |
+| Sync as a new source | 作为新来源同步 | The button then | Update, Push changes |
+| Last note | 上次的笔记 | In the sheet, once something was synced. Opens the text of it | History |
+| Title in NotebookLM | 在 NotebookLM 中的标题 | Read aloud before the title of the note. Stands there while it is empty | Source name |
+| Goes with it | 一起同步 | The files and pages beside the note | Attachments |
+| Search notebooks | 搜索笔记本 | The field over the list | Find |
+| New notebook | 新建笔记本 | Pinned under the list | Create notebook, Add |
+| Used here | 用过的 | The notebooks this phone has synced to, newest first | Recent, Frequent |
+| All notebooks | 全部笔记本 | The rest | Other |
+| Choose | 选择 | In place of the name while none is picked | Select notebook |
+| Merged into note | 合并入笔记 | Under a Markdown file or a picture in the list of artifacts | Goes into the note |
+| Separate source | 单独作为来源 | The other choice for those two | Standalone |
+| Markdown, images | Markdown、图片 | The first line of that list, with the menu for the two | Text and media |
+| Audio · Auto-transcribed (speech only) | 音频 · 自动转写（需含人声） | Under a sound. NotebookLM keeps the words, not the sound | Audio file |
+| Web link · Added as source | 网页链接 · 作为独立来源 | Under a saved address, YouTube too | Bookmark |
+| HTML · Converts to PDF | HTML · 自动转 PDF | Under an HTML page. The phone opens it and makes the PDF | Converted, Exported |
+| SVG · Converts to PNG | SVG · 自动转 PNG | The same for a drawing | Rasterized |
+| Notebook · Converts to Markdown | Notebook · 自动转 Markdown | The same for .ipynb | Jupyter |
+| Code · Sent as Markdown | 代码 · 转为 Markdown 同步 | The same for code, JSON, YAML and a diff | Plain text |
+| Can’t sync yet | 暂不支持同步 | The title over what can’t be picked, at the end | Unsupported |
+| Local video isn’t supported by the API | API 暂不支持本地视频 | Why: a video file | Unsupported MIME type |
+| Format isn’t supported. Export as PDF first | 暂不支持此格式，建议先转 PDF | Why: Excel, Pages, Numbers, old Word and PowerPoint | The same |
+| Drive & local links can’t be imported via API | API 暂不支持 Drive 或本地链接 | Why: a Google Drive address or one of this network | Invalid URL |
+| Over NotebookLM’s 200 MB limit | 超过 200 MB 上限 | Why: too big | File too large |
+| NotebookLM doesn’t take this kind of file | NotebookLM 不支持这种文件 | Why: anything else, an archive or a program | Unsupported MIME type |
+| About a minute. | 约一分钟。 | Under the ring, while the agent writes | Please wait, Processing |
+| You can close this, it goes on. | 可以先关掉，会继续进行。 | After it, and under the sources on their way | Running in background |
+| Your agent is writing | Agent 正在撰写 | Under the note, before it is sent | Generating |
+| Sending | 正在发送 | A source on its way | Uploading |
+| NotebookLM is reading | NotebookLM 正在读取 | It has arrived and isn’t ready | Processing, Indexing |
+| Ready | 已就绪 | You can ask about it there | Active, Synced |
+| Couldn’t open this page | 无法打开这个网页 | NotebookLM got the address and could not read it. Under it, with Retry | Source failed |
+| NotebookLM couldn’t read this | NotebookLM 无法读取 | The same for a file, as a recording without speech | Processing failed |
+| This account can’t be used yet | 这个账号暂时不能用 | A work or school account | 403, Workspace not supported |
+| NotebookLM lets other apps in only with a personal Google account for now. | NotebookLM 目前只允许个人 Google 账号连接其他应用。 | The line under it | API preview |
+| Use another account | 换一个账号 | Google’s page again, with the list of accounts | Switch account |
+| Google signed you out | Google 登录已过期 | The token is gone | Session expired, 401 |
+| Your note is kept. Connect again and it goes on. | 笔记已保留，重新连接后继续。 | The line under it | Draft saved |
+| Your note is kept. | 笔记已保留。 | After the reason, when nothing went there | Draft saved |
+| Partly synced | 部分已同步 | Something is there, something failed | Completed with errors |
+| Connect again | 重新连接 | The button for it | Reconnect, Reauthorize |
+| Open NotebookLM once with this account | 先用这个账号打开一次 NotebookLM | The account has never been there | Account not found |
+| It sets itself up. Then come back, it goes on by itself. | 它会完成初始化，回来后会自动继续。 | The line under it | Initialize |
+| This notebook is full | 这个笔记本已满 | No more sources fit | Quota exceeded, 429 |
+| Take another one, or remove sources in NotebookLM. | 换一个，或在 NotebookLM 里删掉一些来源。 | The line under it | Limit reached |
+| Another notebook | 换一个笔记本 | The button for it | Pick another |
+| Use quick clean | 改用直接清洗 | The way without the computer | Switch |
+| Only what’s new | 只同步新内容 | A conversation that was synced before. Picked then | Incremental |
+| All of it | 全部内容 | The other choice. NotebookLM keeps the older note, too | Full |
+| Not connected | 未连接 | In Settings, before the first time | Disconnected |
+| Default notebook | 默认笔记本 | In Settings | Preferred |
+| Disconnect | 断开连接 | In Settings, in coral | Unlink, Log out |
+| Forgets the sign-in on this phone. To take it back everywhere, remove PocketIon in your Google Account. | 删除这部手机上的登录信息。如需彻底撤销，请在 Google 账号中移除 PocketIon。 | Under it | Revoke token |
+| The first one is made in your Google account. | 第一个会创建在你的 Google 账号里。 | Under No notebooks yet | Get started |
 | Tasks | 任务 | The agent’s list, as a card | task.md, Todo |
 | Table | 表格 | A table in an answer, before it is opened | Data |
 | Diagram | 图表 | A drawing in an answer, before it is opened | Chart, Mermaid |
@@ -1001,6 +1097,16 @@ That is iPhone. Android has the ripple.
 | Stopped after {what} | 工作 {what} 后停止 | A turn that was ended. what: 12s | Cancelled, Aborted |
 | Failed after {what} | 工作 {what} 后失败 | A turn that ended with an error. what: 12s | Error |
 | Pull request {what} | 拉取请求 {what} | The kind of a link, under its name. what: #42 · github.com | PR, Merge request |
+| Sync to {what} | 同步到 {what} | The menu, the sheet, its button. what: NotebookLM | Export to, Send to |
+| Synced to {what} | 已同步到 {what} | It is there and ready. what: the notebook | Success, Completed |
+| Adding to {what} | 正在添加到 {what} | While the sources go there. what: the notebook | Uploading, Pushing |
+| Open {what} | 打开 {what} | what: NotebookLM | Launch, Go to |
+| Open in {what} | 在 {what} 中打开 | what: NotebookLM | Launch, View |
+| Distilling {what} | 正在提炼{what} | While the agent writes. what: study notes · 学习笔记 | Generating, Processing |
+| Created {what} | 创建于 {what} | Under a notebook this phone hasn’t used. Google tells no more. what: Dec 3 | Updated |
+| Synced {what} | {what}同步过 | Under a notebook it has. what: 2h ago | Last sync |
+| {what} is offline. AI distill needs it. | {what} 已离线，AI 提炼需要它。 | Under the two ways. what: the computer | Host offline |
+| Google is busy. Trying again in {what} | Google 正忙，{what}后重试 | Too many at once. It waits by itself. what: 15s | Rate limit, Too many requests |
 | {what} document | {what} 文档 | The kind of a file, under its name. what: Word | .docx |
 | {what} plugin | {what} 插件 | A plugin the agent offers, as a card. what: its name | Extension |
 | Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |

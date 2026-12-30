@@ -86,7 +86,7 @@ public object ComputerWords {
  */
 public object PluginWords {
     public fun disconnectedTitle(hostName: String?, language: AppLanguage): String = when {
-        hostName.isNullOrBlank() -> language.t("Not connected", "未连接")
+        hostName.isNullOrBlank() -> UeWords.notConnected(language)
         ComputerWords.label(hostName, language) == UeWords.cloud(language) ->
             language.t("Plugins live on your computers", "插件在你的电脑上")
         else -> ComputerWords.isOffline(hostName, language)
