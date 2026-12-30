@@ -721,11 +721,37 @@ def run_ship_pipeline(args: argparse.Namespace) -> int:
     if record_step(report, "Open/Update GitHub PR", step_open_or_update_pr).status == "failed":
         return 1
 
+    def step_enable_auto_merge() -> tuple[str, str, str]:
+        if args.draft:
+            return "skipped", "Draft PR — auto-merge skipped", "gh pr merge --auto --squash"
+        if args.no_auto_merge:
+            return "skipped", "Disabled via --no-auto-merge", "gh pr merge --auto --squash"
+        if args.base != "main":
+            return "skipped", f"Non-main base ({args.base}) — auto-merge skipped", "gh pr merge --auto --squash"
+        pr_target = extract_pr_number(report.pr_url) or branch
+        cmd = ["gh", "pr", "merge", str(pr_target), "--auto", "--squash"]
+        rc_m, out_m = run_cmd(cmd)
+        if rc_m == 0:
+            return "passed", f"Enabled squash auto-merge for PR #{pr_target}", " ".join(cmd)
+        lowered = out_m.lower()
+        if "already enabled" in lowered or "is already" in lowered:
+            return "passed", f"Squash auto-merge already enabled for PR #{pr_target}", " ".join(cmd)
+        # Do not fail an already-created PR if auto-merge is not enabled on the repo or PR is already clean.
+        first_line = next((ln.strip() for ln in out_m.splitlines() if ln.strip()), f"exit {rc_m}")
+        return "skipped", f"Auto-merge not armed ({first_line})", " ".join(cmd)
+
+    record_step(report, "Enable PR auto-merge", step_enable_auto_merge)
+
     if args.json:
         print(json.dumps(report.__dict__, default=lambda o: o.__dict__, indent=2))
     else:
         print(f"\n[DONE] PR {report.pr_action}: {report.pr_url}", flush=True)
     return 0
+
+
+def extract_pr_number(pr_url: str) -> int | None:
+    match = re.search(r"/pull/(\d+)\b", pr_url or "")
+    return int(match.group(1)) if match else None
 
 
 class ShipPrSelfTests(unittest.TestCase):
@@ -769,6 +795,15 @@ class ShipPrSelfTests(unittest.TestCase):
         self.assertIn("无需新增用例：Covered by --self-test", body)
         self.assertIn("Repo verify.py gate", body)
 
+    def test_extract_pr_number_and_auto_merge_flag(self) -> None:
+        self.assertEqual(extract_pr_number("https://github.com/venciallee/PocketIon/pull/912"), 912)
+        self.assertIsNone(extract_pr_number(""))
+        parser = build_parser()
+        default_args = parser.parse_args(["--title", "chore(ci): test"])
+        self.assertFalse(default_args.no_auto_merge)
+        opt_out_args = parser.parse_args(["--title", "chore(ci): test", "--no-auto-merge"])
+        self.assertTrue(opt_out_args.no_auto_merge)
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="PocketIon automated review, build, commit, and PR workflow.")
@@ -783,6 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--test-gap-waiver", default="", help="Explicit waiver reason if test-gap-guard flags advice.")
     p.add_argument("--skip-builds", action="store_true", help="Skip platform builds when already verified in the same session.")
     p.add_argument("--draft", action="store_true", help="Open PR as a draft.")
+    p.add_argument("--no-auto-merge", action="store_true", help="Do not enable GitHub squash auto-merge after opening/updating the PR.")
     p.add_argument("--dry-run", action="store_true", help="Run review & build gates only; do not commit, push, or create PR.")
     p.add_argument("--json", action="store_true", help="Emit JSON report.")
     p.add_argument("--self-test", action="store_true", help="Run deterministic offline unit tests and exit.")

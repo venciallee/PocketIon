@@ -65,6 +65,7 @@ PY_COMPILE_FILES = [
     "scripts/release_version.py",
     "scripts/render-ue-spec.py",
     "scripts/macos_queue.py",
+    "scripts/ci_gate.py",
     "scripts/sync-antigravity-docs.py",
     "scripts/sync-upstream-rpc-catalog.py",
     "scripts/run-doc-sync-agent.py",
@@ -518,6 +519,19 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 command="python3 scripts/macos_queue.py --self-test",
                 summary="macos_queue.py --self-test failed",
                 tail_log=filter_noise_lines(mq_out)[-args.tail_lines :],
+            )
+
+    ci_gate_path = SCRIPTS_DIR / "ci_gate.py"
+    if ci_gate_path.exists():
+        cg_rc, cg_out = run_subprocess([sys.executable, str(ci_gate_path), "--self-test"])
+        if cg_rc != 0:
+            return GateResult(
+                name="spec",
+                status="failed",
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                command="python3 scripts/ci_gate.py --self-test",
+                summary="ci_gate.py --self-test failed",
+                tail_log=filter_noise_lines(cg_out)[-args.tail_lines :],
             )
 
     watch_runner_path = VERIFICATION_DIR / "watchos-simulator-runner.py"
