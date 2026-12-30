@@ -523,10 +523,13 @@ public final class NetworkPathObserver: NetworkReachabilityMonitoring, @unchecke
         if usesCellular { interfaces.append("cellular") }
         if usesWired { interfaces.append("wired") }
         if usesLoopback { interfaces.append("loopback") }
-        let sortedOtherNames = otherInterfaceNames
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .sorted()
+        let sortedOtherNames = Array(
+            Set(
+                otherInterfaceNames
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            )
+        ).sorted()
         if usesOther || !sortedOtherNames.isEmpty {
             // Explicitly include VPN / tunnel `.other` interfaces (e.g. utun*) even when Wi-Fi
             // or cellular is also active so VPN toggles or tunnel switches trigger clean socket resets.

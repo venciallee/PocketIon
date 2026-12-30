@@ -592,6 +592,11 @@ public class ConnectionDomainStore(
     private var isMonitoringNetwork: Boolean = false
     private var previousNetworkStatus: NetworkReachabilityStatus? = null
     @kotlin.concurrent.Volatile
+    internal var lastSettledNetworkFingerprint: String? = null
+    @kotlin.concurrent.Volatile
+    internal var lastNetworkRecoveryWasFromNoNetwork: Boolean = false
+    internal fun currentNetworkFingerprint(): String? = previousNetworkStatus?.interfaceFingerprintOrNull
+    @kotlin.concurrent.Volatile
     private var connectGeneration: Long = 0L
     private var isOptimisticInitialPairing: Boolean = false
     public var handshakeHardTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS
@@ -933,7 +938,14 @@ public class ConnectionDomainStore(
             onNetworkPathChanged?.invoke()
         }
         var shouldNotifyRecovery = false
+        var recoveredFromNoNetworkEvent = false
         var diagnosticEvent: Pair<String, String>? = null
+        if (!status.isSatisfied) {
+            lastSettledNetworkFingerprint = null
+            lastNetworkRecoveryWasFromNoNetwork = false
+        } else if (prevStatus == null) {
+            lastSettledNetworkFingerprint = nextFpBeforeUpdate
+        }
         _state.update { prev ->
             if (!status.isSatisfied) {
                 if (prev.isDeviceNetworkReachable) {
@@ -977,6 +989,7 @@ public class ConnectionDomainStore(
                     !prev.isNetworkingSuspended
                 ) {
                     shouldNotifyRecovery = true
+                    recoveredFromNoNetworkEvent = recoveredFromNoNetwork
                 }
                 val nextPhase = when {
                     prev.isNetworkingSuspended -> prev.lifecyclePhase
@@ -994,6 +1007,7 @@ public class ConnectionDomainStore(
         }
         diagnosticEvent?.let { (code, detail) -> recordDiagnosticEvent(code, detail) }
         if (shouldNotifyRecovery) {
+            lastNetworkRecoveryWasFromNoNetwork = recoveredFromNoNetworkEvent
             onNetworkRecovered?.invoke()
         }
     }

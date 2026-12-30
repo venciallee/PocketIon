@@ -2756,6 +2756,7 @@ extension AntigravitySessionStore {
 
         if !status.isSatisfied {
             // Device lost IP connectivity (e.g. elevator / Airplane Mode): stop all timers & streams (0 packets)
+            lastSettledNetworkFingerprint = nil
             recordConnectionDiagnostic(code: "network-lost", detail: "Device network path unsatisfied")
             cancelAllSummaryStreams()
             kmpEngine?.stopSummaryStream()
@@ -2776,6 +2777,9 @@ extension AntigravitySessionStore {
 
         // Network transitioned from unsatisfied -> satisfied, OR switched interfaces (Wi-Fi <-> 5G)
         let recoveredFromNoNetwork = (previous == .unsatisfied)
+        if previous == nil, let initialFp = status.interfaceFingerprint {
+            lastSettledNetworkFingerprint = initialFp
+        }
         let interfaceSwitched: Bool = {
             guard let prevFp = previous?.interfaceFingerprint,
                   let nextFp = status.interfaceFingerprint else {
@@ -2793,8 +2797,11 @@ extension AntigravitySessionStore {
                 detail: "Path \(status.interfaceFingerprint ?? "unknown") (expensive=\(status.isExpensiveOrConstrained))"
             )
             cancelPendingTargetRecheck()
-            cancelAllSummaryStreams()
-            let settleSeconds = interfaceSwitched ? networkHandoffSettleSeconds : 0.0
+            let settleSeconds = (interfaceSwitched && !recoveredFromNoNetwork) ? networkHandoffSettleSeconds : 0.0
+            if recoveredFromNoNetwork || settleSeconds <= 0 {
+                lastSettledNetworkFingerprint = status.interfaceFingerprint
+                cancelAllSummaryStreams()
+            }
             networkPathReconnectTask?.cancel()
             isRetryingAfterLostNetwork = isRetryingAfterLostNetwork || recoveredFromNoNetwork
             networkPathReconnectTask = Task { [weak self] in
@@ -2813,6 +2820,18 @@ extension AntigravitySessionStore {
                     }
                 }
                 guard let self, !Task.isCancelled, !self.isNetworkingSuspended, self.isDeviceNetworkReachable else { return }
+                if settleSeconds > 0 {
+                    let currentFp = self.lastNetworkStatus?.interfaceFingerprint
+                    if let settledFp = self.lastSettledNetworkFingerprint, currentFp == settledFp {
+                        self.recordConnectionDiagnostic(
+                            code: "network-handoff-absorbed",
+                            detail: "Transient interface bounce settled back to \(settledFp)"
+                        )
+                        return
+                    }
+                    self.lastSettledNetworkFingerprint = currentFp
+                    self.cancelAllSummaryStreams()
+                }
                 await self.reconnectNow(userInitiated: false)
             }
         }

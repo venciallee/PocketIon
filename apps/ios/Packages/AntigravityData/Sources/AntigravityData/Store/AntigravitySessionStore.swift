@@ -1483,6 +1483,7 @@ public final class AntigravitySessionStore {
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
     internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0, 4.0, 8.0]
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
+    @ObservationIgnored internal var lastSettledNetworkFingerprint: String? = nil
     @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step
     /// at the tail of the latest turn, protecting their `.waiting` badge from being clobbered by a
