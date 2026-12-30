@@ -83,6 +83,8 @@ import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.TurnChangesSummary
+import dev.antigravity.shared.model.TurnDiffReviewScope
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
@@ -1012,6 +1014,14 @@ public class AntigravityCoreCoordinator(
         failureWithoutClient = { connectionStore.state.value.failureWithoutClient },
         computerName = ::conversationComputerName,
     )
+
+    public val turnChangesStore: TurnChangesStore = TurnChangesStore(
+        language = ::appLanguage,
+        computerName = ::conversationComputerName,
+    )
+
+    public val turnChangesState: StateFlow<TurnChangesState>
+        get() = turnChangesStore.state
 
     public val orchestrationStore: OrchestrationAndSideChannelStore = OrchestrationAndSideChannelStore(
         onCapabilityError = ::reportCapabilityError,
@@ -16506,6 +16516,246 @@ public class AntigravityCoreCoordinator(
         }
         turnDiffLoadFailure?.let {
             connectionStore.recordDiagnosticEvent("Diff.failed", "kind=${it.kind} ${it.detail}")
+        }
+    }
+
+    /**
+     * Scope key isolating per-turn Changed Files caches by signed-in account and target host/cloud.
+     */
+    public fun turnChangesScopeKey(cascadeId: String): String {
+        val conn = connectionStore.state.value
+        val matched = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val hostPart = when {
+            matched?.isCloud == true -> "cloud"
+            !matched?.originInstanceUuid.isNullOrBlank() -> matched!!.originInstanceUuid!!.trim()
+            else -> conn.activeHost?.instanceId?.trim()?.ifEmpty { "default" } ?: "default"
+        }
+        return "${conn.activeAuthUser}|$hostPart"
+    }
+
+    /**
+     * Returns `true` when the computer hosting [cascadeId] is currently known to be offline.
+     */
+    public fun isConversationHostKnownOffline(cascadeId: String): Boolean {
+        if (isVerificationMode) return false
+        val conn = connectionStore.state.value
+        if (!conn.isDeviceNetworkReachable) return true
+        val matched = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        if (matched?.isCloud == true) {
+            return conn.hasPairedBackend && !conn.isCloudOnline && !conn.isConnected
+        }
+        val originUuid = matched?.originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() }
+        if (originUuid != null) {
+            val relayInstance = conn.availableRelayInstances.firstOrNull { it.uuid == originUuid }
+            if (relayInstance != null) {
+                return relayInstance.status != dev.antigravity.shared.protocol.RelayInstanceStatus.CONNECTED
+            }
+        }
+        return conn.hasPairedBackend && !conn.isConnected
+    }
+
+    /**
+     * Lazily requests `GetTurnDiff(stats_only = true)` for one ended turn, strictly serialized and
+     * cached in [turnChangesStore] (never touches [reviewStore]).
+     */
+    public fun requestTurnChangesSummary(
+        cascadeId: String,
+        stepIndex: Int,
+        forceRefresh: Boolean = false,
+    ) {
+        if (isVerificationMode || cascadeId.isBlank() || stepIndex < 0) return
+        val scopeKey = turnChangesScopeKey(cascadeId)
+        val matched = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        scope.launch {
+            try {
+                val client = connectionStore.activeClient() ?: return@launch
+                turnChangesStore.fetchSummaryIfNeeded(
+                    scopeKey = scopeKey,
+                    cascadeId = cascadeId,
+                    stepIndex = stepIndex,
+                    client = client,
+                    instanceUuidOverride = matched?.originInstanceUuid,
+                    isCloudHint = matched?.isCloud == true,
+                    forceRefresh = forceRefresh,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Handled internally inside TurnChangesStore; never crash background scope.
+            }
+        }
+    }
+
+    /**
+     * Opens the turn-scoped Review page for [summary], optionally focused on [focusFileUri].
+     *
+     * - If the turn's diff is already cached in memory, opens immediately even while offline.
+     * - If nothing is cached and the computer is known offline, stays in the conversation,
+     *   shows `<Computer> is offline` under the card, turns `Review` into `Retry`, and returns `false`.
+     * - Otherwise sets [TurnChangesState.activeReviewScope], starts loading (prioritizing [focusFileUri]
+     *   via `file_uris` first, then the rest), and returns `true`.
+     */
+    public fun openTurnDiffReview(
+        summary: TurnChangesSummary,
+        focusFileUri: String? = null,
+    ): Boolean {
+        val scopeKey = turnChangesScopeKey(summary.cascadeId)
+        val summaryKey = TurnChangesKey(scopeKey, summary.cascadeId, summary.requestStepIndex)
+        val hasCached = turnChangesStore.state.value.hasCachedFullDiff(
+            scopeKey = scopeKey,
+            cascadeId = summary.cascadeId,
+            stepIndex = summary.reviewStepIndex,
+        )
+        if (!hasCached && isConversationHostKnownOffline(summary.cascadeId)) {
+            val compName = conversationComputerName(summary.cascadeId)
+                ?.takeIf { it.isNotBlank() }
+                ?: UeWords.thisComputer(appLanguage())
+            turnChangesStore.showOfflineNotice(summaryKey, compName)
+            return false
+        }
+        val reviewScope = TurnDiffReviewScope(
+            cascadeId = summary.cascadeId,
+            summary = summary,
+            initialFocusFileUri = focusFileUri,
+        )
+        turnChangesStore.clearOfflineNotices(summary.cascadeId)
+        turnChangesStore.setActiveReviewScope(reviewScope)
+        if (!isVerificationMode) {
+            scope.launch {
+                try {
+                    loadScopedTurnDiff(scope = reviewScope, forceRefresh = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Handled internally inside TurnChangesStore; never crash background scope.
+                }
+            }
+        }
+        return true
+    }
+
+    public fun clearTurnDiffReviewScope() {
+        turnChangesStore.setActiveReviewScope(null)
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun loadScopedTurnDiff(
+        scope: TurnDiffReviewScope,
+        forceRefresh: Boolean = false,
+    ) {
+        if (isVerificationMode) return
+        val client = connectionStore.activeClient()
+        val scopeKey = turnChangesScopeKey(scope.cascadeId)
+        val matched = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == scope.cascadeId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, scope.cascadeId)
+        }
+        turnChangesStore.loadTurnDiffForReview(
+            scopeKey = scopeKey,
+            scope = scope,
+            client = client,
+            instanceUuidOverride = matched?.originInstanceUuid,
+            isCloudHint = matched?.isCloud == true,
+            forceRefresh = forceRefresh,
+        )
+    }
+
+    public fun allowTurnChangesRetry(cascadeId: String? = null) {
+        val scopeKey = cascadeId?.let { turnChangesScopeKey(it) }
+        turnChangesStore.allowRetryAfterReconnectOrReopen(scopeKey = scopeKey, cascadeId = cascadeId)
+    }
+
+    /**
+     * Starts an implementation plan from either its inline turn card or the Plan Review page.
+     *
+     * Invariants (`prompts/turn-cards.md`):
+     * - Two taps send at most one answer (`tryBeginProceedPlan` atomic guard).
+     * - Resolves ONLY a waiting step with `asksOnlyForReview` (and `!isSubagentWaitingStep`).
+     *   A command or file permission waiting beside the plan is NEVER approved here.
+     * - Falls back to sending `"Approved. Please proceed with the implementation plan."` while
+     *   preserving any unsent composer draft when no `asksOnlyForReview` step is pending.
+     * - Returns `true` if the proceed action was applied, `false` if skipped as duplicate/no-op.
+     */
+    @Throws(Throwable::class)
+    public suspend fun proceedArtifactPlan(
+        cascadeId: String,
+        artifactPath: String,
+    ): Boolean {
+        val targetPath = artifactPath.trim().ifEmpty { "/brain/implementation_plan.md" }
+        if (!reviewStore.tryBeginProceedPlan(targetPath)) return false
+        val activeSteps = chatState.value.stepsByCascadeId[cascadeId] ?: chatState.value.activeSteps
+        val waitingStep = activeSteps.lastOrNull { it.asksOnlyForReview && !it.isSubagentWaitingStep }
+        if (isVerificationMode) {
+            if (isInteractiveDemoMode && waitingStep != null) {
+                answerRequestLocally(
+                    cascadeId = cascadeId,
+                    stepIndex = waitingStep.stepIndex,
+                    approved = true,
+                    waitingInteractionKey = waitingStep.waitingInteractionKey,
+                )
+            }
+            reviewStore.proceedPlan(targetPath)
+            return true
+        }
+        val activeSummary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val settingsState = settingsStore.state.value
+        try {
+            notifyUserTaskDispatched()
+            var isApplied = true
+            if (cascadeId.isNotBlank() && waitingStep != null) {
+                isApplied = try {
+                    resolveWaitingInteraction(
+                        cascadeId = cascadeId,
+                        stepIndex = waitingStep.stepIndex,
+                        decision = InteractionDecision.AllowOnce,
+                        workspaceUri = activeSummary?.workspaceUri,
+                        instanceUuidOverride = activeSummary?.originInstanceUuid,
+                        stepOverride = waitingStep,
+                        failIfAlreadySettled = true,
+                    )
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (!ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(e)) throw e
+                    false
+                }
+            } else if (cascadeId.isNotBlank()) {
+                sendMessage(
+                    cascadeId = cascadeId,
+                    message = "Approved. Please proceed with the implementation plan.",
+                    workspaceUri = activeSummary?.workspaceUri.orEmpty(),
+                    modelId = settingsState.selectedModelId,
+                    effort = settingsState.selectedEffort,
+                    mode = settingsState.selectedMode,
+                    agentPersona = settingsState.selectedAgentPersona,
+                    isCloud = activeSummary?.isCloud == true,
+                    cloudProjectId = activeSummary?.cloudProjectId,
+                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                    localProjectId = if (activeSummary?.isCloud == true) null else activeSummary?.localProjectId,
+                    preserveDraftInput = true,
+                )
+            }
+            reviewStore.proceedPlan(targetPath)
+            return isApplied
+        } catch (e: CancellationException) {
+            reviewStore.clearProceedingPlan(targetPath)
+            throw e
+        } catch (t: Throwable) {
+            reviewStore.clearProceedingPlan(targetPath)
+            throw t
         }
     }
 

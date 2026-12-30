@@ -1894,9 +1894,195 @@
    "radius": 36,
    "is_interactive": true
   },
+  "v2-ds-turn-cards.dc.html": {
+   "x": 0,
+   "y": 6090,
+   "w": 1816,
+   "h": 3720,
+   "title": "做出来的东西，一样一张卡片",
+   "page": "content"
+  },
+  "v2-ds-turn-changes.dc.html": {
+   "x": 1896,
+   "y": 6090,
+   "w": 1816,
+   "h": 3476,
+   "title": "改了哪些文件，总在最后",
+   "page": "content"
+  },
+  "v2-ios-chat-cards.dc.html": {
+   "x": 3872,
+   "y": 6090,
+   "w": 390,
+   "h": 844,
+   "title": "三样东西和改动 · iPhone",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-plan.dc.html": {
+   "x": 4364,
+   "y": 6090,
+   "w": 390,
+   "h": 844,
+   "title": "计划等你点头 · iPhone",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-changes.dc.html": {
+   "x": 4856,
+   "y": 6090,
+   "w": 390,
+   "h": 844,
+   "title": "改了哪些文件 · iPhone",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-changes-open.dc.html": {
+   "x": 5348,
+   "y": 6090,
+   "w": 390,
+   "h": 844,
+   "title": "点开 · iPhone",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-changes-motion.dc.html": {
+   "x": 5840,
+   "y": 6090,
+   "w": 390,
+   "h": 844,
+   "title": "点开、滑动、收起，会动 · iPhone",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-cards-light.dc.html": {
+   "x": 3872,
+   "y": 7054,
+   "w": 390,
+   "h": 844,
+   "title": "三样东西和改动 · iPhone 浅色",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-plan-light.dc.html": {
+   "x": 4364,
+   "y": 7054,
+   "w": 390,
+   "h": 844,
+   "title": "计划等你点头 · iPhone 浅色",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-changes-light.dc.html": {
+   "x": 4856,
+   "y": 7054,
+   "w": 390,
+   "h": 844,
+   "title": "改了哪些文件 · iPhone 浅色",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-chat-changes-open-light.dc.html": {
+   "x": 5348,
+   "y": 7054,
+   "w": 390,
+   "h": 844,
+   "title": "点开 · iPhone 浅色",
+   "page": "content",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-and-chat-cards.dc.html": {
+   "x": 3872,
+   "y": 8018,
+   "w": 412,
+   "h": 915,
+   "title": "三样东西和改动 · Android",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-plan.dc.html": {
+   "x": 4364,
+   "y": 8018,
+   "w": 412,
+   "h": 915,
+   "title": "计划等你点头 · Android",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-changes.dc.html": {
+   "x": 4856,
+   "y": 8018,
+   "w": 412,
+   "h": 915,
+   "title": "改了哪些文件 · Android",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-changes-open.dc.html": {
+   "x": 5348,
+   "y": 8018,
+   "w": 412,
+   "h": 915,
+   "title": "点开 · Android",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-cards-light.dc.html": {
+   "x": 3872,
+   "y": 9053,
+   "w": 412,
+   "h": 915,
+   "title": "三样东西和改动 · Android 浅色",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-plan-light.dc.html": {
+   "x": 4364,
+   "y": 9053,
+   "w": 412,
+   "h": 915,
+   "title": "计划等你点头 · Android 浅色",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-changes-light.dc.html": {
+   "x": 4856,
+   "y": 9053,
+   "w": 412,
+   "h": 915,
+   "title": "改了哪些文件 · Android 浅色",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-chat-changes-open-light.dc.html": {
+   "x": 5348,
+   "y": 9053,
+   "w": 412,
+   "h": 915,
+   "title": "点开 · Android 浅色",
+   "page": "content",
+   "radius": 36,
+   "is_interactive": true
+  },
   "v2-ios-diff-review.dc.html": {
-   "x": 12262,
-   "y": 3463,
+   "x": 7470,
+   "y": 6090,
    "w": 390,
    "h": 844,
    "title": "这次会话的改动 · iPhone",
@@ -1905,8 +2091,8 @@
    "is_interactive": true
   },
   "v2-ios-file-diff.dc.html": {
-   "x": 12754,
-   "y": 3463,
+   "x": 7962,
+   "y": 6090,
    "w": 390,
    "h": 844,
    "title": "一个文件 · iPhone",
@@ -1915,8 +2101,8 @@
    "is_interactive": true
   },
   "v2-ios-diff-revert.dc.html": {
-   "x": 13246,
-   "y": 3463,
+   "x": 8454,
+   "y": 6090,
    "w": 390,
    "h": 844,
    "title": "撤销 · iPhone",
@@ -1925,8 +2111,8 @@
    "is_interactive": true
   },
   "v2-ios-diff-states.dc.html": {
-   "x": 13738,
-   "y": 3463,
+   "x": 8946,
+   "y": 6090,
    "w": 390,
    "h": 844,
    "title": "加载、失败、没有 · iPhone",
@@ -1935,8 +2121,8 @@
    "is_interactive": true
   },
   "v2-and-diff-review.dc.html": {
-   "x": 12262,
-   "y": 4427,
+   "x": 7470,
+   "y": 7054,
    "w": 412,
    "h": 915,
    "title": "这次会话的改动 · Android",
@@ -1945,8 +2131,8 @@
    "is_interactive": true
   },
   "v2-and-file-diff.dc.html": {
-   "x": 12754,
-   "y": 4427,
+   "x": 7962,
+   "y": 7054,
    "w": 412,
    "h": 915,
    "title": "一个文件 · Android",
@@ -1955,8 +2141,8 @@
    "is_interactive": true
   },
   "v2-and-diff-revert.dc.html": {
-   "x": 13246,
-   "y": 4427,
+   "x": 8454,
+   "y": 7054,
    "w": 412,
    "h": 915,
    "title": "撤销 · Android",
@@ -1965,8 +2151,8 @@
    "is_interactive": true
   },
   "v2-and-diff-states.dc.html": {
-   "x": 13738,
-   "y": 4427,
+   "x": 8946,
+   "y": 7054,
    "w": 412,
    "h": 915,
    "title": "加载、失败、没有 · Android",
@@ -1975,8 +2161,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts.dc.html": {
-   "x": 17248,
-   "y": 0,
+   "x": 10598,
+   "y": 6090,
    "w": 402,
    "h": 874,
    "title": "半屏 · iPhone",
@@ -1985,8 +2171,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-full.dc.html": {
-   "x": 17740,
-   "y": 0,
+   "x": 11090,
+   "y": 6090,
    "w": 402,
    "h": 874,
    "title": "展开 · iPhone",
@@ -1995,8 +2181,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-loading.dc.html": {
-   "x": 18232,
-   "y": 0,
+   "x": 11582,
+   "y": 6090,
    "w": 402,
    "h": 874,
    "title": "加载中 · iPhone",
@@ -2005,8 +2191,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-empty.dc.html": {
-   "x": 18724,
-   "y": 0,
+   "x": 12074,
+   "y": 6090,
    "w": 402,
    "h": 874,
    "title": "还没有 · iPhone",
@@ -2015,8 +2201,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-error.dc.html": {
-   "x": 19216,
-   "y": 0,
+   "x": 12566,
+   "y": 6090,
    "w": 402,
    "h": 874,
    "title": "加载失败 · iPhone",
@@ -2025,8 +2211,8 @@
    "is_interactive": true
   },
   "v2-ios-artifact-viewer.dc.html": {
-   "x": 19708,
-   "y": 0,
+   "x": 13058,
+   "y": 6090,
    "w": 390,
    "h": 844,
    "title": "打开一个 · iPhone",
@@ -2035,8 +2221,8 @@
    "is_interactive": true
   },
   "v2-ios-plan-review.dc.html": {
-   "x": 20200,
-   "y": 0,
+   "x": 13550,
+   "y": 6090,
    "w": 390,
    "h": 844,
    "title": "审计划 · iPhone",
@@ -2045,8 +2231,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-light.dc.html": {
-   "x": 17248,
-   "y": 994,
+   "x": 10598,
+   "y": 7084,
    "w": 402,
    "h": 874,
    "title": "半屏 · iPhone 浅色",
@@ -2055,8 +2241,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-full-light.dc.html": {
-   "x": 17740,
-   "y": 994,
+   "x": 11090,
+   "y": 7084,
    "w": 402,
    "h": 874,
    "title": "展开 · iPhone 浅色",
@@ -2065,8 +2251,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-loading-light.dc.html": {
-   "x": 18232,
-   "y": 994,
+   "x": 11582,
+   "y": 7084,
    "w": 402,
    "h": 874,
    "title": "加载中 · iPhone 浅色",
@@ -2075,8 +2261,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-empty-light.dc.html": {
-   "x": 18724,
-   "y": 994,
+   "x": 12074,
+   "y": 7084,
    "w": 402,
    "h": 874,
    "title": "还没有 · iPhone 浅色",
@@ -2085,8 +2271,8 @@
    "is_interactive": true
   },
   "v2-ios-artifacts-error-light.dc.html": {
-   "x": 19216,
-   "y": 994,
+   "x": 12566,
+   "y": 7084,
    "w": 402,
    "h": 874,
    "title": "加载失败 · iPhone 浅色",
@@ -2095,8 +2281,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts.dc.html": {
-   "x": 17248,
-   "y": 1988,
+   "x": 10598,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "半屏 · Android",
@@ -2105,8 +2291,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-full.dc.html": {
-   "x": 17740,
-   "y": 1988,
+   "x": 11090,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "展开 · Android",
@@ -2115,8 +2301,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-loading.dc.html": {
-   "x": 18232,
-   "y": 1988,
+   "x": 11582,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "加载中 · Android",
@@ -2125,8 +2311,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-empty.dc.html": {
-   "x": 18724,
-   "y": 1988,
+   "x": 12074,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "还没有 · Android",
@@ -2135,8 +2321,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-error.dc.html": {
-   "x": 19216,
-   "y": 1988,
+   "x": 12566,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "加载失败 · Android",
@@ -2145,8 +2331,8 @@
    "is_interactive": true
   },
   "v2-and-artifact-viewer.dc.html": {
-   "x": 19708,
-   "y": 1988,
+   "x": 13058,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "打开一个 · Android",
@@ -2155,8 +2341,8 @@
    "is_interactive": true
   },
   "v2-and-plan-review.dc.html": {
-   "x": 20200,
-   "y": 1988,
+   "x": 13550,
+   "y": 8078,
    "w": 412,
    "h": 915,
    "title": "审计划 · Android",
@@ -2165,8 +2351,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-light.dc.html": {
-   "x": 17248,
-   "y": 3023,
+   "x": 10598,
+   "y": 9113,
    "w": 412,
    "h": 915,
    "title": "半屏 · Android 浅色",
@@ -2175,8 +2361,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-full-light.dc.html": {
-   "x": 17740,
-   "y": 3023,
+   "x": 11090,
+   "y": 9113,
    "w": 412,
    "h": 915,
    "title": "展开 · Android 浅色",
@@ -2185,8 +2371,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-loading-light.dc.html": {
-   "x": 18232,
-   "y": 3023,
+   "x": 11582,
+   "y": 9113,
    "w": 412,
    "h": 915,
    "title": "加载中 · Android 浅色",
@@ -2195,8 +2381,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-empty-light.dc.html": {
-   "x": 18724,
-   "y": 3023,
+   "x": 12074,
+   "y": 9113,
    "w": 412,
    "h": 915,
    "title": "还没有 · Android 浅色",
@@ -2205,8 +2391,8 @@
    "is_interactive": true
   },
   "v2-and-artifacts-error-light.dc.html": {
-   "x": 19216,
-   "y": 3023,
+   "x": 12566,
+   "y": 9113,
    "w": 412,
    "h": 915,
    "title": "加载失败 · Android 浅色",
@@ -4858,6 +5044,25 @@
   "v2-and-longtext-composer.dc.html",
   "v2-and-longtext-sent.dc.html",
   "v2-and-longtext-page.dc.html",
+  "v2-ds-turn-cards.dc.html",
+  "v2-ds-turn-changes.dc.html",
+  "v2-ios-chat-cards.dc.html",
+  "v2-ios-chat-plan.dc.html",
+  "v2-ios-chat-changes.dc.html",
+  "v2-ios-chat-changes-open.dc.html",
+  "v2-ios-chat-changes-motion.dc.html",
+  "v2-ios-chat-cards-light.dc.html",
+  "v2-ios-chat-plan-light.dc.html",
+  "v2-ios-chat-changes-light.dc.html",
+  "v2-ios-chat-changes-open-light.dc.html",
+  "v2-and-chat-cards.dc.html",
+  "v2-and-chat-plan.dc.html",
+  "v2-and-chat-changes.dc.html",
+  "v2-and-chat-changes-open.dc.html",
+  "v2-and-chat-cards-light.dc.html",
+  "v2-and-chat-plan-light.dc.html",
+  "v2-and-chat-changes-light.dc.html",
+  "v2-and-chat-changes-open-light.dc.html",
   "v2-ios-diff-review.dc.html",
   "v2-ios-file-diff.dc.html",
   "v2-ios-diff-revert.dc.html",
@@ -5306,17 +5511,26 @@
   },
   "content3": {
    "kind": "title1",
-   "x": 12262,
-   "y": 3163,
-   "text": "改动",
-   "maxW": 1888,
+   "x": 0,
+   "y": 5790,
+   "text": "一轮的结果",
+   "maxW": 6230,
    "w": 240,
    "page": "content"
   },
   "content4": {
    "kind": "title1",
-   "x": 17248,
-   "y": -300,
+   "x": 7470,
+   "y": 5790,
+   "text": "改动",
+   "maxW": 1888,
+   "w": 240,
+   "page": "content"
+  },
+  "content5": {
+   "kind": "title1",
+   "x": 10598,
+   "y": 5790,
    "text": "Artifacts 和计划",
    "maxW": 3364,
    "w": 240,

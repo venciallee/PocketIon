@@ -1488,12 +1488,23 @@ public struct CascadeChatViewController: View {
                             )
                             : []
                         let hasFooterChrome = showFooter && isLatestReply && !stepIsActive && shouldAnimateLive
-                        let hasRefsChrome = !store.isVerificationMode
-                            && !(step.plannerResponse?.referencedFiles.isEmpty ?? true)
                         let hasVoiceChrome = !store.isVerificationMode && step.voiceSummary != nil
+                        let hasTurnChangesAnchor = !stepIsActive
+                            && store.turnChangesAnchor(
+                                forStepId: step.id,
+                                cascadeId: step.cascadeId,
+                                isRunning: store.isCascadeStreamingForDisplay
+                            )?.hasEditOrCommand == true
+                        let hasTurnDeliverables = !stepIsActive
+                            && !(store.turnDeliverablesSlot(
+                                forStepId: step.id,
+                                cascadeId: step.cascadeId,
+                                isRunning: store.isCascadeStreamingForDisplay
+                            )?.isEmpty ?? true)
                         let hasTrailingChrome = !namedAutomations.isEmpty
                             || hasFooterChrome
-                            || hasRefsChrome
+                            || hasTurnChangesAnchor
+                            || hasTurnDeliverables
                             || hasVoiceChrome
 
                         var seenBlockIds: Set<String> = []
@@ -3096,8 +3107,10 @@ public struct CascadeChatViewController: View {
         let bottomDockedApproval: (step: CascadeStep, req: RequestedInteraction)? = {
             guard !isStaticESDDFixtureView,
                   activePendingDraft == nil,
-                  !isTurnStopped,
-                  let waitingStep = activePendingWaitingStep,
+                  !isTurnStopped else { return nil }
+            let candidate = store.pendingWaitingSteps(for: store.activeCascadeId)
+                .last { !$0.isSubagentWaitingStep && !$0.asksOnlyForReview }
+            guard let waitingStep = candidate,
                   let waitingReq = waitingStep.effectiveRequestedInteraction,
                   waitingReq.kind != .askQuestion,
                   waitingReq.kind != .elicitation else { return nil }

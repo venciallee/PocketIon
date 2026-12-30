@@ -46,6 +46,7 @@ import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.TurnChangesAnchor
 import dev.antigravity.shared.model.UeConversationState
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
@@ -136,6 +137,9 @@ internal fun ChatTimelineRowItem(
     onUnpinBottomFollow: () -> Unit,
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenDiffReview: () -> Unit = {},
+    onOpenOverview: () -> Unit = {},
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit = {},
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -149,6 +153,9 @@ internal fun ChatTimelineRowItem(
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     renderAssistantProse: Boolean = true,
     overrideTopGapDp: Int? = null,
+    turnDeliverablesSlot: dev.antigravity.shared.model.TurnDeliverablesSlot? = null,
+    turnChangesAnchor: dev.antigravity.shared.model.TurnChangesAnchor? = null,
+    isTimelineScrolling: Boolean = false,
 ) {
     when (row) {
         is CascadeTimelineRow.EvidenceGroupHeader -> {
@@ -321,6 +328,9 @@ internal fun ChatTimelineRowItem(
                 scope = scope,
                 onPinAndScrollForSend = onPinAndScrollForSend,
                 onOpenPlanReview = onOpenPlanReview,
+                onOpenDiffReview = onOpenDiffReview,
+                onOpenOverview = onOpenOverview,
+                onOpenArtifact = onOpenArtifact,
                 onOpenFileDiff = onOpenFileDiff,
                 onOpenSwarmBoard = onOpenSwarmBoard,
                 onOpenActivityCenter = onOpenActivityCenter,
@@ -333,6 +343,9 @@ internal fun ChatTimelineRowItem(
                 onFork = onFork,
                 onDispatchWaitingDecision = onDispatchWaitingDecision,
                 openLinkInText = openLinkInText,
+                turnDeliverablesSlot = turnDeliverablesSlot,
+                turnChangesAnchor = turnChangesAnchor,
+                isTimelineScrolling = isTimelineScrolling,
             )
         }
     }
@@ -379,6 +392,9 @@ private fun ChatSingleStepTimelineRow(
     scope: CoroutineScope,
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenDiffReview: () -> Unit,
+    onOpenOverview: () -> Unit,
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit,
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -391,6 +407,9 @@ private fun ChatSingleStepTimelineRow(
     onFork: (Int, ForkConversationTarget) -> Unit,
     onDispatchWaitingDecision: (CascadeStep, InteractionDecision) -> Unit,
     openLinkInText: (String) -> Unit,
+    turnDeliverablesSlot: dev.antigravity.shared.model.TurnDeliverablesSlot?,
+    turnChangesAnchor: TurnChangesAnchor?,
+    isTimelineScrolling: Boolean,
 ) {
     val step = row.step
     val isTrailingItem = row.isTrailingItem
@@ -658,6 +677,27 @@ private fun ChatSingleStepTimelineRow(
                 )
                 draftState.updateDraft(restoredDraft)
                 coordinator.chatStore.setDraft(restoredDraft)
+            },
+            turnChangesSlot = if (turnDeliverablesSlot != null || turnChangesAnchor != null) {
+                { hasFooterActionsBelow ->
+                    TurnBottomCardsSlot(
+                        coordinator = coordinator,
+                        step = step,
+                        deliverablesSlot = turnDeliverablesSlot,
+                        changesAnchor = turnChangesAnchor,
+                        projectRoot = activeSummary?.workspaceUri,
+                        computerName = hostNameInSentences,
+                        isTimelineScrolling = isTimelineScrolling,
+                        hasFooterActionsBelow = hasFooterActionsBelow,
+                        onOpenDiffReview = onOpenDiffReview,
+                        onOpenPlanReview = onOpenPlanReview,
+                        onOpenOverview = onOpenOverview,
+                        onOpenArtifact = onOpenArtifact,
+                        onOpenLink = openLinkInText,
+                    )
+                }
+            } else {
+                null
             },
         )
     }

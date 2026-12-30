@@ -284,6 +284,7 @@ internal fun CascadeStepItemView(
     onEditAutomation: (AutomationItem) -> Unit = {},
     onOpenAutomationRun: (AutomationItem) -> Unit = {},
     onCancelAutomationRun: (AutomationItem) -> Unit = {},
+    turnChangesSlot: (@Composable (hasFooterActionsBelow: Boolean) -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -293,7 +294,8 @@ internal fun CascadeStepItemView(
     when {
         // 0. UE v3 Simple: docked approval / agent question above the composer is the sole waiting signal —
         // never repeat a duplicate "Waiting for your approval/answer" row inside the transcript.
-        isDockedLiveApproval && isActiveWaiting && effectiveInteraction != null -> Unit
+        // Plan review pauses (`asksOnlyForReview`) stay inline with their Proceed card and have no dock.
+        isDockedLiveApproval && isActiveWaiting && effectiveInteraction != null && !step.asksOnlyForReview -> Unit
 
         // 1. Run Command Approval / Executed Command Card (v2-ds-turn-expanded & Boards 054, 055, 089)
         (step.type == CortexStepType.RUN_COMMAND &&
@@ -370,7 +372,7 @@ internal fun CascadeStepItemView(
         }
 
         // 2. Unified Inline Approval Gate (Board 089)
-        isActiveWaiting && effectiveInteraction != null -> {
+        isActiveWaiting && effectiveInteraction != null && !step.asksOnlyForReview -> {
             if (effectiveInteraction.isUnrecognizedWireMember && effectiveInteraction.rawMemberKey.isNullOrBlank()) {
                 ProcessLayerStepRow(
                     text = tr(
@@ -394,6 +396,12 @@ internal fun CascadeStepItemView(
 
         // 2b. Resolved Ask History -> plain muted/secondary grey process-layer line (UE v3 Simple)
         !isActiveWaiting && !isSupersededWaiting && step.requestedInteraction != null &&
+            !(
+                (step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER) &&
+                    step.requestedInteraction?.kind == RequestedInteraction.MemberKind.APPROVAL_INTERACTION &&
+                    step.requestedInteraction?.isUnrecognizedWireMember != true &&
+                    step.requestedInteraction?.permission == null
+                ) &&
             (step.status == CortexStepStatus.DONE || step.status == CortexStepStatus.CANCELLED) -> {
             ResolvedAskHistoryRow(
                 step = step,
@@ -614,6 +622,7 @@ internal fun CascadeStepItemView(
                     isSessionStreaming = isSessionStreaming,
                     isLatestAssistantReply = isLatestAssistantReply,
                     renderProse = renderAssistantProse,
+                    turnChangesSlot = turnChangesSlot,
                 )
                 if (namedAutomations.isNotEmpty()) {
                     val currentLang = LocalAppLanguage.current
@@ -3654,6 +3663,7 @@ private fun PlannerResponseStepView(
     isSessionStreaming: Boolean = true,
     isLatestAssistantReply: Boolean = true,
     renderProse: Boolean = true,
+    turnChangesSlot: (@Composable (hasFooterActionsBelow: Boolean) -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -3884,7 +3894,11 @@ private fun PlannerResponseStepView(
             }
 
             // 32dp round action buttons (Copy · Quote · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
-            if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
+            val showsFooterActions = showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming
+            if (!isStepActivelyStreaming) {
+                turnChangesSlot?.invoke(showsFooterActions)
+            }
+            if (showsFooterActions) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
                     val isTurningOn = selectedFeedback != kind
                     onSelectFeedback(kind)
@@ -4145,55 +4159,6 @@ private fun PlannerResponseStepView(
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // Implementation Plan Artifact Card (Board 088)
-        if (planner.referencedFiles.any { it.contains("plan", ignoreCase = true) }) {
-            Surface(
-                modifier = Modifier
-                    .padding(top = style.spacing.s2)
-                    .fillMaxWidth()
-                    .testTag("card-artifact-plan"),
-                shape = RoundedCornerShape(style.radii.card),
-                color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                shadowElevation = 0.dp,
-                onClick = onOpenPlanReview,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s12),
-                ) {
-                    PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Description,
-                        slot = PocketIonAccentSlot.ION_BLUE,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(style.spacing.s2),
-                    ) {
-                        Text(
-                            text = tr("Implementation plan", "实施计划"),
-                            style = style.typography.titleSmall,
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = tr("Tap to review plan", "点击查看计划"),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                    Icon(
-                        imageVector = LineGlyphs.ChevronRight,
-                        contentDescription = UeWords.openPlan(LocalAppLanguage.current),
-                        tint = colors.inkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
             }
         }

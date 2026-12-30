@@ -553,8 +553,20 @@ extension AntigravitySessionStore {
         pendingWaitingSteps(for: activeCascadeId).last { $0.asksOnlyForReview && !$0.isSubagentWaitingStep }
     }
 
-    public func approveArtifactPlan(artifactPath: String = "/brain/implementation_plan.md") {
-        if let idx = activeArtifacts.firstIndex(where: { $0.artifactPath == artifactPath }) {
+    @discardableResult
+    public func approveArtifactPlan(
+        artifactPath: String = "/brain/implementation_plan.md",
+        navigateBackToChat: Bool = true
+    ) -> Bool {
+        let cid = activeCascadeId
+        let pathKey = TurnDeliverableResolver.normalizePathKey(artifactPath)
+        guard !pathKey.isEmpty else { return false }
+        let scopedKey = "\(cid)|\(pathKey)"
+        if proceedingPlanKeys.contains(scopedKey) || proceededPlanKeys.contains(scopedKey) {
+            return false
+        }
+        proceedingPlanKeys.insert(scopedKey)
+        if let idx = activeArtifacts.firstIndex(where: { TurnDeliverableResolver.normalizePathKey($0.artifactPath) == pathKey }) {
             activeArtifacts[idx].requestFeedback = false
             activeArtifacts[idx].summary = "Approved · \(planComments.count) comments addressed"
         }
@@ -564,7 +576,12 @@ extension AntigravitySessionStore {
         } else if isLiveApprovalTarget {
             sendMessageKeepingDraft("Approved. Please proceed with the implementation plan.")
         }
-        activeRoute = .cascadeChat(activeCascadeId)
+        proceedingPlanKeys.remove(scopedKey)
+        proceededPlanKeys.insert(scopedKey)
+        if navigateBackToChat {
+            activeRoute = .cascadeChat(activeCascadeId)
+        }
+        return true
     }
 
     // MARK: - Turn Diff Line-Level Review Actions (`UE12`)

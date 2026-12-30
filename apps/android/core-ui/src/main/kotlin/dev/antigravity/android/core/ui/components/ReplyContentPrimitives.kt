@@ -103,7 +103,7 @@ internal fun embedHostReason(refusal: EmbedSignInException? = null): String {
 }
 
 internal object ReplyContentMetrics {
-    val SurfaceShape = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
+    val SurfaceShape = RoundedCornerShape(UeSpec.Corner.REPLY.dp)
     val SurfacePadding = 16.dp
     val CaptionGap = 8.dp
     val CodeHeader = 44.dp
@@ -203,28 +203,63 @@ internal fun ReplyExpandCapsule(
     }
 }
 
-/** The one thing a row can do besides opening: a small tonal button. While it works, a ring takes its text's place. */
+/**
+ * Shared row action capsule (`Open`, `Review`, `Retry`, `Proceed`) with two looks:
+ * tonal (default) and prominent (`inkReading` fill with `canvasObsidian` ink).
+ * While working, a ring takes its text's place after 300ms without changing button width.
+ */
 @Composable
-internal fun ReplyRowButton(
+public fun ReplyRowButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isWorking: Boolean = false,
+    minHeight: Dp = LocalPocketIonStyle.current.metrics.filterPillHeight,
+    prominent: Boolean = false,
+    interactive: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val backgroundColor = when {
+        prominent -> colors.inkReading
+        minHeight >= UeSpec.Button.ROW.dp -> colors.surfaceCapsule
+        else -> colors.surfaceRowButton
+    }
+    val contentColor = if (prominent) colors.canvasObsidian else colors.inkReading
+    val showsRing = rememberWorkingRing(isWorking)
+    val capsuleModifier = Modifier
+        .clip(CircleShape)
+        .background(backgroundColor)
+        .heightIn(min = minHeight)
+        .padding(horizontal = style.spacing.s16)
+
+    if (!interactive) {
+        Box(
+            modifier = modifier.then(capsuleModifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            PocketIonWorkingContent(showsRing = showsRing, color = contentColor) { contentModifier ->
+                Text(text = text, style = style.reply.button, color = contentColor, maxLines = 1, modifier = contentModifier)
+            }
+        }
+        return
+    }
+
+    val touchMinHeight = if (minHeight >= UeSpec.Button.ROW.dp) UeSpec.Button.BAR.dp else minHeight
     Box(
         modifier = modifier
-            .clip(CircleShape)
-            .background(colors.surfaceRowButton)
+            .heightIn(min = touchMinHeight)
             .pocketIonWorking(isWorking, UeWords.whileItWorks(text, LocalAppLanguage.current))
-            .clickable(enabled = !isWorking, role = Role.Button, onClick = onClick)
-            .heightIn(min = style.metrics.filterPillHeight)
-            .padding(horizontal = style.spacing.s16),
+            .clickable(enabled = !isWorking, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        PocketIonWorkingContent(showsRing = rememberWorkingRing(isWorking), color = colors.inkReading) { contentModifier ->
-            Text(text = text, style = style.reply.button, color = colors.inkReading, maxLines = 1, modifier = contentModifier)
+        Box(
+            modifier = capsuleModifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            PocketIonWorkingContent(showsRing = showsRing, color = contentColor) { contentModifier ->
+                Text(text = text, style = style.reply.button, color = contentColor, maxLines = 1, modifier = contentModifier)
+            }
         }
     }
 }
@@ -242,6 +277,8 @@ internal fun ReplyRow(
     onClick: (() -> Unit)? = null,
     onHold: (() -> Unit)? = null,
     holdLabel: String? = null,
+    /** Set when [name] must never be cut (e.g. a file name in a turn's changed files). */
+    wrapsTitle: Boolean = false,
     /** Set when [detail] says why the file isn't here: a reason is never cut. */
     wrapsDetail: Boolean = false,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -269,16 +306,18 @@ internal fun ReplyRow(
                 text = name,
                 style = style.reply.rowTitle,
                 color = colors.inkReading,
-                maxLines = 1,
+                maxLines = if (wrapsTitle) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = detail,
-                style = style.reply.note,
-                color = colors.inkMuted,
-                maxLines = if (wrapsDetail) Int.MAX_VALUE else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (detail.isNotEmpty()) {
+                Text(
+                    text = detail,
+                    style = style.reply.note,
+                    color = colors.inkMuted,
+                    maxLines = if (wrapsDetail) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         trailing?.invoke(this)
     }

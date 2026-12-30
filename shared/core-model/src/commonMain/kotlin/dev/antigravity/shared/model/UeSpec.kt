@@ -50,8 +50,10 @@ public object UeSpec {
         public const val BOX: Int = 20
         /** Between the rows of a box */
         public const val BETWEEN: Int = 4
-        /** Picture, code block */
+        /** Picture, code block, anywhere but in a reply */
         public const val CONTENT: Int = 12
+        /** What stands in a reply: code, a file, a picture, what a turn made, the changed files */
+        public const val REPLY: Int = 12
         /** Code in a sentence */
         public const val IN_TEXT: Int = 4
         /** A sheet */
@@ -143,6 +145,20 @@ public object UeSpec {
         public const val CORNER: Int = 28
         /** Its edge to what is in it */
         public const val INSET: Int = 24
+    }
+
+    public object Changes {
+        /** The changed files of a turn, opened: at most this high. Four rows and a half */
+        public const val LIST: Int = 292
+        /** The end of that list that is cut fades over */
+        public const val FADE: Int = 32
+    }
+
+    public object Cards {
+        /** Between the cards at the end of a turn. The first is 16 under the answer, the last 8 above the actions */
+        public const val BETWEEN: Int = 8
+        /** The words beside a card’s button are at least this wide, more with larger text. Without that room the button goes under them */
+        public const val WORDS: Int = 144
     }
 
     public object Suggestion {
@@ -297,6 +313,8 @@ public object UeSpec {
         public const val TOAST_LINES_LARGE_TEXT: Int = 3
         /** A long name on a chip is shortened in the middle and keeps at least this many characters */
         public const val CHIP_NAME: Int = 12
+        /** Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts */
+        public const val CARDS: Int = 3
         /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
         public const val CHIP_LINES: Int = 3
     }
@@ -1095,10 +1113,20 @@ public object UeWords {
     public fun audio(language: AppLanguage): String = language.t("Audio", "音频")
     /** A page that runs, with its site under it. Not: URL, Link */
     public fun preview(language: AppLanguage): String = language.t("Preview", "预览")
-    /** The plan of the agent, as a card. Not: Implementation plan, implementation_plan.md */
+    /** The plan of the agent, as a card on the Watch. Not: implementation_plan.md */
     public fun planFile(language: AppLanguage): String = language.t("Plan", "计划")
+    /** The same on the phone: its card in a conversation, its page. Not: Implementation Plan, implementation_plan.md */
+    public fun implementationPlan(language: AppLanguage): String = language.t("Implementation plan", "实施计划")
     /** What the agent says it did, as a card. Not: walkthrough.md */
     public fun walkthroughFile(language: AppLanguage): String = language.t("Walkthrough", "变更说明")
+    /** Opens the card it stands on: a page, a document, a link. Not: View, Launch, Preview · 查看 */
+    public fun open(language: AppLanguage): String = language.t("Open", "打开")
+    /** The plan is fine, the agent starts on it. Antigravity’s own word, on the plan’s card and on its page. Not: Approve plan, Continue · 批准计划, 继续 */
+    public fun proceed(language: AppLanguage): String = language.t("Proceed", "开始执行")
+    /** Under the plan’s name after that. Not: Approved · 已批准 */
+    public fun proceeded(language: AppLanguage): String = language.t("Proceeded", "已开始执行")
+    /** Title of the review page, opened from one turn. Not: Conversation changes, Turn diff */
+    public fun turnChanges(language: AppLanguage): String = language.t("Changes in this turn", "这一轮的改动")
     /** The agent’s list, as a card. Not: task.md, Todo */
     public fun tasksFile(language: AppLanguage): String = language.t("Tasks", "任务")
     /** A table in an answer, before it is opened. Not: Data */
@@ -1372,6 +1400,8 @@ public object UeWords {
     public fun stoppedAfter(what: String, language: AppLanguage): String = language.t("Stopped after ${what}", "工作 ${what} 后停止")
     /** A turn that ended with an error. what: 12s. Not: Error */
     public fun failedAfter(what: String, language: AppLanguage): String = language.t("Failed after ${what}", "工作 ${what} 后失败")
+    /** The kind of a link, under its name. what: #42 · github.com. Not: PR, Merge request */
+    public fun pullRequest(what: String, language: AppLanguage): String = language.t("Pull request ${what}", "拉取请求 ${what}")
     /** The kind of a file, under its name. what: Word. Not: .docx */
     public fun whatDocument(what: String, language: AppLanguage): String = language.t("${what} document", "${what} 文档")
     /** A plugin the agent offers, as a card. what: its name. Not: Extension */

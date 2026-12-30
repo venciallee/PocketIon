@@ -69,6 +69,8 @@ import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.TurnChangeFileSummary
+import dev.antigravity.shared.model.TurnChangesSummary
 import dev.antigravity.shared.model.UnavailableAutomationHost
 import dev.antigravity.shared.model.WorkspaceInfo
 import dev.antigravity.shared.model.deriveLocalRevertFilePreviews
@@ -19901,6 +19903,106 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    /**
+     * Fetches lightweight per-turn changed-file statistics via `GetTurnDiff(stats_only = true)`.
+     *
+     * Never calls `GetTrajectoryFileDiffs` and never synthesizes guesses from steps.
+     * Excludes all `is_artifact_file == true` entries.
+     */
+    public suspend fun getTurnChanges(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String? = null,
+        isCloudHint: Boolean = false,
+    ): TurnChangesSummary {
+        val trimmedCid = cascadeId.trim()
+        val isCloud = channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            trimmedCid.isNotEmpty() &&
+            isKnownCloudCascade(trimmedCid, isCloud = isCloudHint)
+
+        // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/GetTurnDiff` (`stats_only = true`)
+        if (isCloud && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+            val candidates = buildDirectCloudConversationCandidates(trimmedCid)
+            var lastErrorDetail: String? = null
+            for (candidate in candidates) {
+                val reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
+                    conversationId = candidate,
+                    stepIndex = stepIndex,
+                    statsOnly = true,
+                )
+                val directRes = callDirectOnePlatformUnary(
+                    rpcMethod = "GetTurnDiff",
+                    requestBody = reqBytes,
+                    perCallTimeoutMs = 15_000L,
+                    allowNotFoundOn400 = true,
+                )
+                when (directRes) {
+                    is DirectOnePlatformUnaryResult.Ok -> {
+                        if (candidate.isNotEmpty()) {
+                            recordDirectCloudConversationMatch(trimmedCid, candidate)
+                        }
+                        val decoded = DirectOnePlatformCodec.decodeGetTurnDiffResponse(directRes.payload)
+                        val files = decoded.fileDiffs.mapNotNull { entry ->
+                            if (entry.isArtifactFile || entry.uri.isBlank()) return@mapNotNull null
+                            val add = entry.additions.coerceAtLeast(0)
+                            val del = entry.deletions.coerceAtLeast(0)
+                            TurnChangeFileSummary(
+                                uri = entry.uri,
+                                additions = add,
+                                deletions = del,
+                                hasLineCounts = add > 0 || del > 0,
+                            )
+                        }
+                        return TurnChangesSummary(
+                            cascadeId = trimmedCid,
+                            requestStepIndex = stepIndex,
+                            turnStartIndex = if (decoded.turnStartIndex > 0) decoded.turnStartIndex else stepIndex,
+                            turnEndIndexExclusive = decoded.turnEndIndexExclusive,
+                            files = files,
+                            totalAdditions = files.sumOf { it.additions },
+                            totalDeletions = files.sumOf { it.deletions },
+                        )
+                    }
+                    is DirectOnePlatformUnaryResult.NotFound -> {
+                        lastErrorDetail = directRes.detail
+                        continue
+                    }
+                    is DirectOnePlatformUnaryResult.Unavailable -> {
+                        lastErrorDetail = directRes.reason
+                        break
+                    }
+                }
+            }
+            val hasReachableDesktop = selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
+            if (!hasReachableDesktop) {
+                throw AntigravityRpcError.HttpError(
+                    503,
+                    lastErrorDetail ?: "Cloud GetTurnDiff unavailable",
+                )
+            }
+        }
+
+        // 2. Upstream Desktop `LanguageServerService/GetTurnDiff` (`statsOnly = true`, never `GetTrajectoryFileDiffs`)
+        val body = buildJsonObject {
+            put("conversationId", trimmedCid)
+            if (stepIndex >= 0) {
+                put("stepIndex", stepIndex)
+            }
+            put("statsOnly", true)
+        }
+        val res = callUnaryJson(
+            method = "GetTurnDiff",
+            body = body,
+            instanceUuidOverride = instanceUuidOverride,
+            allowCrossHostFailover = isCloud,
+        )
+        return V233RpcPayloadCodec.parseTurnChangesSummary(
+            response = res,
+            cascadeId = trimmedCid,
+            requestStepIndex = stepIndex,
+        )
+    }
+
     public suspend fun getTurnDiff(
         cascadeId: String,
         turnNumber: Int? = null,
@@ -19908,8 +20010,10 @@ public class AntigravityKmpRpcClient(
         instanceUuidOverride: String? = null,
         stepIndex: Int? = null,
         isCloudHint: Boolean = false,
+        fileUris: List<String> = emptyList(),
     ): List<FilePatchDiff> {
         val trimmedCid = cascadeId.trim()
+        val cleanedFileUris = fileUris.mapNotNull { it.trim().takeIf { u -> u.isNotEmpty() } }
         val isCloud = channel == RemoteConnectionChannel.CLOUD_RELAY &&
             trimmedCid.isNotEmpty() &&
             isKnownCloudCascade(trimmedCid, isCloud = isCloudHint)
@@ -19923,6 +20027,7 @@ public class AntigravityKmpRpcClient(
                     conversationId = candidate,
                     stepIndex = stepIndex,
                     statsOnly = false,
+                    fileUris = cleanedFileUris,
                 )
                 val directRes = callDirectOnePlatformUnary(
                     rpcMethod = "GetTurnDiff",
@@ -19969,7 +20074,7 @@ public class AntigravityKmpRpcClient(
         }
 
         // 2. Upstream Desktop `LanguageServerService/GetTrajectoryFileDiffs` for full-conversation changed files
-        if (stepIndex == null) {
+        if (stepIndex == null && cleanedFileUris.isEmpty()) {
             try {
                 val trajectoryRes = callUnaryJson(
                     method = "GetTrajectoryFileDiffs",
@@ -19994,11 +20099,14 @@ public class AntigravityKmpRpcClient(
         }
 
         // 3. Upstream `LanguageServerService/GetTurnDiff` (or Companion Bridge / older host fallback)
-        //    Uses verified proto fields `conversationId` + optional `stepIndex` only (never invented keys).
+        //    Uses verified proto fields `conversationId`, optional `stepIndex`, and optional `fileUris`.
         val body = buildJsonObject {
             put("conversationId", trimmedCid)
             if (stepIndex != null && stepIndex >= 0) {
                 put("stepIndex", stepIndex)
+            }
+            if (cleanedFileUris.isNotEmpty()) {
+                put("fileUris", JsonArray(cleanedFileUris.map { JsonPrimitive(it) }))
             }
         }
         val res = callUnaryJson(

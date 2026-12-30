@@ -223,7 +223,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 |---|---|---|---|
 | A box | 22 | 20 | `Corner.box` |
 | Between the rows of a box | 0 | 4 | `Corner.between` |
-| Picture, code block | 12 | 12 | `Corner.content` |
+| Picture, code block, anywhere but in a reply | 12 | 12 | `Corner.content` |
+| What stands in a reply: code, a file, a picture, what a turn made, the changed files | 16 | 12 | `Corner.reply` |
 | Code in a sentence | 5 | 4 | `Corner.inText` |
 | A sheet | 44 | 28 | `Corner.sheet` |
 
@@ -280,6 +281,16 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | An alert. iPhone: the system’s | the system’s | 312 | `Alert.width` |
 | Its corner | the system’s | 28 | `Alert.corner` |
 | Its edge to what is in it | the system’s | 24 | `Alert.inset` |
+
+| Changes | iPhone | Android | Name |
+|---|---|---|---|
+| The changed files of a turn, opened: at most this high. Four rows and a half | 274 | 292 | `Changes.list` |
+| The end of that list that is cut fades over | 32 | 32 | `Changes.fade` |
+
+| Cards | iPhone | Android | Name |
+|---|---|---|---|
+| Between the cards at the end of a turn. The first is 16 under the answer, the last 8 above the actions | 8 | 8 | `Cards.between` |
+| The words beside a card’s button are at least this wide, more with larger text. Without that room the button goes under them | 144 | 144 | `Cards.words` |
 
 | Suggestion | iPhone | Android | Name |
 |---|---|---|---|
@@ -373,6 +384,7 @@ Grey rows while a list comes, each as high as the one it stands for: 5 (`Limit.s
 Lines of a toast: 2 (`Limit.toastLines`).
 Lines of a toast in the accessibility text sizes, on Android from 150 %: 3 (`Limit.toastLinesLargeText`).
 A long name on a chip is shortened in the middle and keeps at least this many characters: 12 (`Limit.chipName`).
+Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts: 3 (`Limit.cards`).
 Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls: 3 (`Limit.chipLines`).
 
 | Grey bars |  | Name |
@@ -466,6 +478,7 @@ A toast stays 2 s, with a button 3 s, one that explains in sentences what went w
 | You can undo it | Do it at once. A toast with Undo | Archive, Pin, Mark as read |
 | You can’t undo it, and you may not expect it | Ask first, with the system’s alert. The button names the act: Delete | Delete a conversation, remove a computer, revert a file |
 | You asked for just that | Don’t ask again | Stop, Sign out with nothing unsent |
+| It wants your word on its plan | Proceed, on the plan’s card. No panel: what you want changed you write in the composer | An implementation plan |
 | The agent wants to do it | The panel on the composer: Allow or Deny. Risky ones say why | Commands, files outside the project |
 
 ### Under the finger
@@ -862,8 +875,13 @@ That is iPhone. Android has the ripple.
 | Video | 视频 | The same | Movie, MP4 |
 | Audio | 音频 | The same | Sound, MP3 |
 | Preview | 预览 | A page that runs, with its site under it | URL, Link |
-| Plan | 计划 | The plan of the agent, as a card | Implementation plan, implementation_plan.md |
+| Plan | 计划 | The plan of the agent, as a card on the Watch | implementation_plan.md |
+| Implementation plan | 实施计划 | The same on the phone: its card in a conversation, its page | Implementation Plan, implementation_plan.md |
 | Walkthrough | 变更说明 | What the agent says it did, as a card | walkthrough.md |
+| Open | 打开 | Opens the card it stands on: a page, a document, a link | View, Launch, Preview · 查看 |
+| Proceed | 开始执行 | The plan is fine, the agent starts on it. Antigravity’s own word, on the plan’s card and on its page | Approve plan, Continue · 批准计划, 继续 |
+| Proceeded | 已开始执行 | Under the plan’s name after that | Approved · 已批准 |
+| Changes in this turn | 这一轮的改动 | Title of the review page, opened from one turn | Conversation changes, Turn diff |
 | Tasks | 任务 | The agent’s list, as a card | task.md, Todo |
 | Table | 表格 | A table in an answer, before it is opened | Data |
 | Diagram | 图表 | A drawing in an answer, before it is opened | Chart, Mermaid |
@@ -982,6 +1000,7 @@ That is iPhone. Android has the ripple.
 | {what} done | 已完成 {what} | How far the plan is. what: 1 of 3 | Step 1 of 3, Progress |
 | Stopped after {what} | 工作 {what} 后停止 | A turn that was ended. what: 12s | Cancelled, Aborted |
 | Failed after {what} | 工作 {what} 后失败 | A turn that ended with an error. what: 12s | Error |
+| Pull request {what} | 拉取请求 {what} | The kind of a link, under its name. what: #42 · github.com | PR, Merge request |
 | {what} document | {what} 文档 | The kind of a file, under its name. what: Word | .docx |
 | {what} plugin | {what} 插件 | A plugin the agent offers, as a card. what: its name | Extension |
 | Add them in Antigravity on {what}. | 请在 {what} 的 Antigravity 中添加。 | The line under No plugins yet, No skills yet, No rules yet, No custom agents yet. what: the computer’s name | The title alone |

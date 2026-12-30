@@ -897,7 +897,7 @@ fun StepMediaThumbnailTile(
     }
 }
 
-private val PICTURE_SHAPE = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
+private val PICTURE_SHAPE = RoundedCornerShape(UeSpec.Corner.REPLY.dp)
 private val PICTURE_MAX_HEIGHT = 360.dp
 private val IMAGE_PREVIEW_CAPTION_CLEARANCE = 104.dp
 private val IMAGE_PREVIEW_STATUS_PILL_BOTTOM = 112.dp
@@ -1051,7 +1051,7 @@ internal fun MarkdownInlineImageCard(
         isOnWeb || lower.startsWith("data:") -> ReplyFailedRow(
             name = name,
             reason = tr("Couldn’t load this picture", "无法加载这张图片"),
-            actionLabel = if (isOnWeb) tr("Open", "打开") else null,
+            actionLabel = if (isOnWeb) UeWords.open(LocalAppLanguage.current) else null,
             onAction = onFallbackClick,
             modifier = modifier,
         )

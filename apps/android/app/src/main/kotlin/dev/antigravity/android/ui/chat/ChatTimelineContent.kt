@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
@@ -276,6 +277,9 @@ internal fun ChatTimelineListContent(
     scope: CoroutineScope,
     onPinAndScrollForSend: () -> Unit,
     onOpenPlanReview: () -> Unit,
+    onOpenDiffReview: () -> Unit = {},
+    onOpenOverview: () -> Unit = {},
+    onOpenArtifact: (dev.antigravity.shared.model.ArtifactSnapshot) -> Unit = {},
     onOpenFileDiff: (String, Int?) -> Unit,
     onOpenSwarmBoard: () -> Unit,
     onOpenActivityCenter: () -> Unit,
@@ -424,7 +428,7 @@ internal fun ChatTimelineListContent(
         ChatRowSpacingPolicy.topGapsDp(
             rows = renderedRows,
             isDrawnElsewhere = { step ->
-                step.isWaitingForUser && (
+                step.isWaitingForUser && !step.asksOnlyForReview && (
                     step.isToolOrPage || (
                         !coordinator.isVerificationMode &&
                             step.effectiveRequestedInteraction != null &&
@@ -450,6 +454,58 @@ internal fun ChatTimelineListContent(
     }
     val firstKnownStepIndex = chatState.activeSteps.firstOrNull()?.stepIndex
     val hasWorkspaceUri = !activeSummary?.workspaceUri.isNullOrBlank()
+    val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
+    val orchestrationState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
+    val turnChangesAnchorsByStepId = remember(chatState.activeSteps, isCascadeStreamingForDisplay) {
+        dev.antigravity.shared.model.TurnChangesAnchorResolver.resolve(
+            steps = chatState.activeSteps,
+            isConversationRunning = isCascadeStreamingForDisplay,
+        ).associateBy { it.anchorStepId }
+    }
+    val turnChangesAnchorStepIds = remember(turnChangesAnchorsByStepId) {
+        turnChangesAnchorsByStepId.values.filter { it.hasEditOrCommand }.map { it.anchorStepId }.toHashSet()
+    }
+    val isHostKnownOfflineForCards = !coordinator.isVerificationMode &&
+        coordinator.isConversationHostKnownOffline(activeCascadeId)
+    val offlineComputerForCards = if (isHostKnownOfflineForCards) {
+        hostNameInSentences.takeIf { it.isNotBlank() }
+            ?: dev.antigravity.shared.model.UeWords.thisComputer(lang)
+    } else {
+        null
+    }
+    val turnDeliverablesByStepId = remember(
+        chatState.activeSteps,
+        reviewState.artifacts,
+        reviewState.planComments.size,
+        reviewState.proceedingPlanPaths,
+        reviewState.proceededPlanPaths,
+        orchestrationState.overview.linkedPullRequests,
+        orchestrationState.resolvedPullRequests,
+        activeSummary?.workspaceUri,
+        isCascadeStreamingForDisplay,
+        offlineComputerForCards,
+        lang,
+    ) {
+        val overviewPrs = buildList {
+            addAll(orchestrationState.resolvedPullRequests.values)
+            addAll(orchestrationState.overview.linkedPullRequests)
+        }
+        dev.antigravity.shared.model.TurnDeliverableResolver.resolve(
+            steps = chatState.activeSteps,
+            remoteArtifacts = reviewState.artifacts,
+            overviewPullRequests = overviewPrs,
+            projectRoot = activeSummary?.workspaceUri,
+            isConversationRunning = isCascadeStreamingForDisplay,
+            planCommentCount = reviewState.planComments.size,
+            proceedingPlanPaths = reviewState.proceedingPlanPaths,
+            proceededPlanPaths = reviewState.proceededPlanPaths,
+            offlineComputerName = offlineComputerForCards,
+            language = lang,
+        )
+    }
+    val turnDeliverableStepIds = remember(turnDeliverablesByStepId) {
+        turnDeliverablesByStepId.keys.toHashSet()
+    }
     val virtualEntries = remember(
         renderedRows,
         rowTopGaps,
@@ -467,6 +523,8 @@ internal fun ChatTimelineListContent(
         automationsComputer,
         activeComputerId,
         firstKnownStepIndex,
+        turnChangesAnchorStepIds,
+        turnDeliverableStepIds,
     ) {
         flattenChatTimelineEntries(
             renderedRows = renderedRows,
@@ -486,6 +544,8 @@ internal fun ChatTimelineListContent(
             activeComputerId = activeComputerId,
             firstKnownStepIndex = firstKnownStepIndex,
             stepsProvider = { coordinator.chatState.value.activeSteps },
+            turnChangesAnchorStepIds = turnChangesAnchorStepIds,
+            turnDeliverableStepIds = turnDeliverableStepIds,
         )
     }
     val renderedRowIds = remember(virtualEntries) { virtualEntries.map { it.key } }
@@ -808,6 +868,9 @@ internal fun ChatTimelineListContent(
                                 onUnpinBottomFollow = { isAutoScrollPinnedToBottomState.value = false },
                                 onPinAndScrollForSend = onPinAndScrollForSend,
                                 onOpenPlanReview = onOpenPlanReview,
+                                onOpenDiffReview = onOpenDiffReview,
+                                onOpenOverview = onOpenOverview,
+                                onOpenArtifact = onOpenArtifact,
                                 onOpenFileDiff = onOpenFileDiff,
                                 onOpenSwarmBoard = onOpenSwarmBoard,
                                 onOpenActivityCenter = onOpenActivityCenter,
@@ -821,6 +884,13 @@ internal fun ChatTimelineListContent(
                                 onDispatchWaitingDecision = onDispatchWaitingDecision,
                                 renderAssistantProse = !isTrailingChrome,
                                 overrideTopGapDp = if (isTrailingChrome) 0 else null,
+                                turnDeliverablesSlot = (resolvedRow as? CascadeTimelineRow.SingleStep)?.let {
+                                    turnDeliverablesByStepId[it.step.id]
+                                },
+                                turnChangesAnchor = (resolvedRow as? CascadeTimelineRow.SingleStep)?.let {
+                                    turnChangesAnchorsByStepId[it.step.id]
+                                },
+                                isTimelineScrolling = listState.isScrollInProgress,
                             )
                         }
                     }

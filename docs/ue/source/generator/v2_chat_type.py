@@ -43,7 +43,7 @@ prev = lambda k, lang: k.bubble(PREV[lang][0]) + gap(20) + k.p(PREV[lang][1]) + 
 
 def done_items(k, lang):
     x = text(k, lang)
-    return k.bubble(x['ask']) + k.work(SUM) + x['reply'] + k.actions() + k.bg()
+    return k.bubble(x['ask']) + k.work(SUM) + x['reply'] + gap(PARA) + k.changes(2, 61, 4, lang == 'zh') + k.actions() + k.bg()
 
 
 def running_items(k, lang):
@@ -95,7 +95,7 @@ def report(k, lang, part=1, show='folded'):
         A2 = [k.h('3. Checks'), k.records(head_, rows), k.h('4. Still to watch'), k.p(f'The limiter lets requests through when Redis is down. Ship with these values and roll back on a {c("limiter_open")} alert:')]
     A2.append(k.code('yaml', f'default:\n  rate: 1000   {k.cm("# per second")}\n  burst: 200\n  on_error: {k.st("allow")}'))
     if part == 2:
-        return flow(*A2) + k.actions()
+        return flow(*A2, k.changes(1, 18, 4, lang == 'zh')) + k.actions()
     top = {'folded': lambda: k.work(TOTAL),
            'live': lambda: k.work('Worked for 52s · 3 commands') + k.p(note) + k.work('Worked for 5m 48s · 1 edit, 11 commands'),
            'open': lambda: k.work(TOTAL, True) + k.rail([('fail', k.step('Ran 3 commands', fail='1 failed')), ('note', note), ('fail', k.step('Edited 1 file, ran 11 commands', fail='2 failed'))]) + gap(PARA)}[show]()
@@ -129,7 +129,7 @@ AK = Chat('dark', 'and')
 ios_done = lambda th, lang='en': ios_screen(th, zhw(lang, prev(ios(th), lang) + done_items(ios(th), lang)))
 ios_run = lambda th, lang='en': ios_screen(th, zhw(lang, prev(ios(th), lang) + running_items(ios(th), lang)), True)
 ios_open = lambda th, lang='en': ios_screen(th, zhw(lang, open_items(ios(th), lang)), top=116, fade=True)
-ios_rep = lambda th, lang='en', part=1, show='folded': ios_screen(th, zhw(lang, report(ios(th), lang, part, show)), top=112, title='Limiter check', fade=part == 1)
+ios_rep = lambda th, lang='en', part=1, show='folded': ios_screen(th, zhw(lang, report(ios(th), lang, part, show)), top=112 if part == 1 else None, title='Limiter check', fade=part == 1)
 and_done = lambda: and_screen(prev(AK, 'en') + done_items(AK, 'en'))
 and_run = lambda: and_screen(prev(AK, 'en') + running_items(AK, 'en'), True)
 and_open = lambda: and_screen(open_items(AK, 'en'), top=116, fade=True)

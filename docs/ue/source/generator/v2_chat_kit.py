@@ -15,6 +15,7 @@ A table that doesn't fit: up to three columns become a list (the first is the ti
 goes under it), as SwiftUI's Table advises for iPhone. Four or more stay a table and swipe, all of it together. You can tell
 because the last column in view is cut and fades, and the line under it counts the columns. Names are never cut: they wrap."""
 from v2common import *
+from v2spec import UE
 import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
     import v2_steps_rail as SR
@@ -270,6 +271,50 @@ class Chat:
         """Several files share one surface, like a grouped list."""
         ln = f'<div style="height: 1px; margin-left: {52 if s.plat == "ios" else 56}px; background: {s.line}"></div>'
         return s.box(ln.join(rows))
+
+    def numbers(s, add, rem, size=None):
+        """Lines added and removed: green and red as on the review page, even digits, never broken."""
+        return (f'<span style="display: inline-flex; gap: 6px; flex: none; font-size: {size or s.z["ws"]}px; line-height: 1.34; font-variant-numeric: tabular-nums; white-space: nowrap">'
+                f'<span style="color: {tone(s.th, "emerald", True)}">+{add:,}</span><span style="color: {tone(s.th, "coral", True)}">−{rem:,}</span></span>')
+
+    def pill(s, word, size=None, solid=False, busy=False):
+        """The button on a surface, as high as one in a row (size: its text at 200 %). solid: the one answer the turn waits for. busy: its ring."""
+        ios, h_ = s.plat == 'ios', UE['size']['button']['row'][1 if s.plat == 'ios' else 2]
+        fs = size or (15 if ios else 14)
+        return (f'<button style="height: {round(size * 1.34) + 16 if size else h_}px; padding: 0 16px; border-radius: {h_ if size else h_ // 2}px; flex: none; {"position: relative; " if busy else ""}background: {s.t["cta_bg"] if solid else rgba(s.t["ink"], .07 if s.th == "light" else .11)}; color: {s.t["cta_fg"] if solid else s.t["ink"]}; '
+                f'font-size: {fs}px; font-weight: {600 if ios else 500}; white-space: nowrap">'
+                + (f'<span style="visibility: hidden">{word}</span><span style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center">{arc(s.th, 16, 1.8, s.t["cta_fg"] if solid else s.t["ink"])}</span>' if busy else word) + '</button>')
+
+    def card(s, glyph, name, sub, word=None, solid=False, busy=False, opens=False, under=None, big=False):
+        """One thing a turn made: its row and its button. A tap anywhere opens it; where the button does something else (solid),
+        an arrow behind the name says so. under: the words need the room, the button goes under them ('sub': beside the second line)."""
+        ios, z, t, m = s.plat == 'ios', s.z, s.t, 2 if big else 1
+        g = 12 if ios else 16
+        arrow = f'<span style="display: inline-flex; margin-left: 6px; vertical-align: {-1 * m}px">{ic("chev_r", 12 * m, t["muted"], 2.4)}</span>' if opens else ''
+        fs, ft = z['fs'] * m, z['foot'] * m
+        title = (f'<span style="font-size: {fs}px; line-height: {22 * m if not big else round(fs * 1.24)}px; color: {t["ink"]}; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: {3 if big else 2}; overflow: hidden">{name if not arrow else (name.rpartition(" ")[0] + " " if " " in name else "") + f'<span style="white-space: nowrap">{name.rpartition(" ")[2]}{arrow}</span>'}</span>')
+        clip = '' if big else 'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; '
+        subl = f'<span style="flex: 1; min-width: 0; font-size: {ft}px; line-height: {z["footl"] * m if not big else round(ft * 1.3)}px; color: {t["muted"]}; {clip}">{sub}</span>'
+        btn = s.pill(word or UE['words']['fixed']['open'][0], (26 if ios else 28) if big else None, solid, busy)
+        lead = f'<span style="width: {24 * m}px; height: {22 * m}px; display: flex; align-items: center; justify-content: center; flex: none">{fi(glyph, 20 * m, t["sec"])}</span>'
+        if not under:
+            return s.box(f'<div style="display: flex; align-items: center; gap: {g}px; min-height: {z["file"]}px; padding: 10px 16px; box-sizing: border-box">{lead}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">{title}<span style="display: flex">{subl}</span></span>{btn}</div>')
+        low = (f'<span style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: {4 if not big else 8}px">{subl}{btn}</span>' if under == 'sub'
+               else f'<span style="display: flex">{subl}</span><span style="display: flex; justify-content: flex-end; margin-top: {8 if not big else 12}px">{btn}</span>')
+        return s.box(f'<div style="display: flex; gap: {g}px; padding: 12px 16px; box-sizing: border-box">{lead}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">{title}{low}</span></div>')
+
+    def stack(s, *cards):
+        """What a turn made, in its order, and the changed files last."""
+        return gap(UE['size']['cards']['between'][1]).join(cards)
+
+    def changes(s, n, add, rem, zh=False, word=None, arrow=None, under=''):
+        """What the turn changed on disk, the last thing before the actions: one line, and what opens under it (v2_changes)."""
+        ios, h_ = s.plat == 'ios', UE['size']['row']['one'][1 if s.plat == 'ios' else 2]
+        w = UE['words']['counts']['filesChanged'][2 if zh else 0 if n == 1 else 1].replace('{n}', str(n))
+        arrow = arrow or f'<span style="display: flex; flex: none; transform: rotate({90 if under else 0}deg)">{ic("chev_r", 12, s.t["muted"], 2.4)}</span>'
+        return s.box(f'<div style="display: flex; align-items: center; gap: 8px; min-height: {h_}px; padding: 0 16px"><button aria-expanded="{str(bool(under)).lower()}" style="flex: 1; min-width: 0; height: {h_}px; display: flex; align-items: center; gap: 8px">'
+                     f'<span style="font-size: {s.z["ws"]}px; line-height: 1.34; font-weight: {600 if ios else 500}; color: {s.t["ink"]}; white-space: nowrap">{w}</span>{s.numbers(add, rem)}{arrow}</button>'
+                     f'{s.pill(word or UE["words"]["fixed"]["review"][1 if zh else 0])}</div>{under}')
 
     def pic(s, h_, tint='#E9EDF5', label='', w=None, bars=(30, 52, 70, 60, 92, 48, 34)):
         b = ''.join(f'<span style="flex: 1; height: {v}%; border-radius: 3px 3px 0 0; background: {"#255CE6" if v == max(bars) else "#B8C6E8"}"></span>' for v in bars)

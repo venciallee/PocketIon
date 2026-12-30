@@ -3407,7 +3407,15 @@ internal struct AssistantReplyTrailingView: View {
                 }
             }
 
-            if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive && !prose.isEmpty {
+            let showsFooterActions = showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive && !prose.isEmpty
+            TurnBottomCardsSlotView(
+                store: store,
+                step: step,
+                isStepActive: stepIsActive,
+                hasFooterActionsBelow: showsFooterActions
+            )
+
+            if showsFooterActions {
                 let canFork = store.canForkStep(
                     step,
                     isCloudConversation: isCloudConversation,
@@ -3434,24 +3442,6 @@ internal struct AssistantReplyTrailingView: View {
                         store.presentedSheet = .replyQuote(text: text)
                     }
                 )
-            }
-
-            if !store.isVerificationMode,
-               let refs = step.plannerResponse?.referencedFiles,
-               !refs.isEmpty {
-                ReferencedFilePillsRow(paths: refs) { tappedPath in
-                    let lower = tappedPath.lowercased()
-                    if lower.contains("plan") && lower.hasSuffix(".md") {
-                        store.currentRoute = .planReview
-                    } else if store.activeArtifacts.contains(where: { $0.artifactPath == tappedPath }) {
-                        store.presentedSheet = .richArtifactViewer(artifactPath: tappedPath)
-                    } else if ResolvedEmbedResource.isPreviewableArtifactPath(tappedPath) {
-                        parentInspectArtifact?(tappedPath)
-                    } else {
-                        MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(tappedPath))
-                    }
-                }
-                .padding(.top, gapBelowProse)
             }
 
             if !store.isVerificationMode, let voice = step.voiceSummary {
@@ -3661,7 +3651,15 @@ public struct CascadeStepCellView: View {
 
                             automationCards(in: prose, isStreaming: stepIsActive)
 
-                            if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive {
+                            let showsFooterActions = showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive
+                            TurnBottomCardsSlotView(
+                                store: store,
+                                step: step,
+                                isStepActive: stepIsActive,
+                                hasFooterActionsBelow: showsFooterActions
+                            )
+
+                            if showsFooterActions {
                                 let canFork = store.canForkStep(
                                     step,
                                     isCloudConversation: isCloudConversation,
@@ -3711,23 +3709,6 @@ public struct CascadeStepCellView: View {
                                 )
                             }
                         }
-                    }
-                    if !store.isVerificationMode,
-                       let refs = step.plannerResponse?.referencedFiles,
-                       !refs.isEmpty {
-                        ReferencedFilePillsRow(paths: refs) { tappedPath in
-                            let lower = tappedPath.lowercased()
-                            if lower.contains("plan") && lower.hasSuffix(".md") {
-                                store.currentRoute = .planReview
-                            } else if store.activeArtifacts.contains(where: { $0.artifactPath == tappedPath }) {
-                                store.presentedSheet = .richArtifactViewer(artifactPath: tappedPath)
-                            } else if ResolvedEmbedResource.isPreviewableArtifactPath(tappedPath) {
-                                openArtifactPreview(tappedPath)
-                            } else {
-                                MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(tappedPath))
-                            }
-                        }
-                        .padding(.top, gapBelowProse)
                     }
                     if !store.isVerificationMode, let voice = step.voiceSummary {
                         VoiceCallSummaryCardView(summary: voice)
@@ -3991,7 +3972,7 @@ public struct CascadeStepCellView: View {
             // UE v3 Simple: in live mode, the bottom docked approval/question panel is the sole waiting signal —
             // never draw a duplicate "Waiting for your approval below" divider inside the transcript.
             // Resolved asks render as quiet grey process lines ("You allowed … · 2m ago").
-            if let waitingReq = effectiveWaitingReq {
+            if let waitingReq = effectiveWaitingReq, !step.asksOnlyForReview {
                 let isDockedLiveApproval = shouldAnimateLive || (
                     store.pendingWaitingStep?.id == step.id
                         && waitingReq.kind != .askQuestion
@@ -4010,6 +3991,12 @@ public struct CascadeStepCellView: View {
                       let resolvedReq = step.requestedInteraction,
                       resolvedReq.kind != .askQuestion,
                       resolvedReq.kind != .elicitation,
+                      !(
+                          (step.type == .plannerResponse || step.type == .notifyUser)
+                              && resolvedReq.kind == .approvalInteraction
+                              && !resolvedReq.isUnrecognizedWireMember
+                              && resolvedReq.permission == nil
+                      ),
                       !(step.type == .runCommand && step.runCommand != nil && step.status != .cancelled) {
                 ProcessAskHistoryRowView(
                     kind: resolvedAskHistoryKind(for: step, requested: resolvedReq),

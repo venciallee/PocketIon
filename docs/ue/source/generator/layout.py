@@ -33,6 +33,7 @@ PAGES = [
         ('所有类型', 'chat-render|每一种内容', 'rich-markdown|文字、代码;rich-callouts|提示、公式;rich-embeds|文件、视频、音频;rich-media|图片;image-preview|图片，全屏;rich-html|网页;html-full|网页，全屏;rich-mermaid|流程图;mermaid-full|流程图，全屏'),
         ('表格', '', 'rich-table|很多列;table-groups|一个名字管几行;table-full|全屏;rich-table-motion|左右滑、展开，会动'),
         ('长文本', 'long-text|超长就收成卡片', 'longtext-composer|粘贴以后;longtext-sent|发出以后;longtext-page|打开;longtext-motion|从头到尾，会动'),
+        ('一轮的结果', 'turn-cards|做出来的东西，一样一张卡片;turn-changes|改了哪些文件，总在最后', 'chat-cards|三样东西和改动;chat-plan|计划等你点头;chat-changes|改了哪些文件;chat-changes-open|点开;ios:chat-changes-motion|点开、滑动、收起，会动'),
         ('改动', '', 'diff-review|这次会话的改动;file-diff|一个文件;diff-revert|撤销;diff-states|加载、失败、没有'),
         ('Artifacts 和计划', '', 'artifacts|半屏;artifacts-full|展开;artifacts-loading|加载中;artifacts-empty|还没有;artifacts-error|加载失败;artifact-viewer|打开一个;plan-review|审计划')]),
     ('composer', '输入框和审批', [

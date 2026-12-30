@@ -57,12 +57,12 @@ public struct ImplementationPlanReviewViewController: View {
 
     private var headerTitle: String {
         if store.isVerificationMode {
-            return lang.t("Implementation plan", "实施计划")
+            return PocketIonWords.implementationPlan(lang)
         }
         if let plan = livePlanArtifact, !plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return plan.title
         }
-        return lang.t("Implementation plan", "实施计划")
+        return PocketIonWords.implementationPlan(lang)
     }
 
     private var headerSubtitle: String {
@@ -391,7 +391,7 @@ public struct ImplementationPlanReviewViewController: View {
             .multilineTextAlignment(.center)
 
             PocketIonCapsuleButton(
-                lang.t("Approve plan", "批准计划"),
+                PocketIonWords.proceed(lang),
                 role: .prominent,
                 size: .large,
                 isFullWidth: true,

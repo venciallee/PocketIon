@@ -41,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -116,6 +117,7 @@ import dev.antigravity.shared.model.JupyterNotebookDocument
 import dev.antigravity.shared.model.PageContent
 import dev.antigravity.shared.model.SheetListFailure
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.TurnChangesFormatting
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.protocol.CapabilitySupportState
@@ -145,6 +147,8 @@ fun TurnDiffReviewScreen(
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
+    val turnChangesState by coordinator.turnChangesState.collectAsStateWithLifecycle()
+    val turnScope = turnChangesState.activeReviewScope
     val chatSlice by remember(coordinator) {
         coordinator.chatState
             .map { it.activeCascadeId to it.activeSteps }
@@ -157,8 +161,20 @@ fun TurnDiffReviewScreen(
     val scope = rememberCoroutineScope()
 
     val isVerify = coordinator.isVerificationMode
-    val activeCascadeId = chatSlice.first.ifBlank { if (isVerify) "cas-rate-limiter" else "" }
+    val activeCascadeId = turnScope?.cascadeId?.takeIf { it.isNotBlank() }
+        ?: chatSlice.first.ifBlank { if (isVerify) "cas-rate-limiter" else "" }
     val activeSteps = chatSlice.second
+    val turnScopeKey = remember(coordinator, activeCascadeId) { coordinator.turnChangesScopeKey(activeCascadeId) }
+    val scopedTurnState = if (turnScope != null) {
+        turnChangesState.diffStateFor(turnScopeKey, turnScope.cascadeId, turnScope.turnStepIndex)
+    } else {
+        null
+    }
+    DisposableEffect(coordinator) {
+        onDispose {
+            coordinator.clearTurnDiffReviewScope()
+        }
+    }
     val activeSummary by remember(coordinator, activeCascadeId) {
         coordinator.syncState
             .map { sync ->
@@ -182,39 +198,57 @@ fun TurnDiffReviewScreen(
         activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Conversation changes", "本次对话的改动")
     }
 
-    // Revert File (`GitDiscard` / `GitDiscardFile`) requires `HostCapability.GIT_VCS` (not `TURN_DIFF`).
+    // Revert File (`GitDiscard` / `GitDiscardFile`) requires `HostCapability.GIT_VCS` (not `TURN_DIFF`)
+    // and is always disabled in turn-scoped review because `GitDiscard` drops all uncommitted edits.
     var hostSupportsGitVcs by remember { mutableStateOf(false) }
-    var hasFinishedInitialLoad by remember(activeCascadeId) { mutableStateOf(false) }
+    var hasFinishedInitialLoad by remember(activeCascadeId, turnScope?.turnStepIndex) { mutableStateOf(false) }
     // Without a computer to ask a read ends at once and says nothing, so only one that got an answer counts.
-    var hasReadDiffs by remember(activeCascadeId) { mutableStateOf(isVerify || activeCascadeId.isBlank()) }
+    var hasReadDiffs by remember(activeCascadeId, turnScope?.turnStepIndex) { mutableStateOf(isVerify || activeCascadeId.isBlank()) }
     val computer = rememberConversationComputer(coordinator, activeSummary, activeCascadeId)
 
     val loadDiffs: suspend () -> Unit = {
         val started = android.os.SystemClock.elapsedRealtime()
         var outcome = "cancelled"
         try {
-            val latestSteps = coordinator.chatState.value.activeSteps
-            coordinator.reviewStore.hydrateFromStepsIfEmpty(latestSteps)
-            val client = coordinator.connectionStore.activeClient()
-            hostSupportsGitVcs = client?.capabilityProfile()?.supportState(HostCapability.GIT_VCS) ==
-                CapabilitySupportState.SUPPORTED
-            coordinator.connectionStore.recordDiagnosticEvent(
-                "Diff.start",
-                "client=${client != null} steps=${latestSteps.size}",
-            )
-            coordinator.reviewStore.refreshTurnDiff(
-                client = client,
-                cascadeId = activeCascadeId,
-                fallbackSteps = latestSteps,
-                instanceUuidOverride = activeSummary?.originInstanceUuid,
-                isCloudHint = activeSummary?.isCloud == true,
-            )
-            val failure = coordinator.reviewStore.state.value.turnDiffLoadFailure
-            hasReadDiffs = hasReadDiffs || (client != null && failure == null)
-            outcome = when {
-                client == null -> "noClient"
-                failure != null -> "failed kind=${failure.kind}"
-                else -> "resolved"
+            if (turnScope != null) {
+                val client = coordinator.connectionStore.activeClient()
+                coordinator.loadScopedTurnDiff(scope = turnScope, forceRefresh = false)
+                val scopedAfter = coordinator.turnChangesState.value.diffStateFor(
+                    turnScopeKey,
+                    turnScope.cascadeId,
+                    turnScope.turnStepIndex,
+                )
+                val scopedFailure = scopedAfter.failure
+                hasReadDiffs = hasReadDiffs || (client != null && scopedFailure == null)
+                outcome = when {
+                    client == null -> "noClient"
+                    scopedFailure != null -> "failed kind=${scopedFailure.kind}"
+                    else -> "resolved"
+                }
+            } else {
+                val latestSteps = coordinator.chatState.value.activeSteps
+                coordinator.reviewStore.hydrateFromStepsIfEmpty(latestSteps)
+                val client = coordinator.connectionStore.activeClient()
+                hostSupportsGitVcs = client?.capabilityProfile()?.supportState(HostCapability.GIT_VCS) ==
+                    CapabilitySupportState.SUPPORTED
+                coordinator.connectionStore.recordDiagnosticEvent(
+                    "Diff.start",
+                    "client=${client != null} steps=${latestSteps.size}",
+                )
+                coordinator.reviewStore.refreshTurnDiff(
+                    client = client,
+                    cascadeId = activeCascadeId,
+                    fallbackSteps = latestSteps,
+                    instanceUuidOverride = activeSummary?.originInstanceUuid,
+                    isCloudHint = activeSummary?.isCloud == true,
+                )
+                val failure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+                hasReadDiffs = hasReadDiffs || (client != null && failure == null)
+                outcome = when {
+                    client == null -> "noClient"
+                    failure != null -> "failed kind=${failure.kind}"
+                    else -> "resolved"
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -222,7 +256,15 @@ fun TurnDiffReviewScreen(
             outcome = "failed"
         } finally {
             hasFinishedInitialLoad = true
-            val files = coordinator.reviewStore.state.value.diffs
+            val files = if (turnScope != null) {
+                coordinator.turnChangesState.value.diffStateFor(
+                    turnScopeKey,
+                    turnScope.cascadeId,
+                    turnScope.turnStepIndex,
+                ).diffs
+            } else {
+                coordinator.reviewStore.state.value.diffs
+            }
             val elapsed = android.os.SystemClock.elapsedRealtime() - started
             coordinator.connectionStore.recordDiagnosticEvent(
                 "Diff.end",
@@ -232,19 +274,37 @@ fun TurnDiffReviewScreen(
     }
 
     // It runs again when there is a computer to ask.
-    LaunchedEffect(activeCascadeId, computer.canAnswer) {
+    LaunchedEffect(activeCascadeId, turnScope?.turnStepIndex, computer.canAnswer) {
         if (!isVerify && activeCascadeId.isNotBlank()) {
             loadDiffs()
         }
     }
     val retry = rememberPageRetry(coordinator, activeCascadeId)
-    val retryLoad: () -> Unit = { retry.run(computer, loadDiffs) }
-    val isLoadingDiffs = !isVerify && activeCascadeId.isNotBlank() &&
-        (reviewState.isLoadingTurnDiff || !hasFinishedInitialLoad)
-    val loadFailure = reviewState.turnDiffLoadFailure?.takeIf { !isVerify && !reviewState.isLoadingTurnDiff }
+    val retryLoad: () -> Unit = {
+        retry.run(computer) {
+            if (turnScope != null) {
+                coordinator.loadScopedTurnDiff(scope = turnScope, forceRefresh = true)
+            } else {
+                loadDiffs()
+            }
+        }
+    }
+    val isLoadingDiffs = if (turnScope != null) {
+        !isVerify && activeCascadeId.isNotBlank() && ((scopedTurnState?.isLoading == true) || !hasFinishedInitialLoad)
+    } else {
+        !isVerify && activeCascadeId.isNotBlank() &&
+            (reviewState.isLoadingTurnDiff || !hasFinishedInitialLoad)
+    }
+    val loadFailure = if (turnScope != null) {
+        scopedTurnState?.failure?.takeIf { !isVerify && !scopedTurnState.isLoading }
+    } else {
+        reviewState.turnDiffLoadFailure?.takeIf { !isVerify && !reviewState.isLoadingTurnDiff }
+    }
 
-    val diffs = remember(reviewState.diffs, activeSteps, isVerify) {
-        if (reviewState.diffs.isNotEmpty() || isVerify) {
+    val diffs = remember(turnScope, scopedTurnState?.diffs, reviewState.diffs, activeSteps, isVerify) {
+        if (turnScope != null) {
+            scopedTurnState?.diffs.orEmpty()
+        } else if (reviewState.diffs.isNotEmpty() || isVerify) {
             reviewState.diffs
         } else {
             FilePatchDiff.synthesizeFromSteps(activeSteps)
@@ -260,16 +320,22 @@ fun TurnDiffReviewScreen(
         computer = computer,
     )
     // The store forgets why a read failed as soon as the next one starts. The card stays until that one ends.
-    var lastFailure by remember(activeCascadeId) { mutableStateOf<DiffLoadFailure?>(null) }
+    var lastFailure by remember(activeCascadeId, turnScope?.turnStepIndex) { mutableStateOf<DiffLoadFailure?>(null) }
     SideEffect { if (loadFailure != null || (!isLoadingDiffs && !retry.isRunning)) lastFailure = loadFailure }
     val loading = rememberPocketIonLoadingState(isLoading = pageContent == PageContent.BARS)
-    val totalAdditions = remember(diffs) { diffs.sumOf { it.additions.coerceAtLeast(0) } }
-    val totalDeletions = remember(diffs) { diffs.sumOf { it.deletions.coerceAtLeast(0) } }
-    val canRevertLiveFiles = !isVerify && hostSupportsGitVcs
+    val totalAdditions = remember(diffs, turnScope) {
+        if (turnScope != null && diffs.isEmpty()) turnScope.summary.totalAdditions
+        else diffs.sumOf { it.additions.coerceAtLeast(0) }
+    }
+    val totalDeletions = remember(diffs, turnScope) {
+        if (turnScope != null && diffs.isEmpty()) turnScope.summary.totalDeletions
+        else diffs.sumOf { it.deletions.coerceAtLeast(0) }
+    }
+    val canRevertLiveFiles = !isVerify && turnScope == null && hostSupportsGitVcs
 
     // Expand the targeted/first file by default (matches Board 114 & keeps diff-line-29 immediately visible).
-    var expandedFileIndices by remember(activeCascadeId) {
-        val initial = reviewState.selectedDiffFileIndex.coerceAtLeast(0)
+    var expandedFileIndices by remember(activeCascadeId, turnScope?.turnStepIndex) {
+        val initial = if (turnScope != null) 0 else reviewState.selectedDiffFileIndex.coerceAtLeast(0)
         mutableStateOf(setOf(initial))
     }
 
@@ -293,15 +359,28 @@ fun TurnDiffReviewScreen(
     var showGoToFile by remember { mutableStateOf(false) }
     var showTopOverflow by remember { mutableStateOf(false) }
     var openedFilePath by remember { mutableStateOf<String?>(null) }
-    var didInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
+    var didInitialScroll by remember(activeCascadeId, turnScope?.turnStepIndex, turnScope?.initialFocusFileUri) {
+        mutableStateOf(false)
+    }
 
-    LaunchedEffect(headerItemIndices.isNotEmpty()) {
+    LaunchedEffect(headerItemIndices.size, diffs.size, turnScope?.initialFocusFileUri) {
         if (!didInitialScroll && headerItemIndices.isNotEmpty()) {
-            didInitialScroll = true
-            val initialIdx = reviewState.selectedDiffFileIndex.coerceIn(0, (diffs.size - 1).coerceAtLeast(0))
-            if (initialIdx !in expandedFileIndices) {
-                expandedFileIndices = expandedFileIndices + initialIdx
+            val focusUri = turnScope?.initialFocusFileUri
+            val focusIdx = if (!focusUri.isNullOrBlank()) {
+                diffs.indexOfFirst { FilePatchDiff.matchesFilePath(it.filePath, focusUri) }
+            } else {
+                -1
             }
+            if (!focusUri.isNullOrBlank() && focusIdx < 0) {
+                return@LaunchedEffect
+            }
+            didInitialScroll = true
+            val initialIdx = when {
+                focusIdx >= 0 -> focusIdx
+                turnScope != null -> 0
+                else -> reviewState.selectedDiffFileIndex.coerceIn(0, (diffs.size - 1).coerceAtLeast(0))
+            }
+            expandedFileIndices = if (focusIdx >= 0) setOf(focusIdx) else expandedFileIndices + initialIdx
             val target = headerItemIndices[initialIdx]
             if (target != null && target > 0) {
                 listState.scrollToItem(target)
@@ -311,7 +390,9 @@ fun TurnDiffReviewScreen(
 
     val goToFile: (Int) -> Unit = { fileIndex ->
         showGoToFile = false
-        coordinator.reviewStore.selectDiffFile(fileIndex)
+        if (turnScope == null) {
+            coordinator.reviewStore.selectDiffFile(fileIndex)
+        }
         expandedFileIndices = expandedFileIndices + fileIndex
         headerItemIndices[fileIndex]?.let { target ->
             scope.launch { listState.animateScrollToItem(target) }
@@ -337,11 +418,14 @@ fun TurnDiffReviewScreen(
             containerColor = colors.canvasObsidian,
             topBar = {
                 PocketIonTopAppBar(
-                    title = tr("Conversation changes", "本次对话的改动"),
+                    title = if (turnScope != null) UeWords.turnChanges(lang) else tr("Conversation changes", "本次对话的改动"),
                     modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
                         AntigravityBackButton(
-                            onClick = onBack,
+                            onClick = {
+                                coordinator.clearTurnDiffReviewScope()
+                                onBack()
+                            },
                             modifier = Modifier.testTag("btn-back-diff-review"),
                         )
                     },
@@ -443,6 +527,7 @@ fun TurnDiffReviewScreen(
                         fileCount = diffs.size,
                         additions = totalAdditions,
                         deletions = totalDeletions,
+                        isTurnScoped = turnScope != null,
                     )
 
                     // A banner that is tried again stays, with a ring in its button.
@@ -743,11 +828,13 @@ private fun DiffSummaryProportionalHeader(
     fileCount: Int,
     additions: Int,
     deletions: Int,
+    isTurnScoped: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val spacing = style.spacing
-    val fileLabel = if (fileCount == 1) tr("1 file", "1 个文件") else tr("$fileCount files", "$fileCount 个文件")
+    val formattedCount = TurnChangesFormatting.formatNumber(fileCount)
+    val fileLabel = if (fileCount == 1) tr("1 file", "1 个文件") else tr("$formattedCount files", "$formattedCount 个文件")
     val scopeLabel = tr("since your first message", "自首条消息起")
     val barDescription = tr("$additions added, $deletions removed", "新增 $additions 行，删除 $deletions 行")
 
@@ -770,15 +857,17 @@ private fun DiffSummaryProportionalHeader(
                 if (additions > 0 || deletions > 0) {
                     append(" · ")
                     withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffAdditionText)) {
-                        append("+$additions")
+                        append(TurnChangesFormatting.formatAdditions(additions))
                     }
                     append(" ")
                     withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffDeletionText)) {
-                        append("−$deletions")
+                        append(TurnChangesFormatting.formatDeletions(deletions))
                     }
                 }
-                withStyle(SpanStyle(color = colors.inkSecondary)) {
-                    append(" · $scopeLabel")
+                if (!isTurnScoped) {
+                    withStyle(SpanStyle(color = colors.inkSecondary)) {
+                        append(" · $scopeLabel")
+                    }
                 }
             },
             style = style.typography.bodyMedium.wholeLines(),

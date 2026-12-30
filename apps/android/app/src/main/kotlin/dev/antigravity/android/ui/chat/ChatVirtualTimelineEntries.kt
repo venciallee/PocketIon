@@ -175,6 +175,8 @@ internal fun flattenChatTimelineEntries(
     activeComputerId: String?,
     firstKnownStepIndex: Int?,
     stepsProvider: () -> List<CascadeStep>,
+    turnChangesAnchorStepIds: Set<String> = emptySet(),
+    turnDeliverableStepIds: Set<String> = emptySet(),
 ): List<ChatVirtualTimelineEntry> {
     if (renderedRows.isEmpty()) return emptyList()
     val out = ArrayList<ChatVirtualTimelineEntry>(renderedRows.size + 16)
@@ -235,10 +237,10 @@ internal fun flattenChatTimelineEntries(
             stepsProvider = stepsProvider,
         )
         val hasFooterRow = showFooterActions && isLatestReply && !isStepActivelyStreaming
-        val hasPlanCard = planner.referencedFiles.any { it.contains("plan", ignoreCase = true) }
-        val hasRefs = !isPictureMode && planner.referencedFiles.isNotEmpty()
+        val hasTurnChanges = !isStepActivelyStreaming && step.id in turnChangesAnchorStepIds
+        val hasTurnDeliverables = !isStepActivelyStreaming && step.id in turnDeliverableStepIds
         val hasVoice = !isPictureMode && step.voiceSummary != null
-        val hasTrailingChrome = hasFooterRow || hasPlanCard || hasRefs || hasVoice || namedAutomations.isNotEmpty()
+        val hasTrailingChrome = hasFooterRow || hasTurnChanges || hasTurnDeliverables || hasVoice || namedAutomations.isNotEmpty()
 
         val seenKeys = HashSet<String>(places.size)
         val lastIdx = places.lastIndex

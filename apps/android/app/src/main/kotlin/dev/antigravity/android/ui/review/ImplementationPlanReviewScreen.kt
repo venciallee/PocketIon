@@ -260,7 +260,7 @@ fun ImplementationPlanReviewScreen(
         if (effectiveMarkdown.isNotBlank()) {
             toast.shareArtifactPlainText(
                 context = context,
-                subject = livePlanArtifact?.title ?: lang.t("Implementation plan", "实施计划"),
+                subject = livePlanArtifact?.title ?: UeWords.implementationPlan(lang),
                 body = effectiveMarkdown,
             )
         }
@@ -279,7 +279,7 @@ fun ImplementationPlanReviewScreen(
         containerColor = colors.canvasObsidian,
         topBar = {
             PocketIonTopAppBar(
-                title = tr("Implementation plan", "实施计划"),
+                title = UeWords.implementationPlan(lang),
                 modifier = Modifier.statusBarsPadding(),
                 navigationIcon = {
                     PocketIonTopBarIconButton(
@@ -379,54 +379,19 @@ fun ImplementationPlanReviewScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     PocketIonPrimaryButton(
-                        text = tr("Approve plan", "批准计划"),
+                        text = UeWords.proceed(lang),
                         onClick = {
                             if (isApproving) return@PocketIonPrimaryButton
                             approvalError = null
-                            if (isVerify) {
-                                if (coordinator.isInteractiveDemoMode && waitingStep != null) {
-                                    coordinator.answerRequestLocally(
-                                        cascadeId = activeCascadeId,
-                                        stepIndex = waitingStep.stepIndex,
-                                        approved = true,
-                                        waitingInteractionKey = waitingStep.waitingInteractionKey,
-                                    )
-                                }
-                                coordinator.reviewStore.proceedPlan()
-                                onProceed()
-                                return@PocketIonPrimaryButton
-                            }
+                            val targetPath = livePlanArtifact?.artifactPath ?: "/brain/implementation_plan.md"
                             isApprovingHere = true
                             val askedAtMs = SystemClock.elapsedRealtime()
                             (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    coordinator.notifyUserTaskDispatched()
-                                    val targetWaiting = waitingStep
-                                    var isApplied = true
-                                    if (activeCascadeId.isNotBlank() && targetWaiting != null) {
-                                        isApplied = coordinator.answerWaitingStep(
-                                            cascadeId = activeCascadeId,
-                                            step = targetWaiting,
-                                            decision = InteractionDecision.AllowOnce,
-                                            summary = activeSummary,
-                                        )
-                                    } else if (activeCascadeId.isNotBlank()) {
-                                        coordinator.sendMessage(
-                                            cascadeId = activeCascadeId,
-                                            message = "Approved. Please proceed with the implementation plan.",
-                                            workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                                            modelId = settingsState.selectedModelId,
-                                            effort = settingsState.selectedEffort,
-                                            mode = settingsState.selectedMode,
-                                            agentPersona = settingsState.selectedAgentPersona,
-                                            isCloud = activeSummary?.isCloud == true,
-                                            cloudProjectId = activeSummary?.cloudProjectId,
-                                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                            localProjectId = if (activeSummary?.isCloud == true) null else activeSummary?.localProjectId,
-                                            preserveDraftInput = true,
-                                        )
-                                    }
-                                    coordinator.reviewStore.proceedPlan()
+                                    val isApplied = coordinator.proceedArtifactPlan(
+                                        cascadeId = activeCascadeId,
+                                        artifactPath = targetPath,
+                                    )
                                     // The user may have left already; do not navigate away from where they are now.
                                     if (scope.isActive) {
                                         if (isApplied) {
@@ -439,7 +404,7 @@ fun ImplementationPlanReviewScreen(
                                 } catch (t: Throwable) {
                                     if (scope.isActive && coordinator.hasAnswerFailed(activeCascadeId)) haptics.failed()
                                     approvalError = couldntBecause(
-                                        what = lang.t("approve the plan", "批准计划"),
+                                        what = lang.t("start the plan", "开始执行计划"),
                                         error = t,
                                         computerName = computer.name,
                                         isCloudRelay = coordinator.connectionState.value.activeHost?.channel ==
