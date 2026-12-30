@@ -186,7 +186,7 @@ private struct SelectableQuoteTextView: UIViewRepresentable {
                 extracted = ""
             }
             if selectedText != extracted {
-                DispatchQueue.main.async { [weak self] in
+                Task { @MainActor [weak self] in
                     self?.selectedText = extracted
                 }
             }

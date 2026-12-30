@@ -246,7 +246,7 @@ internal fun ChatLongTextOverlays(
             onQuote = { passage ->
                 val cleaned = passage.trim()
                 if (cleaned.isNotEmpty()) {
-                    val existing = coordinator.workspaceStore.state.value.composerAttachments
+                    val existing = coordinator.workspaceStore.state.value.attachedComposerChips
                     if (existing.none { it.isReplyQuote && it.decodedReplyQuote() == cleaned }) {
                         val chip = ComposerAttachmentChip.replyQuote(
                             id = "quote-${java.util.UUID.randomUUID().toString().lowercase()}",
