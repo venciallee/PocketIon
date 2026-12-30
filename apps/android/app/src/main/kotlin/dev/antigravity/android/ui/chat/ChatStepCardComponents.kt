@@ -282,6 +282,7 @@ internal fun CascadeStepItemView(
     onEditAutomation: (AutomationItem) -> Unit = {},
     onOpenAutomationRun: (AutomationItem) -> Unit = {},
     onCancelAutomationRun: (AutomationItem) -> Unit = {},
+    turnChangesSlot: (@Composable (hasFooterActionsBelow: Boolean) -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -611,6 +612,7 @@ internal fun CascadeStepItemView(
                     isSessionStreaming = isSessionStreaming,
                     isLatestAssistantReply = isLatestAssistantReply,
                     renderProse = renderAssistantProse,
+                    turnChangesSlot = turnChangesSlot,
                 )
                 if (namedAutomations.isNotEmpty()) {
                     val currentLang = LocalAppLanguage.current
@@ -3650,6 +3652,7 @@ private fun PlannerResponseStepView(
     isSessionStreaming: Boolean = true,
     isLatestAssistantReply: Boolean = true,
     renderProse: Boolean = true,
+    turnChangesSlot: (@Composable (hasFooterActionsBelow: Boolean) -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -3870,7 +3873,11 @@ private fun PlannerResponseStepView(
             }
 
             // 32dp round action buttons (Copy · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
-            if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
+            val showsFooterActions = showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming
+            if (!isStepActivelyStreaming) {
+                turnChangesSlot?.invoke(showsFooterActions)
+            }
+            if (showsFooterActions) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
                     val isTurningOn = selectedFeedback != kind
                     onSelectFeedback(kind)

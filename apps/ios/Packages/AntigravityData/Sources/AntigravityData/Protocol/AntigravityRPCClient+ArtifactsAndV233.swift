@@ -521,15 +521,118 @@ extension AntigravityRPCClient {
         )
     }
 
+    /// Fetches lightweight per-turn changed-file statistics via `GetTurnDiff(stats_only = true)`.
+    ///
+    /// Never calls `GetTrajectoryFileDiffs` and never synthesizes guesses from steps.
+    /// Excludes all `is_artifact_file == true` entries.
+    public func getTurnChanges(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String? = nil,
+        isCloudHint: Bool = false
+    ) async throws -> TurnChangesSummary {
+        let trimmedCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isCloud = channel == .cloudRelay
+            && !trimmedCid.isEmpty
+            && isKnownCloudCascade(trimmedCid, isCloudHint: isCloudHint)
+
+        // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/GetTurnDiff` (`stats_only = true`)
+        if isCloud && !directOnePlatformCloudUnsupported {
+            let candidates = buildDirectCloudConversationCandidates(for: trimmedCid)
+            var lastErrorDetail: String?
+            for candidate in candidates {
+                let reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
+                    conversationId: candidate,
+                    stepIndex: stepIndex,
+                    statsOnly: true
+                )
+                let directRes = try await callDirectOnePlatformUnary(
+                    rpcMethod: "GetTurnDiff",
+                    requestBody: reqBytes,
+                    timeoutInterval: 15.0,
+                    allowNotFoundOn400: true
+                )
+                switch directRes {
+                case .ok(let data):
+                    if !candidate.isEmpty {
+                        recordDirectCloudConversationMatch(bareOrRawId: trimmedCid, matchedId: candidate)
+                    }
+                    let decoded = DirectOnePlatformCodec.decodeGetTurnDiffResponse(data)
+                    let files = decoded.fileDiffs.compactMap { entry -> TurnChangeFileSummary? in
+                        guard !entry.isArtifactFile,
+                              !entry.uri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                        let add = max(0, entry.additions)
+                        let del = max(0, entry.deletions)
+                        return TurnChangeFileSummary(
+                            uri: entry.uri,
+                            additions: add,
+                            deletions: del,
+                            hasLineCounts: add > 0 || del > 0
+                        )
+                    }
+                    return TurnChangesSummary(
+                        cascadeId: trimmedCid,
+                        requestStepIndex: stepIndex,
+                        turnStartIndex: decoded.turnStartIndex > 0 ? decoded.turnStartIndex : stepIndex,
+                        turnEndIndexExclusive: decoded.turnEndIndexExclusive,
+                        files: files,
+                        totalAdditions: files.reduce(0) { $0 + $1.additions },
+                        totalDeletions: files.reduce(0) { $0 + $1.deletions }
+                    )
+                case .notFound(let detail):
+                    lastErrorDetail = detail
+                    continue
+                case .unavailable(let detail):
+                    lastErrorDetail = detail
+                    break
+                }
+            }
+            let hasReachableDesktop = selectReachableRelayUuid(
+                preferred: instanceUuidOverride,
+                allowCrossHostFailover: true
+            ) != nil
+            if !hasReachableDesktop {
+                throw AntigravityRPCError.httpError(
+                    statusCode: 503,
+                    body: lastErrorDetail ?? "Cloud GetTurnDiff unavailable"
+                )
+            }
+        }
+
+        // 2. Upstream Desktop `LanguageServerService/GetTurnDiff` (`statsOnly = true`, never `GetTrajectoryFileDiffs`)
+        var body: [String: JSONValue] = [
+            "conversationId": .string(trimmedCid),
+            "statsOnly": .bool(true)
+        ]
+        if stepIndex >= 0 {
+            body["stepIndex"] = .int(stepIndex)
+        }
+        let res = try await callUnaryJSON(
+            method: "GetTurnDiff",
+            body: body,
+            instanceUuidOverride: instanceUuidOverride,
+            allowCrossHostFailover: isCloud
+        )
+        return Self.parseTurnChangesSummary(
+            from: res,
+            cascadeId: trimmedCid,
+            requestStepIndex: stepIndex
+        )
+    }
+
     public func getTurnDiff(
         cascadeId: String,
         turnNumber: Int?,
         compareMode: DiffCompareMode = .turn,
         instanceUuidOverride: String? = nil,
         stepIndex: Int? = nil,
-        isCloudHint: Bool = false
+        isCloudHint: Bool = false,
+        fileUris: [String] = []
     ) async throws -> [FilePatchDiff] {
         let trimmedCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedFileUris = fileUris
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         let isCloud = channel == .cloudRelay
             && !trimmedCid.isEmpty
             && isKnownCloudCascade(trimmedCid, isCloudHint: isCloudHint)
@@ -542,7 +645,8 @@ extension AntigravityRPCClient {
                 let reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
                     conversationId: candidate,
                     stepIndex: stepIndex,
-                    statsOnly: false
+                    statsOnly: false,
+                    fileUris: cleanedFileUris
                 )
                 let directRes = try await callDirectOnePlatformUnary(
                     rpcMethod: "GetTurnDiff",
@@ -589,7 +693,7 @@ extension AntigravityRPCClient {
         }
 
         // 2. Upstream Desktop `LanguageServerService/GetTrajectoryFileDiffs` for full-conversation changed files
-        if stepIndex == nil {
+        if stepIndex == nil && cleanedFileUris.isEmpty {
             do {
                 let trajectoryRes = try await callUnaryJSON(
                     method: "GetTrajectoryFileDiffs",
@@ -612,12 +716,15 @@ extension AntigravityRPCClient {
         }
 
         // 3. Upstream `LanguageServerService/GetTurnDiff` (or Companion Bridge / older host fallback)
-        //    Uses verified proto fields `conversationId` + optional `stepIndex` only (never invented keys).
+        //    Uses verified proto fields `conversationId`, optional `stepIndex`, and optional `fileUris`.
         var body: [String: JSONValue] = [
             "conversationId": .string(trimmedCid)
         ]
         if let stepIndex, stepIndex >= 0 {
             body["stepIndex"] = .int(stepIndex)
+        }
+        if !cleanedFileUris.isEmpty {
+            body["fileUris"] = .array(cleanedFileUris.map { .string($0) })
         }
         let res = try await callUnaryJSON(
             method: "GetTurnDiff",
@@ -626,6 +733,63 @@ extension AntigravityRPCClient {
             allowCrossHostFailover: isCloud
         )
         return Self.parseFilePatchDiffs(from: res, defaultTurn: turnNumber ?? 1, defaultScope: compareMode)
+    }
+
+    internal static func parseTurnChangesSummary(
+        from response: [String: JSONValue],
+        cascadeId: String,
+        requestStepIndex: Int
+    ) -> TurnChangesSummary {
+        let turnStartIndex = response["turnStartIndex"]?.intValue ?? requestStepIndex
+        let turnEndIndexExclusive = response["turnEndIndexExclusive"]?.intValue ?? 0
+        var files: [TurnChangeFileSummary] = []
+
+        if let fileDiffsMap = response["fileDiffs"]?.objectValue {
+            let sortedKeys = fileDiffsMap.keys.sorted()
+            files = sortedKeys.compactMap { uriKey -> TurnChangeFileSummary? in
+                guard let obj = fileDiffsMap[uriKey]?.objectValue else { return nil }
+                if obj["isArtifactFile"]?.boolValue == true { return nil }
+                guard let path = nonEmptyString(uriKey) else { return nil }
+                let additions = max(0, obj["additions"]?.intValue ?? 0)
+                let deletions = max(0, obj["deletions"]?.intValue ?? 0)
+                return TurnChangeFileSummary(
+                    uri: path,
+                    additions: additions,
+                    deletions: deletions,
+                    hasLineCounts: additions > 0 || deletions > 0
+                )
+            }
+        } else if let rawFiles = response["files"]?.arrayValue ?? response["diffs"]?.arrayValue {
+            files = rawFiles.compactMap { entry -> TurnChangeFileSummary? in
+                guard let obj = entry.objectValue else { return nil }
+                if obj["isArtifactFile"]?.boolValue == true
+                    || obj["isKnowledgeFile"]?.boolValue == true
+                    || obj["isNoop"]?.boolValue == true {
+                    return nil
+                }
+                guard let path = nonEmptyString(obj["filePath"]?.stringValue)
+                    ?? nonEmptyString(obj["path"]?.stringValue)
+                    ?? nonEmptyString(obj["uri"]?.stringValue) else { return nil }
+                let additions = max(0, obj["additions"]?.intValue ?? 0)
+                let deletions = max(0, obj["deletions"]?.intValue ?? 0)
+                return TurnChangeFileSummary(
+                    uri: path,
+                    additions: additions,
+                    deletions: deletions,
+                    hasLineCounts: additions > 0 || deletions > 0
+                )
+            }
+        }
+
+        return TurnChangesSummary(
+            cascadeId: cascadeId,
+            requestStepIndex: requestStepIndex,
+            turnStartIndex: turnStartIndex,
+            turnEndIndexExclusive: turnEndIndexExclusive,
+            files: files,
+            totalAdditions: files.reduce(0) { $0 + $1.additions },
+            totalDeletions: files.reduce(0) { $0 + $1.deletions }
+        )
     }
 
     internal static func parseFilePatchDiffs(

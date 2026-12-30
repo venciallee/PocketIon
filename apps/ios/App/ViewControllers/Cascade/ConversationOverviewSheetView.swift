@@ -443,6 +443,7 @@ public struct ConversationOverviewSheetView: View {
             identifier: "btn-overview-open-diff-review"
         ) {
             store.presentedSheet = nil
+            store.clearTurnDiffReviewScope()
             store.activeRoute = .turnDiffReview
         }
         // It belongs to the box above it.

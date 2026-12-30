@@ -41,6 +41,8 @@ import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.TurnChangeFileSummary
+import dev.antigravity.shared.model.TurnChangesSummary
 import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.decodeResilientEnumOrDefault
 import kotlinx.serialization.json.JsonArray
@@ -1332,6 +1334,68 @@ internal object V233RpcPayloadCodec {
         }
 
     // MARK: - Turn Diff Review & Git VCS
+
+    /**
+     * Parses a `GetTurnDiffResponse` (from `GetTurnDiff(stats_only = true)`) into a lightweight
+     * [TurnChangesSummary], filtering out all `isArtifactFile == true` entries while preserving
+     * host order.
+     */
+    fun parseTurnChangesSummary(
+        response: JsonObject,
+        cascadeId: String,
+        requestStepIndex: Int,
+    ): TurnChangesSummary {
+        val turnStartIndex = response.int("turnStartIndex") ?: requestStepIndex
+        val turnEndIndexExclusive = response.int("turnEndIndexExclusive") ?: 0
+        val fileDiffsMap = response.obj("fileDiffs")
+        val files = if (fileDiffsMap != null) {
+            fileDiffsMap.entries.mapNotNull { (uriKey, rawValue) ->
+                val obj = rawValue as? JsonObject ?: return@mapNotNull null
+                if (obj.bool("isArtifactFile") == true) return@mapNotNull null
+                val path = nonEmpty(uriKey) ?: return@mapNotNull null
+                val additions = (obj.int("additions") ?: 0).coerceAtLeast(0)
+                val deletions = (obj.int("deletions") ?: 0).coerceAtLeast(0)
+                TurnChangeFileSummary(
+                    uri = path,
+                    additions = additions,
+                    deletions = deletions,
+                    hasLineCounts = additions > 0 || deletions > 0,
+                )
+            }
+        } else {
+            val rawFiles = response.arr("files") ?: response.arr("diffs")
+            rawFiles?.mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                if (obj.bool("isArtifactFile") == true ||
+                    obj.bool("isKnowledgeFile") == true ||
+                    obj.bool("isNoop") == true
+                ) {
+                    return@mapNotNull null
+                }
+                val path = nonEmpty(obj.str("filePath"))
+                    ?: nonEmpty(obj.str("path"))
+                    ?: nonEmpty(obj.str("uri"))
+                    ?: return@mapNotNull null
+                val additions = (obj.int("additions") ?: 0).coerceAtLeast(0)
+                val deletions = (obj.int("deletions") ?: 0).coerceAtLeast(0)
+                TurnChangeFileSummary(
+                    uri = path,
+                    additions = additions,
+                    deletions = deletions,
+                    hasLineCounts = additions > 0 || deletions > 0,
+                )
+            }.orEmpty()
+        }
+        return TurnChangesSummary(
+            cascadeId = cascadeId,
+            requestStepIndex = requestStepIndex,
+            turnStartIndex = turnStartIndex,
+            turnEndIndexExclusive = turnEndIndexExclusive,
+            files = files,
+            totalAdditions = files.sumOf { it.additions },
+            totalDeletions = files.sumOf { it.deletions },
+        )
+    }
 
     fun parseFilePatchDiffs(
         response: JsonObject,

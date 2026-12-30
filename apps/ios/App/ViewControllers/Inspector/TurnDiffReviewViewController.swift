@@ -183,8 +183,17 @@ public struct TurnDiffReviewViewController: View {
 
     private var isVerify: Bool { store.isVerificationMode }
 
+    private var turnScope: TurnDiffReviewScope? { store.activeTurnDiffReviewScope }
+
+    private var scopedTurnState: ScopedTurnDiffState? {
+        turnScope.map { store.scopedTurnDiffState(for: $0) }
+    }
+
     private var liveDiffs: [FilePatchDiff] {
         guard !isVerify else { return [] }
+        if let scoped = scopedTurnState {
+            return scoped.diffs
+        }
         return store.effectiveLiveTurnDiffs
     }
 
@@ -214,20 +223,30 @@ public struct TurnDiffReviewViewController: View {
     }
 
     /// Per-file discard is backed by verified Desktop `LanguageServerService/GitDiscard`
-    /// (Companion Bridge `GitDiscardFile` fallback), gated on `.gitVcs` (hidden on Cloud Direct).
+    /// (Companion Bridge `GitDiscardFile` fallback), gated on `.gitVcs` (hidden on Cloud Direct
+    /// and always disabled in turn-scoped review because `GitDiscard` drops all uncommitted edits).
     private func canRevert(_ file: DiffFileItem) -> Bool {
         guard !isVerify,
+              turnScope == nil,
               !store.isActiveSessionCloud,
               store.isCapabilitySupportedOnActiveHost(.gitVcs) else { return false }
         return store.activeTurnDiffs.contains { $0.filePath == file.sourcePath }
     }
 
     private var isLoadingLiveDiffs: Bool {
-        !isVerify && (store.isLoadingTurnDiffs || !hasFinishedInitialLoad)
+        guard !isVerify else { return false }
+        if let scoped = scopedTurnState {
+            return scoped.isLoading || !hasFinishedInitialLoad
+        }
+        return store.isLoadingTurnDiffs || !hasFinishedInitialLoad
     }
 
     private var liveLoadFailure: DiffLoadFailure? {
-        guard !isVerify, !store.isLoadingTurnDiffs else { return nil }
+        guard !isVerify else { return nil }
+        if let scoped = scopedTurnState {
+            return scoped.isLoading ? nil : scoped.failure
+        }
+        guard !store.isLoadingTurnDiffs else { return nil }
         return store.turnDiffLoadFailure
     }
 
@@ -235,9 +254,14 @@ public struct TurnDiffReviewViewController: View {
         let content = pageContent(fileItems)
         retriedContent = content == .bars ? nil : content
         retriedFailure = liveLoadFailure
+        let activeScope = turnScope
         Task {
             await store.reachConversationComputer()
-            await store.loadLiveArtifactsAndDiffs(includeArtifacts: false, forceRefresh: true)
+            if let activeScope {
+                await store.loadScopedTurnDiff(for: activeScope, forceRefresh: true)
+            } else {
+                await store.loadLiveArtifactsAndDiffs(includeArtifacts: false, forceRefresh: true)
+            }
             retriedContent = nil
             retriedFailure = nil
         }
@@ -332,6 +356,12 @@ public struct TurnDiffReviewViewController: View {
                 seedDefaultExpansionIfNeeded(files)
                 return
             }
+            if let scope = turnScope {
+                requestedFilePath = scope.initialFocusFileUri
+                scrollToRequestedFileIfListed()
+                seedDefaultExpansionIfNeeded(fileItems)
+                return
+            }
             requestedFilePath = store.pendingSelectedDiffFilePath
             store.hydrateLiveTurnDiffsFromStepsIfEmpty()
             let selectedIndex = store.selectedDiffFileIndex
@@ -344,14 +374,18 @@ public struct TurnDiffReviewViewController: View {
         .onChange(of: store.pendingSelectedDiffFilePath) { _, _ in
             scrollToRequestedFileIfListed()
         }
-        .onChange(of: store.activeTurnDiffs.count) { _, _ in
+        .onChange(of: liveDiffs.count) { _, _ in
             scrollToRequestedFileIfListed()
             seedDefaultExpansionIfNeeded(fileItems)
         }
         // Without a computer to ask the read ends at once and says nothing: it runs again when there is one.
         .task(id: store.canAskConversationComputer) {
             if !isVerify {
-                await store.loadLiveArtifactsAndDiffs(includeArtifacts: false)
+                if let scope = turnScope {
+                    await store.loadScopedTurnDiff(for: scope)
+                } else {
+                    await store.loadLiveArtifactsAndDiffs(includeArtifacts: false)
+                }
                 scrollToRequestedFileIfListed()
                 seedDefaultExpansionIfNeeded(fileItems)
             }
@@ -359,6 +393,7 @@ public struct TurnDiffReviewViewController: View {
         }
         .onDisappear {
             store.isUiBusyForPreload = false
+            store.clearTurnDiffReviewScope()
         }
     }
 
@@ -380,7 +415,9 @@ public struct TurnDiffReviewViewController: View {
         if store.pendingSelectedDiffFilePath != nil {
             store.pendingSelectedDiffFilePath = nil
         }
-        store.selectedDiffFileIndex = index
+        if turnScope == nil {
+            store.selectedDiffFileIndex = index
+        }
         let id = list[index].id
         expandedFileIds.insert(id)
         hasSeededInitialExpansion = true
@@ -391,13 +428,14 @@ public struct TurnDiffReviewViewController: View {
         presentedSheet = nil
         expandedFileIds.insert(file.id)
         scrollTargetFileId = file.id
-        if !isVerify, let storeIdx = store.activeTurnDiffs.firstIndex(where: { $0.filePath == file.sourcePath }) {
+        if !isVerify, turnScope == nil, let storeIdx = store.activeTurnDiffs.firstIndex(where: { $0.filePath == file.sourcePath }) {
             store.selectedDiffFileIndex = storeIdx
         }
     }
 
     /// Calls verified `store.discardDiffFile(at:)` (`LanguageServerService/GitDiscard` / Companion Bridge `GitDiscardFile`).
     private func revert(_ file: DiffFileItem) {
+        guard turnScope == nil else { return }
         guard let idx = store.activeTurnDiffs.firstIndex(where: { $0.filePath == file.sourcePath }) else { return }
         store.discardDiffFile(at: idx)
         if store.activeTurnDiffs.isEmpty {
@@ -454,7 +492,7 @@ public struct TurnDiffReviewViewController: View {
     /// Also shown in the inspector's column, which has no system bar.
     private func changesBar(_ files: [DiffFileItem]) -> some View {
         PocketIonPageBar(
-            title: lang.t("Conversation changes", "本次对话的改动"),
+            title: turnScope != nil ? PocketIonWords.turnChanges(lang) : lang.t("Conversation changes", "本次对话的改动"),
             keepsButtonsBesideSystemBar: true
         ) {
             AntigravityBackButton(
@@ -462,6 +500,7 @@ public struct TurnDiffReviewViewController: View {
                 accessibilityLabel: PocketIonWords.back(lang),
                 accessibilityIdentifier: "btn-back-from-diff"
             ) {
+                store.clearTurnDiffReviewScope()
                 store.currentRoute = .chatAndComposer
             }
         } trailing: {
@@ -898,9 +937,10 @@ public struct TurnDiffReviewViewController: View {
     #endif
 
     private func summaryHeaderStrip(fileCount: Int, additions: Int, deletions: Int) -> some View {
+        let formattedCount = TurnChangesFormatting.formatNumber(fileCount)
         let countText = fileCount == 1
             ? lang.t("1 file", "1 个文件")
-            : lang.t("\(fileCount) files", "\(fileCount) 个文件")
+            : lang.t("\(formattedCount) files", "\(formattedCount) 个文件")
         let scopeText = lang.t("since your first message", "自首条消息起")
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -914,18 +954,20 @@ public struct TurnDiffReviewViewController: View {
                         .pocketIonFont(.footnote, maxPointSize: 16)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                     HStack(spacing: PocketIonSpacing.s4) {
-                        Text("+\(additions)")
+                        Text(TurnChangesFormatting.formatAdditions(additions))
                             .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                        Text("−\(deletions)")
+                        Text(TurnChangesFormatting.formatDeletions(deletions))
                             .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                     }
                     .pocketIonFont(.monoRegular)
                 }
-                Text("· \(scopeText)")
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if turnScope == nil {
+                    Text("· \(scopeText)")
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
 
                 Spacer(minLength: 0)
             }

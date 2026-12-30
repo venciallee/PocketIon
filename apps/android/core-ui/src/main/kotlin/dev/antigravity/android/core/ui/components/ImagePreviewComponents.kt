@@ -897,7 +897,7 @@ fun StepMediaThumbnailTile(
     }
 }
 
-private val PICTURE_SHAPE = RoundedCornerShape(UeSpec.Corner.CONTENT.dp)
+private val PICTURE_SHAPE = RoundedCornerShape(UeSpec.Corner.REPLY.dp)
 private val PICTURE_MAX_HEIGHT = 360.dp
 private val IMAGE_PREVIEW_CAPTION_CLEARANCE = 104.dp
 private val IMAGE_PREVIEW_STATUS_PILL_BOTTOM = 112.dp

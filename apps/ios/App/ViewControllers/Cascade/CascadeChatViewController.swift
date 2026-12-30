@@ -1491,8 +1491,15 @@ public struct CascadeChatViewController: View {
                         let hasRefsChrome = !store.isVerificationMode
                             && !(step.plannerResponse?.referencedFiles.isEmpty ?? true)
                         let hasVoiceChrome = !store.isVerificationMode && step.voiceSummary != nil
+                        let hasTurnChangesAnchor = !stepIsActive
+                            && store.turnChangesAnchor(
+                                forStepId: step.id,
+                                cascadeId: step.cascadeId,
+                                isRunning: store.isCascadeStreamingForDisplay
+                            )?.hasEditOrCommand == true
                         let hasTrailingChrome = !namedAutomations.isEmpty
                             || hasFooterChrome
+                            || hasTurnChangesAnchor
                             || hasRefsChrome
                             || hasVoiceChrome
 

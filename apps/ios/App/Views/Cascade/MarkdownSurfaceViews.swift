@@ -5,11 +5,11 @@ import AntigravityData
 // MARK: - The one surface in a reply
 
 internal extension View {
-    /// Card fill, content corner (`12pt`), no border and nothing framed inside: code, a diff, files, a plugin, a sound, a diagram.
+    /// Card fill, reply corner (`16pt`), no border and nothing framed inside: code, a diff, files, a plugin, a sound, a diagram, changed files.
     func markdownSurface() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
             .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonSpec.Corner.reply, style: .continuous))
     }
 }
 
@@ -190,6 +190,8 @@ internal enum MarkdownSurfaceMetrics {
 internal struct MarkdownSurfaceRow<Icon: View, Trailing: View>: View {
     let title: String
     let subtitle: String
+    var wrapsTitle: Bool = false
+    var subtitleTruncation: Text.TruncationMode = .tail
     @ViewBuilder let icon: Icon
     @ViewBuilder let trailing: Trailing
 
@@ -202,14 +204,15 @@ internal struct MarkdownSurfaceRow<Icon: View, Trailing: View>: View {
                 Text(verbatim: title)
                     .markdownText(.rowTitle)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
+                    .lineLimit(wrapsTitle ? nil : 1)
                     .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: wrapsTitle)
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle)
                         .markdownText(.footnote)
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(subtitleTruncation)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

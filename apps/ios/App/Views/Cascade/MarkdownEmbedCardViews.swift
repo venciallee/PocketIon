@@ -635,7 +635,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonSpec.Corner.reply, style: .continuous))
                 if shown.isCut {
                     MarkdownFootLine(
                         text: name,
@@ -834,7 +834,7 @@ internal struct InlineEmbedImageView: View {
     var body: some View {
         Group {
             if let image {
-                let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.reply, style: .continuous)
                 Button {
                     onTap()
                 } label: {
@@ -1010,7 +1010,7 @@ internal struct InlineVideoPosterCardView: View {
         Button {
             onTapPlay()
         } label: {
-            let shape = RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: PocketIonSpec.Corner.reply, style: .continuous)
             InlineVideoLayout(ratio: ratio, maxInlineHeight: maxInlineHeight) { Color.black }
                 .overlay {
                     if let posterImage {

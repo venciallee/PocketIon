@@ -3397,7 +3397,15 @@ internal struct AssistantReplyTrailingView: View {
                 }
             }
 
-            if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive && !prose.isEmpty {
+            let showsFooterActions = showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive && !prose.isEmpty
+            TurnChangedFilesSlotView(
+                store: store,
+                step: step,
+                isStepActive: stepIsActive,
+                hasFooterActionsBelow: showsFooterActions
+            )
+
+            if showsFooterActions {
                 let canFork = store.canForkStep(
                     step,
                     isCloudConversation: isCloudConversation,
@@ -3648,7 +3656,15 @@ public struct CascadeStepCellView: View {
 
                             automationCards(in: prose, isStreaming: stepIsActive)
 
-                            if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive {
+                            let showsFooterActions = showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive
+                            TurnChangedFilesSlotView(
+                                store: store,
+                                step: step,
+                                isStepActive: stepIsActive,
+                                hasFooterActionsBelow: showsFooterActions
+                            )
+
+                            if showsFooterActions {
                                 let canFork = store.canForkStep(
                                     step,
                                     isCloudConversation: isCloudConversation,
