@@ -3721,31 +3721,151 @@ public enum AntigravityMarkdownParser: Sendable {
         return nil
     }
 
+    private static func isASCIIAlphanumeric(_ ch: Character) -> Bool {
+        guard let ascii = ch.asciiValue else { return false }
+        return (ascii >= 0x30 && ascii <= 0x39)
+            || (ascii >= 0x41 && ascii <= 0x5A)
+            || (ascii >= 0x61 && ascii <= 0x7A)
+    }
+
+    private static func isBareHTTPURLChar(_ ch: Character) -> Bool {
+        guard let ascii = ch.asciiValue else { return false }
+        guard ascii > 0x20 && ascii < 0x7F else { return false }
+        switch ascii {
+        case 0x22, // "
+             0x3C, // <
+             0x3E, // >
+             0x5C, // \
+             0x5E, // ^
+             0x60, // `
+             0x7B, // {
+             0x7C, // |
+             0x7D: // }
+            return false
+        default:
+            return true
+        }
+    }
+
     private static func matchBareHTTPURL(_ chars: [Character], at start: Int, end: Int) -> (url: String, nextIndex: Int)? {
         let remaining = end - start
-        guard remaining >= 10 else { return nil }
+        guard remaining >= 9 else { return nil }
         let prefix8 = String(chars[start..<min(end, start + 8)]).lowercased()
-        guard prefix8.hasPrefix("https://") || prefix8.hasPrefix("http://") else { return nil }
+        let schemeLen: Int
+        if prefix8.hasPrefix("https://") {
+            schemeLen = 8
+        } else if prefix8.hasPrefix("http://") {
+            schemeLen = 7
+        } else {
+            return nil
+        }
+
         if start > 0 {
             let prev = chars[start - 1]
-            if prev.isLetter || prev.isNumber || prev == "/" || prev == "(" || prev == "[" {
+            if isASCIIAlphanumeric(prev) || prev == "/" || prev == "(" || prev == "[" || prev == "<" {
                 return nil
             }
         }
 
-        var i = start
-        while i < end {
-            let ch = chars[i]
-            if ch.isWhitespace || ch == "<" || ch == ">" || ch == "\"" || ch == "`" {
-                break
-            }
+        let hostStart = start + schemeLen
+        var i = hostStart
+        while i < end && isBareHTTPURLChar(chars[i]) {
             i += 1
         }
-        let trailingPunct: Set<Character> = Set(".,;:!?)]}。，；：！？）")
-        while i > start + 8 && trailingPunct.contains(chars[i - 1]) {
-            i -= 1
+
+        var openParens = 0
+        var closeParens = 0
+        var openBrackets = 0
+        var closeBrackets = 0
+        for idx in hostStart..<i {
+            switch chars[idx] {
+            case "(": openParens += 1
+            case ")": closeParens += 1
+            case "[": openBrackets += 1
+            case "]": closeBrackets += 1
+            default: break
+            }
         }
-        guard i > start + 8 else { return nil }
+
+        let trailingPunct: Set<Character> = Set(".,;:!?*_~'")
+        while i > hostStart {
+            let last = chars[i - 1]
+            if trailingPunct.contains(last) {
+                i -= 1
+                continue
+            }
+            if last == ")" && closeParens > openParens {
+                closeParens -= 1
+                i -= 1
+                continue
+            }
+            if last == "]" && closeBrackets > openBrackets {
+                closeBrackets -= 1
+                i -= 1
+                continue
+            }
+            if openParens > 0 || openBrackets > 0 {
+                var unmatchedParens: [Int] = []
+                var unmatchedBrackets: [Int] = []
+                for idx in hostStart..<i {
+                    switch chars[idx] {
+                    case "(": unmatchedParens.append(idx)
+                    case ")": if !unmatchedParens.isEmpty { unmatchedParens.removeLast() }
+                    case "[": unmatchedBrackets.append(idx)
+                    case "]": if !unmatchedBrackets.isEmpty { unmatchedBrackets.removeLast() }
+                    default: break
+                    }
+                }
+                if let earliestUnmatched = [unmatchedParens.first, unmatchedBrackets.first].compactMap({ $0 }).min() {
+                    for idx in earliestUnmatched..<i {
+                        switch chars[idx] {
+                        case "(": openParens -= 1
+                        case ")": closeParens -= 1
+                        case "[": openBrackets -= 1
+                        case "]": closeBrackets -= 1
+                        default: break
+                        }
+                    }
+                    i = earliestUnmatched
+                    continue
+                }
+            }
+            break
+        }
+
+        guard i > hostStart else { return nil }
+        var hostEnd = hostStart
+        var inIPv6Bracket = false
+        while hostEnd < i {
+            let ch = chars[hostEnd]
+            if ch == "[" && hostEnd == hostStart {
+                inIPv6Bracket = true
+                hostEnd += 1
+                continue
+            }
+            if ch == "]" && inIPv6Bracket {
+                hostEnd += 1
+                break
+            }
+            if !inIPv6Bracket && (ch == "/" || ch == "?" || ch == "#" || ch == ":") {
+                break
+            }
+            hostEnd += 1
+        }
+        let hostLen = hostEnd - hostStart
+        guard hostLen >= 2 else { return nil }
+        let firstHostChar = chars[hostStart]
+        guard isASCIIAlphanumeric(firstHostChar) || (firstHostChar == "[" && chars[hostEnd - 1] == "]") else {
+            return nil
+        }
+        var hasAlnum = false
+        for idx in hostStart..<hostEnd {
+            if isASCIIAlphanumeric(chars[idx]) {
+                hasAlnum = true
+                break
+            }
+        }
+        guard hasAlnum else { return nil }
         return (String(chars[start..<i]), i)
     }
 

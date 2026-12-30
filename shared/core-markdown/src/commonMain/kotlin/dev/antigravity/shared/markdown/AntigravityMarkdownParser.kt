@@ -1420,6 +1420,17 @@ public object AntigravityMarkdownParser {
                 }
             }
 
+            // Bare HTTP/HTTPS URL autolink (parity with iOS AntigravityMarkdownParser)
+            if ((ch == 'h' || ch == 'H') && frames.none { it.tag?.name == "a" }) {
+                val bareUrl = matchBareHttpUrl(raw, i, n)
+                if (bareUrl != null) {
+                    flushText()
+                    result.add(MarkdownInline.Link(listOf(MarkdownInline.Text(bareUrl.first)), bareUrl.first))
+                    i = bareUrl.second
+                    continue
+                }
+            }
+
             // Strikethrough ~~...~~
             if (ch == '~' && i + 1 < n && raw[i + 1] == '~') {
                 val close = raw.indexOf("~~", i + 2)
@@ -1508,6 +1519,136 @@ public object AntigravityMarkdownParser {
             return inner to (close + 1)
         }
         return null
+    }
+
+    private fun isAsciiAlphanumeric(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'A'..'Z' || ch in 'a'..'z'
+
+    private fun isBareHttpUrlChar(ch: Char): Boolean {
+        val code = ch.code
+        if (code <= 0x20 || code >= 0x7F) return false
+        return when (ch) {
+            '"', '<', '>', '\\', '^', '`', '{', '|', '}' -> false
+            else -> true
+        }
+    }
+
+    private fun matchBareHttpUrl(raw: String, start: Int, end: Int): Pair<String, Int>? {
+        val remaining = end - start
+        if (remaining < 9) return null
+        val schemeLen = when {
+            raw.startsWith("https://", startIndex = start, ignoreCase = true) -> 8
+            raw.startsWith("http://", startIndex = start, ignoreCase = true) -> 7
+            else -> return null
+        }
+
+        if (start > 0) {
+            val prev = raw[start - 1]
+            if (isAsciiAlphanumeric(prev) || prev == '/' || prev == '(' || prev == '[' || prev == '<') {
+                return null
+            }
+        }
+
+        val hostStart = start + schemeLen
+        var i = hostStart
+        while (i < end && isBareHttpUrlChar(raw[i])) {
+            i += 1
+        }
+
+        var openParens = 0
+        var closeParens = 0
+        var openBrackets = 0
+        var closeBrackets = 0
+        for (idx in hostStart until i) {
+            when (raw[idx]) {
+                '(' -> openParens += 1
+                ')' -> closeParens += 1
+                '[' -> openBrackets += 1
+                ']' -> closeBrackets += 1
+            }
+        }
+
+        while (i > hostStart) {
+            val last = raw[i - 1]
+            if (last in ".,;:!?*_~'") {
+                i -= 1
+                continue
+            }
+            if (last == ')' && closeParens > openParens) {
+                closeParens -= 1
+                i -= 1
+                continue
+            }
+            if (last == ']' && closeBrackets > openBrackets) {
+                closeBrackets -= 1
+                i -= 1
+                continue
+            }
+            if (openParens > 0 || openBrackets > 0) {
+                val unmatchedParens = mutableListOf<Int>()
+                val unmatchedBrackets = mutableListOf<Int>()
+                for (idx in hostStart until i) {
+                    when (raw[idx]) {
+                        '(' -> unmatchedParens.add(idx)
+                        ')' -> if (unmatchedParens.isNotEmpty()) unmatchedParens.removeAt(unmatchedParens.lastIndex)
+                        '[' -> unmatchedBrackets.add(idx)
+                        ']' -> if (unmatchedBrackets.isNotEmpty()) unmatchedBrackets.removeAt(unmatchedBrackets.lastIndex)
+                    }
+                }
+                val earliestUnmatched = listOfNotNull(
+                    unmatchedParens.firstOrNull(),
+                    unmatchedBrackets.firstOrNull(),
+                ).minOrNull()
+                if (earliestUnmatched != null) {
+                    for (idx in earliestUnmatched until i) {
+                        when (raw[idx]) {
+                            '(' -> openParens -= 1
+                            ')' -> closeParens -= 1
+                            '[' -> openBrackets -= 1
+                            ']' -> closeBrackets -= 1
+                        }
+                    }
+                    i = earliestUnmatched
+                    continue
+                }
+            }
+            break
+        }
+
+        if (i <= hostStart) return null
+        var hostEnd = hostStart
+        var inIpv6Bracket = false
+        while (hostEnd < i) {
+            val ch = raw[hostEnd]
+            if (ch == '[' && hostEnd == hostStart) {
+                inIpv6Bracket = true
+                hostEnd += 1
+                continue
+            }
+            if (ch == ']' && inIpv6Bracket) {
+                hostEnd += 1
+                break
+            }
+            if (!inIpv6Bracket && (ch == '/' || ch == '?' || ch == '#' || ch == ':')) {
+                break
+            }
+            hostEnd += 1
+        }
+        val hostLen = hostEnd - hostStart
+        if (hostLen < 2) return null
+        val firstHostChar = raw[hostStart]
+        if (!isAsciiAlphanumeric(firstHostChar) && !(firstHostChar == '[' && raw[hostEnd - 1] == ']')) {
+            return null
+        }
+        var hasAlnum = false
+        for (idx in hostStart until hostEnd) {
+            if (isAsciiAlphanumeric(raw[idx])) {
+                hasAlnum = true
+                break
+            }
+        }
+        if (!hasAlnum) return null
+        return raw.substring(start, i) to i
     }
 
     /** Swarm `<chat-mention data-handle="..." data-raw="...">` (self-closing or paired). */

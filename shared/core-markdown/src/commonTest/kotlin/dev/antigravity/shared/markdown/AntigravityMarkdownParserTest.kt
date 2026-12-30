@@ -386,4 +386,105 @@ class AntigravityMarkdownParserTest {
         assertTrue(blocks.any { it is MarkdownBlock.AgentEmbed && it.src == "file:///Users/dev/demo.html" })
         assertTrue(blocks.any { it is MarkdownBlock.Image && it.src == "https://example.com/demo.png" })
     }
+
+    @Test
+    fun testBareHttpUrlStopsBeforeFullwidthPunctuationAndCjkText() {
+        val blocks = AntigravityMarkdownParser.parse(
+            "- **PR**：https://github.com/acme/demo-app/pull/913（squash merge commit `b4770b6`）",
+        )
+        assertEquals(1, blocks.size)
+        val item = blocks.single() as MarkdownBlock.ListItem
+        assertEquals(
+            listOf(
+                MarkdownInline.Strong(listOf(MarkdownInline.Text("PR"))),
+                MarkdownInline.Text("："),
+                MarkdownInline.Link(
+                    label = listOf(MarkdownInline.Text("https://github.com/acme/demo-app/pull/913")),
+                    destination = "https://github.com/acme/demo-app/pull/913",
+                ),
+                MarkdownInline.Text("（squash merge commit "),
+                MarkdownInline.Code("b4770b6"),
+                MarkdownInline.Text("）"),
+            ),
+            item.inlines,
+        )
+
+        val multi = AntigravityMarkdownParser.parse(
+            "查看https://github.com/acme/demo-app/pull/913、https://github.com/acme/demo-app/pull/914，已合并。",
+        )
+        val para = multi.single() as MarkdownBlock.Paragraph
+        assertEquals(
+            listOf(
+                MarkdownInline.Text("查看"),
+                MarkdownInline.Link(
+                    label = listOf(MarkdownInline.Text("https://github.com/acme/demo-app/pull/913")),
+                    destination = "https://github.com/acme/demo-app/pull/913",
+                ),
+                MarkdownInline.Text("、"),
+                MarkdownInline.Link(
+                    label = listOf(MarkdownInline.Text("https://github.com/acme/demo-app/pull/914")),
+                    destination = "https://github.com/acme/demo-app/pull/914",
+                ),
+                MarkdownInline.Text("，已合并。"),
+            ),
+            para.inlines,
+        )
+    }
+
+    @Test
+    fun testBareHttpUrlBalancesParenthesesBracketsAndRejectsInvalidHosts() {
+        val wiki = AntigravityMarkdownParser.parse(
+            "See https://en.wikipedia.org/wiki/Swift_(programming_language).",
+        ).single() as MarkdownBlock.Paragraph
+        assertEquals(
+            listOf(
+                MarkdownInline.Text("See "),
+                MarkdownInline.Link(
+                    label = listOf(MarkdownInline.Text("https://en.wikipedia.org/wiki/Swift_(programming_language)")),
+                    destination = "https://en.wikipedia.org/wiki/Swift_(programming_language)",
+                ),
+                MarkdownInline.Text("."),
+            ),
+            wiki.inlines,
+        )
+
+        val unmatchedParen = AntigravityMarkdownParser.parse(
+            "PR: https://github.com/acme/demo-app/pull/913(squash merge)",
+        ).single() as MarkdownBlock.Paragraph
+        assertEquals(
+            listOf(
+                MarkdownInline.Text("PR: "),
+                MarkdownInline.Link(
+                    label = listOf(MarkdownInline.Text("https://github.com/acme/demo-app/pull/913")),
+                    destination = "https://github.com/acme/demo-app/pull/913",
+                ),
+                MarkdownInline.Text("(squash merge)"),
+            ),
+            unmatchedParen.inlines,
+        )
+
+        val ipv6 = AntigravityMarkdownParser.parse(
+            "Health http://[::1]:8080/health!",
+        ).single() as MarkdownBlock.Paragraph
+        assertEquals(
+            listOf(
+                MarkdownInline.Text("Health "),
+                MarkdownInline.Link(
+                    label = listOf(MarkdownInline.Text("http://[::1]:8080/health")),
+                    destination = "http://[::1]:8080/health",
+                ),
+                MarkdownInline.Text("!"),
+            ),
+            ipv6.inlines,
+        )
+
+        val invalid = AntigravityMarkdownParser.parse(
+            "Skip https://... and foohttps://example.com.",
+        ).single() as MarkdownBlock.Paragraph
+        assertEquals(
+            listOf(MarkdownInline.Text("Skip https://... and foohttps://example.com.")),
+            invalid.inlines,
+        )
+    }
 }
+
