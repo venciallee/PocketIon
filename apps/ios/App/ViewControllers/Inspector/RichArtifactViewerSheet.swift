@@ -737,8 +737,15 @@ public struct RichArtifactViewerSheet: View {
             ? art.content
             : (resolvedResource?.textContent ?? "")
         let trimmed = effectiveContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidateUrlString: String = {
+            if art.kind == .urlBookmark,
+               let parsed = UrlArtifactBookmark.parse(content: trimmed, artifactPath: art.artifactPath) {
+                return parsed.url
+            }
+            return trimmed
+        }()
         let remoteURL: URL? = {
-            guard let url = URL(string: trimmed),
+            guard let url = URL(string: candidateUrlString),
                   let scheme = url.scheme?.lowercased(),
                   (scheme == "https" || scheme == "http"),
                   url.host?.isEmpty == false else {

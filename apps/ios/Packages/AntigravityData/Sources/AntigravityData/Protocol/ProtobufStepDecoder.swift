@@ -3000,7 +3000,8 @@ public enum ProtobufStepCodec {
 
         let resolvedUri = uri ?? ""
         let lowerUri = resolvedUri.lowercased()
-        let isArtifact = !resolvedUri.isEmpty && (lowerUri.contains("/.gemini/") || lowerUri.contains("/brain/"))
+        let isArtifact = !resolvedUri.isEmpty
+            && (lowerUri.hasSuffix(".url.json") || lowerUri.contains("/.gemini/") || lowerUri.contains("/brain/"))
 
         let diffLines = extractUnifiedDiffLinesFromSubmessage(nested, maxDepth: 4)
         let additions = diffLines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }.count
@@ -3021,6 +3022,23 @@ public enum ProtobufStepCodec {
                     break
                 }
             }
+            if capturedContent == nil, !diffLines.isEmpty {
+                let hasRemoved = diffLines.contains { $0.hasPrefix("-") && !$0.hasPrefix("---") }
+                if !hasRemoved {
+                    let addedLines = diffLines
+                        .filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }
+                        .map { String($0.dropFirst()) }
+                    if !addedLines.isEmpty {
+                        let joined = addedLines.joined(separator: "\n")
+                        if joined.utf8.count <= 524_288, Self.looksLikeArtifactDocument(joined, forURI: resolvedUri) {
+                            capturedContent = joined
+                        }
+                    }
+                }
+            }
+            if capturedContent == nil, lowerUri.hasSuffix(".url.json") {
+                capturedContent = extractDeepUrlArtifactJson(nested, artifactPath: resolvedUri, maxDepth: 4)
+            }
         }
 
         return CodeActionPayload(
@@ -3032,6 +3050,43 @@ public enum ProtobufStepCodec {
             diffPreviewLines: diffLines,
             fileContent: capturedContent
         )
+    }
+
+    private static func extractDeepUrlArtifactJson(
+        _ data: Data,
+        artifactPath: String,
+        maxDepth: Int
+    ) -> String? {
+        func walk(_ bytes: Data, depth: Int) -> String? {
+            guard !bytes.isEmpty, bytes.count <= 262_144, depth >= 0 else { return nil }
+            var offset = 0
+            var visited = 0
+            while offset < bytes.count && visited < 64 {
+                visited += 1
+                guard let tag = readVarint(from: bytes, offset: &offset) else { break }
+                let wireType = Int(tag & 0x07)
+                if wireType == 2 {
+                    guard let slice = readLengthDelimited(from: bytes, offset: &offset) else { break }
+                    if slice.count >= 16 && slice.count <= 65_536,
+                       let str = String(data: slice, encoding: .utf8) {
+                        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.hasPrefix("{"),
+                           UrlArtifactBookmark.parse(content: trimmed, artifactPath: artifactPath) != nil {
+                            return trimmed
+                        }
+                    }
+                    if depth > 0 && slice.count >= 4 {
+                        if let nestedHit = walk(slice, depth: depth - 1) {
+                            return nestedHit
+                        }
+                    }
+                } else {
+                    skipField(wireType: wireType, data: bytes, offset: &offset)
+                }
+            }
+            return nil
+        }
+        return walk(data, depth: maxDepth)
     }
 
     private static func looksLikeCodeActionFilePath(_ raw: String?) -> Bool {

@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -563,6 +564,27 @@ private fun ChatSingleStepTimelineRow(
             },
             onOpenPullRequest = { pr ->
                 coordinator.markPullRequestOpenedExternally(pr)
+            },
+            onOpenExternalUrl = openLinkInText,
+            resolvePullRequest = run {
+                val livePrs = if (step.isStandaloneUrlArtifactCard) {
+                    coordinator.orchestrationStore.state.collectAsStateWithLifecycle().value.resolvedPullRequests
+                } else {
+                    emptyMap()
+                }
+                { pr ->
+                    val live = livePrs[pr.canonicalKey]
+                    if (live != null && live.normalizedState != "UNKNOWN") live else pr
+                }
+            },
+            onRequestPullRequestStatus = { pr ->
+                if (!coordinator.isVerificationMode) {
+                    scope.launch {
+                        runCatching {
+                            coordinator.resolveGitHubPullRequests(listOf(pr), forceRefresh = false)
+                        }
+                    }
+                }
             },
             showFooterActions = showFooterActions,
             selectedFeedback = selectedFeedback,

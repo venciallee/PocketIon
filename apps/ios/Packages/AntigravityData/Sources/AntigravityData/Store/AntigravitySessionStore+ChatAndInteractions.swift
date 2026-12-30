@@ -5005,6 +5005,31 @@ extension AntigravitySessionStore {
                     appendUnique(resolvedPullRequest(pr))
                 }
             }
+            if let bookmark = step.codeAction?.parsedUrlArtifact {
+                for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: bookmark.url) {
+                    var seeded = pr
+                    let title = bookmark.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty && !UrlArtifactBookmark.isValidHttpUrl(title) {
+                        seeded.title = title
+                    }
+                    appendUnique(resolvedPullRequest(seeded))
+                }
+            }
+        }
+        for artifact in activeArtifacts where artifact.kind == .urlBookmark && artifact.isUserVisibleArtifact {
+            guard let bookmark = UrlArtifactBookmark.parse(
+                content: artifact.content,
+                artifactPath: artifact.artifactPath,
+                fallbackTitleOverride: artifact.title
+            ) else { continue }
+            for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: bookmark.url) {
+                var seeded = pr
+                let title = bookmark.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty && !UrlArtifactBookmark.isValidHttpUrl(title) {
+                    seeded.title = title
+                }
+                appendUnique(resolvedPullRequest(seeded))
+            }
         }
 
         let candidates: [GitHubPullRequestInfo]
@@ -5040,11 +5065,41 @@ extension AntigravitySessionStore {
 
         var extractedPRs: [GitHubPullRequestInfo] = []
         var seenPrKeys: Set<String> = []
+        func appendPr(_ pr: GitHubPullRequestInfo) {
+            if seenPrKeys.insert(pr.canonicalKey).inserted {
+                extractedPRs.append(resolvedPullRequest(pr))
+            }
+        }
         for step in steps {
             if let resp = step.plannerResponse?.response {
-                for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: resp) where seenPrKeys.insert(pr.canonicalKey).inserted {
-                    extractedPRs.append(resolvedPullRequest(pr))
+                for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: resp) {
+                    appendPr(pr)
                 }
+            }
+            if let bookmark = step.codeAction?.parsedUrlArtifact {
+                for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: bookmark.url) {
+                    var seeded = pr
+                    let title = bookmark.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty && !UrlArtifactBookmark.isValidHttpUrl(title) {
+                        seeded.title = title
+                    }
+                    appendPr(seeded)
+                }
+            }
+        }
+        for artifact in visibleArtifacts where artifact.kind == .urlBookmark && artifact.isUserVisibleArtifact {
+            guard let bookmark = UrlArtifactBookmark.parse(
+                content: artifact.content,
+                artifactPath: artifact.artifactPath,
+                fallbackTitleOverride: artifact.title
+            ) else { continue }
+            for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: bookmark.url) {
+                var seeded = pr
+                let title = bookmark.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty && !UrlArtifactBookmark.isValidHttpUrl(title) {
+                    seeded.title = title
+                }
+                appendPr(seeded)
             }
         }
 

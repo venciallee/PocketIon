@@ -3353,7 +3353,7 @@ public object ProtobufStepCodec {
         val resolvedUri = uri?.trim().orEmpty()
         val lowerUri = resolvedUri.lowercase()
         val isArtifact = resolvedUri.isNotEmpty() &&
-            (lowerUri.contains("/.gemini/") || lowerUri.contains("/brain/"))
+            (lowerUri.endsWith(".url.json") || lowerUri.contains("/.gemini/") || lowerUri.contains("/brain/"))
 
         val diffLines = extractUnifiedDiffLinesFromSubmessage(nested, maxDepth = 4)
         val additions = diffLines.count { it.startsWith("+") && !it.startsWith("+++") }
@@ -3374,6 +3374,23 @@ public object ProtobufStepCodec {
                     break
                 }
             }
+            if (capturedContent == null && diffLines.isNotEmpty()) {
+                val hasRemoved = diffLines.any { it.startsWith("-") && !it.startsWith("---") }
+                if (!hasRemoved) {
+                    val addedOnly = diffLines
+                        .filter { it.startsWith("+") && !it.startsWith("+++") }
+                        .map { it.drop(1) }
+                    if (addedOnly.isNotEmpty()) {
+                        val joined = addedOnly.joinToString("\n")
+                        if (joined.encodeToByteArray().size <= 524_288 && looksLikeArtifactDocument(joined, resolvedUri)) {
+                            capturedContent = joined
+                        }
+                    }
+                }
+            }
+            if (capturedContent == null && lowerUri.endsWith(".url.json")) {
+                capturedContent = extractDeepUrlArtifactJson(nested, resolvedUri, maxDepth = 4)
+            }
         }
 
         return CodeActionPayload(
@@ -3385,6 +3402,45 @@ public object ProtobufStepCodec {
             diffPreviewLines = diffLines,
             fileContent = capturedContent,
         )
+    }
+
+    private fun extractDeepUrlArtifactJson(
+        data: ByteArray,
+        artifactPath: String,
+        maxDepth: Int,
+    ): String? {
+        fun walk(bytes: ByteArray, depth: Int): String? {
+            if (bytes.isEmpty() || bytes.size > 262_144 || depth < 0) return null
+            val cursor = Cursor()
+            var visited = 0
+            while (cursor.offset < bytes.size && visited < 64) {
+                visited += 1
+                val tag = readVarint(bytes, cursor) ?: break
+                val fieldNumber = (tag shr 3).toInt()
+                val wireType = (tag and 0x07UL).toInt()
+                if (fieldNumber <= 0 || fieldNumber > 536_870_911) break
+                if (wireType == 2) {
+                    val slice = readLengthDelimited(bytes, cursor) ?: break
+                    if (slice.size in 16..65_536) {
+                        val str = decodeValidatedUtf8String(slice, allowNewlines = true)
+                        val trimmed = str?.trim().orEmpty()
+                        if (trimmed.startsWith("{") &&
+                            dev.antigravity.shared.model.UrlArtifactBookmark.parse(trimmed, artifactPath) != null
+                        ) {
+                            return trimmed
+                        }
+                    }
+                    if (depth > 0 && slice.size >= 4) {
+                        val nestedHit = walk(slice, depth - 1)
+                        if (nestedHit != null) return nestedHit
+                    }
+                } else {
+                    skipField(wireType, bytes, cursor)
+                }
+            }
+            return null
+        }
+        return walk(data, maxDepth)
     }
 
     private fun looksLikeCodeActionFilePath(raw: String?): Boolean {

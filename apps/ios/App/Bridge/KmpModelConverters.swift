@@ -393,7 +393,8 @@ enum KmpModelConverters {
                 startLine: ca.startLine.map { Int($0.int32Value) },
                 endLine: ca.endLine.map { Int($0.int32Value) },
                 diffPreviewLines: nativeArray(ca.diffPreviewLines),
-                fileContent: native(ca.fileContent)
+                fileContent: native(ca.fileContent),
+                isUserFacingArtifact: ca.isUserFacingArtifact?.boolValue
             )
         }
 

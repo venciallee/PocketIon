@@ -1517,17 +1517,27 @@ fun RichArtifactViewerSheet(
                 }
 
                 ArtifactKind.GENERATIVE_UI_HTML, ArtifactKind.URL_BOOKMARK -> {
-                    val isRemoteUrl = text.trim().startsWith("http://", ignoreCase = true) ||
-                        text.trim().startsWith("https://", ignoreCase = true)
+                    val resolvedUrl = if (artifact.kind == ArtifactKind.URL_BOOKMARK) {
+                        dev.antigravity.shared.model.UrlArtifactBookmark.parse(
+                            content = text,
+                            artifactPath = artifact.artifactPath,
+                            fallbackTitleOverride = artifact.title,
+                        )?.url
+                    } else {
+                        text.trim().takeIf {
+                            it.startsWith("http://", ignoreCase = true) ||
+                                it.startsWith("https://", ignoreCase = true)
+                        }
+                    }
                     val isDark = colors.isDark
                     dev.antigravity.android.core.ui.components.SandboxedHtmlWidgetWebView(
-                        htmlContent = if (isRemoteUrl) {
+                        htmlContent = if (resolvedUrl != null) {
                             null
                         } else {
                             dev.antigravity.android.core.ui.components.AndroidEmbedHtmlWrapper.wrapHtml(text, isDark)
                         },
-                        remoteUrl = if (isRemoteUrl) text.trim() else null,
-                        entrySourceUri = if (isRemoteUrl) null else artifact.artifactPath,
+                        remoteUrl = resolvedUrl,
+                        entrySourceUri = if (resolvedUrl != null) null else artifact.artifactPath,
                         isDarkMode = isDark,
                         modifier = Modifier
                             .fillMaxWidth()

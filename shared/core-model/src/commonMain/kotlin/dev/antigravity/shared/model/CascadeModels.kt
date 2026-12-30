@@ -384,6 +384,7 @@ public data class CodeActionPayload(
     public val endLine: Int? = null,
     public val diffPreviewLines: List<String> = emptyList(),
     public val fileContent: String? = null,
+    public val isUserFacingArtifact: Boolean? = null,
 ) {
     public val hasResolvedFilePath: Boolean
         get() = !isPlaceholderUri(targetFileUri)
@@ -393,6 +394,16 @@ public data class CodeActionPayload(
 
     public val hasMeaningfulDescription: Boolean
         get() = !isPlaceholderDescription(description)
+
+    public val isUrlArtifact: Boolean
+        get() = hasResolvedFilePath && UrlArtifactBookmark.isUrlArtifactPath(targetFileUri)
+
+    public val parsedUrlArtifact: UrlArtifactBookmark?
+        get() = if (isUrlArtifact) {
+            UrlArtifactBookmark.parse(content = fileContent, artifactPath = targetFileUri)
+        } else {
+            null
+        }
 
     public companion object {
         public fun isPlaceholderUri(uri: String?): Boolean {
@@ -1278,6 +1289,21 @@ public data class CascadeStep(
                         status == CortexStepStatus.IN_PROGRESS
                 else -> !plannerResponse?.response.isNullOrBlank()
             }
+        }
+
+    /**
+     * `true` when this step writes an actionable `.url.json` URL artifact (for example a GitHub PR
+     * or shared document bookmark) that should surface as a standalone link card in the chat
+     * timeline rather than folding into `Worked for … · 1 edit`.
+     */
+    public val isStandaloneUrlArtifactCard: Boolean
+        get() {
+            val ca = codeAction ?: return false
+            return type == CortexStepType.CODE_ACTION &&
+                !showsStepError &&
+                status != CortexStepStatus.CANCELLED &&
+                ca.isUrlArtifact &&
+                ca.isUserFacingArtifact != false
         }
 
     public fun resolveErrorPresentation(): ErrorMessagePresentation {
@@ -2269,6 +2295,7 @@ public data class CascadeStep(
                 endLine = incoming.endLine ?: existing.endLine,
                 diffPreviewLines = diffLines,
                 fileContent = fileContent,
+                isUserFacingArtifact = incoming.isUserFacingArtifact ?: existing.isUserFacingArtifact,
             )
         }
 
@@ -3326,6 +3353,7 @@ public sealed interface CascadeDisplayItem {
                 var anonymousCount = 0
                 for (step in steps) {
                     val ca = step.codeAction ?: continue
+                    if (ca.isUrlArtifact) continue
                     val uri = ca.targetFileUri.trim()
                     val name = ca.fileName.trim()
                     val key = uri.ifEmpty { name }
@@ -3403,6 +3431,7 @@ public sealed interface CascadeDisplayItem {
             var bufferStepPlan: StepPlanPayload? = null
             var bufferHasActiveWork = false
             var latestPlanGroupResultIdxInTurn: Int? = null
+            val urlCardResultIdxByPathInTurn = HashMap<String, Int>()
 
             fun recordMeta(step: CascadeStep, markActiveWork: Boolean = true) {
                 if (bufferFirstIdx == null) bufferFirstIdx = step.stepIndex
@@ -3536,6 +3565,7 @@ public sealed interface CascadeDisplayItem {
                 if (step.type == CortexStepType.USER_INPUT) {
                     flushBuffer()
                     latestPlanGroupResultIdxInTurn = null
+                    urlCardResultIdxByPathInTurn.clear()
                     result.add(Single(step))
                 } else if (isThinkingOnlyPlannerStep(step)) {
                     // Absorb intermediate thinking-only planner turns into the single WorkGroup:
@@ -3560,7 +3590,8 @@ public sealed interface CascadeDisplayItem {
                         step.isGenericToolStep ||
                         step.isUnrecognizedForwardStep) &&
                     !step.isWaitingForUser &&
-                    step.requestedInteraction == null
+                    step.requestedInteraction == null &&
+                    !step.isStandaloneUrlArtifactCard
                 ) {
                     recordMeta(step)
                     bufferSteps.add(step)
@@ -3576,7 +3607,18 @@ public sealed interface CascadeDisplayItem {
                         if (thinkSec > 0) bufferAbsorbedThinkingSec += thinkSec
                     }
                     flushBuffer(followingStandaloneStep = step)
-                    result.add(Single(step))
+                    if (step.isStandaloneUrlArtifactCard) {
+                        val key = UrlArtifactBookmark.canonicalPath(step.codeAction?.targetFileUri.orEmpty()).lowercase()
+                        val prevIdx = if (key.isNotEmpty()) urlCardResultIdxByPathInTurn[key] else null
+                        if (prevIdx != null && prevIdx in result.indices) {
+                            result[prevIdx] = Single(step)
+                        } else {
+                            if (key.isNotEmpty()) urlCardResultIdxByPathInTurn[key] = result.size
+                            result.add(Single(step))
+                        }
+                    } else {
+                        result.add(Single(step))
+                    }
                 }
             }
             flushBuffer()
@@ -4247,6 +4289,7 @@ public sealed interface CascadeTimelineRow {
                                                 val step = item.steps[j]
                                                 when {
                                                     step.runCommand != null || step.type == CortexStepType.RUN_COMMAND -> commands++
+                                                    step.codeAction?.isUrlArtifact == true -> other = true
                                                     step.codeAction != null || step.type == CortexStepType.CODE_ACTION -> edits++
                                                     step.type == CortexStepType.SUBAGENT_INVOCATION || step.subagent != null -> subagents++
                                                     step.type == CortexStepType.SEARCH -> searches++
