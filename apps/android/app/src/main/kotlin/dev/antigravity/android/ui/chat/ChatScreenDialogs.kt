@@ -193,6 +193,67 @@ internal fun ChatScreenDialogsAndSheets(
             onDismiss = { dialogState.showCompatGuideSheet = false },
         )
     }
+
+    val toast = dev.antigravity.android.core.ui.components.LocalPocketIonToast.current
+    LaunchedEffect(activeCascadeId) {
+        dev.antigravity.android.ui.notebooklm.NotebookLmSyncController.completionToasts.collect { event ->
+            if (event.cascadeId == activeCascadeId) {
+                toast.show(
+                    feedback = ActionFeedback(
+                        id = "notebooklm-synced-${event.cascadeId}-${System.currentTimeMillis()}",
+                        kind = dev.antigravity.shared.model.ActionFeedbackKind.GENERAL,
+                        textEn = UeWords.syncedTo(event.notebookTitle, dev.antigravity.shared.model.AppLanguage.ENGLISH),
+                        textZh = UeWords.syncedTo(event.notebookTitle, dev.antigravity.shared.model.AppLanguage.ZH_HANS),
+                        action = dev.antigravity.shared.model.ActionFeedbackAction(
+                            id = "open-notebooklm-note",
+                            labelEn = UeWords.open(dev.antigravity.shared.model.AppLanguage.ENGLISH),
+                            labelZh = UeWords.open(dev.antigravity.shared.model.AppLanguage.ZH_HANS),
+                        ),
+                        tone = dev.antigravity.shared.model.ActionFeedbackTone.SUCCESS,
+                    ),
+                    onAction = {
+                        dialogState.notebookLmPreselectedArtifactPath = null
+                        dialogState.notebookLmOpenSavedNoteDirectly = true
+                        dialogState.isNotebookLmSheetOpen = true
+                    },
+                )
+            }
+        }
+    }
+
+    if (dialogState.isNotebookLmSheetOpen && activeCascadeId.isNotBlank()) {
+        val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
+        val conversationSteps = chatState.stepsByCascadeId[activeCascadeId].orEmpty()
+        val conversationArtifacts = remember(reviewState, activeCascadeId) {
+            if (reviewState.cascadeId == activeCascadeId || reviewState.cascadeId.isBlank()) reviewState.artifacts else emptyList()
+        }
+        val computerNames = remember(connectionState.knownHosts, connectionState.activeHost) {
+            buildList {
+                connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }?.let(::add)
+                connectionState.knownHosts.forEach { h ->
+                    h.hostname.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }.distinct()
+        }
+        val isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected
+        dev.antigravity.android.ui.notebooklm.NotebookLmSyncSheet(
+            coordinator = coordinator,
+            cascadeId = activeCascadeId,
+            conversationTitle = activeSummary?.title?.takeIf { it.isNotBlank() } ?: "Conversation",
+            steps = conversationSteps,
+            artifacts = conversationArtifacts,
+            isHostOffline = isHostOffline,
+            hostDisplayName = computerName,
+            computerNames = computerNames,
+            preselectedArtifactPath = dialogState.notebookLmPreselectedArtifactPath,
+            openSavedNoteDirectly = dialogState.notebookLmOpenSavedNoteDirectly,
+            onDismiss = {
+                dialogState.isNotebookLmSheetOpen = false
+                dialogState.notebookLmPreselectedArtifactPath = null
+                dialogState.notebookLmOpenSavedNoteDirectly = false
+            },
+        )
+    }
 }
 
 @Composable

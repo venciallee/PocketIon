@@ -36,12 +36,14 @@ final class ConversationMenuModelTests: XCTestCase {
 
         XCTAssertEqual(groups.map(\.id), [.look, .change, .putAway])
 
-        XCTAssertEqual(groups[0].items.map(\.id), [.overview, .backgroundTasks])
+        XCTAssertEqual(groups[0].items.map(\.id), [.overview, .backgroundTasks, .syncToNotebookLM])
         XCTAssertEqual(groups[0].items[0].labelEn, "Artifacts")
         XCTAssertEqual(groups[0].items[0].labelZh, "产物")
         XCTAssertEqual(groups[0].items[0].subtitle, "+128 \u{2212}14")
         XCTAssertEqual(groups[0].items[1].labelEn, "Background tasks")
         XCTAssertEqual(groups[0].items[1].labelZh, "后台任务")
+        XCTAssertEqual(groups[0].items[2].labelEn, "Sync to NotebookLM")
+        XCTAssertEqual(groups[0].items[2].labelZh, "同步到 NotebookLM")
 
         XCTAssertEqual(groups[1].items.map(\.id), [.pinToggle, .rename, .fork, .copyID])
         XCTAssertEqual(groups[1].items[0].labelEn, "Pin")

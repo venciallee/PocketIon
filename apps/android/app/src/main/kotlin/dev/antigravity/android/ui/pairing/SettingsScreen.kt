@@ -163,6 +163,7 @@ import kotlinx.coroutines.launch
 private enum class AndroidSettingsSubpage {
     NONE,
     HOSTS,
+    NOTEBOOK_LM,
     APPEARANCE,
     PERMISSIONS,
     NOTIFICATIONS,
@@ -222,9 +223,11 @@ fun SettingsAndCustomizationsScreen(
     var showVersionsGuideSheet by remember { mutableStateOf(false) }
     var showFeedbackSheet by remember { mutableStateOf(false) }
     val githubHandle by dev.antigravity.android.ui.feedback.GitHubFeedbackClient.connectedHandle.collectAsStateWithLifecycle()
+    val notebookLmEmail by dev.antigravity.android.ui.notebooklm.NotebookLmAuthClient.connectedEmail.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(context) {
         dev.antigravity.android.ui.feedback.GitHubFeedbackClient.refreshConnectionState(context)
+        dev.antigravity.android.ui.notebooklm.NotebookLmAuthClient.refreshState(context)
     }
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
     val clipboardManager = LocalClipboardManager.current
@@ -426,6 +429,36 @@ fun SettingsAndCustomizationsScreen(
                     appearance = appearance,
                     onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
                 )
+            }
+
+            AndroidSettingsSubpage.NOTEBOOK_LM -> {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = colors.canvasObsidian,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        PocketIonTopAppBar(
+                            title = UeWords.notebookApp(lang),
+                            navigationIcon = {
+                                AntigravityBackButton(
+                                    onClick = { activeSubpage = AndroidSettingsSubpage.NONE },
+                                    modifier = Modifier.testTag("btn-settings-subpage-back"),
+                                )
+                            },
+                            modifier = Modifier.statusBarsPadding(),
+                        )
+                    },
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = spacing.s12, bottom = spacing.s24),
+                    ) {
+                        dev.antigravity.android.ui.notebooklm.NotebookLmSettingsSubpage()
+                    }
+                }
             }
 
             AndroidSettingsSubpage.NONE -> {
@@ -676,6 +709,22 @@ fun SettingsAndCustomizationsScreen(
                                 iconSlot = heroSlot,
                                 onClick = { activeSubpage = AndroidSettingsSubpage.HOSTS },
                                 modifier = Modifier.testTag("row-settings-hosts"),
+                            )
+                            PocketIonListRow(
+                                title = UeWords.notebookApp(lang),
+                                titleWeight = FontWeight.Normal,
+                                subtitle = notebookLmEmail?.takeIf { it.isNotBlank() } ?: UeWords.notConnected(lang),
+                                subtitleMaxLines = 1,
+                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                showChevron = true,
+                                leadingContent = {
+                                    PocketIonLeadingIconBox(
+                                        icon = SolidGlyphs.Notebook,
+                                        slot = PocketIonAccentSlot.ION_BLUE,
+                                    )
+                                },
+                                onClick = { activeSubpage = AndroidSettingsSubpage.NOTEBOOK_LM },
+                                modifier = Modifier.testTag("row-settings-notebooklm"),
                             )
                             PocketIonListRow(
                                 title = UeWords.versions(lang),

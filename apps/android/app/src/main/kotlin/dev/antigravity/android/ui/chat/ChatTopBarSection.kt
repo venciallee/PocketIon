@@ -14,7 +14,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -140,6 +142,9 @@ internal fun ChatTopBarSection(
                         }
 
                         val isChinese = lang.isChinese
+                        val notebookJobs by dev.antigravity.android.ui.notebooklm.NotebookLmSyncController
+                            .jobsByCascade.collectAsStateWithLifecycle()
+                        val notebookProgressSubtitle = notebookJobs[activeCascadeId]?.menuProgressSubtitle(lang)
                         val chatMenuGroups = remember(
                             activeSummary,
                             activeCascadeId,
@@ -151,6 +156,7 @@ internal fun ChatTopBarSection(
                             activePendingDraft,
                             activeHost,
                             isCascadeStreamingForDisplay,
+                            notebookProgressSubtitle,
                         ) {
                             ConversationMenuModel.build(
                                 surface = ConversationMenuSurface.CHAT,
@@ -163,6 +169,7 @@ internal fun ChatTopBarSection(
                                 forkTargets = sessionForkTargets,
                                 isPersistedOverride = hasPersistedConversation,
                                 showOverview = activePendingDraft == null,
+                                notebookSyncSubtitle = notebookProgressSubtitle,
                             )
                         }
                         ConversationMenuDropdown(
@@ -176,6 +183,11 @@ internal fun ChatTopBarSection(
                             menuTestTag = "chat-more-menu",
                             offset = DpOffset(x = -style.spacing.s8, y = 0.dp),
                             onOverview = onOpenOverview,
+                            onSyncToNotebookLm = {
+                                dialogState.notebookLmPreselectedArtifactPath = null
+                                dialogState.notebookLmOpenSavedNoteDirectly = false
+                                dialogState.isNotebookLmSheetOpen = true
+                            },
                             onPinToggle = {
                                 coordinator.toggleConversationPinned(activeCascadeId)
                             },

@@ -98,6 +98,9 @@ import kotlinx.coroutines.withContext
 
 private val DIAGRAM_LOADING_HEIGHT = 220.dp
 
+/** Callback for launching Sync to NotebookLM pre-scoped to a single artifact URI from any artifact viewer. */
+val LocalNotebookLmArtifactSyncHandler = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 /** The caption under a page or a video, and the line with Expand: a loading surface is as tall as both parts. */
 private val CAPTION_LINE = 24.dp
 private val EXPAND_LINE = 40.dp
@@ -1036,11 +1039,22 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                         )
                     }
                     val reload = ReplyHoldAction(label = tr("Reload", "重新加载"), onAction = load::retry)
+                    val notebookSyncHandler = LocalNotebookLmArtifactSyncHandler.current
+                    val syncToNotebook = notebookSyncHandler?.let { handler ->
+                        ReplyHoldAction(
+                            label = UeWords.syncTo(UeWords.notebookApp(language), language),
+                            tag = "embed-sync-notebooklm",
+                        ) {
+                            onDismiss()
+                            handler(uri)
+                        }
+                    }
                     ReplyActionMenu(
                         actions = listOfNotNull(
                             share.takeIf { resource?.hasSomethingToShare == true },
                             source.takeIf { hasSource },
                             copy,
+                            syncToNotebook,
                             reload.takeIf { LocalEmbedResourceResolver.current != null },
                         ),
                         onDismiss = { showsMenu = false },

@@ -4,10 +4,13 @@ ANTIGRAVITY_BUNDLE_PREFIX = com.thousandtimes.pocketion
 // Default public GitHub App Client ID for in-app `/feedback` Device Flow (empty -> browser fallback).
 // Overridable via local.signing.xcconfig or CI `xcodebuild POCKETION_GITHUB_FEEDBACK_CLIENT_ID=...`.
 POCKETION_GITHUB_FEEDBACK_CLIENT_ID =
+// Optional public Google OAuth iOS Client ID for direct Sync to NotebookLM (empty -> PDF share fallback).
+POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID =
 
 // Optional machine-local Xcode signing overrides (gitignored; persists across `git pull`, `xcodegen`, and `--clean`).
 // Managed automatically by `scripts/sync-xcode.sh` & `scripts/install-on-iphone.sh`, or edit `local.signing.xcconfig`:
 //   DEVELOPMENT_TEAM = YOUR_10_CHAR_TEAM_ID
 //   ANTIGRAVITY_BUNDLE_PREFIX = com.yourname.pocketion
 //   POCKETION_GITHUB_FEEDBACK_CLIENT_ID = Iv23li...
+//   POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID = 1234567890-abc.apps.googleusercontent.com
 #include? "../../../local.signing.xcconfig"

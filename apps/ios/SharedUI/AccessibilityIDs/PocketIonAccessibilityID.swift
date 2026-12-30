@@ -55,6 +55,7 @@ public enum PocketIonAccessibilityID {
         public static let stop = "chat-menu-stop"
         public static let overview = "chat-menu-overview"
         public static let artifacts = overview
+        public static let syncToNotebookLM = "chat-menu-sync-notebooklm"
         public static let rename = "chat-menu-rename"
         public static let fork = "chat-menu-fork"
         public static let pin = "chat-menu-pin"

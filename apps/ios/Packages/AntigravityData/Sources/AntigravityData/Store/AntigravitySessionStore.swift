@@ -77,6 +77,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     case customizationsSettings
     case feedbackIssue(initialTitle: String?)
     case replyQuote(text: String)
+    case syncToNotebookLM(preselectedArtifactPath: String?, openSavedNoteDirectly: Bool)
 
     public var id: String {
         switch self {
@@ -105,6 +106,8 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
         case .customizationsSettings: return "customizations-settings"
         case .feedbackIssue(let initialTitle): return "feedback-issue-\(initialTitle ?? "")"
         case .replyQuote(let text): return "reply-quote-\(text.hashValue)"
+        case .syncToNotebookLM(let artifactPath, let openDirectly):
+            return "sync-notebooklm-\(artifactPath ?? "all")-\(openDirectly)"
         }
     }
 }

@@ -180,6 +180,35 @@ object SolidGlyphs {
             "m12 2.8 2.8 5.9 6.4.8-4.7 4.5 1.2 6.4L12 17.3l-5.7 3.1 1.2-6.4-4.7-4.5 6.4-.8z",
         )
     }
+    val Lock: ImageVector by lazy {
+        solidGlyph(
+            "Lock",
+            "M7 10V7.5a5 5 0 0 1 10 0V10h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h1zm2 0h6V7.5a3 3 0 0 0-6 0V10z",
+        )
+    }
+    val People: ImageVector by lazy {
+        solidGlyph(
+            "People",
+            "M9 5.5a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4zM3 18.8c0-2.7 2.6-4.6 6-4.6s6 1.9 6 4.6a.9.9 0 0 1-.9.9H3.9a.9.9 0 0 1-.9-.9z",
+            "M16.2 6.6a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 1 0 0-5.2zM15.4 14.5c.3 0 .6-.1.9-.1c2.6 0 4.7 1.4 4.7 3.7a.8.8 0 0 1-.8.8h-3.6c.1-.4.1-.7.1-1.1c0-1.3-.5-2.5-1.3-3.3z",
+        )
+    }
+    val Wave: ImageVector by lazy {
+        solidGlyph(
+            "Wave",
+            "M3 10.6a1.1 1.1 0 0 1 2.2 0v2.8a1.1 1.1 0 0 1-2.2 0v-2.8z",
+            "M7 7.1a1.1 1.1 0 0 1 2.2 0v9.8a1.1 1.1 0 0 1-2.2 0V7.1z",
+            "M11 4.1a1.1 1.1 0 0 1 2.2 0v15.8a1.1 1.1 0 0 1-2.2 0V4.1z",
+            "M15 8.1a1.1 1.1 0 0 1 2.2 0v7.8a1.1 1.1 0 0 1-2.2 0V8.1z",
+            "M19 11.1a1.1 1.1 0 0 1 2.2 0v1.8a1.1 1.1 0 0 1-2.2 0v-1.8z",
+        )
+    }
+    val Notebook: ImageVector by lazy {
+        solidGlyph(
+            "Notebook",
+            "M7.5 3h9A2 2 0 0 1 18.5 5v14a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1.8H4v-2h1.5v-2.2H4v-2h1.5V8.8H4v-2h1.5V5a2 2 0 0 1 2-2zM10.5 7v2h5V7zm0 3.6v2h5v-2z",
+        )
+    }
 }
 
 private fun solidGlyph(name: String, vararg paths: String): ImageVector = ImageVector.Builder(

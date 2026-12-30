@@ -4956,7 +4956,8 @@ public struct CascadeChatViewController: View {
                 hasForkableStep: latestForkableStepForMenu != nil,
                 forkTargets: ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace),
                 isPersistedOverride: !cascadeId.isEmpty,
-                showOverview: activePendingDraft == nil
+                showOverview: activePendingDraft == nil,
+                notebookSyncSubtitle: NotebookLmService.shared.activeJob(for: cascadeId)?.menuProgressSubtitle(lang)
             ),
             isChinese: lang == .zhHans
         )
@@ -4975,6 +4976,8 @@ public struct CascadeChatViewController: View {
         switch item {
         case .overview:
             store.presentedSheet = .conversationOverview
+        case .syncToNotebookLM:
+            store.presentedSheet = .syncToNotebookLM(preselectedArtifactPath: nil, openSavedNoteDirectly: false)
         case .pinToggle:
             guard !menu.cascadeId.isEmpty else { return }
             store.togglePinCascade(menu.cascadeId)

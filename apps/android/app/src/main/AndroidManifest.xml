@@ -32,6 +32,9 @@
         <meta-data
             android:name="POCKETION_GITHUB_FEEDBACK_CLIENT_ID"
             android:value="${pocketionGitHubFeedbackClientId}" />
+        <meta-data
+            android:name="POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID"
+            android:value="${pocketionGoogleNotebookLmClientId}" />
 
         <activity
             android:name=".MainActivity"

@@ -8,6 +8,7 @@ public struct ConversationMenuView: View {
     public let isChinese: Bool
     public let onStop: () -> Void
     public let onOverview: () -> Void
+    public let onSyncToNotebookLM: () -> Void
     public let onPinToggle: () -> Void
     public let onUnreadToggle: () -> Void
     public let onRename: () -> Void
@@ -22,6 +23,7 @@ public struct ConversationMenuView: View {
         isChinese: Bool,
         onStop: @escaping () -> Void = {},
         onOverview: @escaping () -> Void = {},
+        onSyncToNotebookLM: @escaping () -> Void = {},
         onPinToggle: @escaping () -> Void = {},
         onUnreadToggle: @escaping () -> Void = {},
         onRename: @escaping () -> Void = {},
@@ -35,6 +37,7 @@ public struct ConversationMenuView: View {
         self.isChinese = isChinese
         self.onStop = onStop
         self.onOverview = onOverview
+        self.onSyncToNotebookLM = onSyncToNotebookLM
         self.onPinToggle = onPinToggle
         self.onUnreadToggle = onUnreadToggle
         self.onRename = onRename
@@ -105,6 +108,7 @@ public struct ConversationMenuView: View {
         switch id {
         case .stop: onStop()
         case .overview: onOverview()
+        case .syncToNotebookLM: onSyncToNotebookLM()
         case .pinToggle: onPinToggle()
         case .unreadToggle: onUnreadToggle()
         case .rename: onRename()
@@ -120,6 +124,7 @@ public struct ConversationMenuView: View {
         switch id {
         case .stop: return PocketIonAccessibilityID.ChatMenu.stop
         case .overview: return PocketIonAccessibilityID.ChatMenu.overview
+        case .syncToNotebookLM: return PocketIonAccessibilityID.ChatMenu.syncToNotebookLM
         case .pinToggle: return PocketIonAccessibilityID.ChatMenu.pin
         case .unreadToggle: return PocketIonAccessibilityID.ChatMenu.unread
         case .rename: return PocketIonAccessibilityID.ChatMenu.rename

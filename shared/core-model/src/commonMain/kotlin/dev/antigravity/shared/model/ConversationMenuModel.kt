@@ -20,6 +20,7 @@ public enum class ConversationMenuItemId {
     RENAME,
     FORK,
     BACKGROUND_TASKS,
+    SYNC_TO_NOTEBOOK_LM,
     COPY_ID,
     ARCHIVE_TOGGLE,
     DELETE,
@@ -35,6 +36,7 @@ public enum class ConversationMenuIconKey {
     RENAME,
     FORK,
     BACKGROUND_TASKS,
+    NOTEBOOK,
     COPY_ID,
     ARCHIVE,
     UNARCHIVE,
@@ -88,6 +90,7 @@ public data class ConversationMenuConversationState(
     public val forkTargets: List<ForkConversationTarget> = DEFAULT_FORK_TARGETS,
     public val isPersisted: Boolean = cascadeId.isNotBlank(),
     public val showOverview: Boolean = true,
+    public val notebookSyncSubtitle: String? = null,
 ) {
     public companion object {
         public val DEFAULT_FORK_TARGETS: List<ForkConversationTarget> = listOf(
@@ -104,6 +107,7 @@ public data class ConversationMenuConversationState(
             forkTargets: List<ForkConversationTarget> = DEFAULT_FORK_TARGETS,
             isPersistedOverride: Boolean? = null,
             showOverview: Boolean = true,
+            notebookSyncSubtitle: String? = null,
         ): ConversationMenuConversationState {
             val cascadeId = summary?.cascadeId.orEmpty()
             val running = isRunningOverride
@@ -120,6 +124,7 @@ public data class ConversationMenuConversationState(
                 forkTargets = forkTargets,
                 isPersisted = isPersistedOverride ?: cascadeId.isNotBlank(),
                 showOverview = showOverview,
+                notebookSyncSubtitle = notebookSyncSubtitle,
             )
         }
     }
@@ -130,7 +135,8 @@ public data class ConversationMenuConversationState(
  *
  * Fixed group order (empty groups are always pruned). Three groups in chat, the same order on Home's rows:
  * 1. Now: Stop (LIST only, only while running)
- * 2. Look at: Artifacts (CHAT only; subtitle "+A −D" when changes > 0); Background tasks (CHAT only)
+ * 2. Look at: Artifacts (CHAT only; subtitle "+A −D" when changes > 0); Background tasks (CHAT only);
+ *    Sync to NotebookLM (CHAT only, persisted conversations; subtitle = live progress while syncing)
  * 3. Change: Pin / Unpin; Mark as unread / Mark as read (LIST only); Rename;
  *    Fork › (CHAT only, only when a forkable step exists); Copy ID
  * 4. Put away: Archive / Unarchive; Delete (destructive + confirm, always last)
@@ -165,6 +171,7 @@ public object ConversationMenuModel {
         forkTargets: List<ForkConversationTarget> = ConversationMenuConversationState.DEFAULT_FORK_TARGETS,
         isPersistedOverride: Boolean? = null,
         showOverview: Boolean = true,
+        notebookSyncSubtitle: String? = null,
     ): List<ConversationMenuGroup> = build(
         surface = surface,
         conversation = ConversationMenuConversationState.fromSummary(
@@ -176,6 +183,7 @@ public object ConversationMenuModel {
             forkTargets = forkTargets,
             isPersistedOverride = isPersistedOverride,
             showOverview = showOverview,
+            notebookSyncSubtitle = notebookSyncSubtitle,
         ),
         host = host,
     )
@@ -227,6 +235,18 @@ public object ConversationMenuModel {
                         labelEn = "Background tasks",
                         labelZh = "后台任务",
                         iconKey = ConversationMenuIconKey.BACKGROUND_TASKS,
+                    ),
+                )
+            }
+            if (isChat && isPersisted) {
+                val app = UeWords.notebookApp(AppLanguage.ENGLISH)
+                add(
+                    ConversationMenuItem(
+                        id = ConversationMenuItemId.SYNC_TO_NOTEBOOK_LM,
+                        labelEn = UeWords.syncTo(app, AppLanguage.ENGLISH),
+                        labelZh = UeWords.syncTo(app, AppLanguage.ZH_HANS),
+                        iconKey = ConversationMenuIconKey.NOTEBOOK,
+                        subtitle = conversation.notebookSyncSubtitle?.takeIf { it.isNotBlank() },
                     ),
                 )
             }
