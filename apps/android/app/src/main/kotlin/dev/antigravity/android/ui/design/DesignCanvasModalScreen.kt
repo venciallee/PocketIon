@@ -328,7 +328,7 @@ fun DesignCanvasModalScreen(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = spacing.s16, vertical = spacing.s10),
+                    .padding(horizontal = spacing.s16, vertical = spacing.s12),
             ) {
                 Surface(
                     shape = CircleShape,
@@ -550,7 +550,7 @@ fun DesignCanvasModalScreen(
                             text = notice,
                             style = style.typography.bodyMedium,
                             color = colors.inkReading,
-                            modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s10),
+                            modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s8),
                         )
                     }
                 }
@@ -1053,7 +1053,7 @@ private fun DesignExportOptionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp)
-                .padding(horizontal = spacing.s14, vertical = spacing.s10),
+                .padding(horizontal = spacing.s16, vertical = spacing.s12),
         ) {
             Box(
                 contentAlignment = Alignment.Center,

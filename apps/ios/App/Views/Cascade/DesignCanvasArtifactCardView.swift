@@ -74,7 +74,7 @@ internal struct DesignCanvasArtifactCardView: View {
                         .pocketIonFont(.caption1, maxPointSize: 14)
                         .fontWeight(.semibold)
                         .foregroundStyle(AntigravityTheme.inkLabel)
-                        .padding(.horizontal, PocketIonSpacing.s10)
+                        .padding(.horizontal, PocketIonSpacing.s8)
                         .padding(.vertical, PocketIonSpacing.s4)
                         .background(AntigravityTheme.surfaceWell, in: Capsule())
                         .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
@@ -84,7 +84,7 @@ internal struct DesignCanvasArtifactCardView: View {
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.vertical, PocketIonSpacing.s12)
                 .frame(minHeight: 56)
             }
@@ -129,7 +129,7 @@ internal struct DesignCanvasArtifactCardView: View {
             .padding(.vertical, PocketIonSpacing.s4)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(AntigravityTheme.glassHairline, lineWidth: 0.75))
-            .padding(PocketIonSpacing.s10)
+            .padding(PocketIonSpacing.s8)
             .accessibilityHidden(true)
         }
     }

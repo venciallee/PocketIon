@@ -221,7 +221,7 @@ fun DesignCanvasArtifactCard(
                     border = BorderStroke(1.dp, colors.cardBorder),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(spacing.s10),
+                        .padding(spacing.s8),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -251,7 +251,7 @@ fun DesignCanvasArtifactCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 60.dp)
-                    .padding(horizontal = spacing.s14, vertical = spacing.s12),
+                    .padding(horizontal = spacing.s16, vertical = spacing.s12),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,

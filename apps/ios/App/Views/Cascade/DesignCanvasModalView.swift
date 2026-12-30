@@ -302,7 +302,7 @@ internal struct DesignCanvasModalView: View {
             .short,
             header: .title(lang.t("Design Comment", "设计评论"), wayOut: .cancel)
         ) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
                 if !controller.boards.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: PocketIonSpacing.s8) {
@@ -394,7 +394,7 @@ internal struct DesignCanvasModalView: View {
                                 .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                         }
-                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.horizontal, PocketIonSpacing.s16)
                         .frame(minHeight: 48)
                         .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                         .overlay(
