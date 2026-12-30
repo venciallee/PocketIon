@@ -4656,12 +4656,13 @@ public struct CascadeChatViewController: View {
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.horizontal, isHostInfoPopoverPresented ? PocketIonSpacing.s8 : 0)
-                        .padding(.vertical, isHostInfoPopoverPresented ? PocketIonSpacing.s2 : 0)
-                        .background(
+                        .background {
+                            // Its highlight reaches out on all sides; the words stay still under the name.
                             Capsule()
                                 .fill(isHostInfoPopoverPresented ? AntigravityTheme.attachmentChipFill : Color.clear)
-                        )
+                                .padding(.horizontal, -PocketIonSpacing.s8)
+                                .padding(.vertical, -PocketIonSpacing.s2)
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

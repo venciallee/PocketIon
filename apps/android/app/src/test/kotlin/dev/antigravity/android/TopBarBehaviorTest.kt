@@ -468,6 +468,46 @@ class TopBarBehaviorTest {
             .assert(hasStateDescription("Offline"))
     }
 
+    @Test
+    fun `opening Where it runs does not move the conversation name or its second line`() {
+        var isSheetOpen by mutableStateOf(false)
+        val place = ConversationBarPlace(
+            label = "PocketIon · MacBook Pro",
+            project = "PocketIon",
+            computer = "MacBook Pro",
+            branch = "main",
+        )
+        show {
+            PocketIonTopAppBar(
+                title = "",
+                navigationIcon = { BarButton(BACK) },
+                titleContent = {
+                    ConversationBarTitle(
+                        name = "Research PocketIon chat sync",
+                        place = place,
+                        isSheetOpen = isSheetOpen,
+                        onPlaceClick = { isSheetOpen = !isSheetOpen },
+                    )
+                },
+                modifier = Modifier.testTag(BAR),
+            ) {
+                BarButton(MORE)
+            }
+        }
+        val titleClosed = bounds("chat-nav-title")
+        val triggerClosed = bounds("btn-chat-header-host-info")
+        val projectClosed = textBounds("PocketIon")
+        val branchClosed = textBounds("main")
+
+        composeRule.runOnIdle { isSheetOpen = true }
+        composeRule.waitForIdle()
+
+        assertEquals(titleClosed, bounds("chat-nav-title"))
+        assertEquals(triggerClosed, bounds("btn-chat-header-host-info"))
+        assertEquals(projectClosed, textBounds("PocketIon"))
+        assertEquals(branchClosed, textBounds("main"))
+    }
+
     private fun showConversation(place: ConversationBarPlace) = show {
         PocketIonTopAppBar(
             title = "",

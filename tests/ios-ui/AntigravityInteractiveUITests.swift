@@ -1804,13 +1804,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
             localHostInfoButton.label.contains("sample_app_ai") || localHostInfoButton.label.contains("MacBook-Pro-Live"),
             "Local conversation header subtitle must advertise project/host context (got '\(localHostInfoButton.label)')"
         )
+        let titleFrameBefore = navTitle.frame
+        let hostInfoFrameBefore = localHostInfoButton.frame
         localHostInfoButton.tap()
         let whereItRuns = app.descendants(matching: .any)["chat-host-info-popover"].firstMatch
         XCTAssertTrue(whereItRuns.waitForExistence(timeout: 5), "A tap must open Where it runs")
+        if navTitle.exists {
+            XCTAssertEqual(navTitle.frame.minY, titleFrameBefore.minY, accuracy: 1, "Opening Where it runs must not shift the conversation title")
+        }
+        if localHostInfoButton.exists {
+            XCTAssertEqual(localHostInfoButton.frame.minX, hostInfoFrameBefore.minX, accuracy: 1, "Opening Where it runs must not shift the project/branch subtitle horizontally")
+            XCTAssertEqual(localHostInfoButton.frame.minY, hostInfoFrameBefore.minY, accuracy: 1, "Opening Where it runs must not shift the project/branch subtitle vertically")
+            XCTAssertEqual(localHostInfoButton.frame.height, hostInfoFrameBefore.height, accuracy: 1, "Opening Where it runs must not resize the project/branch subtitle")
+        }
         XCTAssertTrue(app.staticTexts["Where it runs"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["chat-host-popover-hostname"].firstMatch.exists)
         app.buttons["btn-sheet-close"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(whereItRuns, timeout: 4), "Close must close Where it runs")
+        XCTAssertEqual(navTitle.frame.minY, titleFrameBefore.minY, accuracy: 1, "Closing Where it runs must keep the conversation title in place")
+        XCTAssertEqual(localHostInfoButton.frame.minX, hostInfoFrameBefore.minX, accuracy: 1, "Closing Where it runs must keep the project/branch subtitle in place")
+        XCTAssertEqual(localHostInfoButton.frame.minY, hostInfoFrameBefore.minY, accuracy: 1, "Closing Where it runs must keep the project/branch subtitle vertically aligned")
         XCTAssertTrue(
             app.buttons["btn-back-sessions"].waitForExistence(timeout: 5),
             "CascadeChatViewController must render top-left back button (btn-back-sessions)"
