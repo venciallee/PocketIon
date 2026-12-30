@@ -2098,7 +2098,7 @@ public enum DirectOnePlatformCodec: Sendable {
             if field == 1 && wire == 2 {
                 return r.readString() ?? ""
             }
-            r.skipField(wire)
+            r.skipField(wireType: wire)
         }
         return ""
     }
