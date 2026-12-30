@@ -452,7 +452,7 @@ final class MarkdownHTMLTagsTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            inlines("查看https://github.com/acme/demo-app/pull/913、https://github.com/acme/demo-app/pull/914，已合并。"),
+            self.inlines("查看https://github.com/acme/demo-app/pull/913、https://github.com/acme/demo-app/pull/914，已合并。"),
             [
                 .text("查看"),
                 .link(
