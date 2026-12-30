@@ -4882,6 +4882,12 @@ extension AntigravitySessionStore {
                     }
                     if self.stepSyncGeneration == generation && self.activeCascadeId == cascadeId {
                         let storedForBackfill = self.stepsByCascadeId[cascadeId] ?? []
+                        if let oldestNow = storedForBackfill.first?.stepIndex {
+                            self.clearStaleEarlierHistoryFailureIfAdvanced(
+                                for: cascadeId,
+                                currentOldestStepIndex: oldestNow
+                            )
+                        }
                         if StepWindowMetrics.needsProcessOnlyInitialBackfill(storedForBackfill) {
                             self.scheduleInitialWindowBackfillIfNeeded(
                                 cascadeId: cascadeId,
@@ -5582,6 +5588,63 @@ extension AntigravitySessionStore {
         let scope = currentPagingScopeKey(for: cascadeId)
         historyPagingEngine.clearFailureBoundary(scope: scope)
         setHistoryPaginationTopState(historyPagingEngine.topStateFor(scope: scope), for: cascadeId)
+    }
+
+    /// Clears a previously recorded earlier-history failure once the loaded timeline floor moves
+    /// strictly earlier than the failed boundary (for example, when a reconnected live stream
+    /// delivers a wider tail window), and unlocks one bounded process-only backfill attempt at
+    /// the strictly smaller boundary.
+    @discardableResult
+    public func clearStaleEarlierHistoryFailureIfAdvanced(
+        for cascadeId: String,
+        currentOldestStepIndex: Int
+    ) -> Bool {
+        guard !cascadeId.isEmpty else { return false }
+        let failedBeforeFromMap = earlierHistoryLoadFailureByCascadeId[cascadeId]?.beforeStepIndex
+        let storedTop = historyPaginationTopState(for: cascadeId)
+        let failedBeforeFromTop: Int? = (storedTop.phase == .retryableError) ? storedTop.failedBeforeStepIndex : nil
+        let failedBefore = failedBeforeFromMap ?? failedBeforeFromTop
+        let isStaleFailure: Bool = {
+            if let failedBefore {
+                return currentOldestStepIndex < failedBefore
+            }
+            return storedTop.phase == .retryableError && currentOldestStepIndex == 0
+        }()
+        guard isStaleFailure else { return false }
+        clearHistoryPagingFailureBoundary(for: cascadeId)
+        let scope = currentPagingScopeKey(for: cascadeId)
+        let dedupKey = "\(scope.conversationKey)|v:\(scope.dataVersion)|gen:\(scope.connectionGeneration)"
+        processOnlyInitialBackfillAttemptedKeys.remove(dedupKey)
+        processOnlyInitialBackfillRestartedKeys.remove(dedupKey)
+        return true
+    }
+
+    /// After a network recovery or interface handoff reconnects the backend, permits at most one
+    /// bounded automatic retry when the active chat is still a blank process-only tail whose
+    /// initial backfill failed during the transient outage.
+    internal func retryProcessOnlyInitialBackfillAfterNetworkRecoveryIfNeeded() {
+        let cid = activeCascadeId
+        guard !cid.isEmpty,
+              !isVerificationMode,
+              isLiveBackendConnected,
+              isDeviceNetworkReachable,
+              !isNetworkingSuspended,
+              earlierHistoryLoadFailureByCascadeId[cid] != nil,
+              loadingEarlierHistoryCascadeId != cid else {
+            return
+        }
+        let currentSteps = stepsByCascadeId[cid] ?? []
+        guard StepWindowMetrics.needsProcessOnlyInitialBackfill(currentSteps) else { return }
+        let scope = currentPagingScopeKey(for: cid)
+        let dedupKey = "\(scope.conversationKey)|v:\(scope.dataVersion)|gen:\(scope.connectionGeneration)"
+        guard processOnlyInitialBackfillRestartedKeys.insert(dedupKey).inserted else { return }
+        processOnlyInitialBackfillAttemptedKeys.remove(dedupKey)
+        clearHistoryPagingFailureBoundary(for: cid)
+        scheduleInitialWindowBackfillIfNeeded(
+            cascadeId: cid,
+            loadedSteps: currentSteps,
+            summary: routingSummary(for: cid)
+        )
     }
 
     /// Cancels any in-flight speculative prefetch waiter task without cancelling explicit P1 user loads

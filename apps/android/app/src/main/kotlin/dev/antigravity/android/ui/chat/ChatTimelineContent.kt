@@ -2053,7 +2053,7 @@ private fun ChatTimelinePagingEffects(
         previousReachableForHistoryRetry = nowOnline
         if (recovered &&
             !coordinator.isVerificationMode &&
-            !isAutoScrollPinnedToBottomState.value &&
+            (!isAutoScrollPinnedToBottomState.value || !pagingSnapshot.bodyCompleteness.hasReadableBody) &&
             pagingSnapshot.hasUnloadedServerHistoryPrefix &&
             pagingSnapshot.hiddenPrefixCount == 0 &&
             !pagingState.isLoadingEarlierServerHistory &&

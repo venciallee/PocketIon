@@ -583,7 +583,15 @@ public struct HistoryPaginationTopState: Sendable, Equatable, Hashable {
                 errorMessage: failure.message
             )
         }
-        if stored.phase == .retryableError { return stored }
+        if stored.phase == .retryableError {
+            if let failedBefore = stored.failedBeforeStepIndex,
+               steps.oldestLoadedStepIndex > 0,
+               steps.oldestLoadedStepIndex < failedBefore {
+                // Loaded floor already advanced past the failed boundary (e.g. live stream delivered a wider tail).
+            } else {
+                return stored
+            }
+        }
         if canExhaust && saysBeginning {
             return HistoryPaginationTopState(phase: .exhaustedEarliest, isAtTopBoundary: stored.isAtTopBoundary)
         }

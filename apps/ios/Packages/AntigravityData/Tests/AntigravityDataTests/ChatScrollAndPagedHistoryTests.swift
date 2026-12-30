@@ -2910,4 +2910,91 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(embedBlocks.contains { if case .agentEmbed = $0 { return true }; return false })
         #expect(embedBlocks.contains { if case .pluginCard = $0 { return true }; return false })
     }
+
+    @MainActor
+    @Test("Advancing oldest loaded step clears stale earlier-history failure and unlocks process-only backfill")
+    func advancingFloorClearsStaleFailureAndUnlocksBackfill() {
+        let host = RemoteHostInstance(
+            instanceId: "host-stale-clear",
+            hostname: "DevMac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://relay.example.com")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        let cid = "cas-stale-failure-clear"
+        store.activeCascadeId = cid
+
+        let scope = store.currentPagingScopeKey(for: cid)
+        let dedupKey = "\(scope.conversationKey)|v:\(scope.dataVersion)|gen:\(scope.connectionGeneration)"
+        store.earlierHistoryLoadFailureByCascadeId[cid] = EarlierHistoryLoadFailure(
+            beforeStepIndex: 180,
+            message: "Timed out"
+        )
+        store.setHistoryPaginationTopState(
+            HistoryPaginationTopState(
+                phase: .retryableError,
+                isAtTopBoundary: true,
+                failedBeforeStepIndex: 180,
+                errorMessage: "Timed out"
+            ),
+            for: cid
+        )
+        store.processOnlyInitialBackfillAttemptedKeys.insert(dedupKey)
+        store.processOnlyInitialBackfillRestartedKeys.insert(dedupKey)
+
+        // Same boundary (180) must NOT clear the failure.
+        #expect(!store.clearStaleEarlierHistoryFailureIfAdvanced(for: cid, currentOldestStepIndex: 180))
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 180)
+        #expect(store.historyPaginationTopState(for: cid).phase == HistoryPaginationPhase.retryableError)
+        #expect(store.processOnlyInitialBackfillAttemptedKeys.contains(dedupKey))
+
+        // Live stream widens tail from [180..208] to [159..208]: stale failure clears and backfill unlocks.
+        #expect(store.clearStaleEarlierHistoryFailureIfAdvanced(for: cid, currentOldestStepIndex: 159))
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        #expect(store.historyPaginationTopState(for: cid).phase == HistoryPaginationPhase.idle)
+        #expect(!store.processOnlyInitialBackfillAttemptedKeys.contains(dedupKey))
+        #expect(!store.processOnlyInitialBackfillRestartedKeys.contains(dedupKey))
+    }
+
+    @MainActor
+    @Test("Network recovery unlocks process-only initial backfill at most once per scope")
+    func networkRecoveryRetriesProcessOnlyBackfillAtMostOnce() {
+        let host = RemoteHostInstance(
+            instanceId: "host-net-recovery",
+            hostname: "DevMac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://relay.example.com")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        let cid = "cas-net-recovery-backfill"
+        store.activeCascadeId = cid
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.isNetworkingSuspended = false
+        store.stepsByCascadeId[cid] = (180..<201).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .runCommand, status: .inProgress)
+        }
+        let scope = store.currentPagingScopeKey(for: cid)
+        let dedupKey = "\(scope.conversationKey)|v:\(scope.dataVersion)|gen:\(scope.connectionGeneration)"
+        store.processOnlyInitialBackfillAttemptedKeys.insert(dedupKey)
+        store.earlierHistoryLoadFailureByCascadeId[cid] = EarlierHistoryLoadFailure(
+            beforeStepIndex: 180,
+            message: "Network lost"
+        )
+
+        // First recovery clears failure boundary and consumes the single automatic recovery retry slot.
+        store.retryProcessOnlyInitialBackfillAfterNetworkRecoveryIfNeeded()
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        #expect(store.processOnlyInitialBackfillRestartedKeys.contains(dedupKey))
+
+        // Second flap failure on the same scope must NOT auto-clear or storm retries.
+        store.earlierHistoryLoadFailureByCascadeId[cid] = EarlierHistoryLoadFailure(
+            beforeStepIndex: 180,
+            message: "Network lost again"
+        )
+        store.retryProcessOnlyInitialBackfillAfterNetworkRecoveryIfNeeded()
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 180)
+    }
 }

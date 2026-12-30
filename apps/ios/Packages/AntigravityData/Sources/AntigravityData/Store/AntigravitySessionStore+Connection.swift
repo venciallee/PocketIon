@@ -2813,6 +2813,7 @@ extension AntigravitySessionStore {
                 }
                 guard let self, !Task.isCancelled, !self.isNetworkingSuspended, self.isDeviceNetworkReachable else { return }
                 await self.reconnectNow(userInitiated: false)
+                self.retryProcessOnlyInitialBackfillAfterNetworkRecoveryIfNeeded()
             }
         }
     }

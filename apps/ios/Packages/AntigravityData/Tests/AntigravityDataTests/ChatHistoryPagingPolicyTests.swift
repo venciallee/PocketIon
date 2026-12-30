@@ -373,6 +373,48 @@ struct ChatHistoryPagingPolicyTests {
         #expect(atRest(.offlineCachedOnly, failure: failure, isOffline: false) == .retryableError)
         #expect(atRest(.retryableError, failure: nil, isOffline: false) == .retryableError)
         #expect(atRest(.offlineCachedOnly, failure: nil, isOffline: false) == .idle)
+
+        // Stale stored retryableError whose failedBeforeStepIndex was surpassed by a wider tail must clear.
+        let staleStored = HistoryPaginationTopState(
+            phase: .retryableError,
+            isAtTopBoundary: true,
+            failedBeforeStepIndex: 180,
+            errorMessage: "Timed out"
+        )
+        let advancedSteps = StepWindowMetrics(
+            oldestLoadedStepIndex: 159,
+            oldestContiguousCachedStepIndex: 159,
+            knownTotalStepCount: 209,
+            hasUnloadedServerHistoryPrefix: true,
+            loadedStepsNotEmpty: true
+        )
+        #expect(
+            HistoryPaginationTopState.atRest(
+                stored: staleStored,
+                failure: nil,
+                isOffline: false,
+                saysBeginning: true,
+                steps: advancedSteps,
+                localWindow: local
+            ).phase == .idle
+        )
+        let matchingSteps = StepWindowMetrics(
+            oldestLoadedStepIndex: 180,
+            oldestContiguousCachedStepIndex: 180,
+            knownTotalStepCount: 209,
+            hasUnloadedServerHistoryPrefix: true,
+            loadedStepsNotEmpty: true
+        )
+        #expect(
+            HistoryPaginationTopState.atRest(
+                stored: staleStored,
+                failure: nil,
+                isOffline: false,
+                saysBeginning: true,
+                steps: matchingSteps,
+                localWindow: local
+            ).phase == .retryableError
+        )
     }
 
     @Test("At rest: the beginning is said also while offline, and an empty conversation says nothing")

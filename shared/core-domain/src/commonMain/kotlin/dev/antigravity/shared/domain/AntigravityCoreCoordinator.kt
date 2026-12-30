@@ -6918,6 +6918,7 @@ public class AntigravityCoreCoordinator(
                 endIndex = knownStepCount,
                 instanceUuidOverride = resolvedTargetUuid,
                 allowCrossHostFailover = false,
+                readIntent = DiagnosticReadIntent.REFRESH,
             )
             lastBackendActivityAtMs = currentTimeMillis()
             steps.filter { it.stepIndex >= startIndex }
