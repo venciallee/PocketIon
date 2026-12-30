@@ -1055,15 +1055,119 @@ extension AntigravityRPCClient {
         )
     }
 
+    /// Sends a read-only `/btw` side question beside an existing conversation.
+    ///
+    /// - Cloud sessions dispatch 1-hop Direct OnePlatform
+    ///   `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/AskSideQuestion`.
+    /// - Desktop / Direct LAN sessions retain legacy `SendSideQuestion` compatibility fallback.
     public func sendSideQuestion(
         cascadeId: String,
         question: String,
-        threadId: String
+        threadId: String,
+        isCloud: Bool = false,
+        modelId: String? = nil
     ) async throws -> SideQuestionMessage {
+        let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isRemoteCloud = isCloud || isKnownCloudCascade(trimmed, isCloudHint: isCloud)
+        let allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
+        if channel == .cloudRelay && isRemoteCloud {
+            if directOnePlatformCloudUnsupported {
+                if !allowDesktopFallback {
+                    throw makeDirectCloudRPCError(operation: "ask the side question", reason: "disabled")
+                }
+            } else {
+                let candidates = buildDirectCloudConversationCandidates(for: trimmed)
+                if candidates.isEmpty && !allowDesktopFallback {
+                    throw makeDirectCloudRPCError(
+                        operation: "ask the side question",
+                        reason: "http-404:conversation-not-found"
+                    )
+                }
+                let modelEnum: Int? = {
+                    guard let raw = modelId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                        return nil
+                    }
+                    let num = ProtobufStepCodec.modelEnumNumber(Self.normalizeProtoModelEnum(raw))
+                    return num.flatMap { ProtobufStepCodec.isValidDirectOnePlatformModelEnum($0) ? $0 : nil }
+                }()
+                let startTs = Date()
+                var lastReason = "not-found"
+                for candidate in candidates {
+                    if Task.isCancelled { throw CancellationError() }
+                    let bodyData = DirectOnePlatformCodec.encodeAskSideQuestionRequest(
+                        conversationId: candidate,
+                        question: question,
+                        modelEnumNumber: modelEnum
+                    )
+                    do {
+                        let res = try await callDirectOnePlatformUnary(
+                            rpcMethod: "AskSideQuestion",
+                            requestBody: bodyData,
+                            timeoutInterval: 45.0,
+                            allowNotFoundOn400: true
+                        )
+                        switch res {
+                        case .ok(let payload):
+                            let answer = DirectOnePlatformCodec.decodeAskSideQuestionResponse(payload)
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            if answer.isEmpty {
+                                throw AntigravityRPCError.httpError(
+                                    statusCode: 502,
+                                    body: "The server returned no answer for the side question."
+                                )
+                            }
+                            recordDirectCloudConversationMatch(bareOrRawId: trimmed, matchedId: candidate)
+                            let ms = Int(Date().timeIntervalSince(startTs) * 1000)
+                            Self.logStepSyncDiagnostic("CloudSideQuestion(directCloud) OK cid=\(String(trimmed.prefix(28))) len=\(answer.count) t=\(ms)ms")
+                            return SideQuestionMessage(isUser: false, text: answer)
+                        case .notFound(let detail):
+                            lastReason = detail
+                            continue
+                        case .unavailable(let reason):
+                            lastReason = reason
+                            break
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let rpcErr as AntigravityRPCError {
+                        throw rpcErr
+                    } catch {
+                        if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                            throw CancellationError()
+                        }
+                        lastReason = (error as? URLError)?.code == .timedOut
+                            ? "timeout"
+                            : String(error.localizedDescription.prefix(80))
+                        break
+                    }
+                    if directOnePlatformCloudUnsupported {
+                        break
+                    }
+                }
+                let ms = Int(Date().timeIntervalSince(startTs) * 1000)
+                Self.logStepSyncDiagnostic("CloudSideQuestion(directCloud) failed cid=\(String(trimmed.prefix(28))) reason=\(lastReason) t=\(ms)ms")
+                if !allowDesktopFallback {
+                    throw makeDirectCloudRPCError(
+                        operation: "ask the side question",
+                        reason: lastReason,
+                        timedOut: lastReason == "timeout"
+                    )
+                }
+                let allKnownDesktopsOffline = !cachedRelayInstances.isEmpty
+                    && !cachedRelayInstances.contains(where: \.status.isReachable)
+                if allKnownDesktopsOffline && !directOnePlatformCloudUnsupported {
+                    throw AntigravityRPCError.httpError(
+                        statusCode: 502,
+                        body: "Antigravity Cloud could not answer the side question (\(lastReason))."
+                    )
+                }
+            }
+        }
+
         let res = try await callUnaryJSON(
             method: "SendSideQuestion",
             body: [
-                "cascadeId": .string(cascadeId),
+                "cascadeId": .string(trimmed),
                 "threadId": .string(threadId),
                 "question": .string(question)
             ]

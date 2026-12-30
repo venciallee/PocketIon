@@ -1682,7 +1682,7 @@ public enum DirectOnePlatformCodec: Sendable {
             ? encodeConfigOverrides(modelId: modelId, isModelAlias: isModelAlias, permissionPreset: permissionPreset)
             : Data()
         var w = ProtoWriter()
-        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let pastedTexts = attachments.compactMap(\.decodedPromptTextItem)
         let assembled = LongText.assemblePrompt(typedText: initialPrompt, pastedTexts: pastedTexts)
         let effectiveInitialPrompt = assembled.hasPastedTexts ? assembled.fullPromptText : initialPrompt
         w.writeStringField(2, effectiveInitialPrompt)
@@ -1723,7 +1723,7 @@ public enum DirectOnePlatformCodec: Sendable {
         let cfg = includeConfigOverrides
             ? encodeConfigOverrides(modelId: modelId, isModelAlias: isModelAlias, permissionPreset: nil)
             : Data()
-        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let pastedTexts = attachments.compactMap(\.decodedPromptTextItem)
         let assembled = LongText.assemblePrompt(typedText: messageText, pastedTexts: pastedTexts)
         let effectiveMessageText = assembled.hasPastedTexts ? assembled.fullPromptText : messageText
         var w = ProtoWriter()
@@ -1782,8 +1782,8 @@ public enum DirectOnePlatformCodec: Sendable {
         messageText: String,
         attachments: [ComposerAttachmentChip]
     ) -> [Data] {
-        let pastedTexts = attachments.compactMap(\.decodedPastedText)
-        let nonMedia = attachments.filter { !$0.isPastedText && ($0.inlineBase64Data ?? "").isEmpty }
+        let pastedTexts = attachments.compactMap(\.decodedPromptTextItem)
+        let nonMedia = attachments.filter { !$0.isInlineTextCard && ($0.inlineBase64Data ?? "").isEmpty }
         guard !pastedTexts.isEmpty || !nonMedia.isEmpty else { return [] }
         let assembled = LongText.assemblePrompt(typedText: messageText, pastedTexts: pastedTexts)
         var out: [Data] = []
@@ -1844,7 +1844,7 @@ public enum DirectOnePlatformCodec: Sendable {
     private static func encodeInlineMedia(attachments: [ComposerAttachmentChip]) -> [Data] {
         var out: [Data] = []
         for chip in attachments {
-            if chip.isPastedText { continue }
+            if chip.isInlineTextCard { continue }
             guard let b64 = chip.inlineBase64Data, !b64.isEmpty,
                   let rawBytes = CloudRelayJSPBCodec.decodeBase64Flexible(b64),
                   !rawBytes.isEmpty else {
@@ -2069,6 +2069,38 @@ public enum DirectOnePlatformCodec: Sendable {
             newEnvironmentId: newEnvironmentId,
             warnings: warnings
         )
+    }
+
+    /// Encodes `google.gca.aicode.v1alpha.AskSideQuestionRequest`:
+    /// - field 1 (`string`): `conversation_id`
+    /// - field 2 (`string`): `question`
+    /// - field 3 (`enum`, optional): `model`
+    public static func encodeAskSideQuestionRequest(
+        conversationId: String,
+        question: String,
+        modelEnumNumber: Int? = nil
+    ) -> Data {
+        var w = ProtoWriter()
+        w.writeStringField(1, conversationId)
+        w.writeStringField(2, question)
+        if let modelEnumNumber, modelEnumNumber > 0 {
+            w.writeInt32Field(3, modelEnumNumber)
+        }
+        return w.data
+    }
+
+    /// Decodes `google.gca.aicode.v1alpha.AskSideQuestionResponse`:
+    /// - field 1 (`string`): `answer`
+    public static func decodeAskSideQuestionResponse(_ data: Data) -> String {
+        var r = Reader(data)
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            if field == 1 && wire == 2 {
+                return r.readString() ?? ""
+            }
+            r.skipField(wire)
+        }
+        return ""
     }
 
     /// Encodes `ReadFileRequest` (`LanguageServerService` & `JetskiRemoteAgentProxyService`):

@@ -437,6 +437,8 @@ public class OrchestrationAndSideChannelStore(
         client: AntigravityKmpRpcClient?,
         prompt: String,
         cascadeId: String? = null,
+        isCloud: Boolean = false,
+        modelId: String? = null,
     ) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
@@ -493,7 +495,12 @@ public class OrchestrationAndSideChannelStore(
             onUnsupported = ::recordCapabilityError,
             rollback = { _state.update { it.copy(sideQuestionThread = previousThread) } },
         ) { rpc ->
-            rpc.sendSideQuestion(cascadeId = parentCascadeId, question = trimmed)
+            rpc.sendSideQuestion(
+                cascadeId = parentCascadeId,
+                question = trimmed,
+                isCloud = isCloud,
+                modelId = modelId,
+            )
         }
 
         if (answer != null) {

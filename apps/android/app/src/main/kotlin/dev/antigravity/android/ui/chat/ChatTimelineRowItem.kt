@@ -584,6 +584,7 @@ private fun ChatSingleStepTimelineRow(
             isHistoricalFork = step.stepIndex < latestConversationalStepIndex,
             isForkingConversation = isForkingConversation,
             onForkConversation = { forkTarget -> onFork(step.stepIndex, forkTarget) },
+            onQuoteReply = { text -> dialogState.pendingQuoteReplyText = text },
             isCloudConversation = resolvedIsCloud,
             isPendingOptimistic = isPendingOptimistic,
             onRevertToStep = { targetIndex ->

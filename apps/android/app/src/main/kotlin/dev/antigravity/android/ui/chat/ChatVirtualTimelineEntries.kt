@@ -17,6 +17,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.AndroidMarkdownReplyPlanCache
 import dev.antigravity.android.core.ui.components.MarkdownReplyPlace
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownReplyPlaceView
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AutomationItem
@@ -39,6 +42,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.MessageFeedbackKind
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import kotlin.math.roundToInt
@@ -278,9 +282,11 @@ internal fun ChatAssistantMarkdownBlockItem(
     openLinkInText: (String) -> Unit,
     onSelectFeedback: (MessageFeedbackKind) -> Unit,
     onForkConversation: (ForkConversationTarget) -> Unit,
+    onQuoteReply: (String) -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val step = entry.step
@@ -341,6 +347,17 @@ internal fun ChatAssistantMarkdownBlockItem(
                         },
                         modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
                     )
+                    if (fullResponse.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                            leadingIcon = { Icon(Icons.Rounded.FormatQuote, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onQuoteReply(fullResponse)
+                            },
+                            modifier = Modifier.testTag("menu-assistant-quote-${step.stepIndex}"),
+                        )
+                    }
                     if (entry.forkTargets.isNotEmpty()) {
                         DropdownMenuItem(
                             text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },

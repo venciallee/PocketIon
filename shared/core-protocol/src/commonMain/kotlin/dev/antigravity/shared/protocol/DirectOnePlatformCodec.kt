@@ -1640,7 +1640,7 @@ public object DirectOnePlatformCodec {
         } else {
             ByteArray(0)
         }
-        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val pastedTexts = attachments.mapNotNull { it.decodedPromptTextItem() }
         val assembled = LongText.assemblePrompt(typedText = initialPrompt, pastedTexts = pastedTexts)
         val effectiveInitialPrompt = if (assembled.hasPastedTexts) assembled.fullPromptText else initialPrompt
         return ProtoWriter().apply {
@@ -1688,7 +1688,7 @@ public object DirectOnePlatformCodec {
         } else {
             ByteArray(0)
         }
-        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val pastedTexts = attachments.mapNotNull { it.decodedPromptTextItem() }
         val assembled = LongText.assemblePrompt(typedText = messageText, pastedTexts = pastedTexts)
         val effectiveMessageText = if (assembled.hasPastedTexts) assembled.fullPromptText else messageText
         return ProtoWriter().apply {
@@ -1743,8 +1743,8 @@ public object DirectOnePlatformCodec {
         messageText: String,
         attachments: List<ComposerAttachmentChip>,
     ): List<ByteArray> {
-        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
-        val nonMediaAttachments = attachments.filter { !it.isPastedText && it.inlinePayload.isNullOrEmpty() }
+        val pastedTexts = attachments.mapNotNull { it.decodedPromptTextItem() }
+        val nonMediaAttachments = attachments.filter { !it.isInlineTextCard && it.inlinePayload.isNullOrEmpty() }
         if (pastedTexts.isEmpty() && nonMediaAttachments.isEmpty()) return emptyList()
         val assembled = LongText.assemblePrompt(typedText = messageText, pastedTexts = pastedTexts)
         val out = ArrayList<ByteArray>(assembled.pastedTextItems.size + nonMediaAttachments.size + 1)
@@ -1803,7 +1803,7 @@ public object DirectOnePlatformCodec {
     private fun encodeInlineMedia(attachments: List<ComposerAttachmentChip>): List<ByteArray> {
         val out = mutableListOf<ByteArray>()
         for (chip in attachments) {
-            if (chip.isPastedText) continue
+            if (chip.isInlineTextCard) continue
             val b64 = chip.inlinePayload?.takeIf { it.isNotEmpty() } ?: continue
             val rawBytes = CloudRelayJspbCodec.decodeBase64Flexible(b64) ?: continue
             if (rawBytes.isEmpty()) continue
@@ -2057,6 +2057,40 @@ public object DirectOnePlatformCodec {
             newEnvironmentId = newEnvironmentId,
             warnings = warnings,
         )
+    }
+
+    /**
+     * Encodes `google.gca.aicode.v1alpha.AskSideQuestionRequest`:
+     * - field 1 (`string`): `conversation_id`
+     * - field 2 (`string`): `question`
+     * - field 3 (`enum`, optional): `model`
+     */
+    public fun encodeAskSideQuestionRequest(
+        conversationId: String,
+        question: String,
+        modelEnumNumber: Int? = null,
+    ): ByteArray = ProtoWriter().apply {
+        writeStringField(1, conversationId)
+        writeStringField(2, question)
+        if (modelEnumNumber != null && modelEnumNumber > 0) {
+            writeInt32Field(3, modelEnumNumber)
+        }
+    }.toByteArray()
+
+    /**
+     * Decodes `google.gca.aicode.v1alpha.AskSideQuestionResponse`:
+     * - field 1 (`string`): `answer`
+     */
+    public fun decodeAskSideQuestionResponse(data: ByteArray): String {
+        val r = Reader(data)
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            if (field == 1 && wire == 2) {
+                return r.readString().orEmpty()
+            }
+            r.skipField(wire)
+        }
+        return ""
     }
 
     /**

@@ -4444,7 +4444,7 @@ public class AntigravityCoreCoordinator(
         if (combinedText.isEmpty() && attachments.isEmpty()) {
             return null
         }
-        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val pastedTexts = attachments.mapNotNull { it.decodedPromptTextItem() }
         val assembledPrompt = LongText.assemblePrompt(typedText = combinedText, pastedTexts = pastedTexts)
         val messageBody = when {
             // The pasted texts travel as attachments, and the send puts them in front of the words.

@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
@@ -753,29 +754,35 @@ fun ComposerAttachmentsStrip(
         container = flow,
     ) { addition ->
         val chip = addition.chip ?: return@ComingAndGoing
-        if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) {
-            val pastedText = remember(chip.id, chip.inlinePayload) {
-                chip.decodedPastedText().orEmpty()
+        if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT || chip.isReplyQuote) {
+            val isQuote = chip.isReplyQuote
+            val cardBodyText = remember(chip.id, chip.inlinePayload, isQuote) {
+                if (isQuote) chip.decodedReplyQuote().orEmpty() else chip.decodedPastedText().orEmpty()
             }
-            val cardSize = remember(pastedText, longTextLimit) {
-                dev.antigravity.shared.model.LongText.size(pastedText, lineThreshold = longTextLimit)
+            val cardSize = remember(cardBodyText, longTextLimit) {
+                dev.antigravity.shared.model.LongText.size(cardBodyText, lineThreshold = longTextLimit)
             }
-            val subtitleText = remember(cardSize, lang.isChinese) {
-                cardSize.subtitle(isChinese = lang.isChinese)
+            val subtitleText = remember(cardSize, lang, isQuote) {
+                if (isQuote) {
+                    "${UeWords.quote(lang)} · ${cardSize.formatted(isChinese = lang.isChinese)}"
+                } else {
+                    cardSize.subtitle(isChinese = lang.isChinese)
+                }
             }
             val style = LocalPocketIonStyle.current
             val spacing = style.spacing
+            val chipTagPrefix = if (isQuote) "composer-quote" else "composer-pasted-text"
             Box(
                 modifier = Modifier
                     .padding(top = spacing.s4, end = spacing.s4)
-                    .testTag("composer-pasted-text-chip-${chip.id}"),
+                    .testTag("$chipTagPrefix-chip-${chip.id}"),
             ) {
                 Surface(
                     onClick = { onOpenPastedText?.invoke(chip) },
                     modifier = Modifier
                         .width(204.dp)
                         .heightIn(min = spacing.androidRowSingleLineHeight)
-                        .testTag("composer-pasted-text-card-${chip.id}"),
+                        .testTag("$chipTagPrefix-card-${chip.id}"),
                     shape = RoundedCornerShape(style.radii.codeBlock),
                     color = colors.surfaceElevated,
                     border = BorderStroke(1.dp, colors.cardBorder),
@@ -795,7 +802,7 @@ fun ComposerAttachmentsStrip(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Description,
+                                imageVector = if (isQuote) Icons.Rounded.FormatQuote else Icons.Rounded.Description,
                                 contentDescription = null,
                                 tint = colors.inkReading,
                                 modifier = Modifier.size(18.dp),
@@ -832,7 +839,7 @@ fun ComposerAttachmentsStrip(
                         .align(Alignment.TopEnd)
                         .offset(x = 5.dp, y = (-5).dp)
                         .size(20.dp)
-                        .testTag("composer-pasted-text-remove-${chip.id}"),
+                        .testTag("$chipTagPrefix-remove-${chip.id}"),
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.76f),
                     border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),

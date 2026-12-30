@@ -784,7 +784,7 @@ public struct ChatComposerView: View {
             Color.clear
                 .frame(width: 0, height: 0)
                 .fullScreenCover(item: $viewingPastedTextChip) { chip in
-                    let fullText = chip.decodedPastedText ?? ""
+                    let fullText = chip.decodedPastedText ?? chip.decodedReplyQuote ?? ""
                     let card = LongTextCard(
                         index: 0,
                         text: fullText,
@@ -796,7 +796,7 @@ public struct ChatComposerView: View {
                         card: card,
                         store: store,
                         onClose: { viewingPastedTextChip = nil },
-                        onEdit: { editPastedTextChipInComposer(chip) }
+                        onEdit: chip.isPastedText ? { editPastedTextChipInComposer(chip) } : nil
                     )
                     .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
@@ -813,7 +813,7 @@ public struct ChatComposerView: View {
             Color.clear
                 .frame(width: 0, height: 0)
                 .sheet(item: $viewingPastedTextChip) { chip in
-                    let fullText = chip.decodedPastedText ?? ""
+                    let fullText = chip.decodedPastedText ?? chip.decodedReplyQuote ?? ""
                     let card = LongTextCard(
                         index: 0,
                         text: fullText,
@@ -825,7 +825,7 @@ public struct ChatComposerView: View {
                         card: card,
                         store: store,
                         onClose: { viewingPastedTextChip = nil },
-                        onEdit: { editPastedTextChipInComposer(chip) }
+                        onEdit: chip.isPastedText ? { editPastedTextChipInComposer(chip) } : nil
                     )
                     .pocketIonZoomTransitionDestination(sourceID: chip.id, in: pastedTextZoomNamespace)
                 }
@@ -1367,7 +1367,7 @@ public struct ChatComposerView: View {
 
     @ViewBuilder
     private func attachmentChipView(for chip: ComposerAttachmentChip) -> some View {
-        if chip.isPastedText {
+        if chip.isPastedText || chip.isReplyQuote {
             pastedTextChipView(for: chip)
         } else {
             attachmentChipView(for: chip.label)
@@ -1375,9 +1375,13 @@ public struct ChatComposerView: View {
     }
 
     private func pastedTextChipView(for chip: ComposerAttachmentChip) -> some View {
-        let fullText = chip.decodedPastedText ?? ""
+        let isQuote = chip.isReplyQuote
+        let fullText = isQuote ? (chip.decodedReplyQuote ?? "") : (chip.decodedPastedText ?? "")
         let cardSize = LongText.size(fullText, lineThreshold: LongTextDeviceThreshold.lineLimit)
-        let subtitle = cardSize.subtitle(isChinese: lang == .zhHans)
+        let subtitle = isQuote
+            ? "\(PocketIonWords.quote(lang)) · \(cardSize.formatted(isChinese: lang == .zhHans))"
+            : cardSize.subtitle(isChinese: lang == .zhHans)
+        let idPrefix = isQuote ? "composer-quote" : "composer-pasted-text"
         return ZStack(alignment: .topTrailing) {
             Button {
                 dismissComposerKeyboard()
@@ -1388,7 +1392,7 @@ public struct ChatComposerView: View {
                         RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
                             .fill(AntigravityTheme.inkReading.opacity(0.08))
                             .frame(width: 36, height: 36)
-                        Image(systemName: "doc.text")
+                        Image(systemName: isQuote ? "text.quote" : "doc.text")
                             .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
                     }
@@ -1418,7 +1422,7 @@ public struct ChatComposerView: View {
             }
             .buttonStyle(AntigravityTactileButtonStyle())
             .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
-            .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
+            .accessibilityIdentifier("\(idPrefix)-card-\(chip.id)")
             .pocketIonZoomTransitionSource(id: chip.id, in: pastedTextZoomNamespace)
 
             Button {
@@ -1439,12 +1443,12 @@ public struct ChatComposerView: View {
             .buttonStyle(.plain)
             .offset(x: 4, y: -4)
             .accessibilityLabel(PocketIonWords.removeWhat(chip.label, lang))
-            .accessibilityIdentifier("composer-pasted-text-remove-\(chip.id)")
+            .accessibilityIdentifier("\(idPrefix)-remove-\(chip.id)")
         }
         .padding(.top, PocketIonSpacing.s4)
         .padding(.trailing, PocketIonSpacing.s4)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("composer-pasted-text-chip-\(chip.id)")
+        .accessibilityIdentifier("\(idPrefix)-chip-\(chip.id)")
     }
 
     @ViewBuilder

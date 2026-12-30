@@ -132,7 +132,7 @@ struct SlashCommandsSheet: View {
             Item(command: "/schedule", summary: lang.t("Wake this conversation later", "稍后自动唤醒此对话")),
             Item(command: "/automation", summary: lang.t("Set up a recurring automation", "设置周期性自动化"))
         ]
-        if store.includeSideQuestionInSlashMenu {
+        if store.includeSideQuestionInSlashMenu || store.isSideQuestionSupportedForActiveConversation {
             items.append(Item(command: "/btw", summary: lang.t("Side question in a read-only fork", "在只读分叉中顺便提问")))
         }
         return items

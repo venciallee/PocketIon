@@ -1249,6 +1249,14 @@ public enum PocketIonWords {
     public static func microphoneUnavailable(_ language: AppLanguage) -> String { language.t("The microphone is temporarily unavailable. Retry in a moment.", "麦克风暂不可用，请稍后重试。") }
     /// In Settings, when this app is behind the computer. Not: 更新 App
     public static func updateApp(_ language: AppLanguage) -> String { language.t("Update app", "更新应用") }
+    /// Quotes a passage from a reply above the composer. Not: Quote in reply · 引用回复
+    public static func quote(_ language: AppLanguage) -> String { language.t("Quote", "引用") }
+    /// Quotes the text selected in the reply. Not: Quote highlighted text
+    public static func quoteSelection(_ language: AppLanguage) -> String { language.t("Quote selection", "引用所选") }
+    /// Quotes the whole reply when nothing is selected. Not: Quote full reply
+    public static func quoteAll(_ language: AppLanguage) -> String { language.t("Quote all", "引用全文") }
+    /// Hint under the title while picking a passage from a reply. Not: Drag to select
+    public static func selectTextToQuote(_ language: AppLanguage) -> String { language.t("Select text to quote", "划选要引用的文本") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }

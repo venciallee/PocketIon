@@ -54,6 +54,7 @@ import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ComposerDraft
 import dev.antigravity.shared.model.ComposerDraftPart
 import dev.antigravity.shared.model.ComputerWords
@@ -208,7 +209,7 @@ internal fun ChatLongTextOverlays(
         )
     }
     dialogState.activeComposerPastedTextChip?.let { chip ->
-        val decoded = chip.decodedPastedText().orEmpty()
+        val decoded = chip.decodedPastedText() ?: chip.decodedReplyQuote().orEmpty()
         val card = LongTextCard(
             index = 0,
             text = decoded,
@@ -222,17 +223,41 @@ internal fun ChatLongTextOverlays(
                 card = card,
             ),
             onDismiss = { dialogState.activeComposerPastedTextChip = null },
-            onEdit = {
-                coordinator.workspaceStore.removeComposerChip(chip.id)
-                val merged = if (draftState.draft.isBlank) {
-                    ComposerDraft.plain(decoded)
-                } else {
-                    ComposerDraft.of(listOf(ComposerDraftPart.Text("$decoded\n\n")) + draftState.draft.parts)
+            onEdit = if (chip.isPastedText) {
+                {
+                    coordinator.workspaceStore.removeComposerChip(chip.id)
+                    val merged = if (draftState.draft.isBlank) {
+                        ComposerDraft.plain(decoded)
+                    } else {
+                        ComposerDraft.of(listOf(ComposerDraftPart.Text("$decoded\n\n")) + draftState.draft.parts)
+                    }
+                    draftState.updateDraft(merged)
+                    coordinator.chatStore.setDraft(merged)
+                    dialogState.activeComposerPastedTextChip = null
                 }
-                draftState.updateDraft(merged)
-                coordinator.chatStore.setDraft(merged)
-                dialogState.activeComposerPastedTextChip = null
+            } else {
+                null
             },
+        )
+    }
+    dialogState.pendingQuoteReplyText?.let { replyText ->
+        ReplyQuoteSheet(
+            replyText = replyText,
+            onQuote = { passage ->
+                val cleaned = passage.trim()
+                if (cleaned.isNotEmpty()) {
+                    val existing = coordinator.workspaceStore.state.value.attachedComposerChips
+                    if (existing.none { it.isReplyQuote && it.decodedReplyQuote() == cleaned }) {
+                        val chip = ComposerAttachmentChip.replyQuote(
+                            id = "quote-${java.util.UUID.randomUUID().toString().lowercase()}",
+                            text = cleaned,
+                        )
+                        coordinator.workspaceStore.addComposerChip(chip)
+                    }
+                }
+                dialogState.pendingQuoteReplyText = null
+            },
+            onDismiss = { dialogState.pendingQuoteReplyText = null },
         )
     }
 }
