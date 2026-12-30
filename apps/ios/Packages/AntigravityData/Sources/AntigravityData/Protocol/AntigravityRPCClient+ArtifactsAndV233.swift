@@ -1251,7 +1251,7 @@ extension AntigravityRPCClient {
                     guard let raw = modelId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
                         return nil
                     }
-                    let num = ProtobufStepCodec.modelEnumNumber(Self.normalizeProtoModelEnum(raw))
+                    let num = ProtobufStepCodec.modelEnumNumber(for: Self.normalizeProtoModelEnum(raw))
                     return num.flatMap { ProtobufStepCodec.isValidDirectOnePlatformModelEnum($0) ? $0 : nil }
                 }()
                 let startTs = Date()
