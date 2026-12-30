@@ -1524,7 +1524,8 @@ extension AntigravitySessionStore {
                                 self.activeCascadeId,
                                 pollUntilIdle: false,
                                 forceRefresh: false,
-                                cancelInFlight: false
+                                cancelInFlight: false,
+                                preserveEmptyLoadError: true
                             )
                             if !smartDecision.shouldProbeTargetLiveness
                                 && !smartDecision.shouldRefreshRelayList
@@ -2915,9 +2916,12 @@ extension AntigravitySessionStore {
                     let existingLoadedSteps = stepsByCascadeId[cid] ?? []
                     let existingLoadedExtent = CascadeStep.coveredStepExtent(in: existingLoadedSteps)
                     let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
+                    let isShowingFailedEmptyLoad = existingLoadedSteps.isEmpty
+                        && stepLoadErrorText != nil
+                        && lastFailedSendByCascadeId[cid] == nil
                     let needsActivityRead = (stepCountAdvanced || (timestampAdvanced && isActivelyRunningOrWaiting))
                         && !hasFreshRunningTail(cid, summary: merged)
-                    if cid == activeCascadeId && (needsActivityRead || hasUnfetchedSteps || statusChanged) {
+                    if cid == activeCascadeId && (isShowingFailedEmptyLoad ? (needsActivityRead || statusChanged) : (needsActivityRead || hasUnfetchedSteps || statusChanged)) {
                         activeChatNeedsStepSync = true
                     } else if cid != activeCascadeId && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
                         scheduleBoundedRunningApprovalCatchUp(
@@ -3082,7 +3086,8 @@ extension AntigravitySessionStore {
                 pollUntilIdle: true,
                 forceRefresh: false,
                 bypassIdleCache: true,
-                cancelInFlight: false
+                cancelInFlight: false,
+                preserveEmptyLoadError: true
             )
         }
 
@@ -3244,7 +3249,8 @@ extension AntigravitySessionStore {
             forceRefresh: false,
             bypassIdleCache: true,
             cancelInFlight: false,
-            showLatestSyncIndicator: false
+            showLatestSyncIndicator: false,
+            preserveEmptyLoadError: true
         )
     }
 
@@ -3722,7 +3728,8 @@ extension AntigravitySessionStore {
         forceRefresh: Bool = false,
         bypassIdleCache: Bool = false,
         cancelInFlight: Bool = true,
-        showLatestSyncIndicator: Bool = false
+        showLatestSyncIndicator: Bool = false,
+        preserveEmptyLoadError: Bool = false
     ) {
         let existingStepsAtEntry = stepsByCascadeId[cascadeId] ?? []
         let entrySummary = routingSummary(for: cascadeId)
@@ -3745,6 +3752,13 @@ extension AntigravitySessionStore {
         let effectivePendingPrioritizedRefresh = hasPendingPrioritizedRefresh && !hasOptimisticSendAtEntry
         let forceRefresh = forceRefresh || effectivePendingPrioritizedRefresh
         let showLatestSyncIndicator = (showLatestSyncIndicator || effectivePendingPrioritizedRefresh) && !hasOptimisticSendAtEntry
+        let keepExistingLoadFailureCard = preserveEmptyLoadError
+            && !forceRefresh
+            && !showLatestSyncIndicator
+            && activeCascadeId == cascadeId
+            && existingStepsAtEntry.isEmpty
+            && stepLoadErrorText != nil
+            && lastFailedSendByCascadeId[cascadeId] == nil
         let isLocallyEmptyOrUnanswered = existingStepsAtEntry.isEmpty
             || (CascadeStep.hasUnansweredLatestUserTurn(in: existingStepsAtEntry)
                 && !isActiveRunAtEntry
@@ -3768,7 +3782,7 @@ extension AntigravitySessionStore {
            stepPollingTask != nil,
            activeStepSyncCascadeId == cascadeId {
             if !forceRefresh && !bypassIdleCache {
-                if (isLocallyEmptyOrUnanswered || hasMissingPrefixInMemory) && !isUnsentLocalNewConversation(cascadeId) {
+                if !keepExistingLoadFailureCard && (isLocallyEmptyOrUnanswered || hasMissingPrefixInMemory) && !isUnsentLocalNewConversation(cascadeId) {
                     isLoadingSteps = true
                 }
                 if showLatestSyncIndicator && !isUnsentLocalNewConversation(cascadeId) {
@@ -3785,7 +3799,7 @@ extension AntigravitySessionStore {
                 // (e.g. KMP `applyHydratedStepsMetadata` emitting right before returning steps).
                 // Record a deferred re-check once the active iteration finishes.
                 pendingStreamResyncCascadeId = cascadeId
-                if (isLocallyEmptyOrUnanswered || hasMissingPrefixInMemory) && !isUnsentLocalNewConversation(cascadeId) {
+                if !keepExistingLoadFailureCard && (isLocallyEmptyOrUnanswered || hasMissingPrefixInMemory) && !isUnsentLocalNewConversation(cascadeId) {
                     isLoadingSteps = true
                 }
                 if showLatestSyncIndicator && !isUnsentLocalNewConversation(cascadeId) {
@@ -3823,7 +3837,7 @@ extension AntigravitySessionStore {
         if isResettingTransportForForegroundResume && !isNetworkingSuspended {
             if !cascadeId.isEmpty && !isUnsentLocalNewConversation(cascadeId) {
                 pendingStepSyncAfterForegroundResetCascadeId = cascadeId
-                if (stepsByCascadeId[cascadeId] ?? []).isEmpty {
+                if !keepExistingLoadFailureCard && (stepsByCascadeId[cascadeId] ?? []).isEmpty {
                     isLoadingSteps = true
                 }
             }
@@ -3846,7 +3860,7 @@ extension AntigravitySessionStore {
             && (stepsByCascadeId[cascadeId]?.contains(where: \.isWaitingForUser) == true)
         if let failed = lastFailedSendByCascadeId[cascadeId] {
             stepLoadErrorText = Self.formatSendBannerMessage(failed.errorMessage)
-        } else if !keepApprovalFailure {
+        } else if !keepApprovalFailure && !keepExistingLoadFailureCard {
             stepLoadErrorText = nil
         }
 
@@ -3933,7 +3947,7 @@ extension AntigravitySessionStore {
                 && isDeviceNetworkReachable
                 && !isConfirmedOfflineLocal
             if (stepsByCascadeId[cascadeId] ?? []).isEmpty {
-                isLoadingSteps = isActivelyConnectingNow && !isBrandNewEmptySession
+                isLoadingSteps = !keepExistingLoadFailureCard && isActivelyConnectingNow && !isBrandNewEmptySession
                 isSyncingLatestSteps = keepSyncingWhileConnecting
                 activeStepSyncCascadeId = cascadeId
                 inFlightStepSyncCascadeId = cascadeId
@@ -3977,12 +3991,16 @@ extension AntigravitySessionStore {
                     } else if shouldNoteUncachedOffline && matchesActive {
                         self.isLoadingSteps = false
                         self.isSyncingLatestSteps = false
-                        if !self.isDeviceNetworkReachable {
-                            self.stepLoadErrorText = "No internet connection and this conversation has not been cached on this device yet."
-                        } else if isKnownOfflineCloud {
-                            self.stepLoadErrorText = "All paired Antigravity Desktop hosts are currently offline and this conversation has not been cached on this device yet."
-                        } else {
-                            self.stepLoadErrorText = "\(offlineHostLabel) is currently offline and this conversation has not been cached on this device yet."
+                        if !(keepExistingLoadFailureCard && self.stepLoadErrorText != nil) {
+                            if !self.isDeviceNetworkReachable {
+                                self.stepLoadErrorText = "No internet connection and this conversation has not been cached on this device yet."
+                            } else if isKnownOfflineCloud {
+                                self.stepLoadErrorText = "All paired Antigravity Desktop hosts are currently offline and this conversation has not been cached on this device yet."
+                            } else {
+                                self.stepLoadErrorText = "\(offlineHostLabel) is currently offline and this conversation has not been cached on this device yet."
+                            }
+                        }
+                        if self.isDeviceNetworkReachable && !isKnownOfflineCloud {
                             // When a peer Mac is marked offline behind an online Cloud Relay (or on explicit retry),
                             // run a lightweight `ListInstances` check so a recently woken/reconnected Mac heals automatically.
                             if (isConfirmedOfflinePeerHost || forceRefresh)
@@ -4053,7 +4071,7 @@ extension AntigravitySessionStore {
                     && !isActiveRunSummary
                     && !hasInitialOptimisticTurn)
         )
-        if (initialInMemorySteps.isEmpty && !isBrandNewEmptySession) || needsHistoryBackfill {
+        if !keepExistingLoadFailureCard && ((initialInMemorySteps.isEmpty && !isBrandNewEmptySession) || needsHistoryBackfill) {
             isLoadingSteps = true
         } else {
             isLoadingSteps = false
@@ -4641,7 +4659,8 @@ extension AntigravitySessionStore {
                         }
                     }
                     if self.stepReadTimeoutCascadeId == cascadeId { self.stepReadTimeoutSince = nil }
-                    if self.lastFailedSendByCascadeId[cascadeId] == nil {
+                    if (!keepExistingLoadFailureCard || !effectiveRemoteSteps.isEmpty)
+                        && self.lastFailedSendByCascadeId[cascadeId] == nil {
                         self.stepLoadErrorText = nil
                     }
                     let withinOptimisticWindow = (self.optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
@@ -4857,7 +4876,8 @@ extension AntigravitySessionStore {
                         if (self.stepsByCascadeId[cascadeId] ?? []).isEmpty
                             && knownCount > 0
                             && !isEmptyNewSessionNow
-                            && !stillActive {
+                            && !stillActive
+                            && !(keepExistingLoadFailureCard && self.stepLoadErrorText != nil) {
                             self.stepLoadErrorText = PocketIonAppNotes.stepsNotLoaded
                             self.stepLoadFailure = SheetListFailure(kind: .other, detail: "0 of \(knownCount) steps")
                         }
@@ -4870,7 +4890,7 @@ extension AntigravitySessionStore {
                         let storedNow = self.stepsByCascadeId[cascadeId] ?? []
                         let hasRenderableNow = storedNow.contains(where: \.hasRenderableChatContent)
                         let waitingForFirstVisibleStep = !hasRenderableNow && stillActive
-                        self.isLoadingSteps = waitingForFirstVisibleStep
+                        self.isLoadingSteps = (keepExistingLoadFailureCard && storedNow.isEmpty) ? false : waitingForFirstVisibleStep
                         self.isSyncingLatestSteps = false
                     }
                     if belongsToActiveHost {
@@ -4987,7 +5007,8 @@ extension AntigravitySessionStore {
                             if self.lastFailedSendByCascadeId[cascadeId] == nil
                                 && shouldSurfaceLoadError
                                 && !(hasServerSteps && isLocalHostOfflineError)
-                                && !isEmptyNewSessionNow {
+                                && !isEmptyNewSessionNow
+                                && !(keepExistingLoadFailureCard && self.stepLoadErrorText != nil) {
                                 self.stepLoadErrorText = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                                 self.stepLoadFailure = SheetListFailure.from(error, channel: self.activeHost.channel)
                             }

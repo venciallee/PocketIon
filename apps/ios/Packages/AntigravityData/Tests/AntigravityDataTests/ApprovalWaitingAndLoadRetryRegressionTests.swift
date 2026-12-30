@@ -1783,4 +1783,207 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertEqual(writes, 3)
         store.suspendNetworkingForBackground()
     }
+
+    func testUnrelatedSummaryBatchDoesNotResyncOrFlashFailedEmptyConversation() async throws {
+        let failedCid = "11111111-2222-4333-8444-555555555591"
+        let otherCid = "11111111-2222-4333-8444-555555555592"
+        let tempDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        await engine.setNextResult(
+            steps: [],
+            error: AntigravityRPCError.httpError(statusCode: 504, body: "Client timeout: first page deadline exhausted")
+        )
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        let now = Date()
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost = RemoteHostInstance(
+            instanceId: "host-flash",
+            hostname: "Demo-Mac",
+            version: "2.38.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.example.com/r/host-flash")!,
+            isOnline: true
+        )
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "host-flash", name: "Demo-Mac", status: .connected)
+        ]
+
+        let failedSummary = CascadeSummary(
+            cascadeId: failedCid,
+            title: "Failed Open Chat",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .done,
+            stepCount: 12,
+            updatedAt: now,
+            statusSubtitle: "12 steps",
+            isCloud: false,
+            originInstanceUuid: "host-flash",
+            originHostName: "Demo-Mac"
+        )
+        let otherSummaryBefore = CascadeSummary(
+            cascadeId: otherCid,
+            title: "Other Running Chat",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 4,
+            updatedAt: now,
+            statusSubtitle: "Running",
+            isCloud: false,
+            originInstanceUuid: "host-flash",
+            originHostName: "Demo-Mac"
+        )
+        let otherSummaryAfter = CascadeSummary(
+            cascadeId: otherCid,
+            title: "Other Running Chat",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 5,
+            updatedAt: now.addingTimeInterval(2),
+            statusSubtitle: "Running",
+            isCloud: false,
+            originInstanceUuid: "host-flash",
+            originHostName: "Demo-Mac"
+        )
+
+        store.summaries = [failedSummary, otherSummaryBefore]
+        store.activeCascadeId = failedCid
+        store.activeRoute = .cascadeChat(failedCid)
+        store.stepLoadErrorText = "504 Gateway timeout"
+        store.stepLoadFailure = SheetListFailure(kind: .noAnswer)
+
+        await store.applyKmpSummaryUpdatesBatch(
+            [failedSummary, otherSummaryAfter],
+            generation: store.summaryStreamGeneration
+        )
+
+        let syncCalls = await engine.syncStepsCalls
+        XCTAssertTrue(
+            syncCalls.isEmpty,
+            "Unrelated summary updates must not re-sync an already-failed empty conversation"
+        )
+        XCTAssertFalse(store.isLoadingSteps)
+        XCTAssertEqual(store.stepLoadErrorText, "504 Gateway timeout")
+        XCTAssertEqual(store.stepLoadFailure, SheetListFailure(kind: .noAnswer))
+    }
+
+    func testBackgroundRetryOnFailedEmptyConversationPreservesErrorCardWithoutFlashingAndRecoversOnSuccess() async throws {
+        let failedCid = "11111111-2222-4333-8444-555555555593"
+        let tempDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        await engine.setNextResult(
+            steps: [],
+            error: AntigravityRPCError.httpError(statusCode: 504, body: "Client timeout: first page deadline exhausted")
+        )
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost = RemoteHostInstance(
+            instanceId: "host-flash-2",
+            hostname: "Demo-Mac",
+            version: "2.38.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.example.com/r/host-flash-2")!,
+            isOnline: true
+        )
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "host-flash-2", name: "Demo-Mac", status: .connected)
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: failedCid,
+                title: "Failed Open Chat",
+                projectSlug: "sample-repo",
+                workspaceUri: "file:///Users/dev/sample-repo",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                statusSubtitle: "2 steps",
+                isCloud: false,
+                originInstanceUuid: "host-flash-2",
+                originHostName: "Demo-Mac"
+            )
+        ]
+        store.activeCascadeId = failedCid
+        store.activeRoute = .cascadeChat(failedCid)
+        store.stepLoadErrorText = "504 Gateway timeout"
+        store.stepLoadFailure = SheetListFailure(kind: .noAnswer)
+
+        store.syncStepsForCascade(
+            failedCid,
+            pollUntilIdle: false,
+            forceRefresh: false,
+            cancelInFlight: false,
+            preserveEmptyLoadError: true
+        )
+
+        // Synchronously before the async task settles, the failed-read card must stay visible without flashing.
+        XCTAssertFalse(store.isLoadingSteps)
+        XCTAssertEqual(store.stepLoadErrorText, "504 Gateway timeout")
+        XCTAssertEqual(store.stepLoadFailure, SheetListFailure(kind: .noAnswer))
+
+        for _ in 0..<40 where store.hasActiveStepSync(for: failedCid) {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        XCTAssertFalse(store.isLoadingSteps)
+        XCTAssertEqual(store.stepLoadErrorText, "504 Gateway timeout")
+        XCTAssertEqual(store.stepLoadFailure, SheetListFailure(kind: .noAnswer))
+
+        // When a subsequent background retry succeeds with real steps, the error card clears and messages appear.
+        await engine.setNextResult(
+            steps: [
+                CascadeStep(cascadeId: failedCid, stepIndex: 0, type: .userInput, status: .done, userInput: "Hello"),
+                CascadeStep(
+                    cascadeId: failedCid,
+                    stepIndex: 1,
+                    type: .plannerResponse,
+                    status: .done,
+                    plannerResponse: PlannerResponsePayload(response: "Recovered reply")
+                ),
+            ],
+            error: nil
+        )
+        store.syncStepsForCascade(
+            failedCid,
+            pollUntilIdle: false,
+            forceRefresh: false,
+            cancelInFlight: false,
+            preserveEmptyLoadError: true
+        )
+
+        for _ in 0..<40 where (store.stepsByCascadeId[failedCid]?.isEmpty ?? true) {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        XCTAssertEqual(store.stepsByCascadeId[failedCid]?.count, 2)
+        XCTAssertNil(store.stepLoadErrorText)
+        XCTAssertNil(store.stepLoadFailure)
+        XCTAssertFalse(store.isLoadingSteps)
+    }
 }

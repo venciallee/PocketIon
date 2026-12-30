@@ -8186,6 +8186,7 @@ public class AntigravityCoreCoordinator(
                 preferTailOnly = preferTailOnly,
                 allowFullHistory = allowFullHistory,
                 showLatestSyncIndicator = showLatestSyncIndicator,
+                preserveEmptyLoadError = !selectAsActive && !forceRefresh && !showLatestSyncIndicator,
                 isWithinOptimisticSendWindow = isWithinOptimisticSendWindow,
                 suppressTransientTimeoutBanner = conversationSyncStore.state.value.isStreamHealthy,
                 deadlineBudget = firstOpenBudget,
