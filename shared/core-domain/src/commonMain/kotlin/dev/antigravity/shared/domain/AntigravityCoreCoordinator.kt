@@ -27,7 +27,8 @@ import dev.antigravity.shared.model.CascadeUserInteractionPayload
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerDraftPart
 import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
@@ -4376,7 +4377,7 @@ public class AntigravityCoreCoordinator(
 
     public fun discardPendingDraftConversation() {
         val chat = chatStore.state.value
-        if (chat.pendingDraftConversation == null && chat.composerWorkflowCommand == null) return
+        if (chat.pendingDraftConversation == null) return
         chatStore.discardPendingDraftConversation()
         workspaceStore.clearComposerChips()
     }
@@ -4434,7 +4435,7 @@ public class AntigravityCoreCoordinator(
             return null
         }
         val trimmed = rawText.trim()
-        val combinedText = PromptCapsule.messageOf(chatSnapshot.composerWorkflowCommand, trimmed)
+        val combinedText = PromptCapsule.messageOf(draft.workflowCommand, trimmed)
         if (combinedText.isEmpty() && attachments.isEmpty()) {
             return null
         }
@@ -9596,12 +9597,14 @@ public class AntigravityCoreCoordinator(
         cascadeId: String,
         text: String,
         attachments: List<ComposerAttachmentChip> = emptyList(),
+        draftParts: List<ComposerDraftPart> = emptyList(),
     ): QueuedMessageItem? {
         val effectiveCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         val enqueued = orchestrationStore.enqueueFollowUp(
             text = text,
             attachments = attachments,
             cascadeId = effectiveCid,
+            draftParts = draftParts,
         )
         if (enqueued != null) {
             notifyUserTaskDispatched()
@@ -9625,10 +9628,14 @@ public class AntigravityCoreCoordinator(
         return enqueued
     }
 
-    public fun updateQueuedMessage(id: String, newText: String) {
+    public fun updateQueuedMessage(
+        id: String,
+        newText: String,
+        draftParts: List<ComposerDraftPart>? = null,
+    ) {
         val existing = orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
-        orchestrationStore.updateQueuedMessage(id = id, newText = newText)
+        orchestrationStore.updateQueuedMessage(id = id, newText = newText, draftParts = draftParts)
         persistQueuedMessagesAsync()
         if (existing != null && targetCid.isNotBlank() && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
             if (newText.trim().isEmpty() && existing.attachments.isEmpty()) {
@@ -9702,6 +9709,7 @@ public class AntigravityCoreCoordinator(
         newText: String,
         attachments: List<ComposerAttachmentChip>? = null,
         id: String? = null,
+        draftParts: List<ComposerDraftPart>? = null,
     ): QueuedMessageEditOutcome {
         val targetId = id ?: orchestrationStore.state.value.editingQueuedMessageId
         val existing = targetId?.let { tid -> orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == tid } }
@@ -9711,6 +9719,7 @@ public class AntigravityCoreCoordinator(
             newText = newText,
             attachments = attachments,
             id = id,
+            draftParts = draftParts,
         )
         if (targetCid.isNotBlank() && heldForCascade.isNotEmpty()) {
             clearHeldForEditQueueIds(targetCid)
@@ -9921,6 +9930,7 @@ public class AntigravityCoreCoordinator(
                     isCloud = resolvedCloud,
                     cloudProjectId = summary?.cloudProjectId,
                     instanceUuidOverride = summary?.originInstanceUuid,
+                    draftParts = item.draftParts,
                 )
                 if (ok) {
                     val stillExists = orchestrationStore.state.value.queuedMessages.any { it.id == item.id }
@@ -10029,6 +10039,7 @@ public class AntigravityCoreCoordinator(
                                 isCloud = resolvedCloud,
                                 cloudProjectId = summary?.cloudProjectId,
                                 instanceUuidOverride = summary?.originInstanceUuid,
+                                draftParts = entry.draftParts,
                             )
                             if (ok) {
                                 if (oldServerId != null) {
@@ -10141,6 +10152,7 @@ public class AntigravityCoreCoordinator(
         cloudProjectId: String? = null,
         permissionPreset: AgentPermissionPreset? = null,
         instanceUuidOverride: String? = null,
+        draftParts: List<ComposerDraftPart> = emptyList(),
     ): Boolean {
         val targetCid = cascadeId.trim()
         if (isVerificationMode || targetCid.isEmpty() || isOptimisticLocalDraftId(targetCid)) return false
@@ -10190,6 +10202,7 @@ public class AntigravityCoreCoordinator(
             deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE,
             clientMessageId = clientMessageId,
             knownSlashCommands = knownSlash,
+            draftParts = draftParts,
         )
         return true
     }
@@ -10234,14 +10247,25 @@ public class AntigravityCoreCoordinator(
         val targetCid = cascadeId.ifBlank { tombstone.cascadeId.ifBlank { chatStore.state.value.activeCascadeId } }
         val activeCid = chatStore.state.value.activeCascadeId
         if (targetCid == activeCid || targetCid.isBlank()) {
-            val merged = UnsentQueuedTombstone.mergeIntoDraft(
-                existingDraft = chatStore.state.value.draftInputText,
-                restoredText = tombstone.text,
+            val currentDraft = chatStore.draftOf(targetCid)
+            val (restoredDraft, aboveAttachments) = currentDraft.restoring(
+                message = tombstone.text,
+                userInputItems = if (tombstone.draftParts.isNotEmpty()) {
+                    ComposerDraft.of(tombstone.draftParts).toUserInputItems()
+                } else {
+                    emptyList()
+                },
+                attachments = tombstone.attachments,
+                known = knownCommands(),
             )
-            chatStore.setDraftInputText(merged)
-        }
-        for (chip in tombstone.attachments) {
-            workspaceStore.addComposerChip(chip)
+            chatStore.setDraft(targetCid, restoredDraft)
+            for (chip in aboveAttachments) {
+                workspaceStore.addComposerChip(chip)
+            }
+        } else {
+            for (chip in tombstone.attachments.filter { it.isAboveTextAttachment }) {
+                workspaceStore.addComposerChip(chip)
+            }
         }
         return tombstone
     }
@@ -10356,6 +10380,7 @@ public class AntigravityCoreCoordinator(
         clientMessageId: String? = null,
         selectedBranchName: String? = null,
         createNewWorktree: Boolean = false,
+        draftParts: List<ComposerDraftPart> = emptyList(),
     ): SendMessageOutcome {
         val streamEpochAtSend = liveChatStreamEpoch.value
         // Sent from the composer as it came back, it is the refused message again and not a second one.
@@ -10590,6 +10615,7 @@ public class AntigravityCoreCoordinator(
                 }
             },
             draftPermissionOverrideToSync = pendingDraftPermissionOverride,
+            draftParts = draftParts,
             findMissingSkill = if (effectiveIsCloud) {
                 null
             } else {
@@ -10655,6 +10681,7 @@ public class AntigravityCoreCoordinator(
         permissionPreset: AgentPermissionPreset? = null,
         instanceUuidOverride: String? = null,
         preserveDraftInput: Boolean = false,
+        draftParts: List<ComposerDraftPart> = emptyList(),
     ): SendMessageOutcome = sendMessage(
         cascadeId = cascadeId,
         message = message,
@@ -10671,6 +10698,7 @@ public class AntigravityCoreCoordinator(
         isOptimisticDraft = false,
         deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
         preserveDraftInput = preserveDraftInput,
+        draftParts = draftParts,
     )
 
     /**
@@ -10724,6 +10752,7 @@ public class AntigravityCoreCoordinator(
                 isOptimisticDraft = false,
                 deliveryStrategy = strategy,
                 preserveDraftInput = true,
+                draftParts = queued.draftParts,
             )
             if (oldServerId != null) {
                 runCatching {
@@ -10806,6 +10835,7 @@ public class AntigravityCoreCoordinator(
                     isOptimisticDraft = false,
                     deliveryStrategy = strategy,
                     preserveDraftInput = true,
+                    draftParts = next.draftParts,
                 )
                 if (oldServerId != null) {
                     runCatching {
@@ -10905,6 +10935,7 @@ public class AntigravityCoreCoordinator(
             deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
             preserveDraftInput = true,
             clientMessageId = next.clientMessageId ?: "msg-queued-${next.id}",
+            draftParts = next.draftParts,
         )
     }
 
@@ -10979,27 +11010,35 @@ public class AntigravityCoreCoordinator(
     public suspend fun editFailedSend(
         cascadeId: String,
         draftOnScreen: String? = null,
+        draftObjectOnScreen: ComposerDraft? = null,
     ): EditedFailedSend? = withContext(workDispatcher) {
         val chat = chatStore.state.value
         val failed = chat.lastFailedSendByCascadeId[cascadeId] ?: return@withContext null
         val known = knownCommands().including(MissingSkill.nameIn(failed.errorMessage))
-        fun restore(message: String, draft: String, box: String): ComposerBoxText {
-            val now = ComposerBoxText.of(draft, chat.pickedCommands(box))
-            val hasCommand = chat.composerWorkflowCommand != null || now.picked.isNotEmpty()
-            return now.restoring(message, known, hasCommand).also { chatStore.setPickedCommands(box, it.picked) }
+        val currentBoxDraft = draftObjectOnScreen ?: run {
+            val stored = chatStore.draftOf(cascadeId)
+            if (draftOnScreen == null || stored.plainText == draftOnScreen) stored else ComposerDraft.plain(draftOnScreen)
         }
-
-        val text = restore(failed.composerText, draftOnScreen ?: chat.draftInputText, cascadeId).draft()
-        chatStore.setDraftInputText(text)
-        failed.attachments.forEach(workspaceStore::addComposerChip)
+        val (restoredDraft, aboveAttachments) = currentBoxDraft.restoring(
+            message = failed.composerText,
+            userInputItems = if (failed.draftParts.isNotEmpty()) ComposerDraft.of(failed.draftParts).toUserInputItems() else emptyList(),
+            attachments = failed.attachments,
+            known = known,
+        )
+        chatStore.setDraft(cascadeId, restoredDraft)
+        aboveAttachments.forEach(workspaceStore::addComposerChip)
         val isConversationGone = dismissFailedSendInternal(cascadeId)
-        if (!isConversationGone) return@withContext EditedFailedSend(text = text, isConversationGone = false)
+        if (!isConversationGone) return@withContext EditedFailedSend(text = restoredDraft.plainText, isConversationGone = false)
 
-        val homeText = restore(text, chat.homeDraftInputText, box = "").draft()
-        chatStore.setHomeDraftInputText(homeText)
+        val (restoredHome, _) = chat.homeDraft.restoring(
+            message = restoredDraft.plainText,
+            userInputItems = restoredDraft.toUserInputItems(),
+            known = known,
+        )
+        chatStore.setHomeDraft(restoredHome)
         chatStore.removeDraftForCascade(cascadeId)
-        chatStore.setDraftInputText("")
-        EditedFailedSend(text = homeText, isConversationGone = true)
+        chatStore.setDraft(ComposerDraft.EMPTY)
+        EditedFailedSend(text = restoredHome.plainText, isConversationGone = true)
     }
 
     private suspend fun dismissFailedSendInternal(cascadeId: String): Boolean {

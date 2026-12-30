@@ -77,6 +77,7 @@ import dev.antigravity.shared.model.PromptCapsuleGlyph
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
+import dev.antigravity.shared.model.UserInputItem
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.UserPromptInlineSegment
 
@@ -130,7 +131,7 @@ private fun promptCapsuleIcon(capsule: PromptCapsule): ImageVector = when (capsu
 }
 
 @Composable
-private fun PromptCapsuleGlyphIcon(capsule: PromptCapsule, size: Dp, ink: Color) {
+internal fun PromptCapsuleGlyphIcon(capsule: PromptCapsule, size: Dp, ink: Color) {
     if (capsule.glyph == PromptCapsuleGlyph.FILE) {
         AntigravityFileIcon(
             path = capsule.targetUri ?: capsule.label,
@@ -410,6 +411,7 @@ private const val WORDS_GAP = "   "
 internal fun UserPromptBubbleTextContent(
     text: String,
     attachments: List<ComposerAttachmentChip> = emptyList(),
+    userInputItems: List<UserInputItem> = emptyList(),
     fallbackLabel: String? = null,
     textColor: Color = Color.Unspecified,
     opensWebLinks: Boolean = true,
@@ -421,15 +423,21 @@ internal fun UserPromptBubbleTextContent(
     val resolvedTextColor = if (textColor == Color.Unspecified) colors.inkReading else textColor
     val trimmedText = text.trim()
     val known = LocalKnownCommands.current
-    val parsedPrompt = remember(trimmedText, known) {
-        UserPromptCapsuleParser.parse(promptText = trimmedText, known = known)
+    val parsedPrompt = remember(trimmedText, userInputItems, attachments, known) {
+        UserPromptCapsuleParser.parse(
+            promptText = trimmedText.takeIf { it.isNotEmpty() },
+            attachedMentions = attachments.map { it.label },
+            userInputItems = userInputItems,
+            known = known,
+        )
     }
+    val aboveAttachments = remember(attachments) { attachments.filter { it.isAboveTextAttachment } }
 
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
-        if (trimmedText.isNotEmpty()) {
+        if (trimmedText.isNotEmpty() || userInputItems.isNotEmpty()) {
             if (parsedPrompt.hasInlineCapsules) {
                 UserPromptInlineText(
                     parsed = parsedPrompt,
@@ -444,7 +452,7 @@ internal fun UserPromptBubbleTextContent(
                     color = resolvedTextColor,
                 )
             }
-        } else if (attachments.isEmpty() && !fallbackLabel.isNullOrBlank()) {
+        } else if (aboveAttachments.isEmpty() && !fallbackLabel.isNullOrBlank()) {
             Text(
                 text = fallbackLabel,
                 style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
@@ -452,29 +460,13 @@ internal fun UserPromptBubbleTextContent(
             )
         }
 
-        if (attachments.isNotEmpty()) {
+        if (aboveAttachments.isNotEmpty()) {
             PromptCapsuleWords(
-                capsules = remember(attachments) { attachments.map(UserPromptCapsuleParser::fromComposerChip) },
+                capsules = remember(aboveAttachments) { aboveAttachments.map(UserPromptCapsuleParser::fromComposerChip) },
                 textColor = resolvedTextColor,
                 opensWebLinks = opensWebLinks,
                 onOpenLink = onOpenLink,
             )
         }
-    }
-}
-
-/** The `/command` and the `@name` that are being typed are blue. The text itself stays as it is. */
-internal data class SlashCommandHighlightVisualTransformation(
-    private val accentColor: Color,
-    private val known: KnownCommands = KnownCommands.BUILT_IN,
-) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val ranges = UserPromptCapsuleParser.typedTokenRanges(text.text, known)
-        if (ranges.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
-        val styled = buildAnnotatedString {
-            append(text.text)
-            ranges.forEach { addStyle(SpanStyle(color = accentColor), start = it.first, end = it.last + 1) }
-        }
-        return TransformedText(styled, OffsetMapping.Identity)
     }
 }

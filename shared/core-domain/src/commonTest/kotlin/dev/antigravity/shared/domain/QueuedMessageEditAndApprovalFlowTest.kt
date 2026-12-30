@@ -128,17 +128,23 @@ class QueuedMessageEditAndApprovalFlowTest {
         try {
             val cid = "cas-rate-limiter"
             coordinator.chatStore.setActiveCascade(cid)
-            val attachment = ComposerAttachmentChip(
+            val mentionAttachment = ComposerAttachmentChip(
                 id = "chip-ratelimit-go",
                 kind = ComposerAttachmentChip.Kind.FILE_MENTION,
                 label = "ratelimit.go",
                 targetUri = "file:///workspace/ratelimit.go",
             )
+            val photoAttachment = ComposerAttachmentChip(
+                id = "chip-photo",
+                kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                label = "photo.png",
+                targetUri = "attachment://photo/chip-photo/photo.png",
+            )
             val q1 = assertNotNull(
                 coordinator.enqueueFollowUpMessage(
                     cascadeId = cid,
                     text = "Check p99 latency under burst",
-                    attachments = listOf(attachment),
+                    attachments = listOf(mentionAttachment, photoAttachment),
                 ),
             )
             val q2 = assertNotNull(
@@ -152,15 +158,18 @@ class QueuedMessageEditAndApprovalFlowTest {
             val tombstone2 = assertNotNull(coordinator.unsendQueuedMessage(q2.id))
             assertEquals(2, coordinator.orchestrationStore.unsentTombstonesFor(cid).size)
 
-            // Re-edit appends underneath an existing composer draft instead of overwriting it
+            // Re-edit appends underneath an existing composer draft instead of overwriting it:
+            // inline file mentions come back in the draft, phone media stays in the above-text strip.
             coordinator.chatStore.setDraftInputText("Existing draft note")
             val restored = coordinator.reEditUnsentQueuedMessage(tombstoneId = tombstone1.id, cascadeId = cid)
             assertEquals(tombstone1, restored)
             assertEquals(
-                "Existing draft note\nCheck p99 latency under burst",
+                "Existing draft note\nCheck p99 latency under burst @ratelimit.go",
                 coordinator.chatState.value.draftInputText,
             )
-            assertTrue(coordinator.workspaceStore.state.value.attachedComposerChips.any { it.id == attachment.id })
+            assertTrue(coordinator.chatState.value.draft.hasNames)
+            assertTrue(coordinator.workspaceStore.state.value.attachedComposerChips.any { it.id == photoAttachment.id })
+            assertTrue(coordinator.workspaceStore.state.value.attachedComposerChips.none { it.id == mentionAttachment.id })
             assertEquals(1, coordinator.orchestrationStore.unsentTombstonesFor(cid).size)
             assertEquals(tombstone2.id, coordinator.orchestrationStore.unsentTombstonesFor(cid).first().id)
 

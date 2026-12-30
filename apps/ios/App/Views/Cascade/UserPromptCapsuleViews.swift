@@ -152,9 +152,10 @@ internal struct PromptCapsulePillView: View {
 }
 
 #if canImport(UIKit)
-/// The glyphs that stand in the line of a sent message, each with the gap behind it, drawn once for each size and look.
+/// The glyphs that stand in the line of a sent message or composer capsule, each with the gap behind it,
+/// drawn once for each size and look.
 @MainActor
-private enum InlinePromptGlyphs {
+internal enum InlinePromptGlyphs {
     private static let images: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 256
@@ -642,13 +643,18 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     @ViewBuilder
     private func bubbleCard(text: String, opacity: Double, showEditingOutline: Bool) -> some View {
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let aboveAttachments = item.attachments.filter(\.isAboveTextAttachment)
+        let resolvedItems: [UserInputItem] = !item.draftParts.isEmpty
+            ? item.resolvedDraft(known: knownCommands).toUserInputItems()
+            : []
         let attachmentLabels = item.attachments.map(\.label)
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: trimmedText.isEmpty ? nil : trimmedText,
             attachedMentions: attachmentLabels,
+            userInputItems: resolvedItems,
             known: knownCommands
         )
-        let explicitAttachmentCapsules: [PromptCapsule] = item.attachments.map {
+        let explicitAttachmentCapsules: [PromptCapsule] = aboveAttachments.map {
             UserPromptCapsuleParser.fromComposerChip($0)
         }
         let inlineRawLower = Set(

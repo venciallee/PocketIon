@@ -20,7 +20,10 @@ import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerOption
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerDraftPart
+import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.ComputerWords
+import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -288,10 +291,13 @@ public class AntigravityKmpRpcClient(
             message: String,
             attachments: List<ComposerAttachmentChip> = emptyList(),
             knownSlashCommands: List<SlashCommandItem> = emptyList(),
+            draftParts: List<ComposerDraftPart> = emptyList(),
         ): EncodedUserCascadeMessagePayload {
             val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
             val assembled = LongText.assemblePrompt(typedText = message, pastedTexts = pastedTexts)
             val seenSlashCommandNames = mutableSetOf<String>()
+            val emittedInlineAddresses = mutableSetOf<String>()
+            val emittedInlineLabels = mutableSetOf<String>()
             val mediaEntries = mutableListOf<JsonObject>()
             val items = buildJsonArray {
                 for (pastedItem in assembled.pastedTextItems) {
@@ -299,7 +305,31 @@ public class AntigravityKmpRpcClient(
                         put("text", pastedItem)
                     })
                 }
-                if (!assembled.hasPastedTexts || assembled.typedText.isNotEmpty()) {
+                if (draftParts.isNotEmpty()) {
+                    for (part in draftParts) {
+                        when (part) {
+                            is ComposerDraftPart.Text -> {
+                                if (part.value.isNotEmpty()) {
+                                    val encodedPrompt = SlashCommandPromptEncoder.encode(
+                                        message = part.value,
+                                        knownSlashCommands = knownSlashCommands,
+                                    )
+                                    seenSlashCommandNames.addAll(encodedPrompt.matchedCommandNamesLowercase)
+                                    for (promptItem in encodedPrompt.items) {
+                                        add(promptItem)
+                                    }
+                                }
+                            }
+                            is ComposerDraftPart.Name -> {
+                                val ref = part.ref
+                                if (ref.address.isNotBlank()) emittedInlineAddresses.add(ref.address.lowercase())
+                                emittedInlineLabels.add(ref.label.lowercase())
+                                emittedInlineLabels.add(ref.copyToken.lowercase())
+                                add(encodeInlineNameScopeItem(ref, knownSlashCommands, seenSlashCommandNames))
+                            }
+                        }
+                    }
+                } else if (!assembled.hasPastedTexts || assembled.typedText.isNotEmpty()) {
                     val encodedPrompt = SlashCommandPromptEncoder.encode(
                         message = if (assembled.hasPastedTexts) assembled.typedText else message,
                         knownSlashCommands = knownSlashCommands,
@@ -311,6 +341,16 @@ public class AntigravityKmpRpcClient(
                 }
                 for (chip in attachments) {
                     if (chip.isPastedText) continue
+                    if (draftParts.isNotEmpty() && chip.isInlineName) {
+                        val addr = chip.targetUri?.lowercase().orEmpty()
+                        val cleanLabel = chip.label.trim().removePrefix("@").lowercase()
+                        if ((addr.isNotEmpty() && addr in emittedInlineAddresses) ||
+                            cleanLabel in emittedInlineLabels ||
+                            chip.label.trim().lowercase() in emittedInlineLabels
+                        ) {
+                            continue
+                        }
+                    }
                     val uri = chip.targetUri ?: chip.label
                     if (!chip.inlinePayload.isNullOrEmpty()) {
                         mediaEntries.add(buildJsonObject {
@@ -447,6 +487,95 @@ public class AntigravityKmpRpcClient(
                 }
             }
             return EncodedUserCascadeMessagePayload(items = items, mediaEntries = mediaEntries)
+        }
+
+        private fun encodeInlineNameScopeItem(
+            ref: ComposerNameRef,
+            knownSlashCommands: List<SlashCommandItem>,
+            seenSlashCommandNames: MutableSet<String>,
+        ): JsonObject {
+            val uri = ref.address.ifBlank { ref.label }
+            return when (ref.kind) {
+                PromptCapsuleKind.SLASH_COMMAND,
+                PromptCapsuleKind.SKILL,
+                PromptCapsuleKind.MCP,
+                -> {
+                    val scopeItem = SlashCommandPromptEncoder.buildNameSlashCommandScopeItem(
+                        ref = ref,
+                        knownSlashCommands = knownSlashCommands,
+                    )
+                    if (scopeItem != null) {
+                        SlashCommandPromptEncoder.extractWireNameLowercase(scopeItem)?.let {
+                            seenSlashCommandNames.add(it)
+                        }
+                        scopeItem
+                    } else {
+                        buildJsonObject { put("text", ref.copyToken) }
+                    }
+                }
+                PromptCapsuleKind.FILE -> buildJsonObject {
+                    put("item", buildJsonObject {
+                        put("file", buildJsonObject {
+                            put("absoluteUri", uri)
+                        })
+                    })
+                }
+                PromptCapsuleKind.FOLDER -> buildJsonObject {
+                    put("item", buildJsonObject {
+                        put("directory", buildJsonObject {
+                            put("absoluteUri", uri)
+                        })
+                    })
+                }
+                PromptCapsuleKind.RULE -> {
+                    val ruleName = ref.label.trim().removePrefix("@rule:").removePrefix("@").trim()
+                    buildJsonObject {
+                        put("item", buildJsonObject {
+                            put("rule", buildJsonObject {
+                                put("rulePath", uri)
+                                if (ruleName.isNotEmpty()) put("ruleName", ruleName)
+                            })
+                        })
+                    }
+                }
+                PromptCapsuleKind.CONVERSATION -> {
+                    val convTitle = ref.label.trim().removePrefix("@").trim()
+                    buildJsonObject {
+                        put("item", buildJsonObject {
+                            put("conversation", buildJsonObject {
+                                put("id", uri)
+                                if (convTitle.isNotEmpty()) put("title", convTitle)
+                            })
+                        })
+                    }
+                }
+                PromptCapsuleKind.PLUGIN -> {
+                    val displayName = ref.label.trim().removePrefix("@").trim()
+                    val pluginName = uri.removePrefix("plugin://").trim().ifEmpty { displayName }
+                    buildJsonObject {
+                        put("item", buildJsonObject {
+                            put("plugin", buildJsonObject {
+                                put("name", pluginName)
+                                if (displayName.isNotEmpty()) put("displayName", displayName)
+                                put("path", uri)
+                            })
+                        })
+                    }
+                }
+                PromptCapsuleKind.TERMINAL -> {
+                    val procId = uri.removePrefix("terminal://").trim()
+                    val termName = ref.label.trim()
+                    buildJsonObject {
+                        put("item", buildJsonObject {
+                            put("terminal", buildJsonObject {
+                                if (procId.isNotEmpty()) put("processId", procId)
+                                if (termName.isNotEmpty()) put("name", termName)
+                            })
+                        })
+                    }
+                }
+                else -> buildJsonObject { put("text", ref.copyToken) }
+            }
         }
         public const val SERVICE_PREFIX: String = "/exa.language_server_pb.LanguageServerService"
         internal const val END_TO_END_FRESHNESS_WINDOW_MS: Long = 120_000L
@@ -17522,6 +17651,7 @@ public class AntigravityKmpRpcClient(
         deliveryStrategy: MessageDeliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
         clientMessageId: String? = null,
         knownSlashCommands: List<SlashCommandItem> = emptyList(),
+        draftParts: List<ComposerDraftPart> = emptyList(),
     ) {
         val isRemoteCloud = isKnownCloudCascade(cascadeId, isCloud = isCloud)
         val protoModel = JsonStepAndSummaryDecoder.normalizeProtoModelEnum(modelId)
@@ -17708,6 +17838,7 @@ public class AntigravityKmpRpcClient(
             message = message,
             attachments = attachments,
             knownSlashCommands = knownSlashCommands,
+            draftParts = draftParts,
         )
         val items = encodedPayload.items
         val mediaEntries = encodedPayload.mediaEntries

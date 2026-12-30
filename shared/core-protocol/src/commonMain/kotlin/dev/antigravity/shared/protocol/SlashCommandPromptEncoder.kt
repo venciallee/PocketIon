@@ -1,6 +1,8 @@
 package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerNameRef
+import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.SlashCommandCategory
 import dev.antigravity.shared.model.SlashCommandExecutionKind
@@ -168,6 +170,51 @@ public object SlashCommandPromptEncoder {
         val resolvedText = item.resolvedModelFacingText()
         val defPath = item.definitionPath?.trim()?.takeIf { it.isNotEmpty() }
         val displayName = item.title.trim().takeIf { it.isNotEmpty() }
+        return buildScopeItemJson(
+            wireName = wireName,
+            slashType = slashType,
+            modelFacingText = resolvedText,
+            definitionPath = defPath,
+            displayName = displayName,
+        )
+    }
+
+    /**
+     * Builds an enriched `SlashCommandScopeItem` JSON object for an inline [ComposerNameRef]
+     * (command, skill, workflow, or MCP prompt), looking up live wire metadata from [knownSlashCommands].
+     */
+    public fun buildNameSlashCommandScopeItem(
+        ref: ComposerNameRef,
+        knownSlashCommands: List<SlashCommandItem> = emptyList(),
+    ): JsonObject? {
+        val labelName = ref.label.trim().removePrefix("/").removePrefix("@").trim()
+        val rawAddr = ref.address.trim()
+        val cmdName = labelName.ifEmpty { rawAddr.removePrefix("/").trim() }
+        if (cmdName.isEmpty()) return null
+
+        val lookup = buildLookupMap(knownSlashCommands)
+        val matched = lookup[cmdName.lowercase()]
+            ?: rawAddr.takeIf { it.isNotEmpty() && !it.contains('/') }?.lowercase()?.let { lookup[it] }
+        val wireName = matched?.wireName?.trim()?.removePrefix("/")?.takeIf { it.isNotEmpty() }
+            ?: matched?.command?.trim()?.removePrefix("/")?.takeIf { it.isNotEmpty() }
+            ?: cmdName
+        val slashType = matched?.slashCommandType?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (ref.kind == PromptCapsuleKind.SKILL || matched?.isSkillSection == true) {
+                "SLASH_COMMAND_TYPE_SKILL"
+            } else {
+                "SLASH_COMMAND_TYPE_SYSTEM"
+            }
+        val defPath = matched?.definitionPath?.trim()?.takeIf { it.isNotEmpty() }
+            ?: normalizePathLikeUri(rawAddr)
+        val resolvedText = matched?.resolvedModelFacingText()
+            ?: if (slashType == "SLASH_COMMAND_TYPE_SKILL" && !defPath.isNullOrBlank()) {
+                "<SKILL>The user requested you read and use the \"$wireName\" skill. The path to the skill file is:\n$defPath</SKILL>"
+            } else {
+                null
+            }
+        val displayName = matched?.title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: labelName.takeIf { it.isNotEmpty() }
+
         return buildScopeItemJson(
             wireName = wireName,
             slashType = slashType,

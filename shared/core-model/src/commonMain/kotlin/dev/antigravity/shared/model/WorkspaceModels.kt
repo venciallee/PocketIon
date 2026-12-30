@@ -3162,6 +3162,41 @@ public data class ComposerAttachmentChip(
         get() = kind == Kind.PASTED_TEXT
 
     /**
+     * True for named context references that live inline inside the composer sentence
+     * (computer files/folders, rules, conversations, plugins, skills, workflows).
+     * False for things handed over above the text (pictures, video, sound, pasted text, quotes,
+     * terminal logs, and files from this phone with inline payload or device URI).
+     */
+    public val isInlineName: Boolean
+        get() = when (kind) {
+            Kind.FILE_MENTION -> {
+                val uri = targetUri?.lowercase().orEmpty()
+                inlinePayload.isNullOrEmpty() &&
+                    !uri.startsWith("attachment://") &&
+                    !uri.startsWith("content://") &&
+                    !uri.startsWith("share://")
+            }
+            Kind.FOLDER,
+            Kind.CONVERSATION_MENTION,
+            Kind.RULE_MENTION,
+            Kind.PLUGIN_MENTION,
+            Kind.SKILL,
+            Kind.WORKFLOW,
+            -> inlinePayload.isNullOrEmpty()
+            Kind.IMAGE_SCREENSHOT,
+            Kind.TERMINAL_LOG,
+            Kind.AUDIO_CLIP,
+            Kind.PDF_DOCUMENT,
+            Kind.VIDEO_CLIP,
+            Kind.DIFF_QUOTE,
+            Kind.PASTED_TEXT,
+            -> false
+        }
+
+    public val isAboveTextAttachment: Boolean
+        get() = !isInlineName
+
+    /**
      * Decodes UTF-8 pasted text stored in [inlinePayload] when [kind] is [Kind.PASTED_TEXT].
      */
     public fun decodedPastedText(): String? {

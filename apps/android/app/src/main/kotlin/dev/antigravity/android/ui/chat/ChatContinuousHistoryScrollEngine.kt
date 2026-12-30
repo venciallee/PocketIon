@@ -1992,9 +1992,8 @@ internal fun areActiveChatStatesEquivalentForScreen(
         previous.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
         previous.collapsedLiveEvidenceGroupIds == incoming.collapsedLiveEvidenceGroupIds &&
         previous.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
-        previous.draftInputText == incoming.draftInputText &&
+        previous.draft == incoming.draft &&
         previous.pendingDraftConversation == incoming.pendingDraftConversation &&
-        previous.composerWorkflowCommand == incoming.composerWorkflowCommand &&
         previous.lastFailedSendByCascadeId[cid] == incoming.lastFailedSendByCascadeId[cid] &&
         previous.retryingOutboxByCascadeId[cid] == incoming.retryingOutboxByCascadeId[cid] &&
         (cid in previous.inFlightForegroundSyncCascadeIds) == (cid in incoming.inFlightForegroundSyncCascadeIds) &&
@@ -2045,9 +2044,8 @@ internal fun shouldDeferStreamingChatStateDuringScroll(
         current.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
         current.collapsedLiveEvidenceGroupIds == incoming.collapsedLiveEvidenceGroupIds &&
         current.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
-        current.draftInputText == incoming.draftInputText &&
+        current.draft == incoming.draft &&
         current.pendingDraftConversation == incoming.pendingDraftConversation &&
-        current.composerWorkflowCommand == incoming.composerWorkflowCommand &&
         current.lastFailedSendByCascadeId[cid] == incoming.lastFailedSendByCascadeId[cid] &&
         current.retryingOutboxByCascadeId[cid] == incoming.retryingOutboxByCascadeId[cid] &&
         (cid in current.inFlightSendCascadeIds) == (cid in incoming.inFlightSendCascadeIds) &&

@@ -4098,6 +4098,29 @@ public struct ComposerAttachmentChip: Codable, Sendable, Equatable, Identifiable
         kind == .pastedText
     }
 
+    /// True for named context references that live inline inside the composer sentence
+    /// (computer files/folders, rules, conversations, plugins, skills, workflows).
+    /// False for things handed over above the text (pictures, video, sound, pasted text, quotes,
+    /// terminal logs, and files from this phone with inline payload or device URI).
+    public var isInlineName: Bool {
+        let hasPayload = !(inlineBase64Data ?? "").isEmpty
+        if hasPayload { return false }
+        switch kind {
+        case .fileMention:
+            let lower = targetUri.lowercased()
+            return !lower.hasPrefix("attachment://")
+                && !lower.hasPrefix("content://")
+                && !lower.hasPrefix("share://")
+        case .folder, .conversationMention, .ruleMention, .pluginMention, .skill, .action:
+            return true
+        case .imageScreenshot, .terminalLog, .genericFile, .pdfDocument, .archiveZip,
+             .audioRecording, .videoClip, .codeQuote, .pastedText:
+            return false
+        }
+    }
+
+    public var isAboveTextAttachment: Bool { !isInlineName }
+
     /// Decodes UTF-8 pasted text stored in `inlineBase64Data` when `kind == .pastedText`.
     public var decodedPastedText: String? {
         guard kind == .pastedText,

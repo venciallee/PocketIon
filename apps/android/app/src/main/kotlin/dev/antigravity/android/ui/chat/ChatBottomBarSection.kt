@@ -51,7 +51,8 @@ import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
+import androidx.compose.ui.text.TextRange
+import dev.antigravity.shared.model.ComposerDraft
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
@@ -104,8 +105,6 @@ internal fun ChatBottomBarSection(
     isMidTurnStreamingForDisplay: Boolean,
     attachedComposerChips: List<ComposerAttachmentChip>,
     activeEditingQueuedId: String?,
-    boxId: String,
-    boxState: State<ComposerBoxText>,
     draftState: ChatDraftInputState,
     autocompleteState: ChatAutocompleteUiState,
     dialogState: ChatDialogUiState,
@@ -132,9 +131,8 @@ internal fun ChatBottomBarSection(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
-    val localDraftText = draftState.text
-    val box = boxState.value
-    val composerWorkflowCommand = chatState.composerWorkflowCommand
+    val localDraft = draftState.draft
+    val localDraftText = localDraft.plainText
 
     Column(
         modifier = Modifier
@@ -296,33 +294,30 @@ internal fun ChatBottomBarSection(
             )
         }
 
-        val isFeedbackDraft = composerWorkflowCommand.isNullOrBlank() &&
+        val isFeedbackDraft = !localDraft.hasNames &&
             SlashCommandItem.isFeedbackCommand(localDraftText)
+        val aboveChips = remember(attachedComposerChips) {
+            attachedComposerChips.filter { it.isAboveTextAttachment }
+        }
         ChatComposerCard(
-            draftText = localDraftText,
-            box = box,
-            onDraftChange = { updated ->
-                coordinator.chatStore.setPickedCommands(boxId, boxState.value.picked)
-                draftState.text = updated
+            draft = localDraft,
+            selection = draftState.selection,
+            onDraftAndSelectionChange = { nextDraft, nextSelection ->
+                draftState.draft = nextDraft
+                draftState.selection = nextSelection
                 draftState.hasPendingLocalEdit = true
-                voiceController.handleUserDraftChanged(updated)
+                voiceController.handleUserDraftChanged(nextDraft.plainText)
                 autocompleteState.isSlashPopupDismissed = false
                 autocompleteState.isSlashPopupForced = false
                 autocompleteState.isMentionPopupDismissed = false
             },
-            chips = attachedComposerChips,
+            onTouched = { draftState.hasTouched = true },
+            chips = aboveChips,
             onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
             onAddPastedTextChip = { coordinator.workspaceStore.addComposerChip(it) },
             onOpenPastedText = { dialogState.activeComposerPastedTextChip = it },
-            workflowCommand = composerWorkflowCommand,
-            onRemoveCommand = { command ->
-                if (command == composerWorkflowCommand) coordinator.chatStore.setComposerWorkflowCommand(null)
-                draftState.text = boxState.value.draftWithout(command)
-                draftState.hasPendingLocalEdit = true
-            },
             isSendBlocked = (isUnsentPageSendBlocked && !isFeedbackDraft) ||
-                (isQuestionGate && attachedComposerChips.isNotEmpty() &&
-                    localDraftText.isBlank() && composerWorkflowCommand.isNullOrBlank()),
+                (isQuestionGate && aboveChips.isNotEmpty() && localDraft.isBlank),
             isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
             permissionPreset = activePermissionPreset,
             modelPillParts = modelPillParts,
@@ -342,13 +337,28 @@ internal fun ChatBottomBarSection(
             onAddContext = onOpenAddContext,
             onOpenModelAndMode = onOpenModelAndMode,
             onOpenVoice = {
+                val baseSnap = draftState.draft.toInlineTextSnapshot()
+                val baseCursor = draftState.selection.end.coerceIn(0, baseSnap.text.length)
                 voiceController.toggleRecording(
-                    existingDraft = draftState.text,
+                    existingDraft = "",
                     appLanguage = lang,
                     contextTextHint = voiceContextHint,
-                ) { updated ->
-                    draftState.text = updated
-                    coordinator.chatStore.setDraftInputText(updated)
+                ) { dictatedChunk ->
+                    val cleaned = dictatedChunk.trim()
+                    if (cleaned.isEmpty()) {
+                        draftState.updateDraft(
+                            ComposerDraft.fromInlineTextSnapshot(baseSnap),
+                            TextRange(baseCursor),
+                        )
+                        coordinator.chatStore.setDraft(draftState.draft)
+                    } else {
+                        val needsLeading = baseCursor > 0 && !baseSnap.text[baseCursor - 1].isWhitespace()
+                        val needsTrailing = baseCursor < baseSnap.text.length && !baseSnap.text[baseCursor].isWhitespace()
+                        val insertion = (if (needsLeading) " " else "") + cleaned + (if (needsTrailing) " " else "")
+                        val res = ComposerDraft.insertingTextInInlineText(baseSnap, baseCursor, insertion)
+                        draftState.updateDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+                        coordinator.chatStore.setDraft(res.draft)
+                    }
                 }
             },
             onStop = {
@@ -363,6 +373,16 @@ internal fun ChatBottomBarSection(
             onSendWithStrategy = onSubmitDraft,
             onSelectHighlightedAutocomplete = {
                 autocompleteState.selectHighlighted?.invoke() == true
+            },
+            onDismissAutocomplete = {
+                if (autocompleteState.isAutocompleteVisible) {
+                    autocompleteState.isSlashPopupDismissed = true
+                    autocompleteState.isSlashPopupForced = false
+                    autocompleteState.isMentionPopupDismissed = true
+                    true
+                } else {
+                    false
+                }
             },
             onInputFocusChanged = { autocompleteState.isComposerInputFocused.value = it },
             modifier = Modifier.padding(

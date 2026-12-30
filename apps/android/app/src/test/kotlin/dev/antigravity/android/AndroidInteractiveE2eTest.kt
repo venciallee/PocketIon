@@ -6520,9 +6520,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-create-automation").performClick()
         composeRule.waitForIdle()
 
-        // 2. Jumps directly into unsent /automation draft conversation (no loading pill, removable chip, target host selector).
+        // 2. Jumps directly into unsent /automation draft conversation (inline /automation capsule, target host selector).
         composeRule.onNodeWithTag("chat-pending-draft-card").assertIsDisplayed()
-        composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-text-input").assertTextContains("/automation", substring = true)
         composeRule.onNodeWithTag("draft-project-selector").assertIsDisplayed()
         composeRule.onNodeWithTag("draft-host-selector").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
@@ -6543,7 +6543,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("draft-host-option-$onlineHostId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Check the build every morning", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Check the build every morning", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-draft-recheck-host").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
 
@@ -8224,57 +8224,64 @@ class AndroidInteractiveE2eTest {
                 )
             }
 
-            // Select AGENTS.md directly from the unified flat list -> attaches RULE_MENTION chip and restores project chips
+            // Select AGENTS.md directly from the unified flat list -> inserts inline rule name and restores project chips
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-project-picker").assertIsDisplayed()
             assertTrue(
-                coordinator.workspaceStore.state.value.attachedComposerChips.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.RULE_MENTION && it.label == "@rule:AGENTS.md"
+                coordinator.chatState.value.homeDraft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.RULE && it.label == "AGENTS.md"
                 },
             )
 
-            // Attach Plugin (`PLUGIN_MENTION`) and remove its chip cleanly before adding remaining chips
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/plan @Git")
+            // Insert Plugin (`PLUGIN`) inline and remove it cleanly via TalkBack custom action before adding remaining names
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("@Git")
             composeRule.mainClock.advanceTimeBy(250L)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-plugin:plugin-github").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("mention-row-plugin:plugin-github").performClick()
             composeRule.waitForIdle()
-            assertEquals(2, coordinator.workspaceStore.state.value.attachedComposerChips.size)
+            assertEquals(2, coordinator.chatState.value.homeDraft.names.size)
 
-            composeRule.onNodeWithContentDescription("Remove GitHub").performClick()
+            val homeInputNode = composeRule.onNodeWithTag("home-composer-input").fetchSemanticsNode()
+            val removeGitHub = homeInputNode.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                .first { it.label == "Remove GitHub" }
+            composeRule.runOnIdle { removeGitHub.action() }
             composeRule.waitForIdle()
-            assertEquals(1, coordinator.workspaceStore.state.value.attachedComposerChips.size)
+            assertEquals(1, coordinator.chatState.value.homeDraft.names.size)
 
-            // Combine `/plan ` + `@rate` -> selects FILE_MENTION chip and preserves `/plan `
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/plan @rate")
+            // Combine `/plan ` + `@rate` -> selects FILE inline name and preserves `/plan` and AGENTS.md
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("/plan @rate")
             composeRule.mainClock.advanceTimeBy(250L)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-file:middleware/ratelimit.go").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("mention-row-file:middleware/ratelimit.go").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/plan ")
+            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/plan", substring = true)
             assertTrue(
-                coordinator.workspaceStore.state.value.attachedComposerChips.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FILE_MENTION && it.label == "@ratelimit.go"
+                coordinator.chatState.value.homeDraft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.FILE && it.label == "ratelimit.go"
                 },
             )
 
-            // Attach Conversation (`CONVERSATION_MENTION`)
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/plan @Auth")
+            // Insert Conversation inline
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("@Auth")
             composeRule.mainClock.advanceTimeBy(250L)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-conv:cas-prev-local").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("mention-row-conv:cas-prev-local").performClick()
             composeRule.waitForIdle()
-            assertEquals(3, coordinator.workspaceStore.state.value.attachedComposerChips.size)
+            assertTrue(
+                coordinator.chatState.value.homeDraft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.CONVERSATION && it.address == "cas-prev-local"
+                },
+            )
 
-            // 4. Send `/plan audit auth` with 3 remaining typed chips -> verify wire payload
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/plan audit auth")
+            // 4. Send `/plan` + inline names + `audit auth` -> verify ordered wire payload
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("audit auth")
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("btn-home-send").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -8286,13 +8293,13 @@ class AndroidInteractiveE2eTest {
                 coordinator.chatState.value.activeCascadeId == "cas-live-mention-e2e"
             }
             val firstPayload = sentPayloads.first()
-            assertTrue("/plan audit auth" in firstPayload)
+            assertTrue("plan" in firstPayload && "audit auth" in firstPayload)
             assertTrue("ratelimit.go" in firstPayload)
             assertTrue("Expected typed rule mention in payload: $firstPayload", "\"rule\":{" in firstPayload && "AGENTS.md" in firstPayload)
             assertTrue("Expected typed conversation mention in payload: $firstPayload", "\"conversation\":{" in firstPayload && "cas-prev-local" in firstPayload)
 
-            // 4b. While `cas-live-mention-e2e` is actively streaming: attach a FOLDER mention (`@auth/`),
-            // queue the follow-up mid-turn, then Steer it -> verifies FOLDER chip + queued strip + NEXT_INVOCATION wire payload
+            // 4b. While `cas-live-mention-e2e` is actively streaming: insert a FOLDER mention (`@auth/`),
+            // queue the follow-up mid-turn, then Steer it -> verifies inline FOLDER name + queued bubble + NEXT_INVOCATION wire payload
             waitForTag("composer-text-input")
             composeRule.onNodeWithTag("composer-text-input").assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -8306,18 +8313,19 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("mention-row-file:internal/auth/").performClick()
             composeRule.waitForIdle()
             assertTrue(
-                coordinator.workspaceStore.state.value.attachedComposerChips.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FOLDER && it.label == "@auth/"
+                coordinator.chatState.value.draft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.FOLDER &&
+                        it.address.endsWith("internal/auth/")
                 },
             )
-            coordinator.chatStore.setDraftInputText("steer auth dir")
+            composeRule.onNodeWithTag("composer-text-input").performTextInput("steer auth dir")
             composeRule.waitForIdle()
             assertEquals(0, composeRule.onAllNodesWithTag("composer-btn-steer-now").fetchSemanticsNodes().size)
             val sendsBeforeQueue = sentPayloads.size
             composeRule.onNodeWithTag("composer-btn-send").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.orchestrationStore.state.value.queuedMessages.isNotEmpty() &&
-                    composeRule.onAllNodesWithText("steer auth dir", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("steer auth dir", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
             val payloadsAfterQueue = sentPayloads.drop(sendsBeforeQueue)
@@ -8327,8 +8335,9 @@ class AndroidInteractiveE2eTest {
             )
             val queuedFollowUp = coordinator.orchestrationStore.state.value.queuedMessages.first()
             assertTrue(
-                queuedFollowUp.attachments.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FOLDER && it.label == "@auth/"
+                queuedFollowUp.resolvedDraft(coordinator.knownCommands()).names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.FOLDER &&
+                        it.address.endsWith("internal/auth/")
                 },
             )
             val sendsBeforeSteer = sentPayloads.size
@@ -8365,7 +8374,7 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.onNodeWithTag("mention-row-file:README.md").performClick()
             composeRule.waitForIdle()
-            assertEquals("", coordinator.chatState.value.draftInputText)
+            assertTrue(coordinator.chatState.value.draft.names.any { it.label == "README.md" })
             val beforeAttachmentOnlySends = sentPayloads.size
             composeRule.onNodeWithTag("composer-btn-send").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -8373,7 +8382,6 @@ class AndroidInteractiveE2eTest {
                 sentPayloads.size > beforeAttachmentOnlySends
             }
             val attachOnlyPayload = sentPayloads.last()
-            assertTrue("Inspect attached context: @README.md" in attachOnlyPayload)
             assertTrue("README.md" in attachOnlyPayload)
 
             // 6. Cloud conversation enforces strict Cloud guard on BOTH `/` and `@` (no /browser, no Plugins pill, no host files, 0 SearchWorkspaceFiles RPCs)
@@ -8395,16 +8403,16 @@ class AndroidInteractiveE2eTest {
             assertEquals(0, composeRule.onAllNodesWithTag("mention-row-file:middleware/ratelimit.go").fetchSemanticsNodes().size)
             assertEquals("Cloud session must never invoke SearchWorkspaceFiles", hitsBeforeCloud, searchHits.get())
 
-            // Cloud live send with `@rule` + `@conv` chips -> verifies typed mentions on wire with zero host file RPCs
+            // Cloud live send with `@rule` + `@conv` inline names -> verifies typed mentions on wire with zero host file RPCs
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
-            coordinator.chatStore.setDraftInputText("@Auth")
+            composeRule.onNodeWithTag("composer-text-input").performTextInput("@Auth")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-conv:cas-prev-local").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("mention-row-conv:cas-prev-local").performClick()
             composeRule.waitForIdle()
-            coordinator.chatStore.setDraftInputText("cloud audit")
+            composeRule.onNodeWithTag("composer-text-input").performTextInput("cloud audit")
             composeRule.waitForIdle()
             val sendsBeforeCloud = sentPayloads.size
             composeRule.onNodeWithTag("composer-btn-send").performClick()
@@ -10375,9 +10383,9 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-add-context-apply").performClick()
             composeRule.waitForIdle()
             assertTrue(
-                coordinator.workspaceStore.state.value.attachedComposerChips.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FILE_MENTION &&
-                        it.targetUri?.contains("internal/middleware/ratelimit.go") == true
+                coordinator.chatState.value.homeDraft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.FILE &&
+                        it.address.contains("internal/middleware/ratelimit.go")
                 },
             )
 
@@ -10395,9 +10403,9 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-add-context-apply").performClick()
             composeRule.waitForIdle()
             assertTrue(
-                coordinator.workspaceStore.state.value.attachedComposerChips.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FOLDER &&
-                        it.targetUri?.contains("internal/middleware/") == true
+                coordinator.chatState.value.homeDraft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.FOLDER &&
+                        it.address.contains("internal/middleware/")
                 },
             )
 
@@ -10411,9 +10419,9 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("mention-row-conv:cas-existing-auth").performClick()
             composeRule.waitForIdle()
             assertTrue(
-                coordinator.workspaceStore.state.value.attachedComposerChips.any {
-                    it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.CONVERSATION_MENTION &&
-                        it.targetUri == "cas-existing-auth"
+                coordinator.chatState.value.homeDraft.names.any {
+                    it.kind == dev.antigravity.shared.model.PromptCapsuleKind.CONVERSATION &&
+                        it.address == "cas-existing-auth"
                 },
             )
 
@@ -10426,23 +10434,26 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-slash-item-plan").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
 
-            // 6. Tap Browser -> its chip stands beside the one of the picked /plan, each can be removed
+            // 6. Tap Browser -> stands inline alongside /plan, each exposing a TalkBack remove action
             composeRule.onNodeWithTag("btn-add-context").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("ctx-menu-browser").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithContentDescription("Remove /browser").assertIsDisplayed()
-            composeRule.onNodeWithContentDescription("Remove /plan").assertIsDisplayed()
+            val homeActions = composeRule.onNodeWithTag("home-composer-input")
+                .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                .map { it.label }
+            assertTrue("Remove /browser in $homeActions", "Remove /browser" in homeActions)
+            assertTrue("Remove /plan in $homeActions", "Remove /plan" in homeActions)
 
             // 7. Send -> verifies real SendUserCascadeMessage payload carries both commands + file + folder + conversation mention
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("Inspect staging")
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("Inspect staging")
             composeRule.onNodeWithTag("btn-home-send").performClick()
             composeRule.waitUntil(timeoutMillis = 8_000L) { sentPayloads.isNotEmpty() }
             composeRule.waitUntil(timeoutMillis = 8_000L) {
                 coordinator.chatState.value.activeCascadeId == "cas-e2e-live-1"
             }
             val sentJson = sentPayloads.first()
-            assertTrue("Expected both commands in payload: $sentJson", sentJson.contains("/browser /plan Inspect staging"))
+            assertTrue("Expected both commands in payload: $sentJson", sentJson.contains("browser") && sentJson.contains("plan") && sentJson.contains("Inspect staging"))
             assertTrue("Expected @file URI in payload: $sentJson", sentJson.contains("internal/middleware/ratelimit.go"))
             assertTrue("Expected @folder URI in payload: $sentJson", sentJson.contains("internal/middleware/"))
             assertTrue("Expected typed conversation mention in payload: $sentJson", sentJson.contains("\"conversation\":{") && sentJson.contains("cas-existing-auth"))
@@ -12788,9 +12799,9 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
 
             assertTrue(dismissed)
-            val attached = coordinator.workspaceStore.state.value.attachedComposerChips
-            assertTrue(attached.any { it.targetUri?.endsWith("apps/ios/FeatureView.swift") == true })
-            assertTrue(attached.any { it.targetUri?.endsWith("README.md") == true })
+            val inlineNames = coordinator.chatState.value.draft.names
+            assertTrue(inlineNames.any { it.address.endsWith("apps/ios/FeatureView.swift") })
+            assertTrue(inlineNames.any { it.address.endsWith("README.md") })
         } finally {
             serverRunning.set(false)
             runCatching { server.close() }

@@ -319,9 +319,18 @@ fun QueuedInlineMessageBubble(
                             }
                             .testTag("queued-inline-bubble-${item.id}"),
                     ) {
+                        val known = LocalKnownCommands.current
+                        val queuedInputItems = remember(item.draftParts, known) {
+                            if (item.draftParts.isNotEmpty()) {
+                                item.resolvedDraft(known).toUserInputItems()
+                            } else {
+                                emptyList()
+                            }
+                        }
                         UserPromptBubbleTextContent(
                             text = if (longTextSplit.cards.isEmpty()) item.text else remainingPromptText,
                             attachments = item.attachments,
+                            userInputItems = queuedInputItems,
                             fallbackLabel = queuedFallbackPreviewText(item),
                             textColor = colors.inkReading.copy(alpha = bubbleAlpha),
                             opensWebLinks = false,

@@ -36,7 +36,14 @@ extension AntigravitySessionStore {
             _ = executeImmediateSlashClientAction(item)
             return
         }
-        composerDraftText = pickCommand(item, forDraft: composerDraftText, onHome: false)
+        let ref = ComposerNameRef.fromSlashCommand(item)
+        let snap = composerDraft.toAttachmentSnapshot()
+        let endCursor = (snap.text as NSString).length
+        if case .slash(_, let start, let endExclusive) = composerDraft.activeTrigger(atAttachmentCursor: endCursor) {
+            composerDraft = composerDraft.picking(ref, replacingAttachmentRange: start, endExclusive: endExclusive).draft
+        } else {
+            composerDraft = composerDraft.insertingFromSheet(ref, atAttachmentCursor: nil, wasTouched: false).draft
+        }
         isSlashPopupDismissedManually = true
     }
 
@@ -146,16 +153,18 @@ extension AntigravitySessionStore {
         returnsToComposer: Bool? = nil
     ) -> Bool {
         let isSentFromComposer = !isApplyingPersistedDraftMutation
-        let trimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let workflowPrefix = composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty || !composerAttachments.isEmpty || !workflowPrefix.isEmpty else { return false }
+        let activeDraft = composerDraft
+        let trimmed = activeDraft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !activeDraft.isBlank || !composerAttachments.isEmpty else { return false }
 
-        let combinedText = PromptCapsule.messageOf(workflowPrefix, text: trimmed)
+        let sendDraft = activeDraft.trimmedForSend()
+        let combinedText = trimmed
+        let draftPartsSnapshot = sendDraft.hasNames ? sendDraft.parts : []
 
-        if workflowPrefix.isEmpty {
+        if !activeDraft.hasNames {
             if let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
                 if clientCmd.command.lowercased() != "/feedback" {
-                    composerDraftText = ""
+                    composerDraft = .empty
                 }
                 _ = executeImmediateSlashClientAction(clientCmd, rawDraft: trimmed)
                 return true
@@ -177,9 +186,8 @@ extension AntigravitySessionStore {
             let effectiveMidTurnStrategy = deliveryStrategyOverride ?? appearancePreferences.queuedMessageDeliveryStrategy
             if effectiveMidTurnStrategy == .whenIdle {
                 if refusedMessage != nil { dismissFailedSend(for: activeCascadeId) }
-                enqueueFollowUpMessage(combinedText, attachments: composerAttachments)
-                composerWorkflowCommand = nil
-                composerDraftText = ""
+                enqueueFollowUpMessage(combinedText, attachments: composerAttachments, draftParts: draftPartsSnapshot)
+                composerDraft = .empty
                 composerAttachments.removeAll()
                 isAutoScrollPinnedToBottom = true
                 userScrollToBottomNonce &+= 1
@@ -188,9 +196,8 @@ extension AntigravitySessionStore {
             resolvedDeliveryStrategy = .nextInvocation
         } else if !bypassStreamingQueue && isActivelyStreamingMidTurn && deliveryStrategyOverride == .whenIdle {
             if refusedMessage != nil { dismissFailedSend(for: activeCascadeId) }
-            enqueueFollowUpMessage(combinedText, attachments: composerAttachments)
-            composerWorkflowCommand = nil
-            composerDraftText = ""
+            enqueueFollowUpMessage(combinedText, attachments: composerAttachments, draftParts: draftPartsSnapshot)
+            composerDraft = .empty
             composerAttachments.removeAll()
             isAutoScrollPinnedToBottom = true
             userScrollToBottomNonce &+= 1
@@ -222,7 +229,21 @@ extension AntigravitySessionStore {
             return FailedSendSnapshot.filesOnlyPrompt(composerAttachments)
         }()
         let wireMessageText = assembledPrompt.hasPastedTexts ? assembledPrompt.typedText : messageBody
-        let optimisticUserInputItems: [UserInputItem] = assembledPrompt.hasPastedTexts ? assembledPrompt.orderedTextItems : []
+        let optimisticUserInputItems: [UserInputItem] = {
+            var items: [UserInputItem] = draftPartsSnapshot.isEmpty
+                ? (assembledPrompt.hasPastedTexts ? [.text(assembledPrompt.typedText)] : [])
+                : sendDraft.toUserInputItems()
+            if assembledPrompt.hasPastedTexts {
+                if !draftPartsSnapshot.isEmpty {
+                    for pasted in pastedTexts {
+                        items.append(.text("\n\(pasted)"))
+                    }
+                } else {
+                    items = assembledPrompt.orderedTextItems
+                }
+            }
+            return items
+        }()
         let mentionLabels = composerAttachments.filter { !$0.isPastedText }.map(\.label)
 
         // Materialize an unsent pending draft conversation (e.g. Automations "Create with Prompt") only on Send.
@@ -316,9 +337,18 @@ extension AntigravitySessionStore {
                 return resolvedHostName(forInstanceUuid: resolvedOriginUuid, fallback: activeHost.hostname)
             }()
             let effectiveTitle: String = {
-                let isDefaultGuided = (trimmed == draft.defaultGuidedPrompt)
-                if !trimmed.isEmpty && !isDefaultGuided && draft.title == "New Automation" {
-                    return String(trimmed.prefix(48))
+                let bodyWithoutWorkflow: String = {
+                    guard let wf = draft.workflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !wf.isEmpty else { return trimmed }
+                    if trimmed.lowercased() == wf.lowercased() { return "" }
+                    if trimmed.lowercased().hasPrefix("\(wf.lowercased()) ") {
+                        return String(trimmed.dropFirst(wf.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    return trimmed
+                }()
+                let isDefaultGuided = (bodyWithoutWorkflow == draft.defaultGuidedPrompt)
+                if !bodyWithoutWorkflow.isEmpty && !isDefaultGuided && draft.title == "New Automation" {
+                    return String(bodyWithoutWorkflow.prefix(48))
                 }
                 return draft.title
             }()
@@ -620,8 +650,7 @@ extension AntigravitySessionStore {
 
         let attachmentsSnapshot = composerAttachments
         let returnsWhenRefused = returnsToComposer ?? isSentFromComposer
-        composerWorkflowCommand = nil
-        composerDraftText = ""
+        composerDraft = .empty
         composerAttachments.removeAll()
         isSlashPopupDismissedManually = false
         isAutoScrollPinnedToBottom = true
@@ -701,7 +730,8 @@ extension AntigravitySessionStore {
             nextRetryAt: Date().addingTimeInterval(Self.defaultOutboxBackoffDelaysSeconds.first ?? 2.0),
             clientMessageId: clientMessageId,
             baselineMaxStepIndex: firstSentBaseline,
-            wasDispatchedOnline: attemptingOnlineNow
+            wasDispatchedOnline: attemptingOnlineNow,
+            draftParts: draftPartsSnapshot
         )
         let hasExistingQueuedOutbox = currentSteps.contains(where: \.isQueuedInOutbox)
         if !hasExistingQueuedOutbox {
@@ -927,7 +957,8 @@ extension AntigravitySessionStore {
                         deliveryStrategy: resolvedDeliveryStrategy,
                         clientMessageId: outboxEntry.clientMessageId,
                         selectedBranchName: requestedBranchName,
-                        createNewWorktree: requestedWorktreeBaseBranch != nil
+                        createNewWorktree: requestedWorktreeBaseBranch != nil,
+                        draftParts: draftPartsSnapshot
                     )
                     let resolvedId = outcome.resolvedCascadeId
                     if let self, !resolvedId.isEmpty && resolvedId != targetCascadeId {
@@ -1022,7 +1053,8 @@ extension AntigravitySessionStore {
                                 deliveryStateCode: outcome.deliveryOutcomeUnknown
                                     ? SendDeliveryState.unknownPendingReconciliation.rawValue
                                     : SendDeliveryState.failed.rawValue,
-                                baselineMaxStepIndex: firstSentBaseline
+                                baselineMaxStepIndex: firstSentBaseline,
+                                draftParts: draftPartsSnapshot
                             )
                             self.markUndelivered(
                                 clientMessageId: clientMessageId,
@@ -1207,7 +1239,8 @@ extension AntigravitySessionStore {
                                 instanceUuidOverride: summaryOriginUuid,
                                 deliveryStrategy: resolvedDeliveryStrategy,
                                 clientMessageId: outboxEntry.clientMessageId,
-                                knownSlashCommands: knownSlashCommandsSnapshot
+                                knownSlashCommands: knownSlashCommandsSnapshot,
+                                draftParts: draftPartsSnapshot
                             )
                         } catch {
                             guard ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) else {
@@ -1230,7 +1263,8 @@ extension AntigravitySessionStore {
                                     instanceUuidOverride: summaryOriginUuid,
                                     deliveryStrategy: resolvedDeliveryStrategy,
                                     clientMessageId: outboxEntry.clientMessageId,
-                                    knownSlashCommands: knownSlashCommandsSnapshot
+                                    knownSlashCommands: knownSlashCommandsSnapshot,
+                                    draftParts: draftPartsSnapshot
                                 )
                             } else if hasNoPriorServerTurns {
                                 // Conversation had 0 prior server-persisted assistant/tool turns (evicted empty draft or prior
@@ -1291,7 +1325,8 @@ extension AntigravitySessionStore {
                                         instanceUuidOverride: summaryOriginUuid,
                                         deliveryStrategy: resolvedDeliveryStrategy,
                                         clientMessageId: outboxEntry.clientMessageId,
-                                        knownSlashCommands: knownSlashCommandsSnapshot
+                                        knownSlashCommands: knownSlashCommandsSnapshot,
+                                        draftParts: draftPartsSnapshot
                                     )
                                 }
                             } else {
@@ -1488,7 +1523,8 @@ extension AntigravitySessionStore {
                             deliveryStateCode: deliveryUnknown
                                 ? SendDeliveryState.unknownPendingReconciliation.rawValue
                                 : SendDeliveryState.failed.rawValue,
-                            baselineMaxStepIndex: firstSentBaseline
+                            baselineMaxStepIndex: firstSentBaseline,
+                            draftParts: draftPartsSnapshot
                         )
                         await storeRef.saveFailedSend(failedRecord)
                         self.inFlightClientMessageIds.remove(clientMessageId)
@@ -1607,7 +1643,8 @@ extension AntigravitySessionStore {
                         failedAt: failed.failedAt,
                         clientMessageId: failed.clientMessageId,
                         deliveryStateCode: SendDeliveryState.failed.rawValue,
-                        baselineMaxStepIndex: failed.baselineMaxStepIndex
+                        baselineMaxStepIndex: failed.baselineMaxStepIndex,
+                        draftParts: failed.draftParts
                     )
                     self.lastFailedSendByCascadeId[cid] = confirmedAbsent
                     self.retryLastFailedSend(for: cid)
@@ -1637,17 +1674,14 @@ extension AntigravitySessionStore {
             sendAgain()
             return
         }
-        let preservedDraft = composerDraftText
+        let preservedDraft = composerDraft
         let preservedAttachments = composerAttachments
-        let preservedWorkflow = composerWorkflowCommand
         withSuppressedDraftPersistence {
-            composerWorkflowCommand = nil
-            composerDraftText = failed.message
+            composerDraft = failed.draftParts.isEmpty ? ComposerDraft(parts: [.text(failed.message)]) : ComposerDraft(parts: failed.draftParts)
             composerAttachments = failed.attachments
             sendAgain()
-            composerDraftText = preservedDraft
+            composerDraft = preservedDraft
             composerAttachments = preservedAttachments
-            composerWorkflowCommand = preservedWorkflow
         }
     }
 
@@ -1742,18 +1776,15 @@ extension AntigravitySessionStore {
             ?? (steps.last?.stepIndex ?? 0)
         let retryPrompt = CascadeStep.resolveErrorTurnRetryPrompt(in: steps, errorStepIndex: resolvedIndex)
 
-        let preservedDraft = composerDraftText
+        let preservedDraft = composerDraft
         let preservedAttachments = composerAttachments
-        let preservedWorkflow = composerWorkflowCommand
         withSuppressedDraftPersistence {
             stepLoadErrorText = nil
-            composerWorkflowCommand = nil
             composerAttachments = []
-            composerDraftText = retryPrompt
+            composerDraft = ComposerDraft(parts: [.text(retryPrompt)])
             sendCurrentDraft(bypassStreamingQueue: true, skipUpgradeWait: true)
-            composerDraftText = preservedDraft
+            composerDraft = preservedDraft
             composerAttachments = preservedAttachments
-            composerWorkflowCommand = preservedWorkflow
         }
     }
 
@@ -1904,7 +1935,8 @@ extension AntigravitySessionStore {
                 failedAt: failed.failedAt,
                 clientMessageId: failed.clientMessageId,
                 deliveryStateCode: failed.deliveryStateCode,
-                baselineMaxStepIndex: failed.baselineMaxStepIndex
+                baselineMaxStepIndex: failed.baselineMaxStepIndex,
+                draftParts: failed.draftParts
             )
             lastFailedSendByCascadeId[newId] = migratedFailed
             let storeRef = projectionStore
@@ -2276,7 +2308,8 @@ extension AntigravitySessionStore {
                 deliveryStateCode: entry.wasDispatchedOnline
                     ? SendDeliveryState.unknownPendingReconciliation.rawValue
                     : SendDeliveryState.failed.rawValue,
-                baselineMaxStepIndex: entry.baselineMaxStepIndex
+                baselineMaxStepIndex: entry.baselineMaxStepIndex,
+                draftParts: entry.draftParts
             )
             await projectionStore.saveFailedSend(failedRecord)
             let remainingCount = await projectionStore.loadPendingOutbox().count
@@ -2609,7 +2642,8 @@ extension AntigravitySessionStore {
                         isOptimisticDraft: isOptimistic,
                         localProjectId: summaryLocalProjId,
                         deliveryStrategy: entry.deliveryStrategy,
-                        clientMessageId: stableReplayClientMessageId
+                        clientMessageId: stableReplayClientMessageId,
+                        draftParts: entry.draftParts
                     )
                     let resolvedId = outcome.resolvedCascadeId
                     if !resolvedId.isEmpty && resolvedId != targetCascadeId {
@@ -2756,7 +2790,8 @@ extension AntigravitySessionStore {
                             instanceUuidOverride: summaryOriginUuid,
                             deliveryStrategy: entry.deliveryStrategy,
                             clientMessageId: stableReplayClientMessageId,
-                            knownSlashCommands: knownSlashCommandsSnapshot
+                            knownSlashCommands: knownSlashCommandsSnapshot,
+                            draftParts: entry.draftParts
                         )
                     }
                 }
@@ -2926,7 +2961,8 @@ extension AntigravitySessionStore {
                     deliveryStateCode: entry.wasDispatchedOnline
                         ? SendDeliveryState.unknownPendingReconciliation.rawValue
                         : SendDeliveryState.failed.rawValue,
-                    baselineMaxStepIndex: entry.baselineMaxStepIndex
+                    baselineMaxStepIndex: entry.baselineMaxStepIndex,
+                    draftParts: entry.draftParts
                 )
                 await projectionStore.saveFailedSend(promoted)
                 failedMap[entry.cascadeId] = promoted
@@ -3343,9 +3379,8 @@ extension AntigravitySessionStore {
         // An answer to a question is words only, so files stay in the composer.
         let consumedAttachments: [ComposerAttachmentChip] = isUsingComposerDraft && !isQuestion ? composerAttachments : []
         if isUsingComposerDraft {
-            composerDraftText = ""
+            composerDraft = .empty
             if !isQuestion { composerAttachments.removeAll() }
-            composerWorkflowCommand = nil
         }
 
         if isQuestion {
@@ -4816,22 +4851,17 @@ extension AntigravitySessionStore {
         attachments: [ComposerAttachmentChip] = [],
         returnsToComposer: Bool = false
     ) {
-        let savedDraft = composerDraftText
+        let savedDraft = composerDraft
         let savedAttachments = composerAttachments
-        let savedWorkflow = composerWorkflowCommand
         withSuppressedDraftPersistence {
-            composerDraftText = text
+            composerDraft = ComposerDraft(parts: [.text(text)])
             composerAttachments = attachments
-            composerWorkflowCommand = nil
             _ = sendCurrentDraft(bypassStreamingQueue: true, returnsToComposer: returnsToComposer)
             if !savedDraft.isEmpty {
-                composerDraftText = savedDraft
+                composerDraft = savedDraft
             }
             if !savedAttachments.isEmpty {
                 composerAttachments = savedAttachments
-            }
-            if let savedWorkflow, !savedWorkflow.isEmpty {
-                composerWorkflowCommand = savedWorkflow
             }
         }
     }
@@ -5283,18 +5313,12 @@ extension AntigravitySessionStore {
         editingQueuedMessageId = nil
         let savedDraft = preEditQueuedComposerDraft
         let savedAttachments = preEditQueuedComposerAttachments
-        let savedWorkflow = preEditQueuedComposerWorkflowCommand
-        let savedPickedCommands = preEditQueuedPickedCommands
         preEditQueuedComposerDraft = nil
         preEditQueuedComposerAttachments = nil
-        preEditQueuedComposerWorkflowCommand = nil
-        preEditQueuedPickedCommands = []
         if restoreComposer {
-            setPickedCommands(savedPickedCommands, onHome: false)
             withSuppressedDraftPersistence {
-                composerDraftText = savedDraft ?? ""
+                composerDraft = savedDraft ?? .empty
                 composerAttachments = savedAttachments ?? []
-                composerWorkflowCommand = savedWorkflow
             }
         }
     }
@@ -5349,9 +5373,13 @@ extension AntigravitySessionStore {
         }.map(\.slot)
     }
 
-    public func enqueueFollowUpMessage(_ text: String, attachments: [ComposerAttachmentChip] = []) {
+    public func enqueueFollowUpMessage(
+        _ text: String,
+        attachments: [ComposerAttachmentChip] = [],
+        draftParts: [ComposerDraftPart] = []
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        guard !trimmed.isEmpty || !attachments.isEmpty || !draftParts.isEmpty else { return }
         let slotOrder = allocateQueuedMessageSlotOrder()
         let itemId = UUID().uuidString
         let item = QueuedMessageItem(
@@ -5360,7 +5388,8 @@ extension AntigravitySessionStore {
             text: trimmed,
             attachments: attachments,
             slotOrder: slotOrder,
-            clientMessageId: "msg-queued-\(itemId)"
+            clientMessageId: "msg-queued-\(itemId)",
+            draftParts: draftParts
         )
         queuedMessages.append(item)
         notifyUserTaskDispatched()
@@ -5393,17 +5422,13 @@ extension AntigravitySessionStore {
         }
         guard let refreshed = queuedMessages.first(where: { $0.id == id }) else { return }
         if editingQueuedMessageId == nil {
-            preEditQueuedComposerDraft = composerDraftText
+            preEditQueuedComposerDraft = composerDraft
             preEditQueuedComposerAttachments = composerAttachments
-            preEditQueuedComposerWorkflowCommand = composerWorkflowCommand
-            preEditQueuedPickedCommands = Array(pickedCommands(onHome: false))
         }
         editingQueuedMessageId = id
-        setPickedCommands([], onHome: false)
         withSuppressedDraftPersistence {
-            composerDraftText = refreshed.text
-            composerAttachments = refreshed.attachments
-            composerWorkflowCommand = nil
+            composerDraft = refreshed.resolvedDraft(known: knownCommands)
+            composerAttachments = refreshed.attachments.filter(\.isAboveTextAttachment)
         }
         let targetCid = refreshed.cascadeId.isEmpty ? activeCascadeId : refreshed.cascadeId
         if !targetCid.isEmpty && shouldSyncQueuedMessageToServer(for: targetCid) {
@@ -5419,23 +5444,28 @@ extension AntigravitySessionStore {
         attachments: [ComposerAttachmentChip]? = nil
     ) {
         guard let id = editingQueuedMessageId else { return }
-        let resolvedText = PromptCapsule.messageOf(
-            composerWorkflowCommand,
-            text: (newText ?? composerDraftText).trimmingCharacters(in: .whitespacesAndNewlines)
-        )
+        let resolvedDraft: ComposerDraft = {
+            if let newText {
+                return ComposerDraft(parts: [.text(newText.trimmingCharacters(in: .whitespacesAndNewlines))])
+            }
+            return composerDraft
+        }()
+        let resolvedText = resolvedDraft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDraftParts = resolvedDraft.hasNames ? resolvedDraft.parts : []
         let resolvedAttachments = attachments ?? composerAttachments
         let existingItem = queuedMessages.first(where: { $0.id == id })
         let targetCid = existingItem.map { $0.cascadeId.isEmpty ? activeCascadeId : $0.cascadeId } ?? activeCascadeId
         let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
         finishEditingQueuedMessageState(restoreComposer: true)
 
-        if resolvedText.isEmpty && resolvedAttachments.isEmpty {
+        if resolvedText.isEmpty && resolvedAttachments.isEmpty && resolvedDraftParts.isEmpty {
             unsendQueuedMessage(id: id)
         } else if let idx = queuedMessages.firstIndex(where: { $0.id == id }) {
             let previous = queuedMessages[idx]
             heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
             queuedMessages[idx].text = resolvedText
             queuedMessages[idx].attachments = resolvedAttachments
+            queuedMessages[idx].draftParts = resolvedDraftParts
             persistQueuedMessagesAsync()
             let shouldSync = (heldForCascade.contains(id)
                 || !heldForCascade.isEmpty
@@ -5559,7 +5589,8 @@ extension AntigravitySessionStore {
                 slotIndex: slotIndex,
                 slotOrder: item.slotOrder,
                 createdAt: item.createdAt,
-                unsentAt: Date()
+                unsentAt: Date(),
+                draftParts: item.draftParts
             )
         )
         scheduleUnsentTombstoneAutoDismiss(id: item.id)
@@ -5609,8 +5640,22 @@ extension AntigravitySessionStore {
         }
         let tombstone = unsentQueuedMessages.remove(at: targetIdx)
         unsentQueuedTombstoneDismissTasks.removeValue(forKey: tombstone.id)?.cancel()
-        composerDraftText = UnsentQueuedMessageTombstone.merge(tombstone.text, intoDraft: composerDraftText)
-        for att in tombstone.attachments where !composerAttachments.contains(where: { $0.id == att.id }) {
+        if !tombstone.draftParts.isEmpty {
+            var mergedParts = composerDraft.parts
+            if !composerDraft.isBlank {
+                mergedParts.append(.text("\n"))
+            }
+            mergedParts.append(contentsOf: tombstone.draftParts)
+            composerDraft = ComposerDraft(parts: mergedParts)
+        } else {
+            let restored = composerDraft.restoring(
+                message: tombstone.text,
+                attachments: tombstone.attachments,
+                known: knownCommands
+            )
+            composerDraft = restored.draft
+        }
+        for att in tombstone.attachments where att.isAboveTextAttachment && !composerAttachments.contains(where: { $0.id == att.id }) {
             composerAttachments.append(att)
         }
     }
@@ -5778,9 +5823,8 @@ extension AntigravitySessionStore {
         persistQueuedMessagesAsync()
         let targetCid = next.cascadeId.isEmpty ? activeCascadeId : next.cascadeId
         let stepsCountBefore = (stepsByCascadeId[targetCid] ?? []).count
-        let preservedDraft = composerDraftText
+        let preservedDraft = composerDraft
         let preservedAttachments = composerAttachments
-        let preservedWorkflow = composerWorkflowCommand
         let strategy: MessageDeliveryStrategy = isCascadeStreaming ? .nextInvocation : .unspecified
         let oldServerId = next.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let oldClientId = next.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5791,18 +5835,16 @@ extension AntigravitySessionStore {
             pendingDeletedClientQueueIds.insert(oldClientId)
         }
         withSuppressedDraftPersistence {
-            composerWorkflowCommand = nil
-            composerDraftText = next.text
-            composerAttachments = next.attachments
+            composerDraft = next.resolvedDraft(known: knownCommands)
+            composerAttachments = next.attachments.filter(\.isAboveTextAttachment)
             sendCurrentDraft(
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
                 deliveryStrategyOverride: strategy,
                 clientMessageIdOverride: next.clientMessageId ?? "msg-queued-\(next.id)"
             )
-            composerDraftText = preservedDraft
+            composerDraft = preservedDraft
             composerAttachments = preservedAttachments
-            composerWorkflowCommand = preservedWorkflow
         }
         let stepsCountAfter = (stepsByCascadeId[targetCid] ?? []).count
         if stepsCountAfter <= stepsCountBefore && !queuedMessages.contains(where: { $0.id == next.id }) {
@@ -5856,21 +5898,18 @@ extension AntigravitySessionStore {
         }
         let next = queuedMessages.remove(at: idx)
         persistQueuedMessagesAsync()
-        let preservedDraft = composerDraftText
+        let preservedDraft = composerDraft
         let preservedAttachments = composerAttachments
-        let preservedWorkflow = composerWorkflowCommand
         withSuppressedDraftPersistence {
-            composerWorkflowCommand = nil
-            composerDraftText = next.text
-            composerAttachments = next.attachments
+            composerDraft = next.resolvedDraft(known: knownCommands)
+            composerAttachments = next.attachments.filter(\.isAboveTextAttachment)
             sendCurrentDraft(
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
                 clientMessageIdOverride: next.clientMessageId ?? "msg-queued-\(next.id)"
             )
-            composerDraftText = preservedDraft
+            composerDraft = preservedDraft
             composerAttachments = preservedAttachments
-            composerWorkflowCommand = preservedWorkflow
         }
     }
 
@@ -5958,7 +5997,8 @@ extension AntigravitySessionStore {
                     isCloud: isCloud,
                     cloudProjectId: cloudProjectId,
                     permissionPreset: permissionPreset,
-                    instanceUuidOverride: instanceUuid
+                    instanceUuidOverride: instanceUuid,
+                    draftParts: item.draftParts
                 )
                 if ok {
                     if let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
@@ -6148,7 +6188,8 @@ extension AntigravitySessionStore {
                     isCloud: isCloud,
                     cloudProjectId: cloudProjectId,
                     permissionPreset: permissionPreset,
-                    instanceUuidOverride: instanceUuid
+                    instanceUuidOverride: instanceUuid,
+                    draftParts: entry.draftParts
                 )) ?? false
                 if ok {
                     if !oldServerId.isEmpty {

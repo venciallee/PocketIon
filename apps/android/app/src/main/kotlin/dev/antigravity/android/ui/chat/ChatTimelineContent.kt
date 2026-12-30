@@ -868,12 +868,7 @@ internal fun ChatTimelineListContent(
                                     cascadeId = activeCascadeId,
                                 )
                                 if (restored != null) {
-                                    val merged = UnsentQueuedTombstone.mergeIntoDraft(
-                                        existingDraft = draftState.text,
-                                        restoredText = restored.text,
-                                    )
-                                    draftState.text = merged
-                                    coordinator.chatStore.setDraftInputText(merged)
+                                    draftState.updateDraft(coordinator.chatStore.draftOf(activeCascadeId))
                                 }
                             },
                             modifier = Modifier.padding(

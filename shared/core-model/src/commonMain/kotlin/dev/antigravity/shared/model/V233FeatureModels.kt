@@ -862,9 +862,18 @@ public data class QueuedMessageItem(
     public val clientMessageId: String? = null,
     /** True once `SendUserCascadeMessage(WHEN_IDLE)` has been accepted by the host (prevents local idle re-send). */
     public val dispatchedToServer: Boolean = false,
+    /** Ordered inline draft parts (text and names) preserved across queuing and in-place editing. */
+    public val draftParts: List<ComposerDraftPart> = emptyList(),
 ) {
     public val isServerBacked: Boolean
         get() = !serverMessageId.isNullOrBlank() || dispatchedToServer
+
+    public fun resolvedDraft(known: KnownCommands = KnownCommands.BUILT_IN): ComposerDraft =
+        if (draftParts.isNotEmpty()) {
+            ComposerDraft.of(draftParts)
+        } else {
+            ComposerDraft.fromMessage(message = text, attachments = attachments, known = known).first
+        }
 }
 
 @Serializable
@@ -875,6 +884,7 @@ public data class UnsentQueuedTombstone(
     public val attachments: List<ComposerAttachmentChip> = emptyList(),
     public val slotIndex: Int = 0,
     public val unsentAtEpochMs: Long = 0L,
+    public val draftParts: List<ComposerDraftPart> = emptyList(),
 ) {
     public companion object {
         /**

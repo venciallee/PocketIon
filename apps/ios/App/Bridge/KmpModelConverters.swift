@@ -736,6 +736,69 @@ enum KmpModelConverters {
         )
     }
 
+    static func toKmpDraftPart(_ part: AntigravityData.ComposerDraftPart) -> AntigravityShared.ComposerDraftPart {
+        switch part {
+        case .text(let value):
+            return KmpBridgeHelpers.shared.makeDraftTextPart(value: value)
+        case .name(let ref):
+            let kindName: String
+            switch ref.kind {
+            case .slashCommand: kindName = "SLASH_COMMAND"
+            case .skill: kindName = "SKILL"
+            case .file: kindName = "FILE"
+            case .folder: kindName = "FOLDER"
+            case .rule: kindName = "RULE"
+            case .conversation: kindName = "CONVERSATION"
+            case .plugin: kindName = "PLUGIN"
+            case .mcp: kindName = "MCP"
+            case .repository: kindName = "REPOSITORY"
+            case .googleDrive: kindName = "GOOGLE_DRIVE"
+            case .browser: kindName = "BROWSER"
+            case .terminal: kindName = "TERMINAL"
+            case .console: kindName = "CONSOLE"
+            case .link: kindName = "LINK"
+            case .knowledge: kindName = "KNOWLEDGE"
+            case .activity: kindName = "ACTIVITY"
+            case .dynamicContext: kindName = "DYNAMIC_CONTEXT"
+            case .code: kindName = "CODE"
+            case .quote: kindName = "QUOTE"
+            case .mention: kindName = "MENTION"
+            }
+            let scopeName: String? = ref.scopeKind.map { scope in
+                switch scope {
+                case .file: return "FILE"
+                case .directory: return "DIRECTORY"
+                case .repository: return "REPOSITORY"
+                case .codeContext: return "CODE_CONTEXT"
+                case .terminal: return "TERMINAL"
+                case .conversation: return "CONVERSATION"
+                case .browserPage: return "BROWSER_PAGE"
+                case .consoleLog: return "CONSOLE_LOG"
+                case .rule: return "RULE"
+                case .quote: return "QUOTE"
+                case .googleDrive: return "GOOGLE_DRIVE"
+                case .link: return "LINK"
+                case .knowledge: return "KNOWLEDGE"
+                case .plugin: return "PLUGIN"
+                case .mcpPrompt: return "MCP_PROMPT"
+                case .mcpResource: return "MCP_RESOURCE"
+                case .mcpApp: return "MCP_APP"
+                case .userActivity: return "USER_ACTIVITY"
+                case .slashCommand: return "SLASH_COMMAND"
+                case .skill: return "SKILL"
+                case .dynamicContext: return "DYNAMIC_CONTEXT"
+                default: return "UNKNOWN"
+                }
+            }
+            return KmpBridgeHelpers.shared.makeDraftNamePart(
+                kindName: kindName,
+                label: ref.label,
+                address: ref.address,
+                scopeKindName: scopeName
+            )
+        }
+    }
+
     static func toSwiftAttachment(_ chip: AntigravityShared.ComposerAttachmentChip) -> AntigravityData.ComposerAttachmentChip {
         let kindName = KmpBridgeHelpers.shared.attachmentKindName(kind: chip.kind).uppercased()
         let kind: AntigravityData.ComposerAttachmentChip.Kind

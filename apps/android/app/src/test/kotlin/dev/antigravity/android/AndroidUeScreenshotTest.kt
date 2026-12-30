@@ -400,4 +400,63 @@ class AndroidUeScreenshotTest {
             darkTheme = false,
         )
     }
+
+    @Test
+    fun capture_v2_and_composer_chips() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val planRef = dev.antigravity.shared.model.ComposerNameRef(
+            kind = dev.antigravity.shared.model.PromptCapsuleKind.SLASH_COMMAND,
+            label = "/plan",
+            address = "plan",
+            scopeKind = dev.antigravity.shared.model.ContextScopeKind.SLASH_COMMAND,
+        )
+        val skillRef = dev.antigravity.shared.model.ComposerNameRef(
+            kind = dev.antigravity.shared.model.PromptCapsuleKind.SKILL,
+            label = "api-review",
+            address = "api-review",
+            scopeKind = dev.antigravity.shared.model.ContextScopeKind.SKILL,
+        )
+        val bucketRef = dev.antigravity.shared.model.ComposerNameRef(
+            kind = dev.antigravity.shared.model.PromptCapsuleKind.FILE,
+            label = "bucket.go",
+            address = "file:///Users/dev/code/ledger-svc/internal/ratelimit/bucket.go",
+            scopeKind = dev.antigravity.shared.model.ContextScopeKind.FILE,
+        )
+        val storeRef = dev.antigravity.shared.model.ComposerNameRef(
+            kind = dev.antigravity.shared.model.PromptCapsuleKind.FILE,
+            label = "store.go",
+            address = "file:///Users/dev/code/ledger-svc/internal/ratelimit/store.go",
+            scopeKind = dev.antigravity.shared.model.ContextScopeKind.FILE,
+        )
+        coordinator.chatStore.setDraft(
+            "cas-rate-limiter",
+            dev.antigravity.shared.model.ComposerDraft.of(
+                listOf(
+                    dev.antigravity.shared.model.ComposerDraftPart.Name(planRef),
+                    dev.antigravity.shared.model.ComposerDraftPart.Text(" "),
+                    dev.antigravity.shared.model.ComposerDraftPart.Name(skillRef),
+                    dev.antigravity.shared.model.ComposerDraftPart.Text(" Compare "),
+                    dev.antigravity.shared.model.ComposerDraftPart.Name(bucketRef),
+                    dev.antigravity.shared.model.ComposerDraftPart.Text(" with "),
+                    dev.antigravity.shared.model.ComposerDraftPart.Name(storeRef),
+                    dev.antigravity.shared.model.ComposerDraftPart.Text(", then fix the slower one"),
+                ),
+            ),
+        )
+        capturePortraitScreen(
+            scene = EsddVerifySceneCase.CHAT_AND_COMPOSER,
+            fileName = "v2-and-composer-chips",
+            darkTheme = true,
+            coordinator = coordinator,
+        )
+    }
+
+    @Test
+    fun capture_v2_and_automation_prompt() {
+        captureStepsRailShowcase(
+            showcase = AndroidShowcaseScene.AUTOMATION_NEW,
+            fileName = "v2-and-automation-prompt",
+            darkTheme = true,
+        )
+    }
 }

@@ -117,55 +117,44 @@ struct PromptCapsuleTests {
         #expect(sent.copyText == "check /release-notes, then @main.go")
     }
 
-    @Test("Picked commands are chips in front of the text")
-    func pickedCommandsAreChips() {
-        func box(_ draft: String) -> ComposerBoxText { ComposerBoxText(draft, picked: ["/plan", "/release-notes"]) }
-        #expect(box("/plan the release") == ComposerBoxText(picked: ["/plan"], text: "the release"))
-        #expect(box("/plan /release-notes ") == ComposerBoxText(picked: ["/plan", "/release-notes"], text: ""))
-        #expect(box("/goal the release") == ComposerBoxText(picked: [], text: "/goal the release"), "It was typed by hand")
-        #expect(box("check /plan now") == ComposerBoxText(picked: [], text: "check /plan now"))
-        #expect(box("/plan  two blanks") == ComposerBoxText(picked: ["/plan"], text: " two blanks"))
-        for draft in ["/plan the release", "/plan /release-notes ", "/plan", "", " /plan a", "/plan\nb"] {
-            #expect(box(draft).draft == draft)
-        }
-        #expect(box("/plan the release").draft("next") == "/plan next")
-        #expect(box("/plan /release-notes for two").draftWithout("/plan") == "/release-notes for two")
-    }
-
-    @Test("What is picked from the list becomes a chip, at the start only")
+    @Test("Picked commands become inline names anywhere in the sentence")
     func pickingFromTheList() {
         let skill = Self.item("Release-Notes", .commandCustomSkill, .customSkill)
-        func picking(_ draft: String, _ picked: Set<String> = []) -> ComposerBoxText {
-            ComposerBoxText(draft, picked: picked).picking(skill)
-        }
-        #expect(picking("/rel") == ComposerBoxText(picked: ["/Release-Notes"], text: ""))
-        #expect(picking("/plan /rel", ["/plan"]) == ComposerBoxText(picked: ["/plan", "/Release-Notes"], text: ""))
-        #expect(picking("check /rel") == ComposerBoxText(picked: [], text: "check /Release-Notes "))
-        #expect(picking("/plan /rel") == ComposerBoxText(picked: [], text: "/plan /Release-Notes "), "/plan was typed by hand")
+        let ref = ComposerNameRef.fromSlashCommand(skill)
+        let draft1 = ComposerDraft(parts: [.text("/rel")]).picking(ref, replacingAttachmentRange: 0, endExclusive: 4).draft
+        #expect(draft1.names.map(\.label) == ["Release-Notes"])
+        #expect(draft1.plainText == "/Release-Notes ")
+
+        let draft2 = ComposerDraft(parts: [.text("check /rel")]).picking(ref, replacingAttachmentRange: 6, endExclusive: 10).draft
+        #expect(draft2.names.map(\.label) == ["Release-Notes"])
+        #expect(draft2.plainText == "check /Release-Notes ")
     }
 
     @Test("A message that comes back goes under what is in the box")
     func messageComesBack() {
         let message = "/release-notes for two "
-        func restored(_ text: String, _ picked: [String] = []) -> ComposerBoxText {
-            ComposerBoxText(picked: picked, text: text).restoring(message, known: Self.known)
-        }
-        #expect(restored("").draft == "/release-notes for two")
-        #expect(restored("Typed since\n").draft == "/release-notes Typed since\nfor two")
-        #expect(restored("Typed since").picked == ["/release-notes"])
-        #expect(restored("Typed since", ["/plan"]).draft == "/plan Typed since\n/release-notes for two")
-        #expect(restored("Typed since", ["/plan"]).picked == ["/plan"], "What was picked since stays")
+        let resEmpty = ComposerDraft.empty.restoring(message: message, known: Self.known).draft
+        #expect(resEmpty.plainText == "/release-notes for two")
+        #expect(resEmpty.names.map(\.label) == ["release-notes"])
 
-        for there in ["for two", "for two\nand more"] {
-            let box = ComposerBoxText(picked: ["/release-notes"], text: there)
-            #expect(box.restoring(message, known: Self.known) == box, "It came back into the box by itself")
-        }
-        #expect(restored("for twofold", ["/plan"]).text == "for twofold\n/release-notes for two")
+        let typed = ComposerDraft(parts: [.text("Typed since\n")])
+        let resTyped = typed.restoring(message: message, known: Self.known).draft
+        #expect(resTyped.plainText == "Typed since\n/release-notes for two")
+        #expect(resTyped.names.map(\.label) == ["release-notes"])
 
-        let empty = ComposerBoxText(picked: [], text: "")
-        #expect(empty.restoring("/tmp is full", known: Self.known).text == "/tmp is full")
-        let gone = empty.restoring("/go-lint now", known: Self.known.including("/go-lint"))
-        #expect(gone == ComposerBoxText(picked: ["/go-lint"], text: "now"))
+        let plan = ComposerNameRef.command(label: "/plan")
+        let withPlan = ComposerDraft(parts: [.name(plan), .text(" Typed since")])
+        let resWithPlan = withPlan.restoring(message: message, known: Self.known).draft
+        #expect(resWithPlan.plainText == "/plan Typed since\n/release-notes for two")
+        #expect(resWithPlan.names.map(\.label) == ["/plan", "release-notes"])
+
+        let same = ComposerDraft(parts: [.name(ComposerNameRef.command(label: "/release-notes", kind: .skill)), .text(" for two")])
+        #expect(same.restoring(message: message, known: Self.known).draft == same, "It came back into the box by itself")
+
+        #expect(ComposerDraft.empty.restoring(message: "/tmp is full", known: Self.known).draft.names.isEmpty)
+        let gone = ComposerDraft.empty.restoring(message: "/go-lint now", known: Self.known.including("/go-lint")).draft
+        #expect(gone.names.map(\.label) == ["/go-lint"])
+        #expect(gone.plainText == "/go-lint now")
     }
 
     @Test(
@@ -219,6 +208,8 @@ struct EditFailedSendTests {
             )
         )
         store.activeCascadeId = cid
+        store.homeDraft = .empty
+        store.composerDraft = .empty
         store.lastFailedSendByCascadeId[cid] = PersistedFailedSendRecord(
             cascadeId: cid,
             stepIndex: 0,
@@ -229,7 +220,7 @@ struct EditFailedSendTests {
         return store
     }
 
-    @Test("Its words, its command and its chips are in the box again")
+    @Test("Its words, its command and its inline names are in the box again")
     func everythingComesBack() {
         let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go")
         let store = store(failed: "/automation Every morning", attachments: [file], in: cascadeId)
@@ -238,42 +229,38 @@ struct EditFailedSendTests {
         store.editFailedSend(for: cascadeId)
 
         #expect(store.lastFailedSendByCascadeId[cascadeId] == nil)
-        #expect(store.composerDraftText == "/automation Typed since\nEvery morning")
-        #expect(store.pickedCommands(onHome: false) == ["/automation"])
-        #expect(store.composerAttachments.map(\.label) == ["@main.go"])
+        #expect(store.composerDraftText == "Typed since\n/automation Every morning @main.go")
+        #expect(store.composerDraft.names.map(\.copyToken) == ["/automation", "@main.go"])
+        #expect(store.composerAttachments.isEmpty)
     }
 
-    @Test("A message of chips only leaves the text empty")
+    @Test("A message of file mentions only puts the inline name in the box")
     func onlyChips() {
         let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go")
         let store = store(failed: AntigravitySessionStore.FailedSendSnapshot.filesOnlyPrompt([file]), attachments: [file], in: cascadeId)
 
         store.editFailedSend(for: cascadeId)
 
-        #expect(store.composerDraftText.isEmpty)
-        #expect(store.composerAttachments.count == 1)
+        #expect(store.composerDraft.names.map(\.label) == ["main.go"])
+        #expect(store.composerAttachments.isEmpty)
     }
 
     @Test("A command that was picked since stays in front")
     func pickedSince() {
         let store = store(failed: "/automation Every morning", in: cascadeId)
-        store.composerWorkflowCommand = "/browser"
-        store.composerDraftText = "Typed since"
+        store.composerDraft = ComposerDraft(parts: [.name(.command(label: "/browser")), .text(" Typed since")])
 
         store.editFailedSend(for: cascadeId)
 
-        #expect(store.composerDraftText == "Typed since\n/automation Every morning")
-        #expect(store.composerWorkflowCommand == "/browser")
-        #expect(store.pickedCommands(onHome: false).isEmpty)
+        #expect(store.composerDraftText == "/browser Typed since\n/automation Every morning")
+        #expect(store.composerDraft.names.map(\.label) == ["/browser", "/automation"])
     }
 
-    @Test("A file that was added again since is there once")
+    @Test("A picture that was added again since is there once")
     func sameFile() {
-        let file = ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go")
-        let store = store(failed: "Look at this", attachments: [file], in: cascadeId)
-        store.composerAttachments = [
-            ComposerAttachmentChip(kind: .fileMention, label: "@main.go", targetUri: "file:///Users/dev/sample/main.go"),
-        ]
+        let pic = ComposerAttachmentChip(kind: .imageScreenshot, label: "photo.png", targetUri: "attachment://photo/photo.png", inlineBase64Data: "abc")
+        let store = store(failed: "Look at this", attachments: [pic], in: cascadeId)
+        store.composerAttachments = [pic]
 
         store.editFailedSend(for: cascadeId)
 
@@ -292,7 +279,7 @@ struct EditFailedSendTests {
 
         #expect(!store.isEditingQueuedMessage)
         #expect(store.queuedMessages.map(\.text) == ["Then deploy"])
-        #expect(store.composerDraftText == "/plan Typed before\nthe release")
+        #expect(store.composerDraftText == "Typed before\n/plan the release")
     }
 
     @Test("The first message of a new conversation goes back to Home, with what was typed since")
@@ -305,23 +292,25 @@ struct EditFailedSendTests {
         store.editFailedSend(for: draftId)
 
         #expect(store.activeCascadeId.isEmpty)
-        #expect(store.homeDraftText == "/plan On Home\nTyped since\nthe release")
-        #expect(store.pickedCommands(onHome: true) == ["/plan"])
+        #expect(store.homeDraftText == "On Home\nTyped since\n/plan the release")
+        #expect(store.homeDraft.names.map(\.label) == ["/plan"])
         #expect(store.composerDraftText.isEmpty)
     }
 
-    @Test("Each box keeps its own picked commands, also while a waiting message is changed")
+    @Test("Each box keeps its own inline names, also while a waiting message is changed")
     func eachBoxKeepsItsOwn() throws {
         let store = store(failed: "Anything", in: cascadeId)
         let plan = try #require(SlashCommandItem.allCommands.first { $0.command == "/plan" })
-        store.composerDraftText = store.pickCommand(plan, forDraft: "/pl", onHome: false) + "the release"
-        #expect(store.boxText(of: store.composerDraftText, onHome: false).text == "the release")
-        #expect(store.pickedCommands(onHome: true).isEmpty)
+        let picked = ComposerDraft(parts: [.text("/pl")]).picking(ComposerNameRef.fromSlashCommand(plan), replacingAttachmentRange: 0, endExclusive: 3).draft
+        store.composerDraft = ComposerDraft(parts: picked.parts + [.text("the release")])
+        #expect(store.composerDraft.names.map(\.label) == ["/plan"])
+        #expect(store.homeDraft.names.isEmpty)
 
         store.queuedMessages = [QueuedMessageItem(id: "waiting-1", cascadeId: cascadeId, text: "/plan typed by hand")]
         store.beginEditingQueuedMessage(id: "waiting-1")
-        #expect(store.pickedCommands(onHome: false).isEmpty)
+        #expect(store.composerDraft.names.map(\.label) == ["/plan"])
         store.cancelEditingQueuedMessage()
-        #expect(store.boxText(of: store.composerDraftText, onHome: false).picked == ["/plan"])
+        #expect(store.composerDraft.plainText == "/plan the release")
+        #expect(store.composerDraft.names.map(\.label) == ["/plan"])
     }
 }

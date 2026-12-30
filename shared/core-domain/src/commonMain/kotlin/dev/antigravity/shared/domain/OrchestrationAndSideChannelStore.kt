@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerDraftPart
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.GitHubPullRequestInfo
@@ -535,9 +536,10 @@ public class OrchestrationAndSideChannelStore(
         clientMessageId: String? = null,
         serverMessageId: String? = null,
         dispatchedToServer: Boolean = false,
+        draftParts: List<ComposerDraftPart> = emptyList(),
     ): QueuedMessageItem? {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() && attachments.isEmpty()) return null
+        if (trimmed.isEmpty() && attachments.isEmpty() && draftParts.isEmpty()) return null
         val createdAt = currentTimeMillis()
         var item: QueuedMessageItem? = null
         _state.update { prev ->
@@ -561,6 +563,7 @@ public class OrchestrationAndSideChannelStore(
                 serverMessageId = serverMessageId?.trim()?.takeIf { it.isNotEmpty() },
                 clientMessageId = resolvedClientId,
                 dispatchedToServer = dispatchedToServer || !serverMessageId.isNullOrBlank(),
+                draftParts = draftParts,
             )
             item = built
             prev.copy(queuedMessages = prev.queuedMessages + built)
@@ -801,6 +804,7 @@ public class OrchestrationAndSideChannelStore(
         newText: String,
         attachments: List<ComposerAttachmentChip>? = null,
         id: String? = null,
+        draftParts: List<ComposerDraftPart>? = null,
     ): QueuedMessageEditOutcome {
         var outcome: QueuedMessageEditOutcome = QueuedMessageEditOutcome.None
         _state.update { prev ->
@@ -825,6 +829,7 @@ public class OrchestrationAndSideChannelStore(
                     attachments = existing.attachments,
                     slotIndex = localIdx,
                     unsentAtEpochMs = currentTimeMillis(),
+                    draftParts = existing.draftParts,
                 )
                 outcome = QueuedMessageEditOutcome.Unsent(tombstone)
                 prev.copy(
@@ -840,6 +845,7 @@ public class OrchestrationAndSideChannelStore(
                 val updatedItem = existing.copy(
                     text = trimmed,
                     attachments = effectiveAttachments,
+                    draftParts = draftParts ?: existing.draftParts,
                 )
                 outcome = QueuedMessageEditOutcome.Updated(updatedItem)
                 prev.copy(
@@ -869,6 +875,7 @@ public class OrchestrationAndSideChannelStore(
                     attachments = existing.attachments,
                     slotIndex = localIdx,
                     unsentAtEpochMs = currentTimeMillis(),
+                    draftParts = existing.draftParts,
                 )
                 created = tombstone
                 prev.copy(
@@ -1032,11 +1039,22 @@ public class OrchestrationAndSideChannelStore(
         return popped
     }
 
-    public fun updateQueuedMessage(id: String, newText: String) {
+    public fun updateQueuedMessage(
+        id: String,
+        newText: String,
+        draftParts: List<ComposerDraftPart>? = null,
+    ) {
         _state.update { prev ->
             prev.copy(
                 queuedMessages = prev.queuedMessages.map { item ->
-                    if (item.id == id) item.copy(text = newText) else item
+                    if (item.id == id) {
+                        item.copy(
+                            text = newText,
+                            draftParts = draftParts ?: item.draftParts,
+                        )
+                    } else {
+                        item
+                    }
                 },
             )
         }

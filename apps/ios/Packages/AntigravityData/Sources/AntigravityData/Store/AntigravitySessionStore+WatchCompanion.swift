@@ -277,19 +277,17 @@ extension AntigravitySessionStore {
 
     /// Sending goes through the iPhone composer. Hands it over empty and puts back what was there.
     private func keepingPhoneComposer<Result>(_ send: () -> Result) -> Result {
-        let draft = composerDraftText
+        let draft = composerDraft
         let attachments = composerAttachments
-        let workflow = composerWorkflowCommand
         let pendingDraft = pendingDraftConversation
         var result: Result?
         withSuppressedDraftPersistence {
             if pendingDraft != nil { pendingDraftConversation = nil }
-            composerWorkflowCommand = nil
+            composerDraft = .empty
             composerAttachments = []
             result = send()
-            composerDraftText = draft
+            composerDraft = draft
             composerAttachments = attachments
-            composerWorkflowCommand = workflow
             if pendingDraft != nil { pendingDraftConversation = pendingDraft }
         }
         return result!

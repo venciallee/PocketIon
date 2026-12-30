@@ -187,9 +187,9 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-composer-input").assertTextContains("/plan", substring = true)
 
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/go")
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("/go")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-item-go-testing").fetchSemanticsNodes().isNotEmpty()
             }
@@ -197,28 +197,25 @@ class AndroidEmulatorE2eTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-slash-popup").fetchSemanticsNodes().isEmpty()
             }
-            assertEquals(2, composeRule.onAllNodesWithTag("composer-workflow-chip").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("home-composer-input").assertTextContains("go-testing", substring = true)
 
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@")
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("@")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("composer-mention-popup").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("composer-mention-hint").assertIsDisplayed()
 
             // The flat list puts files and conversations first, so rules start below the fold: type to narrow to one.
-            composeRule.onNodeWithTag("home-composer-input").performTextReplacement("@AGENTS")
+            composeRule.onNodeWithTag("home-composer-input").performTextInput("AGENTS")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("mention-row-rule:AGENTS.md").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("composer-mention-popup").assertIsDisplayed()
             composeRule.onNodeWithTag("mention-row-rule:AGENTS.md").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("composer-mention-popup").fetchSemanticsNodes().isEmpty()
             }
-            composeRule.onNodeWithContentDescription("Remove AGENTS.md").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithContentDescription("Remove AGENTS.md").fetchSemanticsNodes().isEmpty()
-            }
+            composeRule.onNodeWithTag("home-composer-input").assertTextContains("AGENTS.md", substring = true)
         }
 
         // 2. Chat composer: `/compact` action and `@AGENTS` rule chip attach & removal

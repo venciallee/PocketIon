@@ -37,6 +37,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ComposerDraft
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
@@ -650,8 +651,12 @@ private fun ChatSingleStepTimelineRow(
                 } else {
                     promptText
                 }
-                draftState.text = restoredWords
-                coordinator.chatStore.setDraftInputText(restoredWords)
+                val (restoredDraft, _) = ComposerDraft.fromMessage(
+                    message = restoredWords,
+                    known = coordinator.knownCommands(),
+                )
+                draftState.updateDraft(restoredDraft)
+                coordinator.chatStore.setDraft(restoredDraft)
             },
         )
     }

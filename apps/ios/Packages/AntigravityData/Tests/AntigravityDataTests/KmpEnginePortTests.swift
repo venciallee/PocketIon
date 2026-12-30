@@ -4147,8 +4147,8 @@ final class KmpEnginePortTests: XCTestCase {
         store.openAutomationPromptDraft(prompt: "Summarize daily PRs at 9am")
         let dispatchedOffline = store.sendCurrentDraft()
         XCTAssertFalse(dispatchedOffline)
-        XCTAssertEqual(store.composerDraftText, "Summarize daily PRs at 9am")
-        XCTAssertEqual(store.composerWorkflowCommand, "/automation")
+        XCTAssertEqual(store.composerDraftText, "/automation Summarize daily PRs at 9am")
+        XCTAssertEqual(store.composerDraft.names.map(\.label), ["/automation"])
         XCTAssertNotNil(store.pendingDraftConversation)
         XCTAssertTrue(store.stepLoadErrorText?.contains("offline") == true)
 
@@ -4179,8 +4179,8 @@ final class KmpEnginePortTests: XCTestCase {
         )
         store.applyVerifiedLiveConnection(host: offlineHost, client: reconnectClient, handshake: handshake)
         XCTAssertNotNil(store.pendingDraftConversation, "Reconnect must not wipe active Create with Prompt draft")
-        XCTAssertEqual(store.composerWorkflowCommand, "/automation")
-        XCTAssertEqual(store.composerDraftText, "Summarize daily PRs at 9am")
+        XCTAssertEqual(store.composerDraft.names.map(\.label), ["/automation"])
+        XCTAssertEqual(store.composerDraftText, "/automation Summarize daily PRs at 9am")
         XCTAssertEqual(store.activeCascadeId, "")
 
         // 3. `refreshAutomations()` uses KMP `listAutomations(includeAllOnlineLocalHosts:)` matching scope

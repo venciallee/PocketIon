@@ -277,7 +277,7 @@ class AndroidUeV5BehaviorTest {
         composeRule.onNodeWithTag("ctx-menu-browser").assert(hasStateDescription("Added").not())
         composeRule.onNodeWithTag("ctx-menu-browser").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("composer-workflow-chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-text-input").assertTextContains("/browser", substring = true)
         // A command alone is a message.
         composeRule.onNodeWithTag("composer-btn-send").assertIsEnabled()
 

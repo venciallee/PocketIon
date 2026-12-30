@@ -54,7 +54,8 @@ import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AlertWords
 import dev.antigravity.shared.model.CascadeSummary
-import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerDraftPart
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.FeedbackEnvironmentSnapshot
 import dev.antigravity.shared.model.FeedbackSubmissionOutcome
@@ -197,7 +198,6 @@ internal fun ChatScreenDialogsAndSheets(
 internal fun ChatLongTextOverlays(
     coordinator: AntigravityCoreCoordinator,
     longTextLineLimit: Int,
-    boxState: State<ComposerBoxText>,
     draftState: ChatDraftInputState,
     dialogState: ChatDialogUiState,
 ) {
@@ -223,11 +223,14 @@ internal fun ChatLongTextOverlays(
             ),
             onDismiss = { dialogState.activeComposerPastedTextChip = null },
             onEdit = {
-                val box = boxState.value
                 coordinator.workspaceStore.removeComposerChip(chip.id)
-                val updated = box.draft(if (box.text.isBlank()) decoded else "$decoded\n\n${box.text}")
-                draftState.text = updated
-                coordinator.chatStore.setDraftInputText(updated)
+                val merged = if (draftState.draft.isBlank) {
+                    ComposerDraft.plain(decoded)
+                } else {
+                    ComposerDraft.of(listOf(ComposerDraftPart.Text("$decoded\n\n")) + draftState.draft.parts)
+                }
+                draftState.updateDraft(merged)
+                coordinator.chatStore.setDraft(merged)
                 dialogState.activeComposerPastedTextChip = null
             },
         )
@@ -585,9 +588,9 @@ private fun ChatFeedbackSheetOverlay(
         lastErrorAtMs = lastErrTs,
         initialTitle = dialogState.feedbackInitialTitle,
         onCompleted = { outcome ->
-            draftState.text = ""
+            draftState.updateDraft(ComposerDraft.EMPTY)
             draftState.hasPendingLocalEdit = false
-            coordinator.chatStore.setDraftInputText("")
+            coordinator.chatStore.setDraft(ComposerDraft.EMPTY)
             when (outcome) {
                 is FeedbackSubmissionOutcome.Posted -> {
                     coordinator.postActionFeedback(

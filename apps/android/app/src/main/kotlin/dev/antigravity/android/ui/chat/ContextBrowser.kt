@@ -32,6 +32,7 @@ internal data class AddContextPlace(
     val computer: String,
     val isComputerOnline: Boolean,
     val project: String,
+    val isNewConversation: Boolean = false,
 )
 
 /** What the open folder holds, folders first. */
@@ -329,12 +330,49 @@ internal class ContextBrowser(
     fun pickedCount(samples: List<ContextCandidateItem>): Int =
         if (coordinator.isPictureMode) samples.count { it.isSelected } else picks.size
 
-    fun addPicked(workspaceUri: String) {
+    fun addPicked(
+        workspaceUri: String,
+        isNewConversation: Boolean = false,
+        onInsertInlineNames: ((List<dev.antigravity.shared.model.ComposerNameRef>) -> Unit)? = null,
+    ) {
         val store = coordinator.workspaceStore
         if (coordinator.isPictureMode) {
             store.applySelectedContextToComposer()
         } else {
-            picks.values.forEach { store.addComposerChip(MentionContextEngine.toAttachmentChip(it, workspaceUri = workspaceUri)) }
+            val inlineRefs = mutableListOf<dev.antigravity.shared.model.ComposerNameRef>()
+            val known = coordinator.knownCommands()
+            picks.values.forEach { candidate ->
+                val chip = MentionContextEngine.toAttachmentChip(candidate, workspaceUri = workspaceUri)
+                val ref = dev.antigravity.shared.model.ComposerNameRef.fromAttachmentChip(chip, known)
+                if (ref != null) {
+                    inlineRefs.add(ref)
+                } else {
+                    store.addComposerChip(chip)
+                }
+            }
+            if (inlineRefs.isNotEmpty()) {
+                if (onInsertInlineNames != null) {
+                    onInsertInlineNames(inlineRefs)
+                } else {
+                    val base = if (isNewConversation) {
+                        coordinator.chatState.value.homeDraft
+                    } else {
+                        coordinator.chatState.value.draft
+                    }
+                    var snap = base.toInlineTextSnapshot()
+                    for (ref in inlineRefs) {
+                        snap = dev.antigravity.shared.model.ComposerDraft
+                            .insertingFromSheetInInlineText(snap, null, false, ref)
+                            .snapshot
+                    }
+                    val next = dev.antigravity.shared.model.ComposerDraft.fromInlineTextSnapshot(snap)
+                    if (isNewConversation) {
+                        coordinator.chatStore.setHomeDraft(next)
+                    } else {
+                        coordinator.chatStore.setDraft(next)
+                    }
+                }
+            }
         }
     }
 

@@ -404,13 +404,11 @@ public final class AntigravitySessionStore {
                 hasDeferredQueueFlushWhileEditing = false
                 preEditQueuedComposerDraft = nil
                 preEditQueuedComposerAttachments = nil
-                preEditQueuedComposerWorkflowCommand = nil
-                preEditQueuedPickedCommands = []
             }
             flushPendingComposerDraftPersistence()
             guard pendingDraftConversation == nil else { return }
             withSuppressedDraftPersistence {
-                composerDraftText = savedDraft(forCascadeId: activeCascadeId)
+                composerDraft = savedDraftObject(forCascadeId: activeCascadeId)
             }
         }
     }
@@ -572,28 +570,42 @@ public final class AntigravitySessionStore {
     // MARK: - Composer, Model & Permission State (`UE07`, `UE08`, `UE09`)
     public static let defaultAutomationGuidedPrompt = "Guide me through creating an automated task"
     public var pendingDraftConversation: PendingDraftConversation? = nil
-    public var composerWorkflowCommand: String? = nil
-    public var homeDraftText: String = "" {
+    public var homeDraft: ComposerDraft = .empty {
         didSet {
             guard !isApplyingPersistedDraftMutation else { return }
-            persistHomeDraftIfNeeded(homeDraftText)
+            persistHomeDraftIfNeeded(homeDraft)
         }
     }
-    public var composerDraftText: String = "" {
+    public var composerDraft: ComposerDraft = .empty {
         didSet {
             guard !isApplyingPersistedDraftMutation else { return }
-            persistActiveConversationDraftIfNeeded(composerDraftText)
+            persistActiveConversationDraftIfNeeded(composerDraft)
         }
     }
-    @ObservationIgnored public internal(set) var draftsByCascadeId: [String: String] = [:]
+    public var homeDraftText: String {
+        get { homeDraft.plainText }
+        set {
+            guard newValue != homeDraft.plainText else { return }
+            homeDraft = ComposerDraft.plain(newValue)
+        }
+    }
+    public var composerDraftText: String {
+        get { composerDraft.plainText }
+        set {
+            guard newValue != composerDraft.plainText else { return }
+            composerDraft = ComposerDraft.plain(newValue)
+        }
+    }
+    @ObservationIgnored public internal(set) var draftObjectsByCascadeId: [String: ComposerDraft] = [:]
+    public var draftsByCascadeId: [String: String] {
+        draftObjectsByCascadeId.mapValues(\.plainText)
+    }
     @ObservationIgnored internal var draftCascadeOrder: [String] = []
     @ObservationIgnored internal var isApplyingPersistedDraftMutation: Bool = false
-    @ObservationIgnored internal var lastPersistedHomeDraft: String? = nil
+    @ObservationIgnored internal var lastPersistedHomeDraft: ComposerDraft? = nil
     @ObservationIgnored internal var composerDraftPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var hasPendingComposerDraftPersist: Bool = false
     public var composerAttachments: [ComposerAttachmentChip] = []
-    /// See `pickedCommands(onHome:)`.
-    internal var pickedCommandsByDraft: [String: Set<String>] = [:]
     /// `knownCommands`, with what it was made of.
     @ObservationIgnored internal var knownCommandsMade: (skills: [SkillSummary], live: [SlashCommandItem]?, names: KnownCommands)?
     public var stepFeedbackByStepId: [String: MessageFeedbackKind] = [:]
@@ -996,10 +1008,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var unsentQueuedTombstoneDismissTasks: [String: Task<Void, Never>] = [:]
     internal var nextQueuedMessageSlotOrder: Int = 0
     internal var hasDeferredQueueFlushWhileEditing: Bool = false
-    internal var preEditQueuedComposerDraft: String? = nil
+    internal var preEditQueuedComposerDraft: ComposerDraft? = nil
     internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
-    internal var preEditQueuedComposerWorkflowCommand: String? = nil
-    internal var preEditQueuedPickedCommands: [String] = []
     @ObservationIgnored internal var serverPendingSteersByCascadeId: [String: [PendingAgentMessage]] = [:]
     @ObservationIgnored internal var inFlightServerQueueIds: Set<String> = []
     @ObservationIgnored internal var pendingDeletedServerQueueIds: Set<String> = []
@@ -3884,7 +3894,8 @@ public final class AntigravitySessionStore {
             failedAt: max(Date(), entry.createdAt),
             clientMessageId: other.clientMessageId,
             deliveryStateCode: other.deliveryStateCode,
-            baselineMaxStepIndex: other.baselineMaxStepIndex
+            baselineMaxStepIndex: other.baselineMaxStepIndex,
+            draftParts: other.draftParts
         )
         lastFailedSendByCascadeId[cid] = renewed
         retryingOutboxByCascadeId.removeValue(forKey: cid)
@@ -5226,11 +5237,25 @@ public final class AntigravitySessionStore {
     private struct PersistedConversationDraft: Codable, Sendable, Equatable {
         let id: String
         let text: String
+        let parts: [ComposerDraftPart]?
+
+        init(id: String, text: String, parts: [ComposerDraftPart]? = nil) {
+            self.id = id
+            self.text = text
+            self.parts = parts
+        }
     }
 
     private struct PersistedComposerDraftsPayload: Codable, Sendable, Equatable {
         let home: String?
+        let homeParts: [ComposerDraftPart]?
         let conversations: [PersistedConversationDraft]?
+
+        init(home: String?, homeParts: [ComposerDraftPart]? = nil, conversations: [PersistedConversationDraft]?) {
+            self.home = home
+            self.homeParts = homeParts
+            self.conversations = conversations
+        }
     }
 
     internal static func canonicalDraftCascadeKey(_ cascadeId: String) -> String {
@@ -5246,10 +5271,23 @@ public final class AntigravitySessionStore {
         return text
     }
 
-    public func savedDraft(forCascadeId cascadeId: String) -> String {
+    private static func normalizePersistedDraftObject(_ draft: ComposerDraft?) -> ComposerDraft? {
+        guard let draft, !draft.isBlank else { return nil }
+        let plain = draft.plainText
+        if plain.count > maxPersistedDraftLength {
+            return ComposerDraft.plain(String(plain.prefix(maxPersistedDraftLength)))
+        }
+        return draft
+    }
+
+    public func savedDraftObject(forCascadeId cascadeId: String) -> ComposerDraft {
         let key = Self.canonicalDraftCascadeKey(cascadeId)
-        guard !key.isEmpty else { return "" }
-        return draftsByCascadeId[key] ?? ""
+        guard !key.isEmpty else { return .empty }
+        return draftObjectsByCascadeId[key] ?? .empty
+    }
+
+    public func savedDraft(forCascadeId cascadeId: String) -> String {
+        savedDraftObject(forCascadeId: cascadeId).plainText
     }
 
     internal func withSuppressedDraftPersistence(_ body: () -> Void) {
@@ -5265,26 +5303,38 @@ public final class AntigravitySessionStore {
               let data = raw.data(using: .utf8),
               let payload = try? JSONDecoder().decode(PersistedComposerDraftsPayload.self, from: data) else {
             withSuppressedDraftPersistence {
-                homeDraftText = ""
+                homeDraft = .empty
                 lastPersistedHomeDraft = nil
-                draftsByCascadeId = [:]
+                draftObjectsByCascadeId = [:]
                 draftCascadeOrder = []
                 if pendingDraftConversation == nil {
-                    composerDraftText = ""
+                    composerDraft = .empty
                 }
             }
             return
         }
-        let normalizedHome = Self.normalizePersistedDraft(payload.home)
-        var loadedMap: [String: String] = [:]
+        let normalizedHome: ComposerDraft? = {
+            if let parts = payload.homeParts, !parts.isEmpty {
+                return Self.normalizePersistedDraftObject(ComposerDraft(parts: parts))
+            }
+            return Self.normalizePersistedDraft(payload.home).map { ComposerDraft.fromLegacy(text: $0, known: knownCommands).draft }
+        }()
+        var loadedMap: [String: ComposerDraft] = [:]
         var loadedOrder: [String] = []
         for entry in payload.conversations ?? [] {
             let key = Self.canonicalDraftCascadeKey(entry.id)
-            guard !key.isEmpty, let value = Self.normalizePersistedDraft(entry.text) else { continue }
+            guard !key.isEmpty else { continue }
+            let draftObj: ComposerDraft? = {
+                if let parts = entry.parts, !parts.isEmpty {
+                    return Self.normalizePersistedDraftObject(ComposerDraft(parts: parts))
+                }
+                return Self.normalizePersistedDraft(entry.text).map { ComposerDraft.fromLegacy(text: $0, known: knownCommands).draft }
+            }()
+            guard let draftObj else { continue }
             if loadedMap[key] != nil {
                 loadedOrder.removeAll { $0 == key }
             }
-            loadedMap[key] = value
+            loadedMap[key] = draftObj
             loadedOrder.append(key)
         }
         while loadedOrder.count > Self.maxPersistedDraftConversations {
@@ -5292,18 +5342,18 @@ public final class AntigravitySessionStore {
             loadedMap.removeValue(forKey: eldest)
         }
         withSuppressedDraftPersistence {
-            homeDraftText = normalizedHome ?? ""
+            homeDraft = normalizedHome ?? .empty
             lastPersistedHomeDraft = normalizedHome
-            draftsByCascadeId = loadedMap
+            draftObjectsByCascadeId = loadedMap
             draftCascadeOrder = loadedOrder
             if pendingDraftConversation == nil {
-                composerDraftText = savedDraft(forCascadeId: activeCascadeId)
+                composerDraft = savedDraftObject(forCascadeId: activeCascadeId)
             }
         }
     }
 
-    internal func persistHomeDraftIfNeeded(_ text: String) {
-        let normalized = Self.normalizePersistedDraft(text)
+    internal func persistHomeDraftIfNeeded(_ draft: ComposerDraft) {
+        let normalized = Self.normalizePersistedDraftObject(draft)
         guard normalized != lastPersistedHomeDraft else { return }
         lastPersistedHomeDraft = normalized
         guard !isVerificationMode else { return }
@@ -5314,31 +5364,35 @@ public final class AntigravitySessionStore {
         }
     }
 
-    internal func persistActiveConversationDraftIfNeeded(_ text: String) {
+    internal func persistActiveConversationDraftIfNeeded(_ draft: ComposerDraft) {
         guard pendingDraftConversation == nil else { return }
-        saveDraft(text, forCascadeId: activeCascadeId)
+        saveDraftObject(draft, forCascadeId: activeCascadeId)
     }
 
     internal func saveDraft(_ text: String, forCascadeId cascadeId: String) {
+        saveDraftObject(ComposerDraft.plain(text), forCascadeId: cascadeId)
+    }
+
+    internal func saveDraftObject(_ draft: ComposerDraft, forCascadeId cascadeId: String) {
         let key = Self.canonicalDraftCascadeKey(cascadeId)
         guard !key.isEmpty else { return }
-        let normalized = Self.normalizePersistedDraft(text)
+        let normalized = Self.normalizePersistedDraftObject(draft)
         let didChange: Bool
         if let normalized {
-            if draftsByCascadeId[key] == normalized && draftCascadeOrder.last == key {
+            if draftObjectsByCascadeId[key] == normalized && draftCascadeOrder.last == key {
                 didChange = false
             } else {
-                draftsByCascadeId[key] = normalized
+                draftObjectsByCascadeId[key] = normalized
                 draftCascadeOrder.removeAll { $0 == key }
                 draftCascadeOrder.append(key)
                 while draftCascadeOrder.count > Self.maxPersistedDraftConversations {
                     let eldest = draftCascadeOrder.removeFirst()
-                    draftsByCascadeId.removeValue(forKey: eldest)
+                    draftObjectsByCascadeId.removeValue(forKey: eldest)
                 }
                 didChange = true
             }
         } else {
-            if draftsByCascadeId.removeValue(forKey: key) != nil {
+            if draftObjectsByCascadeId.removeValue(forKey: key) != nil {
                 draftCascadeOrder.removeAll { $0 == key }
                 didChange = true
             } else {
@@ -5358,10 +5412,10 @@ public final class AntigravitySessionStore {
         let oldKey = Self.canonicalDraftCascadeKey(oldId)
         let newKey = Self.canonicalDraftCascadeKey(newId)
         guard !oldKey.isEmpty, oldKey != newKey else { return }
-        guard let carried = draftsByCascadeId.removeValue(forKey: oldKey) else { return }
+        guard let carried = draftObjectsByCascadeId.removeValue(forKey: oldKey) else { return }
         draftCascadeOrder.removeAll { $0 == oldKey }
-        if !newKey.isEmpty && draftsByCascadeId[newKey] == nil {
-            draftsByCascadeId[newKey] = carried
+        if !newKey.isEmpty && draftObjectsByCascadeId[newKey] == nil {
+            draftObjectsByCascadeId[newKey] = carried
             draftCascadeOrder.removeAll { $0 == newKey }
             draftCascadeOrder.append(newKey)
         }
@@ -5373,13 +5427,13 @@ public final class AntigravitySessionStore {
     public func removeDraft(forCascadeId cascadeId: String) {
         let key = Self.canonicalDraftCascadeKey(cascadeId)
         guard !key.isEmpty else { return }
-        let removed = draftsByCascadeId.removeValue(forKey: key) != nil
+        let removed = draftObjectsByCascadeId.removeValue(forKey: key) != nil
         if removed {
             draftCascadeOrder.removeAll { $0 == key }
         }
         if Self.canonicalDraftCascadeKey(activeCascadeId) == key && pendingDraftConversation == nil {
             withSuppressedDraftPersistence {
-                composerDraftText = ""
+                composerDraft = .empty
             }
         }
         if removed && !isVerificationMode {
@@ -5392,10 +5446,10 @@ public final class AntigravitySessionStore {
         composerDraftPersistDebounceTask = nil
         hasPendingComposerDraftPersist = false
         withSuppressedDraftPersistence {
-            homeDraftText = ""
+            homeDraft = .empty
             lastPersistedHomeDraft = nil
-            composerDraftText = ""
-            draftsByCascadeId = [:]
+            composerDraft = .empty
+            draftObjectsByCascadeId = [:]
             draftCascadeOrder = []
         }
         if clearPersisted && !isVerificationMode {
@@ -5424,21 +5478,26 @@ public final class AntigravitySessionStore {
     }
 
     private func persistComposerDraftsToPreferences() {
-        let normalizedHome = Self.normalizePersistedDraft(homeDraftText)
+        let normalizedHome = Self.normalizePersistedDraftObject(homeDraft)
         lastPersistedHomeDraft = normalizedHome
         let orderedEntries: [PersistedConversationDraft] = draftCascadeOrder.compactMap { key in
-            guard let value = draftsByCascadeId[key],
-                  let normalized = Self.normalizePersistedDraft(value) else {
+            guard let value = draftObjectsByCascadeId[key],
+                  let normalized = Self.normalizePersistedDraftObject(value) else {
                 return nil
             }
-            return PersistedConversationDraft(id: key, text: normalized)
+            return PersistedConversationDraft(
+                id: key,
+                text: normalized.plainText,
+                parts: normalized.hasNames ? normalized.parts : nil
+            )
         }
         if normalizedHome == nil && orderedEntries.isEmpty {
             preferencesStore.set(nil, forKey: Self.composerDraftsDefaultsKey)
             return
         }
         let payload = PersistedComposerDraftsPayload(
-            home: normalizedHome,
+            home: normalizedHome?.plainText,
+            homeParts: normalizedHome?.hasNames == true ? normalizedHome?.parts : nil,
             conversations: Array(orderedEntries.suffix(Self.maxPersistedDraftConversations))
         )
         if let data = try? JSONEncoder().encode(payload),

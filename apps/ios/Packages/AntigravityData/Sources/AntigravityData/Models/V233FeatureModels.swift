@@ -2309,9 +2309,18 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
     public var clientMessageId: String?
     /// True once `SendUserCascadeMessage(WHEN_IDLE)` has been accepted by the host.
     public var dispatchedToServer: Bool
+    /// Ordered inline draft parts (text and names) preserved across queuing and in-place editing.
+    public var draftParts: [ComposerDraftPart]
 
     public var isServerBacked: Bool {
         !(serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) || dispatchedToServer
+    }
+
+    public func resolvedDraft(known: KnownCommands = .builtIn) -> ComposerDraft {
+        if !draftParts.isEmpty {
+            return ComposerDraft(parts: draftParts)
+        }
+        return ComposerDraft.fromMessage(message: text, attachments: attachments, known: known).draft
     }
 
     public init(
@@ -2323,7 +2332,8 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
         slotOrder: Int = 0,
         serverMessageId: String? = nil,
         clientMessageId: String? = nil,
-        dispatchedToServer: Bool = false
+        dispatchedToServer: Bool = false,
+        draftParts: [ComposerDraftPart] = []
     ) {
         self.id = id
         self.cascadeId = cascadeId
@@ -2334,10 +2344,11 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
         self.serverMessageId = serverMessageId
         self.clientMessageId = clientMessageId
         self.dispatchedToServer = dispatchedToServer || !(serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        self.draftParts = draftParts
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, cascadeId, text, attachments, createdAt, slotOrder, serverMessageId, clientMessageId, dispatchedToServer
+        case id, cascadeId, text, attachments, createdAt, slotOrder, serverMessageId, clientMessageId, dispatchedToServer, draftParts
     }
 
     public init(from decoder: Decoder) throws {
@@ -2352,6 +2363,7 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
         self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
         self.dispatchedToServer = try c.decodeIfPresent(Bool.self, forKey: .dispatchedToServer)
             ?? !(self.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        self.draftParts = try c.decodeIfPresent([ComposerDraftPart].self, forKey: .draftParts) ?? []
     }
 }
 
@@ -2370,6 +2382,7 @@ public struct UnsentQueuedMessageTombstone: Codable, Sendable, Equatable, Identi
     public var slotOrder: Int
     public var createdAt: Date
     public var unsentAt: Date
+    public var draftParts: [ComposerDraftPart]
 
     public init(
         id: String = UUID().uuidString,
@@ -2379,7 +2392,8 @@ public struct UnsentQueuedMessageTombstone: Codable, Sendable, Equatable, Identi
         slotIndex: Int = 0,
         slotOrder: Int = 0,
         createdAt: Date = Date(),
-        unsentAt: Date = Date()
+        unsentAt: Date = Date(),
+        draftParts: [ComposerDraftPart] = []
     ) {
         self.id = id
         self.cascadeId = cascadeId
@@ -2389,6 +2403,24 @@ public struct UnsentQueuedMessageTombstone: Codable, Sendable, Equatable, Identi
         self.slotOrder = slotOrder
         self.createdAt = createdAt
         self.unsentAt = unsentAt
+        self.draftParts = draftParts
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, cascadeId, text, attachments, slotIndex, slotOrder, createdAt, unsentAt, draftParts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.cascadeId = try c.decode(String.self, forKey: .cascadeId)
+        self.text = try c.decode(String.self, forKey: .text)
+        self.attachments = try c.decodeIfPresent([ComposerAttachmentChip].self, forKey: .attachments) ?? []
+        self.slotIndex = try c.decodeIfPresent(Int.self, forKey: .slotIndex) ?? 0
+        self.slotOrder = try c.decodeIfPresent(Int.self, forKey: .slotOrder) ?? 0
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.unsentAt = try c.decodeIfPresent(Date.self, forKey: .unsentAt) ?? Date()
+        self.draftParts = try c.decodeIfPresent([ComposerDraftPart].self, forKey: .draftParts) ?? []
     }
 
     /// Puts `restored` under what is in the box, without touching it.

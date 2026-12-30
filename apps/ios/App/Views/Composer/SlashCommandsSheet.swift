@@ -82,11 +82,12 @@ struct SlashCommandsSheet: View {
 
     private func pick(_ item: Item) {
         if let onPick, let source = item.source { return onPick(source) }
-        store.setPickedCommands([item.command], onHome: isNewConversation)
+        let ref = item.source.map(ComposerNameRef.fromSlashCommand)
+            ?? ComposerNameRef.command(label: item.command)
         if isNewConversation {
-            store.homeDraftText = "\(item.command) "
+            store.homeDraft = store.homeDraft.insertingFromSheet(ref, atAttachmentCursor: nil, wasTouched: false).draft
         } else {
-            store.composerDraftText = "\(item.command) "
+            store.composerDraft = store.composerDraft.insertingFromSheet(ref, atAttachmentCursor: nil, wasTouched: false).draft
         }
         if let onDismiss { onDismiss() } else { dismiss() }
     }

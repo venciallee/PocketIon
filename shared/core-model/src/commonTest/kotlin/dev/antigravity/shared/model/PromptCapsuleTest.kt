@@ -109,52 +109,6 @@ class PromptCapsuleTest {
     }
 
     @Test
-    fun pickedCommandsAreChipsInFrontOfTheText() {
-        fun box(draft: String) = ComposerBoxText.of(draft, picked = setOf("/plan", "/release-notes"))
-        assertEquals(ComposerBoxText(listOf("/plan"), "the release"), box("/plan the release"))
-        assertEquals(ComposerBoxText(listOf("/plan", "/release-notes"), ""), box("/plan /release-notes "))
-        assertEquals(ComposerBoxText(emptyList(), "/goal the release"), box("/goal the release"), "It was typed by hand")
-        assertEquals(ComposerBoxText(emptyList(), "check /plan now"), box("check /plan now"))
-        assertEquals(ComposerBoxText(listOf("/plan"), " two blanks"), box("/plan  two blanks"))
-        for (draft in listOf("/plan the release", "/plan /release-notes ", "/plan", "", " /plan a", "/plan\nb")) {
-            assertEquals(draft, box(draft).draft())
-        }
-        assertEquals("/plan next", box("/plan the release").draft("next"))
-        assertEquals("/release-notes for two", box("/plan /release-notes for two").draftWithout("/plan"))
-    }
-
-    @Test
-    fun whatIsPickedFromTheListBecomesAChipAtTheStartOnly() {
-        val skill = item("Release-Notes", SemanticIcon.COMMAND_CUSTOM_SKILL, SlashCommandCategory.CUSTOM_SKILL)
-        fun picking(draft: String, vararg picked: String) = ComposerBoxText.of(draft, picked.toSet()).picking(skill)
-        assertEquals(ComposerBoxText(listOf("/Release-Notes"), ""), picking("/rel"))
-        assertEquals(ComposerBoxText(listOf("/plan", "/Release-Notes"), ""), picking("/plan /rel", "/plan"))
-        assertEquals(ComposerBoxText(emptyList(), "check /Release-Notes "), picking("check /rel"))
-        assertEquals(ComposerBoxText(emptyList(), "/plan /Release-Notes "), picking("/plan /rel"), "/plan was typed by hand")
-    }
-
-    @Test
-    fun aMessageThatComesBackGoesUnderWhatIsInTheBox() {
-        val message = "/release-notes for two "
-        fun restored(text: String, vararg picked: String) = ComposerBoxText(picked.toList(), text).restoring(message, known)
-        assertEquals("/release-notes for two", restored("").draft())
-        assertEquals("/release-notes Typed since\nfor two", restored("Typed since\n").draft())
-        assertEquals(listOf("/release-notes"), restored("Typed since").picked)
-        assertEquals("/plan Typed since\n/release-notes for two", restored("Typed since", "/plan").draft())
-        assertEquals(listOf("/plan"), restored("Typed since", "/plan").picked, "What was picked since stays")
-
-        for (there in listOf("for two", "for two\nand more")) {
-            val box = ComposerBoxText(listOf("/release-notes"), there)
-            assertEquals(box, box.restoring(message, known), "It came back into the box by itself")
-        }
-        assertEquals("for twofold\n/release-notes for two", restored("for twofold", "/plan").text)
-
-        assertEquals("/tmp is full", ComposerBoxText(emptyList(), "").restoring("/tmp is full", known).text)
-        val gone = ComposerBoxText(emptyList(), "").restoring("/go-lint now", known.including("/go-lint"))
-        assertEquals(ComposerBoxText(listOf("/go-lint"), "now"), gone)
-    }
-
-    @Test
     fun whatIsTypedAfterSlashAndAtIsFound() {
         val cases = mapOf(
             "/" to listOf("/"),

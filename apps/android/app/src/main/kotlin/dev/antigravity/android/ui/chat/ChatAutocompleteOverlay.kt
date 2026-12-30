@@ -27,7 +27,11 @@ import dev.antigravity.shared.domain.SettingsState
 import dev.antigravity.shared.domain.WorkspaceAndAutomationState
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.CascadeSummary
-import dev.antigravity.shared.model.ComposerBoxText
+import androidx.compose.ui.text.TextRange
+import dev.antigravity.shared.model.ActiveComposerTrigger
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerNameRef
+import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionBrowseCategory
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.MentionMatchContext
@@ -61,8 +65,6 @@ internal fun BoxScope.ChatAutocompleteOverlayHost(
     resolvedIsCloud: Boolean,
     isBrandNewEmpty: Boolean,
     hostNameInSentences: String,
-    boxId: String,
-    boxState: State<ComposerBoxText>,
     draftState: ChatDraftInputState,
     autocompleteState: ChatAutocompleteUiState,
     dialogState: ChatDialogUiState,
@@ -74,6 +76,13 @@ internal fun BoxScope.ChatAutocompleteOverlayHost(
     onOpenCustomizations: () -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
+    val activeTrigger by remember(activeCascadeId) {
+        derivedStateOf {
+            val snap = draftState.draft.toInlineTextSnapshot()
+            ComposerDraft.activeTriggerInInlineText(snap, draftState.selection.end)
+        }
+    }
+
     val chatSlashMatches by remember(
         activeCascadeId,
         autocompleteState.isSlashPopupDismissed,
@@ -90,13 +99,20 @@ internal fun BoxScope.ChatAutocompleteOverlayHost(
             if (autocompleteState.isSlashPopupDismissed) {
                 emptyList()
             } else {
-                val draft = draftState.text
-                // Fast path on open_chat & normal typing: skip filteredSlashCommands when no `/` trigger is active.
-                if (!autocompleteState.isSlashPopupForced && SlashCommandItem.activeSlashContext(draft) == null) {
+                val trigger = activeTrigger
+                if (!autocompleteState.isSlashPopupForced && trigger !is ActiveComposerTrigger.Slash) {
                     emptyList()
                 } else {
+                    val snap = draftState.draft.toInlineTextSnapshot()
+                    val filterDraft = if (autocompleteState.isSlashPopupForced) {
+                        val prefix = draftState.draft.plainText.trimEnd()
+                        if (prefix.isEmpty()) "/" else "$prefix /"
+                    } else {
+                        val slashTrigger = trigger as ActiveComposerTrigger.Slash
+                        ComposerDraft.copyTextInInlineText(snap, 0, slashTrigger.endExclusive)
+                    }
                     coordinator.filteredSlashCommands(
-                        draft = if (autocompleteState.isSlashPopupForced) "/" else draft,
+                        draft = filterDraft,
                         isRemoteAgent = resolvedIsCloud,
                         isNewConversation = isBrandNewEmpty,
                     )
@@ -110,12 +126,12 @@ internal fun BoxScope.ChatAutocompleteOverlayHost(
             if (autocompleteState.isSlashPopupForced) {
                 ""
             } else {
-                SlashCommandItem.activeSlashContext(draftState.text)?.query.orEmpty()
+                (activeTrigger as? ActiveComposerTrigger.Slash)?.query.orEmpty()
             }
         }
     }
     val isChatSlashPopupOpen = !autocompleteState.isSlashPopupDismissed &&
-        (chatSlashMatches.isNotEmpty() || chatSlashQuery.isNotEmpty())
+        (autocompleteState.isSlashPopupForced || activeTrigger is ActiveComposerTrigger.Slash)
 
     val chatMentionContext by remember(
         activeCascadeId,
@@ -126,7 +142,12 @@ internal fun BoxScope.ChatAutocompleteOverlayHost(
             if (autocompleteState.isMentionPopupDismissed || isChatSlashPopupOpen) {
                 null
             } else {
-                MentionContextEngine.activeMentionContext(draftState.text)
+                (activeTrigger as? ActiveComposerTrigger.Mention)?.let { trigger ->
+                    MentionMatchContext(
+                        query = trigger.query,
+                        tokenStartIndex = trigger.start,
+                    )
+                }
             }
         }
     }
@@ -182,8 +203,6 @@ internal fun BoxScope.ChatAutocompleteOverlayHost(
             chatSlashMatches = chatSlashMatches,
             chatSlashQuery = chatSlashQuery,
             chatMentionContext = chatMentionContext,
-            boxId = boxId,
-            boxState = boxState,
             draftState = draftState,
             autocompleteState = autocompleteState,
             dialogState = dialogState,
@@ -222,8 +241,6 @@ private fun BoxScope.ChatAutocompleteActivePopup(
     chatSlashMatches: List<SlashCommandItem>,
     chatSlashQuery: String,
     chatMentionContext: MentionMatchContext?,
-    boxId: String,
-    boxState: State<ComposerBoxText>,
     draftState: ChatDraftInputState,
     autocompleteState: ChatAutocompleteUiState,
     dialogState: ChatDialogUiState,
@@ -300,10 +317,21 @@ private fun BoxScope.ChatAutocompleteActivePopup(
 
     if (isChatSlashPopupOpen) {
         fun pickCommand(command: SlashCommandItem) {
-            val picked = boxState.value.picking(command)
-            coordinator.chatStore.setPickedCommands(boxId, picked.picked)
-            draftState.text = picked.draft()
-            coordinator.chatStore.setDraftInputText(draftState.text)
+            val ref = ComposerNameRef.fromSlashCommand(command)
+            val snap = draftState.draft.toInlineTextSnapshot()
+            val trigger = ComposerDraft.activeTriggerInInlineText(snap, draftState.selection.end)
+            val res = if (trigger is ActiveComposerTrigger.Slash) {
+                ComposerDraft.pickingInInlineText(snap, trigger.start, trigger.endExclusive, ref)
+            } else {
+                ComposerDraft.insertingFromSheetInInlineText(
+                    snap,
+                    draftState.selection.end,
+                    draftState.hasTouched,
+                    ref,
+                )
+            }
+            draftState.updateDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+            coordinator.chatStore.setDraft(res.draft)
         }
         val canRetryChatSlash = !resolvedIsCloud &&
             !coordinator.isVerificationMode &&
@@ -456,6 +484,23 @@ private fun BoxScope.ChatAutocompleteActivePopup(
                 browseFilter = null,
             )
         }
+        fun pickMentionCandidate(candidate: ContextCandidateItem) {
+            val ref = ComposerNameRef.fromMentionCandidate(candidate, workspaceUri = effectiveMentionWorkspaceUri)
+            val snap = draftState.draft.toInlineTextSnapshot()
+            val trigger = ComposerDraft.activeTriggerInInlineText(snap, draftState.selection.end)
+            val res = if (trigger is ActiveComposerTrigger.Mention) {
+                ComposerDraft.pickingInInlineText(snap, trigger.start, trigger.endExclusive, ref)
+            } else {
+                ComposerDraft.insertingFromSheetInInlineText(
+                    snap,
+                    draftState.selection.end,
+                    draftState.hasTouched,
+                    ref,
+                )
+            }
+            draftState.updateDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+            coordinator.chatStore.setDraft(res.draft)
+        }
         MentionAutocompletePopup(
             query = chatMentionContext.query,
             candidates = chatMentionCandidates,
@@ -467,25 +512,33 @@ private fun BoxScope.ChatAutocompleteActivePopup(
             maxHeight = chatPopupMaxHeight,
             onRetryHostSearch = { autocompleteState.mentionSearchRetryNonce += 1 },
             onSelectCandidate = { candidate ->
-                val chip = MentionContextEngine.toAttachmentChip(
-                    candidate = candidate,
-                    workspaceUri = effectiveMentionWorkspaceUri,
-                )
-                coordinator.workspaceStore.addComposerChip(chip)
-                val updated = MentionContextEngine.applySelection(draftState.text)
-                draftState.text = updated
-                coordinator.chatStore.setDraftInputText(updated)
+                pickMentionCandidate(candidate)
             },
             isGoogleDriveEnabled = isGoogleDriveEnabled,
             onSelectGoogleDrive = {
                 if (isGoogleDriveEnabled) {
-                    val base = MentionContextEngine.applySelection(draftState.text)
-                    val nextDraft = MentionContextEngine.appendMentionTrigger(
-                        base,
-                        token = "@drive:",
-                    )
-                    draftState.text = nextDraft
-                    coordinator.chatStore.setDraftInputText(nextDraft)
+                    val snap = draftState.draft.toInlineTextSnapshot()
+                    val trigger = ComposerDraft.activeTriggerInInlineText(snap, draftState.selection.end)
+                    val res = if (trigger is ActiveComposerTrigger.Mention) {
+                        val stripped = snap.text.removeRange(trigger.start, trigger.endExclusive)
+                        val delta = -(trigger.endExclusive - trigger.start)
+                        val newSpans = snap.spans.mapNotNull { span ->
+                            when {
+                                span.endExclusive <= trigger.start -> span
+                                span.start >= trigger.endExclusive -> span.copy(start = span.start + delta, endExclusive = span.endExclusive + delta)
+                                else -> null
+                            }
+                        }
+                        ComposerDraft.insertingTextInInlineText(
+                            dev.antigravity.shared.model.InlineTextSnapshot(stripped, newSpans),
+                            trigger.start,
+                            "@drive:",
+                        )
+                    } else {
+                        ComposerDraft.insertingTextInInlineText(snap, draftState.selection.end, "@drive:")
+                    }
+                    draftState.updateDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+                    coordinator.chatStore.setDraft(res.draft)
                     autocompleteState.isMentionPopupDismissed = false
                 } else {
                     autocompleteState.isMentionPopupDismissed = true
@@ -495,14 +548,7 @@ private fun BoxScope.ChatAutocompleteActivePopup(
             onTopCandidateChanged = { topCandidate ->
                 autocompleteState.selectHighlighted = topCandidate?.let { candidate ->
                     {
-                        val chip = MentionContextEngine.toAttachmentChip(
-                            candidate = candidate,
-                            workspaceUri = effectiveMentionWorkspaceUri,
-                        )
-                        coordinator.workspaceStore.addComposerChip(chip)
-                        val updated = MentionContextEngine.applySelection(draftState.text)
-                        draftState.text = updated
-                        coordinator.chatStore.setDraftInputText(updated)
+                        pickMentionCandidate(candidate)
                         true
                     }
                 }

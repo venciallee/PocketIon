@@ -5,90 +5,887 @@ import UIKit
 #endif
 
 #if canImport(UIKit)
-/// Goes behind the composer's text field and makes the `/command` and the `@name` that are being typed blue. It only
-/// changes how these letters are drawn, so the text, the cursor, undo and Chinese input stay as they are.
-internal struct TypedTokenColor: UIViewRepresentable {
-    let text: String
-    let known: KnownCommands
+/// An inline name inside the TextKit 2 composer (`\u{FFFC}`). One UTF-16 slot for the cursor,
+/// Backspace, selection, and Undo.
+internal final class InlineNameTextAttachment: NSTextAttachment {
+    let ref: ComposerNameRef
+    let capsule: PromptCapsule
 
-    func makeUIView(context: Context) -> TypedTokenColorView { TypedTokenColorView() }
-
-    func updateUIView(_ view: TypedTokenColorView, context: Context) {
-        view.known = known
-        view.colorTokensSoon()
-    }
-}
-
-internal final class TypedTokenColorView: UIView {
-    var known = KnownCommands.builtIn
-    private weak var textView: UITextView?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(textChanged(_:)),
-            name: UITextView.textDidChangeNotification,
-            object: nil
-        )
+    init(
+        ref: ComposerNameRef,
+        image: UIImage,
+        bounds: CGRect,
+        language: AppLanguage
+    ) {
+        self.ref = ref
+        self.capsule = ref.capsule
+        super.init(data: nil, ofType: nil)
+        self.image = image
+        self.bounds = bounds
+        self.accessibilityLabel = ref.spokenName(language)
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("Only made in code") }
+    required init?(coder: NSCoder) {
+        fatalError("InlineNameTextAttachment is created in code only")
+    }
+}
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        colorTokensSoon()
+/// Renders and caches the small grey inline capsule for TextKit 2 `NSTextAttachment`.
+/// Geometry comes strictly from `PocketIonSpec.Chip`:
+/// - height: `Chip.inBox` (20pt scaled), corner: `Chip.inBoxCorner` (10pt scaled), side padding: `Chip.inBoxSide` (6pt scaled)
+/// - fill: `inkReading` at 7% light / 12% dark, no border, no blue, no `✕`
+/// - glyph: `Chip.inMessage` (15pt scaled) + `Chip.inMessageGap` (3pt scaled), same colors as sent messages
+/// - label: composer text size, medium weight, `inkReading`, exact baseline alignment, middle-truncated if wider than line.
+@MainActor
+internal enum InlineComposerCapsuleRenderer {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 256
+        return c
+    }()
+
+    static func bodyFont(for traitCollection: UITraitCollection?) -> UIFont {
+        let base = UIFont.systemFont(ofSize: PocketIonTypography.Style.callout.basePointSize, weight: .regular)
+        return UIFontMetrics(forTextStyle: .callout).scaledFont(for: base, compatibleWith: traitCollection)
     }
 
-    @objc private func textChanged(_ note: Notification) {
-        guard let changed = note.object as? UITextView, changed === composerTextView() else { return }
-        colorTokens()
+    static func fontScale(for bodyFont: UIFont) -> CGFloat {
+        max(1.0, bodyFont.pointSize / PocketIonTypography.Style.callout.basePointSize)
     }
 
-    /// The field gets a text that the app sets only after this view was updated.
-    func colorTokensSoon() {
-        DispatchQueue.main.async { [weak self] in self?.colorTokens() }
+    static func lineHeight(for bodyFont: UIFont) -> CGFloat {
+        let scale = fontScale(for: bodyFont)
+        let capsuleH = PocketIonSpec.Chip.inBox * scale
+        return max(ceil(bodyFont.lineHeight), ceil(capsuleH) + 1)
     }
 
-    private func colorTokens() {
-        guard let textView = composerTextView(),
-              let layout = textView.textLayoutManager,
-              let content = layout.textContentManager else { return }
-        layout.removeRenderingAttribute(.foregroundColor, for: layout.documentRange)
-        let text = textView.text ?? ""
-        let color = UIColor(PocketIonAccentSlot.ionBlue.textColor)
-        for token in UserPromptCapsuleParser.typedTokenRanges(text, known: known) {
-            let place = NSRange(token, in: text)
-            guard let start = content.location(content.documentRange.location, offsetBy: place.location),
-                  let end = content.location(start, offsetBy: place.length),
-                  let range = NSTextRange(location: start, end: end) else { continue }
-            layout.addRenderingAttribute(.foregroundColor, value: color, for: range)
+    static func attachment(
+        for ref: ComposerNameRef,
+        bodyFont: UIFont,
+        maxWidth: CGFloat,
+        colorScheme: ColorScheme,
+        displayScale: CGFloat,
+        language: AppLanguage
+    ) -> InlineNameTextAttachment {
+        let scale = fontScale(for: bodyFont)
+        let capsuleH = PocketIonSpec.Chip.inBox * scale
+        let corner = PocketIonSpec.Chip.inBoxCorner * scale
+        let sidePad = PocketIonSpec.Chip.inBoxSide * scale
+        let isDark = (colorScheme == .dark)
+
+        let mediumFont = UIFont.systemFont(ofSize: bodyFont.pointSize, weight: .medium)
+        let capsule = ref.capsule
+        let glyphImage = InlinePromptGlyphs.image(
+            for: capsule,
+            scale: scale,
+            colorScheme: colorScheme,
+            displayScale: displayScale
+        )
+        let glyphAdvance = glyphImage?.size.width ?? 0
+
+        // Baseline math: place capsule vertically centered on capHeight / 2 without dipping below
+        // bodyFont.descender so TextKit 2 keeps the exact same line fragment height (± 0.0pt) for
+        // both Latin and CJK lines.
+        let midAboveBaseline = bodyFont.capHeight * 0.5
+        let baselineOffsetY = max(bodyFont.descender, midAboveBaseline - capsuleH * 0.5)
+        let baselineYInImage = capsuleH + baselineOffsetY
+
+        let trait = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let resolvedInk = UIColor(AntigravityTheme.inkReading).resolvedColor(with: trait)
+        let labelAttr: [NSAttributedString.Key: Any] = [
+            .font: mediumFont,
+            .foregroundColor: resolvedInk,
+        ]
+        let rawLabel = ref.label as NSString
+        let fullLabelWidth = ceil(rawLabel.size(withAttributes: labelAttr).width)
+
+        let minChipNameWidth = ceil(
+            CGFloat(PocketIonSpec.Limit.chipName) * mediumFont.pointSize * 0.52
+        )
+        let effectiveMaxWidth = max(
+            min(maxWidth, sidePad * 2 + glyphAdvance + fullLabelWidth),
+            min(maxWidth, sidePad * 2 + glyphAdvance + minChipNameWidth)
+        )
+        let clampedAvailableLabelWidth = max(16, effectiveMaxWidth - sidePad * 2 - glyphAdvance)
+        let needsTruncation = fullLabelWidth > clampedAvailableLabelWidth + 0.5
+        let drawnLabelWidth = needsTruncation ? clampedAvailableLabelWidth : fullLabelWidth
+        let capsuleW = ceil(sidePad * 2 + glyphAdvance + drawnLabelWidth)
+
+        let bucketedWidth = Int(capsuleW.rounded(.up))
+        let fileKey = capsule.glyph == .file
+            ? FileTypeIconResolver.drawingKey(for: capsule.filePath, isDirectory: capsule.kind == .folder)
+            : ""
+        let cacheKey = "\(ref.kind.rawValue)|\(ref.label)|\(fileKey)|\(Int((bodyFont.pointSize * 10).rounded()))|\(isDark)|\(Int((displayScale * 10).rounded()))|\(bucketedWidth)" as NSString
+
+        let bounds = CGRect(x: 0, y: baselineOffsetY, width: capsuleW, height: capsuleH)
+        if let cached = cache.object(forKey: cacheKey) {
+            return InlineNameTextAttachment(ref: ref, image: cached, bounds: bounds, language: language)
         }
-    }
 
-    /// The nearest text view around this one, which is the field this view stands behind.
-    private func composerTextView() -> UITextView? {
-        if let textView, textView.window != nil, textView.window === window { return textView }
-        var around = superview
-        while let current = around {
-            if let found = Self.editableTextView(in: current) {
-                textView = found
-                return found
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1, displayScale)
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: capsuleW, height: capsuleH), format: format)
+        let rendered = renderer.image { ctx in
+            let rect = CGRect(origin: .zero, size: CGSize(width: capsuleW, height: capsuleH))
+            let bgAlpha: CGFloat = isDark ? 0.12 : 0.07
+            resolvedInk.withAlphaComponent(bgAlpha).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: corner).fill()
+
+            if let glyphImage {
+                let glyphY = (capsuleH - glyphImage.size.height) * 0.5
+                glyphImage.draw(in: CGRect(x: sidePad, y: glyphY, width: glyphImage.size.width, height: glyphImage.size.height))
             }
-            around = current.superview
+
+            let textX = sidePad + glyphAdvance
+            let textY = baselineYInImage - mediumFont.ascender
+            let textRect = CGRect(
+                x: textX,
+                y: textY,
+                width: drawnLabelWidth,
+                height: ceil(mediumFont.lineHeight)
+            )
+            let pStyle = NSMutableParagraphStyle()
+            pStyle.lineBreakMode = .byTruncatingMiddle
+            var drawAttrs = labelAttr
+            drawAttrs[.paragraphStyle] = pStyle
+            rawLabel.draw(
+                with: textRect,
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: drawAttrs,
+                context: nil
+            )
+        }
+        cache.setObject(rendered, forKey: cacheKey)
+        return InlineNameTextAttachment(ref: ref, image: rendered, bounds: bounds, language: language)
+    }
+}
+
+/// Custom TextKit 2 `UITextView` backing `ComposerInlineTextView`:
+/// - Each inline name is a single `InlineNameTextAttachment` (`\u{FFFC}`), giving atomic cursor,
+///   Backspace, selection, and Undo behavior out of the box.
+/// - Overrides Copy/Cut/Paste so names round-trip as `/plan`, `@bucket.go` and long pastes extract to cards.
+/// - Handles tapping an inline name to select it and show the system Cut/Copy menu.
+/// - Exposes VoiceOver `accessibilityCustomActions` (`"Remove /plan"`).
+internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDelegate {
+    var onCopyDraftSlice: ((NSRange) -> String)?
+    var onPastePlainText: ((String) -> Void)?
+    var onSelectAttachmentAtOffset: ((Int) -> Void)?
+    var onRemoveAttachmentAtOffset: ((Int) -> Void)?
+    var onHardwareReturn: (() -> Bool)?
+    var onHardwareEscape: (() -> Bool)?
+    var onTouched: (() -> Void)?
+    var currentLanguage: AppLanguage = .english
+    var currentNamesByOffset: [Int: ComposerNameRef] = [:]
+    var currentAccessibilityValue: String?
+
+    override var accessibilityValue: String? {
+        get {
+            if !currentNamesByOffset.isEmpty, let spoken = currentAccessibilityValue {
+                return spoken
+            }
+            return super.accessibilityValue
+        }
+        set {
+            super.accessibilityValue = newValue
+        }
+    }
+
+    private var editMenuInteraction: UIEditMenuInteraction?
+    private var tapRecognizer: UITapGestureRecognizer?
+
+    init() {
+        // TextKit 2 initialization (`usingTextLayoutManager: true`)
+        super.init(frame: .zero, textContainer: nil)
+        setup()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("InlineComposerUITextView is created in code only")
+    }
+
+    private func setup() {
+        backgroundColor = .clear
+        isScrollEnabled = false
+        textContainerInset = .zero
+        textContainer.lineFragmentPadding = 0
+        textContainer.lineBreakMode = .byWordWrapping
+        adjustsFontForContentSizeCategory = true
+        keyboardDismissMode = .interactive
+        returnKeyType = .default
+        autocorrectionType = .default
+        spellCheckingType = .default
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = true
+        alwaysBounceVertical = false
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleAttachmentTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
+        self.tapRecognizer = tap
+
+        let menu = UIEditMenuInteraction(delegate: nil)
+        addInteraction(menu)
+        self.editMenuInteraction = menu
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let enter = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleHardwareReturnKey))
+        enter.wantsPriorityOverSystemBehavior = true
+        let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleHardwareEscapeKey))
+        escape.wantsPriorityOverSystemBehavior = true
+        return [enter, escape]
+    }
+
+    @objc private func handleHardwareReturnKey() {
+        if onHardwareReturn?() == true {
+            return
+        }
+        insertText("\n")
+    }
+
+    @objc private func handleHardwareEscapeKey() {
+        _ = onHardwareEscape?()
+    }
+
+    override func copy(_ sender: Any?) {
+        let sel = selectedRange
+        guard sel.length > 0 else {
+            super.copy(sender)
+            return
+        }
+        if let serialized = onCopyDraftSlice?(sel) {
+            UIPasteboard.general.string = serialized
+        } else {
+            super.copy(sender)
+        }
+    }
+
+    override func cut(_ sender: Any?) {
+        let sel = selectedRange
+        guard sel.length > 0 else {
+            super.cut(sender)
+            return
+        }
+        if let serialized = onCopyDraftSlice?(sel) {
+            UIPasteboard.general.string = serialized
+        }
+        if let range = selectedTextRange {
+            replace(range, withText: "")
+        }
+    }
+
+    override func paste(_ sender: Any?) {
+        if let pasted = UIPasteboard.general.string, !pasted.isEmpty {
+            onPastePlainText?(pasted)
+            return
+        }
+        super.paste(sender)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    @objc private func handleAttachmentTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        onTouched?()
+        let point = recognizer.location(in: self)
+        guard let hitOffset = attachmentOffset(at: point) else { return }
+        if !isFirstResponder {
+            becomeFirstResponder()
+        }
+        let targetRange = NSRange(location: hitOffset, length: 1)
+        if selectedRange != targetRange {
+            selectedRange = targetRange
+        }
+        onSelectAttachmentAtOffset?(hitOffset)
+        if let startPos = position(from: beginningOfDocument, offset: hitOffset),
+           let endPos = position(from: startPos, offset: 1),
+           let textRange = textRange(from: startPos, to: endPos) {
+            let rect = firstRect(for: textRange)
+            let anchor = CGPoint(x: rect.midX, y: rect.minY)
+            let config = UIEditMenuConfiguration(identifier: "inline-name-\(hitOffset)", sourcePoint: anchor)
+            editMenuInteraction?.presentEditMenu(with: config)
+        }
+    }
+
+    private func attachmentOffset(at point: CGPoint) -> Int? {
+        guard !currentNamesByOffset.isEmpty else { return nil }
+        for (offset, _) in currentNamesByOffset {
+            guard let start = position(from: beginningOfDocument, offset: offset),
+                  let end = position(from: start, offset: 1),
+                  let range = textRange(from: start, to: end) else { continue }
+            let rect = firstRect(for: range).insetBy(dx: -3, dy: -4)
+            if rect.contains(point) {
+                return offset
+            }
         }
         return nil
     }
 
-    private static func editableTextView(in view: UIView) -> UITextView? {
-        if let textView = view as? UITextView, textView.isEditable { return textView }
-        for child in view.subviews {
-            if let found = editableTextView(in: child) { return found }
+    func rebuildAccessibilityCustomActions() {
+        let sorted = currentNamesByOffset.sorted { $0.key < $1.key }
+        if sorted.isEmpty {
+            accessibilityCustomActions = nil
+            return
         }
-        return nil
+        let lang = currentLanguage
+        accessibilityCustomActions = sorted.map { offset, ref in
+            UIAccessibilityCustomAction(name: PocketIonWords.removeWhat(ref.label, lang)) { [weak self] _ in
+                self?.onRemoveAttachmentAtOffset?(offset)
+                return true
+            }
+        }
+    }
+}
+
+/// SwiftUI bridge around `InlineComposerUITextView` (TextKit 2).
+/// Replaces `SwiftUI.TextField` + `TypedTokenColor` across Home, Conversation, New Automation, and Share handoff.
+internal struct ComposerInlineTextView: UIViewRepresentable {
+    @Binding var draft: ComposerDraft
+    @Binding var cursorOffset: Int
+    @Binding var isFocused: Bool
+    @Binding var hasTouched: Bool
+    let placeholder: String
+    let isLargePlaceholderHidden: Bool
+    let knownCommands: KnownCommands
+    let resolveSlashCommand: (String) -> SlashCommandItem?
+    let language: AppLanguage
+    let isVoiceActive: Bool
+    let maxVisibleLines: Int
+    let onSelectHighlightedAutocomplete: () -> Bool
+    let onDismissAutocomplete: () -> Bool
+    let onSubmit: () -> Void
+    let onPasteLongText: (String) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> InlineComposerUITextView {
+        let tv = InlineComposerUITextView()
+        tv.delegate = context.coordinator
+        tv.tintColor = UIColor(AntigravityTheme.accentPeriwinkle)
+        tv.textColor = UIColor(AntigravityTheme.inkReading)
+        tv.accessibilityIdentifier = PocketIonAccessibilityID.Composer.textInput
+        tv.accessibilityLabel = placeholder
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.required, for: .vertical)
+
+        context.coordinator.bindCallbacks(on: tv)
+        context.coordinator.syncFromSwiftUI(tv: tv, parent: self, colorScheme: colorScheme, displayScale: displayScale)
+        return tv
+    }
+
+    func updateUIView(_ uiView: InlineComposerUITextView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.colorScheme = colorScheme
+        context.coordinator.displayScale = displayScale
+        uiView.currentLanguage = language
+        uiView.tintColor = UIColor(AntigravityTheme.accentPeriwinkle)
+        uiView.accessibilityLabel = placeholder
+        context.coordinator.syncFromSwiftUI(tv: uiView, parent: self, colorScheme: colorScheme, displayScale: displayScale)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: InlineComposerUITextView,
+        context: Context
+    ) -> CGSize? {
+        let width = proposal.width ?? uiView.bounds.width
+        let safeWidth = width > 1 ? width : UIScreen.main.bounds.width - 96
+        let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: uiView.traitCollection)
+        let lineH = InlineComposerCapsuleRenderer.lineHeight(for: bodyFont)
+        let verticalInsets = uiView.textContainerInset.top + uiView.textContainerInset.bottom
+        let minHeight = ceil(lineH + verticalInsets)
+        let maxHeight = ceil(lineH * CGFloat(max(1, maxVisibleLines)) + verticalInsets)
+
+        let measured = uiView.sizeThatFits(CGSize(width: safeWidth, height: .greatestFiniteMagnitude)).height
+        let shouldScroll = measured > maxHeight + 0.5
+        if uiView.isScrollEnabled != shouldScroll {
+            uiView.isScrollEnabled = shouldScroll
+        }
+        let clampedHeight = min(max(minHeight, ceil(measured)), maxHeight)
+        return CGSize(width: safeWidth, height: clampedHeight)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ComposerInlineTextView
+        var colorScheme: ColorScheme = .light
+        var displayScale: CGFloat = 2.0
+        private var isApplyingProgrammaticUpdate = false
+        private var lastSyncedDraft: ComposerDraft?
+        private var lastRenderStyleKey: String = ""
+        private weak var textView: InlineComposerUITextView?
+
+        init(_ parent: ComposerInlineTextView) {
+            self.parent = parent
+        }
+
+        func bindCallbacks(on tv: InlineComposerUITextView) {
+            self.textView = tv
+            tv.onTouched = { [weak self] in
+                guard let self else { return }
+                if !self.parent.hasTouched {
+                    self.parent.hasTouched = true
+                }
+            }
+            tv.onCopyDraftSlice = { [weak self, weak tv] range in
+                guard let self, let tv else { return "" }
+                let draft = self.extractDraft(from: tv)
+                let snap = draft.toAttachmentSnapshot()
+                let ns = snap.text as NSString
+                let safeStart = max(0, min(range.location, ns.length))
+                let safeEnd = max(safeStart, min(range.location + range.length, ns.length))
+                let sub = ns.substring(with: NSRange(location: safeStart, length: safeEnd - safeStart))
+                var subMap: [Int: ComposerNameRef] = [:]
+                for (offset, ref) in snap.namesByOffset where offset >= safeStart && offset < safeEnd {
+                    subMap[offset - safeStart] = ref
+                }
+                return ComposerDraft.fromAttachmentSnapshot(text: sub, namesByOffset: subMap).plainText
+            }
+            tv.onPastePlainText = { [weak self, weak tv] pasted in
+                guard let self, let tv else { return }
+                self.handlePaste(pasted, in: tv)
+            }
+            tv.onSelectAttachmentAtOffset = { [weak self] offset in
+                guard let self else { return }
+                self.parent.cursorOffset = offset
+            }
+            tv.onRemoveAttachmentAtOffset = { [weak self, weak tv] offset in
+                guard let self, let tv else { return }
+                self.removeAttachment(at: offset, in: tv)
+            }
+            tv.onHardwareReturn = { [weak self, weak tv] in
+                guard let self, let tv else { return false }
+                if tv.markedTextRange != nil { return false }
+                if self.parent.onSelectHighlightedAutocomplete() {
+                    return true
+                }
+                if self.tryCommitKnownName(in: tv, triggerChar: "\n") {
+                    return true
+                }
+                self.parent.onSubmit()
+                return true
+            }
+            tv.onHardwareEscape = { [weak self] in
+                self?.parent.onDismissAutocomplete() ?? false
+            }
+        }
+
+        func syncFromSwiftUI(
+            tv: InlineComposerUITextView,
+            parent: ComposerInlineTextView,
+            colorScheme: ColorScheme,
+            displayScale: CGFloat
+        ) {
+            // Focus sync
+            if parent.isFocused && !tv.isFirstResponder && !parent.isVoiceActive && tv.window != nil {
+                DispatchQueue.main.async { [weak tv] in
+                    guard let tv, tv.window != nil, !tv.isFirstResponder else { return }
+                    tv.becomeFirstResponder()
+                }
+            } else if !parent.isFocused && tv.isFirstResponder {
+                DispatchQueue.main.async { [weak tv] in
+                    guard let tv, tv.isFirstResponder else { return }
+                    tv.resignFirstResponder()
+                }
+            }
+
+            // Never clobber active IME marked text (Chinese/Pinyin composition).
+            if tv.markedTextRange != nil {
+                return
+            }
+
+            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
+            let styleKey = "\(Int((bodyFont.pointSize * 10).rounded()))|\(colorScheme == .dark)|\(Int((displayScale * 10).rounded()))|\(Int(containerWidth / 16))|\(parent.language.rawValue)"
+
+            let liveDraft = extractDraft(from: tv)
+            let draftChanged = (parent.draft != liveDraft)
+            let styleChanged = (styleKey != lastRenderStyleKey)
+
+            if draftChanged || styleChanged || lastSyncedDraft == nil {
+                lastRenderStyleKey = styleKey
+                lastSyncedDraft = parent.draft
+                applyDraft(
+                    parent.draft,
+                    to: tv,
+                    targetCursor: draftChanged ? parent.cursorOffset : tv.selectedRange.location,
+                    bodyFont: bodyFont,
+                    maxWidth: containerWidth,
+                    colorScheme: colorScheme,
+                    displayScale: displayScale
+                )
+            } else if tv.isFirstResponder {
+                // Keep typing attributes & trigger highlight fresh even when only cursor/known changed
+                applyTypingAttributes(to: tv, bodyFont: bodyFont)
+                updateActiveTriggerHighlight(in: tv, draft: liveDraft)
+            }
+        }
+
+        private func baseAttributes(bodyFont: UIFont) -> [NSAttributedString.Key: Any] {
+            let lineH = InlineComposerCapsuleRenderer.lineHeight(for: bodyFont)
+            let pStyle = NSMutableParagraphStyle()
+            pStyle.minimumLineHeight = lineH
+            pStyle.maximumLineHeight = lineH
+            pStyle.lineBreakMode = .byWordWrapping
+            return [
+                .font: bodyFont,
+                .foregroundColor: UIColor(AntigravityTheme.inkReading),
+                .paragraphStyle: pStyle,
+            ]
+        }
+
+        private func applyTypingAttributes(to tv: InlineComposerUITextView, bodyFont: UIFont) {
+            tv.typingAttributes = baseAttributes(bodyFont: bodyFont)
+        }
+
+        private func buildAttributedString(
+            for draft: ComposerDraft,
+            bodyFont: UIFont,
+            maxWidth: CGFloat,
+            colorScheme: ColorScheme,
+            displayScale: CGFloat
+        ) -> (attributed: NSMutableAttributedString, namesByOffset: [Int: ComposerNameRef]) {
+            let attrs = baseAttributes(bodyFont: bodyFont)
+            let out = NSMutableAttributedString()
+            var map: [Int: ComposerNameRef] = [:]
+            var utf16Offset = 0
+            for part in draft.parts {
+                switch part {
+                case .text(let value):
+                    out.append(NSAttributedString(string: value, attributes: attrs))
+                    utf16Offset += value.utf16.count
+                case .name(let ref):
+                    let attachment = InlineComposerCapsuleRenderer.attachment(
+                        for: ref,
+                        bodyFont: bodyFont,
+                        maxWidth: maxWidth,
+                        colorScheme: colorScheme,
+                        displayScale: displayScale,
+                        language: parent.language
+                    )
+                    let piece = NSMutableAttributedString(attachment: attachment)
+                    piece.addAttributes(attrs, range: NSRange(location: 0, length: piece.length))
+                    out.append(piece)
+                    map[utf16Offset] = ref
+                    utf16Offset += piece.length
+                }
+            }
+            return (out, map)
+        }
+
+        private func applyDraft(
+            _ draft: ComposerDraft,
+            to tv: InlineComposerUITextView,
+            targetCursor: Int,
+            bodyFont: UIFont,
+            maxWidth: CGFloat,
+            colorScheme: ColorScheme,
+            displayScale: CGFloat
+        ) {
+            isApplyingProgrammaticUpdate = true
+            defer { isApplyingProgrammaticUpdate = false }
+
+            let built = buildAttributedString(
+                for: draft,
+                bodyFont: bodyFont,
+                maxWidth: maxWidth,
+                colorScheme: colorScheme,
+                displayScale: displayScale
+            )
+            tv.attributedText = built.attributed
+            tv.typingAttributes = baseAttributes(bodyFont: bodyFont)
+            tv.currentNamesByOffset = built.namesByOffset
+            tv.currentAccessibilityValue = draft.hasNames ? draft.accessibilityText(parent.language) : nil
+            tv.rebuildAccessibilityCustomActions()
+
+            let clamped = max(0, min(targetCursor, built.attributed.length))
+            tv.selectedRange = NSRange(location: clamped, length: 0)
+            updateActiveTriggerHighlight(in: tv, draft: draft)
+            tv.invalidateIntrinsicContentSize()
+        }
+
+        func extractDraft(from tv: InlineComposerUITextView) -> ComposerDraft {
+            guard let attr = tv.attributedText, attr.length > 0 else { return .empty }
+            let raw = attr.string
+            var map: [Int: ComposerNameRef] = [:]
+            attr.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attr.length), options: []) { value, range, _ in
+                if let inlineAtt = value as? InlineNameTextAttachment {
+                    map[range.location] = inlineAtt.ref
+                }
+            }
+            return ComposerDraft.fromAttachmentSnapshot(text: raw, namesByOffset: map)
+        }
+
+        private func updateActiveTriggerHighlight(in tv: InlineComposerUITextView, draft: ComposerDraft) {
+            guard let layout = tv.textLayoutManager,
+                  let content = layout.textContentManager else { return }
+            layout.removeRenderingAttribute(.foregroundColor, for: layout.documentRange)
+            guard tv.markedTextRange == nil else { return }
+            let cursor = tv.selectedRange.location
+            guard let trigger = draft.activeTrigger(atAttachmentCursor: cursor) else { return }
+            let startOffset: Int
+            let endOffset: Int
+            switch trigger {
+            case .slash(_, let s, let e), .mention(_, let s, let e):
+                startOffset = s
+                endOffset = e
+            }
+            guard startOffset < endOffset,
+                  let start = content.location(content.documentRange.location, offsetBy: startOffset),
+                  let end = content.location(start, offsetBy: endOffset - startOffset),
+                  let range = NSTextRange(location: start, end: end) else { return }
+            layout.addRenderingAttribute(
+                .foregroundColor,
+                value: UIColor(PocketIonAccentSlot.ionBlue.textColor),
+                for: range
+            )
+        }
+
+        private func tryCommitKnownName(in tv: InlineComposerUITextView, triggerChar: String) -> Bool {
+            guard tv.markedTextRange == nil else { return false }
+            let draft = extractDraft(from: tv)
+            let cursor = tv.selectedRange.location
+            guard let active = draft.activeTrigger(atAttachmentCursor: cursor) else { return false }
+            let replaceStart: Int
+            let replaceEnd: Int
+            switch active {
+            case .slash(_, let s, let e), .mention(_, let s, let e):
+                replaceStart = s
+                replaceEnd = e
+            }
+            let snap = draft.toAttachmentSnapshot()
+            let ns = snap.text as NSString
+            guard replaceStart < replaceEnd, replaceEnd <= ns.length else { return false }
+            let token = ns.substring(with: NSRange(location: replaceStart, length: replaceEnd - replaceStart))
+            let insertedRef: ComposerNameRef? = {
+                if token.hasPrefix("/"), let cmd = parent.resolveSlashCommand(token), cmd.insertsDraftOnSelection {
+                    return ComposerNameRef.fromSlashCommand(cmd)
+                }
+                if token.hasPrefix("/"), parent.knownCommands.contains(token) {
+                    return ComposerNameRef.fromCommandToken(token, known: parent.knownCommands)
+                }
+                return nil
+            }()
+            guard let insertedRef else { return false }
+
+            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
+            let attachment = InlineComposerCapsuleRenderer.attachment(
+                for: insertedRef,
+                bodyFont: bodyFont,
+                maxWidth: containerWidth,
+                colorScheme: colorScheme,
+                displayScale: displayScale,
+                language: parent.language
+            )
+            let attrs = baseAttributes(bodyFont: bodyFont)
+            let replacement = NSMutableAttributedString(attachment: attachment)
+            replacement.addAttributes(attrs, range: NSRange(location: 0, length: replacement.length))
+            let suffixChar = (triggerChar == "\n") ? " " : triggerChar
+            replacement.append(NSAttributedString(string: suffixChar, attributes: attrs))
+
+            let replaceRange = NSRange(location: replaceStart, length: max(0, replaceEnd - replaceStart))
+            replaceAttributedRangeWithUndo(replaceRange, with: replacement, in: tv, newCursor: replaceStart + replacement.length)
+            return true
+        }
+
+        private func replaceAttributedRangeWithUndo(
+            _ range: NSRange,
+            with replacement: NSAttributedString,
+            in tv: InlineComposerUITextView,
+            newCursor: Int
+        ) {
+            let oldSlice = tv.attributedText.attributedSubstring(from: range)
+            let oldSelected = tv.selectedRange
+            let undo = tv.undoManager
+
+            isApplyingProgrammaticUpdate = true
+            tv.textStorage.beginEditing()
+            tv.textStorage.replaceCharacters(in: range, with: replacement)
+            tv.textStorage.endEditing()
+            let clampedCursor = max(0, min(newCursor, tv.attributedText.length))
+            tv.selectedRange = NSRange(location: clampedCursor, length: 0)
+            isApplyingProgrammaticUpdate = false
+
+            undo?.registerUndo(withTarget: self) { [weak tv] coordinator in
+                guard let tv else { return }
+                let undoRange = NSRange(location: range.location, length: replacement.length)
+                guard undoRange.location + undoRange.length <= tv.attributedText.length else { return }
+                coordinator.replaceAttributedRangeWithUndo(
+                    undoRange,
+                    with: oldSlice,
+                    in: tv,
+                    newCursor: oldSelected.location
+                )
+            }
+
+            publishLiveState(from: tv)
+        }
+
+        private func handlePaste(_ pasted: String, in tv: InlineComposerUITextView) {
+            if !parent.isVoiceActive,
+               let extraction = LongText.extractLongPaste(
+                   previous: "",
+                   updated: pasted,
+                   columns: LongText.defaultColumns,
+                   limit: LongTextDeviceThreshold.lineLimit
+               ) {
+                parent.onPasteLongText(extraction.card.text)
+                let rem = extraction.remainingText
+                if !rem.isEmpty {
+                    insertParsedText(rem, in: tv)
+                }
+                return
+            }
+            insertParsedText(pasted, in: tv)
+        }
+
+        private func insertParsedText(_ raw: String, in tv: InlineComposerUITextView) {
+            let parsed = ComposerDraft.fromMessage(message: raw, known: parent.knownCommands).draft
+            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
+            let built = buildAttributedString(
+                for: parsed,
+                bodyFont: bodyFont,
+                maxWidth: containerWidth,
+                colorScheme: colorScheme,
+                displayScale: displayScale
+            )
+            let sel = tv.selectedRange
+            replaceAttributedRangeWithUndo(sel, with: built.attributed, in: tv, newCursor: sel.location + built.attributed.length)
+        }
+
+        private func removeAttachment(at offset: Int, in tv: InlineComposerUITextView) {
+            let draft = extractDraft(from: tv)
+            let snap = draft.toAttachmentSnapshot()
+            let ns = snap.text as NSString
+            guard offset >= 0, offset < ns.length, snap.namesByOffset[offset] != nil else { return }
+            let hasTrailingSpace = (offset + 1 < ns.length) && ns.character(at: offset + 1) == 0x20
+            let precededByBoundary = (offset == 0) || CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(ns.character(at: offset - 1)) ?? " ")
+            let deleteLen = (hasTrailingSpace && precededByBoundary) ? 2 : 1
+            let deleteRange = NSRange(location: offset, length: min(deleteLen, ns.length - offset))
+            replaceAttributedRangeWithUndo(deleteRange, with: NSAttributedString(), in: tv, newCursor: offset)
+        }
+
+        private func publishLiveState(from tv: InlineComposerUITextView) {
+            let nextDraft = extractDraft(from: tv)
+            let snap = nextDraft.toAttachmentSnapshot()
+            tv.currentNamesByOffset = snap.namesByOffset
+            tv.currentAccessibilityValue = nextDraft.hasNames ? nextDraft.accessibilityText(parent.language) : nil
+            tv.rebuildAccessibilityCustomActions()
+            lastSyncedDraft = nextDraft
+            updateActiveTriggerHighlight(in: tv, draft: nextDraft)
+            tv.invalidateIntrinsicContentSize()
+
+            let cursor = tv.selectedRange.location
+            if parent.draft != nextDraft {
+                parent.draft = nextDraft
+            }
+            if parent.cursorOffset != cursor {
+                parent.cursorOffset = cursor
+            }
+        }
+
+        // MARK: - UITextViewDelegate
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.isFocused {
+                parent.isFocused = true
+            }
+            if !parent.hasTouched {
+                parent.hasTouched = true
+            }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.isFocused {
+                parent.isFocused = false
+            }
+        }
+
+        func textView(
+            _ textView: UITextView,
+            shouldChangeTextIn range: NSRange,
+            replacementText text: String
+        ) -> Bool {
+            guard let tv = textView as? InlineComposerUITextView else { return true }
+            if tv.markedTextRange != nil {
+                return true
+            }
+            if text == "\n" {
+                if parent.onSelectHighlightedAutocomplete() {
+                    return false
+                }
+                if tryCommitKnownName(in: tv, triggerChar: "\n") {
+                    return false
+                }
+                return true
+            }
+            if text == " " {
+                if tryCommitKnownName(in: tv, triggerChar: " ") {
+                    return false
+                }
+                return true
+            }
+            // Catch programmatic / system pastes that route through shouldChangeTextIn instead of paste(_:)
+            if text.count > 1, !parent.isVoiceActive,
+               let extraction = LongText.extractLongPaste(
+                   previous: "",
+                   updated: text,
+                   columns: LongText.defaultColumns,
+                   limit: LongTextDeviceThreshold.lineLimit
+               ) {
+                parent.onPasteLongText(extraction.card.text)
+                if !extraction.remainingText.isEmpty {
+                    insertParsedText(extraction.remainingText, in: tv)
+                }
+                return false
+            }
+            return true
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            guard !isApplyingProgrammaticUpdate,
+                  let tv = textView as? InlineComposerUITextView else { return }
+            if !parent.hasTouched {
+                parent.hasTouched = true
+            }
+            // While IME composing Chinese/Pinyin, update live text without converting any token to a name.
+            if tv.markedTextRange != nil {
+                tv.invalidateIntrinsicContentSize()
+                return
+            }
+            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            applyTypingAttributes(to: tv, bodyFont: bodyFont)
+            publishLiveState(from: tv)
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard !isApplyingProgrammaticUpdate,
+                  let tv = textView as? InlineComposerUITextView else { return }
+            if tv.markedTextRange != nil { return }
+            let cursor = tv.selectedRange.location
+            if parent.cursorOffset != cursor {
+                parent.cursorOffset = cursor
+            }
+            let draft = extractDraft(from: tv)
+            updateActiveTriggerHighlight(in: tv, draft: draft)
+        }
     }
 }
 #endif

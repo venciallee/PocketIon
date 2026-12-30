@@ -2994,10 +2994,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Typing a prompt into automation-prompt-input must reveal btn-create-automation-inline"
         )
         createInlineButton.tap()
-        let workflowChip = app.buttons["composer-workflow-chip"]
+        let draftInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(
-            workflowChip.waitForExistence(timeout: 5),
-            "Draft composer must display the removable 'automation' workflow chip"
+            waitUntilCondition(timeout: 5) {
+                ((draftInput.value as? String) ?? "").contains("/automation")
+            },
+            "Draft composer must display /automation inline inside the composer field"
         )
         let draftCard = app.descendants(matching: .any)["chat-pending-draft-card"].firstMatch
         XCTAssertTrue(
@@ -3997,37 +3999,60 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(fileRow.waitForExistence(timeout: 6), "Bare '@' on Local Desktop must load Recently opened file via SearchWorkspaceFiles")
         attachScreenshot(named: "07b_Live_Home_Mention_Browse_And_Files")
 
-        // Select workspace rule AGENTS.md directly from the unified flat list -> attaches `@rule:AGENTS.md` chip
+        // Select workspace rule AGENTS.md directly from the unified flat list -> inserts inline rule name
         let ruleRow = app.buttons["mention-row-rule:AGENTS.md"].firstMatch
         XCTAssertTrue(ruleRow.waitForExistence(timeout: 4), "Unified mention list must display workspace rule AGENTS.md")
         ruleRow.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@rule:AGENTS.md"].waitForExistence(timeout: 4), "Selecting rule must attach @rule:AGENTS.md chip")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((composerInput.value as? String) ?? "").contains("AGENTS.md")
+            },
+            "Selecting rule must insert AGENTS.md inline in the composer"
+        )
 
-        // Attach Plugin via `@Git`, then tap chip to verify removal while immediately visible onscreen
+        // Insert Plugin via `@Git`, then Backspace over the trailing space + inline name to remove it
         composerInput.typeText("@Git")
         let pluginRow = app.buttons["mention-row-plugin:plugin-github"].firstMatch
         XCTAssertTrue(pluginRow.waitForExistence(timeout: 4))
         pluginRow.tap()
-        let pluginChip = app.buttons["composer-chip-@GitHub"].firstMatch
-        XCTAssertTrue(pluginChip.waitForExistence(timeout: 4))
-        pluginChip.tap()
-        XCTAssertTrue(waitForNonExistence(pluginChip, timeout: 4), "Tapping an attached @ chip must remove it")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((composerInput.value as? String) ?? "").contains("GitHub")
+            },
+            "Selecting plugin must insert GitHub inline"
+        )
+        composerInput.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                !(((composerInput.value as? String) ?? "").contains("GitHub"))
+            },
+            "Backspace behind an inline name must remove the entire plugin name"
+        )
 
         // Attach File via `@man`
         composerInput.tap()
         composerInput.typeText("@man")
         XCTAssertTrue(fileRow.waitForExistence(timeout: 6), "Typing '@man' must return manager.go via SearchWorkspaceFiles")
         fileRow.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@manager.go"].waitForExistence(timeout: 4), "Selecting file must attach @manager.go chip")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((composerInput.value as? String) ?? "").contains("manager.go")
+            },
+            "Selecting file must insert manager.go inline"
+        )
 
         // Attach Conversation via `@Sam`
         composerInput.typeText("@Sam")
         let convRow = app.buttons["mention-row-conv:cid-sample-review"].firstMatch
         XCTAssertTrue(convRow.waitForExistence(timeout: 4))
         convRow.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@Sample Tag Code Review"].waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((composerInput.value as? String) ?? "").contains("Sample Tag Code Review")
+            }
+        )
 
-        // Complete prompt & send -> verify server received `/plan /grill-me audit auth` + all 3 typed mention items
+        // Complete prompt & send -> verify server received ordered items with /plan, /grill-me, rules, file, conversation, and audit auth
         composerInput.typeText("audit auth")
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
         sendButton.tap()
@@ -4038,7 +4063,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let sentComboVerified = waitUntilCondition(timeout: 6.0) {
             server.sentMessageBodiesSnapshot().contains { body in
-                body.contains("/plan /grill-me audit auth")
+                body.contains("plan")
+                    && body.contains("grill-me")
+                    && body.contains("audit auth")
                     && body.contains("manager.go")
                     && (body.contains("\"rule\"") || body.contains("rule_mention") || body.contains("ruleMention"))
                     && (body.contains("\"conversation\"") || body.contains("conversation_mention") || body.contains("conversationMention"))
@@ -4051,8 +4078,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "07c_Live_Chat_Sent_Slash_And_Mentions")
 
-        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and a folder mention. `/new` clearing the
-        // attached chips is covered by MentionAutocompleteEngineTests.
+        // 4. Active Chat `/` & `@` E2E: `/compact`, attachment-only send, and a folder mention.
         let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
         chatInput.tap()
@@ -4061,11 +4087,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(compactRow.waitForExistence(timeout: 4), "Active Chat must expose /compact in floating slash popup")
         compactRow.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
-        // A picked command is a chip: clearing the text leaves it, its ✕ takes it away.
-        let removeCompact = app.buttons["Remove /compact"].firstMatch
-        XCTAssertTrue(removeCompact.waitForExistence(timeout: 4), "/compact must become a chip")
-        removeCompact.tap()
-        XCTAssertTrue(waitForNonExistence(removeCompact, timeout: 4))
+        // A picked command lives inline: Backspace over the trailing space and the inline name takes all of it away.
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((chatInput.value as? String) ?? "").contains("/compact")
+            },
+            "/compact must appear inline in the field"
+        )
+        chatInput.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                !(((chatInput.value as? String) ?? "").contains("/compact"))
+            }
+        )
 
         // Attachment-only send (empty text + `@README.md` chip)
         clearComposerText(chatInput)
@@ -4116,7 +4150,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
             )
         }
         readmeRow.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@README.md"].waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((chatInput.value as? String) ?? "").contains("README.md")
+            }
+        )
         let countBeforeAttachOnly = server.sentMessageBodiesSnapshot().count
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
         sendButton.tap()
@@ -4124,17 +4162,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
             let bodies = server.sentMessageBodiesSnapshot()
             guard bodies.count > countBeforeAttachOnly else { return false }
             let latest = bodies.last ?? ""
-            return latest.contains("Inspect attached context: @README.md") && latest.contains("README.md")
+            return latest.contains("README.md")
         }
-        XCTAssertTrue(attachOnlySent, "Sending with only an attached @ mention chip must dispatch fallback context prompt + file item")
+        XCTAssertTrue(attachOnlySent, "Sending with only an inline @ mention must dispatch file item")
 
-        // Folder mention (`@tag/` -> `Kind.folder`) attach + live send wire verification
+        // Folder mention (`@tag/` -> `Kind.folder`) inline insert + live send wire verification
         focusComposerInput(chatInput, in: app)
         chatInput.typeText("@tag/")
         let folderRow = app.buttons["mention-row-file:internal/tag/"].firstMatch
         XCTAssertTrue(folderRow.waitForExistence(timeout: 6), "Typing '@tag/' must list folder internal/tag/ via SearchWorkspaceFiles")
         folderRow.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@tag/"].waitForExistence(timeout: 4), "Selecting folder must attach @tag/ chip")
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((chatInput.value as? String) ?? "").contains("tag/")
+            },
+            "Selecting folder must insert tag/ inline"
+        )
         chatInput.typeText("check folder")
         let countBeforeFolderSend = server.sentMessageBodiesSnapshot().count
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
@@ -4189,13 +4232,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let cloudRuleRow = app.buttons["mention-row-rule:AGENTS.md"].firstMatch
         XCTAssertTrue(cloudRuleRow.waitForExistence(timeout: 4), "Cloud mention popup must expose @rule:AGENTS.md")
         cloudRuleRow.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@rule:AGENTS.md"].waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((chatInput.value as? String) ?? "").contains("AGENTS.md")
+            }
+        )
 
         chatInput.typeText("@Sam")
         let cloudConvRowItem = app.buttons["mention-row-conv:cid-sample-review"].firstMatch
         XCTAssertTrue(cloudConvRowItem.waitForExistence(timeout: 4), "Cloud mention popup must expose conversation mention")
         cloudConvRowItem.tap()
-        XCTAssertTrue(app.buttons["composer-chip-@Sample Tag Code Review"].waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 4) {
+                ((chatInput.value as? String) ?? "").contains("Sample Tag Code Review")
+            }
+        )
 
         chatInput.typeText("cloud steer")
         let countBeforeCloudQueue = server.sentMessageBodiesSnapshot().count

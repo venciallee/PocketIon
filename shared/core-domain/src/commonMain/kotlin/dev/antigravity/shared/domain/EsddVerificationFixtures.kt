@@ -541,14 +541,23 @@ public object EsddVerificationFixtures {
         ),
     )
 
-    public val initialComposerChips: List<ComposerAttachmentChip> = listOf(
-        ComposerAttachmentChip(
-            id = "chip-ratelimit",
-            kind = ComposerAttachmentChip.Kind.FILE_MENTION,
-            label = "@ratelimit.go",
-            targetUri = "file:///Users/dev/code/ledger-svc/internal/middleware/ratelimit.go",
-        ),
-    )
+    public val initialComposerDraft: dev.antigravity.shared.model.ComposerDraft =
+        dev.antigravity.shared.model.ComposerDraft.of(
+            listOf(
+                dev.antigravity.shared.model.ComposerDraftPart.Text("Use 1000/s in "),
+                dev.antigravity.shared.model.ComposerDraftPart.Name(
+                    dev.antigravity.shared.model.ComposerNameRef(
+                        kind = dev.antigravity.shared.model.PromptCapsuleKind.FILE,
+                        label = "ratelimit.go",
+                        address = "file:///Users/dev/code/ledger-svc/internal/middleware/ratelimit.go",
+                        scopeKind = dev.antigravity.shared.model.ContextScopeKind.FILE,
+                    ),
+                ),
+                dev.antigravity.shared.model.ComposerDraftPart.Text(" instead, staging is smaller than prod."),
+            ),
+        )
+
+    public val initialComposerChips: List<ComposerAttachmentChip> = emptyList()
 
     public val questionSteps: List<StructuredQuestionStepItem> = listOf(
         StructuredQuestionStepItem(
@@ -1090,7 +1099,7 @@ public object EsddVerificationFixtures {
             activeQuestionStepIndex = 1,
         )
         coordinator.chatStore.setActiveCascade("cas-rate-limiter")
-        coordinator.chatStore.setDraftInputText(INITIAL_COMPOSER_DRAFT)
+        coordinator.chatStore.setDraft("cas-rate-limiter", initialComposerDraft)
         coordinator.workspaceStore.seedFixture(
             projects = projects,
             automations = demo?.automations ?: automations,

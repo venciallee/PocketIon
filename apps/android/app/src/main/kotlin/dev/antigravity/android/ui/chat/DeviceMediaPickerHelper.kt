@@ -705,23 +705,20 @@ private fun Modifier.scrollsWhenTooHigh(count: Int): Modifier {
 fun ComposerAttachmentsStrip(
     chips: List<ComposerAttachmentChip>,
     onRemoveChip: (String) -> Unit,
-    commands: List<String> = emptyList(),
-    onRemoveCommand: (String) -> Unit = {},
     isImporting: Boolean = false,
     onOpenPastedText: ((ComposerAttachmentChip) -> Unit)? = null,
     longTextLimit: Int = LongTextDeviceThreshold.rememberLimit(),
     modifier: Modifier = Modifier,
 ) {
-    val known = LocalKnownCommands.current
-    val additions = remember(chips, commands, known) {
-        commands.mapNotNull { command -> PromptCapsule.ofCommand(command, known)?.let { ComposerAddition(it, command = command) } } +
-            chips.map { ComposerAddition(UserPromptCapsuleParser.fromComposerChip(it), chip = it) }
+    val aboveChips = remember(chips) { chips.filter { it.isAboveTextAttachment } }
+    val additions = remember(aboveChips) {
+        aboveChips.map { ComposerAddition(UserPromptCapsuleParser.fromComposerChip(it), chip = it) }
     }
     val colors = LocalAntigravityColors.current
     val style = LocalPocketIonStyle.current
     val lang = LocalAppLanguage.current
-    val imageChips = remember(chips) {
-        chips.filter {
+    val imageChips = remember(aboveChips) {
+        aboveChips.filter {
             it.kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT && !it.inlinePayload.isNullOrBlank()
         }
     }
@@ -755,14 +752,8 @@ fun ComposerAttachmentsStrip(
         whenEmpty = { if (isImporting) flow {} },
         container = flow,
     ) { addition ->
-        val chip = addition.chip
-        if (chip == null) {
-            PromptCapsuleChip(
-                capsule = addition.capsule,
-                onRemove = { addition.command?.let(onRemoveCommand) },
-                modifier = Modifier.testTag("composer-workflow-chip"),
-            )
-        } else if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) {
+        val chip = addition.chip ?: return@ComingAndGoing
+        if (chip.kind == ComposerAttachmentChip.Kind.PASTED_TEXT) {
             val pastedText = remember(chip.id, chip.inlinePayload) {
                 chip.decodedPastedText().orEmpty()
             }

@@ -202,6 +202,88 @@ public enum SlashCommandPromptEncoder: Sendable {
         ])
     }
 
+    /// Builds an enriched `TextOrScopeItem` for an inline `ComposerNameRef`
+    /// (command, skill, workflow, or MCP prompt), looking up live wire metadata from `knownSlashCommands`.
+    public static func makeNameSlashCommandScopeItem(
+        ref: ComposerNameRef,
+        knownSlashCommands: [SlashCommandItem] = []
+    ) -> JSONValue? {
+        var cmdName = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cmdName.hasPrefix("/") || cmdName.hasPrefix("@") {
+            cmdName = String(cmdName.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let rawAddr = ref.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawName = cmdName.isEmpty ? rawAddr : cmdName
+        guard !rawName.isEmpty else { return nil }
+
+        let lookup = buildLookup(from: knownSlashCommands)
+        let matched = lookup["/\(rawName.lowercased())"]
+            ?? (!rawAddr.isEmpty && !rawAddr.contains("/") ? lookup["/\(rawAddr.lowercased())"] : nil)
+        let resolvedName = matched?.resolvedWireName ?? rawName
+
+        let cmdType: String = {
+            if let explicit = matched?.slashCommandType?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            return (ref.kind == .skill || matched?.isSkillSection == true)
+                ? "SLASH_COMMAND_TYPE_SKILL"
+                : "SLASH_COMMAND_TYPE_SYSTEM"
+        }()
+
+        let addrPath: String? = {
+            if rawAddr.lowercased().hasPrefix("file://") {
+                let normalized = RemoteFolderPathUtils.fileUriToPath(rawAddr).trimmingCharacters(in: .whitespacesAndNewlines)
+                return normalized.isEmpty ? nil : normalized
+            }
+            return rawAddr.hasPrefix("/") ? rawAddr : nil
+        }()
+        let definitionPath: String? = {
+            if let matchedPath = matched?.definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines), !matchedPath.isEmpty {
+                return matchedPath
+            }
+            return addrPath
+        }()
+
+        let modelFacingText: String? = {
+            if let matchedMft = matched?.resolvedModelFacingText, !matchedMft.isEmpty {
+                return matchedMft
+            }
+            if cmdType.uppercased().contains("SKILL"), let definitionPath, !definitionPath.isEmpty {
+                return "<SKILL>The user requested you read and use the \"\(resolvedName)\" skill. The path to the skill file is:\n\(definitionPath)</SKILL>"
+            }
+            return nil
+        }()
+
+        let displayName: String? = {
+            if let title = matched?.title.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                return title
+            }
+            return cmdName.isEmpty ? nil : cmdName
+        }()
+
+        var info: [String: JSONValue] = [
+            "name": .string(resolvedName),
+            "type": .string(cmdType)
+        ]
+        if let modelFacingText, !modelFacingText.isEmpty {
+            info["modelFacingText"] = .string(modelFacingText)
+        }
+        if let definitionPath, !definitionPath.isEmpty {
+            info["definitionPath"] = .string(definitionPath)
+        }
+        if let displayName, !displayName.isEmpty {
+            info["displayName"] = .string(displayName)
+        }
+
+        return .object([
+            "item": .object([
+                "slashCommand": .object([
+                    "info": .object(info)
+                ])
+            ])
+        ])
+    }
+
     /// Builds an enriched `TextOrScopeItem` for an attached `.skill` or `.action` chip,
     /// returning `nil` if the command was already emitted inline (deduped by lowercased name).
     public static func makeAttachmentSlashCommandScopeItem(

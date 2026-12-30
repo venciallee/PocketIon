@@ -108,8 +108,8 @@ class AddContextFolderStatesTest {
         composeRule.onNodeWithTag("btn-ctx-select-current-folder").assertIsOff().performClick().assertIsOn()
         composeRule.onNodeWithTag("btn-add-context-apply").performClick()
         composeRule.waitForIdle()
-        val added = host.coordinator.workspaceStore.state.value.attachedComposerChips
-        assertTrue("added: $added", added.any { it.targetUri?.trimEnd('/') == "$ROOT/docs" })
+        val added = host.coordinator.chatState.value.draft.names
+        assertTrue("added: $added", added.any { it.address.trimEnd('/') == "$ROOT/docs" })
     }
 
     @Test

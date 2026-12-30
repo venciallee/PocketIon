@@ -78,7 +78,11 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import androidx.compose.ui.text.TextRange
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
+import dev.antigravity.android.ui.chat.ComposerInlineTextField
+import dev.antigravity.android.ui.chat.LocalKnownCommands
+import dev.antigravity.shared.model.ComposerDraft
 import dev.antigravity.android.ui.chat.ComposerModelAssistChip
 import dev.antigravity.android.ui.chat.ComposerModelLine
 import dev.antigravity.android.ui.chat.ComposerModelRoom
@@ -150,7 +154,14 @@ fun AndroidShareIntakeScreen(
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
 
     val hasSubject = !payload.subject.isNullOrBlank()
-    var draftText by rememberSaveable(payload) { mutableStateOf(formatSharedPayloadForDraft(payload)) }
+    val knownCommands = LocalKnownCommands.current
+    var shareDraft by remember(payload) {
+        mutableStateOf(ComposerDraft.plain(formatSharedPayloadForDraft(payload)))
+    }
+    var shareSelection by remember(payload) {
+        mutableStateOf(TextRange(shareDraft.toInlineTextSnapshot().text.length))
+    }
+    val draftText = shareDraft.plainText
     // The shared files only: what is attached to the draft of another conversation stays there.
     val files = remember(payload) { SharedFiles(awaitsSharedFiles = payload.uris.isNotEmpty()) }
     var hostMenuExpanded by remember { mutableStateOf(false) }
@@ -244,7 +255,7 @@ fun AndroidShareIntakeScreen(
         )
     }
 
-    val canSend = !isSending && !files.isLoading && (draftText.isNotBlank() || files.chips.isNotEmpty())
+    val canSend = !isSending && !files.isLoading && (!shareDraft.isBlank || files.chips.isNotEmpty())
 
     fun submitSharedConversation() {
         if (!canSend) return
@@ -281,7 +292,8 @@ fun AndroidShareIntakeScreen(
             branchName = selectedBranch.takeIf { it.isNotBlank() },
             localProjectId = if (isCloudProject) null else selectedProject?.localProjectId,
         )
-        coordinator.chatStore.setHomeDraftInputText("")
+        val draftParts = if (shareDraft.hasNames) shareDraft.parts else emptyList()
+        coordinator.chatStore.setHomeDraft(ComposerDraft.EMPTY)
         onOpenConversation(draftId)
         // This page closes now, so the send must not end with it.
         (sendScope ?: scope).launch(start = CoroutineStart.UNDISPATCHED) {
@@ -304,6 +316,7 @@ fun AndroidShareIntakeScreen(
                     instanceUuidOverride = targetOriginUuid,
                     isOptimisticDraft = true,
                     localProjectId = if (isCloudProject) null else selectedProject?.localProjectId,
+                    draftParts = draftParts,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -642,31 +655,23 @@ fun AndroidShareIntakeScreen(
                 isExpanded = true,
                 isUnderChips = files.chips.isNotEmpty() || files.isLoading,
             ) {
-                BasicTextField(
-                    value = draftText,
-                    onValueChange = { draftText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 96.dp, max = 220.dp)
-                        .verticalScroll(rememberScrollState())
-                        .focusRequester(focusRequester)
-                        .testTag("share-composer-input"),
-                    textStyle = type.bodyLarge.copy(
-                        color = colors.inkReading,
-                        lineHeight = 22.4.sp,
-                    ),
-                    cursorBrush = SolidColor(colors.statusRunning),
-                    visualTransformation = visualTransformation,
-                    decorationBox = { innerTextField ->
-                        if (draftText.isEmpty()) {
-                            Text(
-                                text = tr("Add instructions or review shared text…", "补充说明或编辑分享内容…"),
-                                style = type.bodyLarge,
-                                color = colors.inkMuted,
-                            )
-                        }
-                        innerTextField()
+                ComposerInlineTextField(
+                    draft = shareDraft,
+                    selection = shareSelection,
+                    onDraftAndSelectionChange = { nextDraft, nextSelection ->
+                        shareDraft = nextDraft
+                        shareSelection = nextSelection
                     },
+                    isExpanded = true,
+                    minHeight = 96.dp,
+                    placeholder = tr("Add instructions or review shared text…", "补充说明或编辑分享内容…"),
+                    focusRequester = focusRequester,
+                    knownCommands = knownCommands,
+                    maxLines = 10,
+                    testTagName = "share-composer-input",
+                    modifier = Modifier
+                        .heightIn(min = 96.dp, max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
                 )
             }
             ComposerModelLine(modelParts, modelTestTag = "share-btn-model", onOpenModel = { isModelListOpen = true })

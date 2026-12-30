@@ -36,9 +36,10 @@ class FailedSendRetryTest {
     private val cascadeId = "demo-retry-chat"
     private val file = ComposerAttachmentChip(
         id = "file-1",
-        kind = ComposerAttachmentChip.Kind.FILE_MENTION,
-        label = "First.md",
-        targetUri = "file:///Users/dev/demo/First.md",
+        kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+        label = "First.png",
+        targetUri = "attachment://photo/file-1/First.png",
+        inlinePayload = "AAAA",
     )
     private val storage = InMemoryProjectionStorage()
     private val store = CascadeChatDomainStore(storage, preferencesStore = InMemoryPreferencesStore())

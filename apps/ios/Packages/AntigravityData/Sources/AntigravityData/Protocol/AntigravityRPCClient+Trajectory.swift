@@ -6877,13 +6877,40 @@ extension AntigravityRPCClient {
     public static func buildUserCascadeMessagePayloadItems(
         message: String,
         attachments: [ComposerAttachmentChip] = [],
-        knownSlashCommands: [SlashCommandItem] = []
+        knownSlashCommands: [SlashCommandItem] = [],
+        draftParts: [ComposerDraftPart] = []
     ) -> (items: [JSONValue], mediaItems: [JSONValue]) {
         let pastedTexts = attachments.compactMap(\.decodedPastedText)
         let assembled = LongText.assemblePrompt(typedText: message, pastedTexts: pastedTexts)
         var items: [JSONValue] = assembled.pastedTextItems.map { .object(["text": .string($0)]) }
         var emittedSlashCommandNamesLower: Set<String> = []
-        if !assembled.hasPastedTexts || !assembled.typedText.isEmpty {
+        var emittedInlineAddresses: Set<String> = []
+        var emittedInlineLabels: Set<String> = []
+        if !draftParts.isEmpty {
+            for part in draftParts {
+                switch part {
+                case .text(let value):
+                    guard !value.isEmpty else { continue }
+                    let encodedPrompt = SlashCommandPromptEncoder.encodeMessageItems(
+                        message: value,
+                        knownSlashCommands: knownSlashCommands
+                    )
+                    items.append(contentsOf: encodedPrompt.items)
+                    emittedSlashCommandNamesLower.formUnion(encodedPrompt.matchedCommandNamesLowercased)
+                case .name(let ref):
+                    if !ref.address.isEmpty { emittedInlineAddresses.insert(ref.address.lowercased()) }
+                    emittedInlineLabels.insert(ref.label.lowercased())
+                    emittedInlineLabels.insert(ref.copyToken.lowercased())
+                    items.append(
+                        encodeInlineNameScopeItem(
+                            ref: ref,
+                            knownSlashCommands: knownSlashCommands,
+                            emittedSlashCommandNamesLower: &emittedSlashCommandNamesLower
+                        )
+                    )
+                }
+            }
+        } else if !assembled.hasPastedTexts || !assembled.typedText.isEmpty {
             let encodedPrompt = SlashCommandPromptEncoder.encodeMessageItems(
                 message: assembled.hasPastedTexts ? assembled.typedText : message,
                 knownSlashCommands: knownSlashCommands
@@ -6895,6 +6922,16 @@ extension AntigravityRPCClient {
         for chip in attachments {
             if chip.isPastedText {
                 continue
+            }
+            if !draftParts.isEmpty && chip.isInlineName {
+                let addr = chip.targetUri.lowercased()
+                let cleanLabel = chip.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let noAt = cleanLabel.hasPrefix("@") ? String(cleanLabel.dropFirst()).lowercased() : cleanLabel.lowercased()
+                if (!addr.isEmpty && emittedInlineAddresses.contains(addr))
+                    || emittedInlineLabels.contains(noAt)
+                    || emittedInlineLabels.contains(cleanLabel.lowercased()) {
+                    continue
+                }
             }
             if let b64 = chip.inlineBase64Data, !b64.isEmpty {
                 let resolvedMime: String = {
@@ -7032,6 +7069,72 @@ extension AntigravityRPCClient {
         return (items: items, mediaItems: mediaItems)
     }
 
+    private static func encodeInlineNameScopeItem(
+        ref: ComposerNameRef,
+        knownSlashCommands: [SlashCommandItem],
+        emittedSlashCommandNamesLower: inout Set<String>
+    ) -> JSONValue {
+        let uri = ref.address.isEmpty ? ref.label : ref.address
+        switch ref.kind {
+        case .slashCommand, .skill, .mcp:
+            if let scopeItem = SlashCommandPromptEncoder.makeNameSlashCommandScopeItem(
+                ref: ref,
+                knownSlashCommands: knownSlashCommands
+            ) {
+                let clean = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bare = clean.hasPrefix("/") ? String(clean.dropFirst()) : clean
+                emittedSlashCommandNamesLower.insert(bare.lowercased())
+                return scopeItem
+            }
+            return .object(["text": .string(ref.copyToken)])
+        case .file:
+            return .object(["item": .object(["file": .object(["absoluteUri": .string(uri)])])])
+        case .folder:
+            return .object(["item": .object(["directory": .object(["absoluteUri": .string(uri)])])])
+        case .rule:
+            var ruleName = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ruleName.hasPrefix("@rule:") {
+                ruleName = String(ruleName.dropFirst("@rule:".count))
+            } else if ruleName.hasPrefix("@") {
+                ruleName = String(ruleName.dropFirst())
+            }
+            ruleName = ruleName.trimmingCharacters(in: .whitespacesAndNewlines)
+            var ruleObj: [String: JSONValue] = ["rulePath": .string(uri)]
+            if !ruleName.isEmpty { ruleObj["ruleName"] = .string(ruleName) }
+            return .object(["item": .object(["rule": .object(ruleObj)])])
+        case .conversation:
+            var convTitle = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if convTitle.hasPrefix("@") { convTitle = String(convTitle.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
+            var convObj: [String: JSONValue] = ["id": .string(uri)]
+            if !convTitle.isEmpty { convObj["title"] = .string(convTitle) }
+            return .object(["item": .object(["conversation": .object(convObj)])])
+        case .plugin:
+            var displayName = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if displayName.hasPrefix("@") { displayName = String(displayName.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
+            let rawPluginName = uri.hasPrefix("plugin://")
+                ? String(uri.dropFirst("plugin://".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                : uri.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pluginName = rawPluginName.isEmpty ? displayName : rawPluginName
+            var pluginObj: [String: JSONValue] = [
+                "name": .string(pluginName),
+                "path": .string(uri)
+            ]
+            if !displayName.isEmpty { pluginObj["displayName"] = .string(displayName) }
+            return .object(["item": .object(["plugin": .object(pluginObj)])])
+        case .terminal:
+            let procId = uri.hasPrefix("terminal://")
+                ? String(uri.dropFirst("terminal://".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                : uri.trimmingCharacters(in: .whitespacesAndNewlines)
+            let termName = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            var termObj: [String: JSONValue] = [:]
+            if !procId.isEmpty { termObj["processId"] = .string(procId) }
+            if !termName.isEmpty { termObj["name"] = .string(termName) }
+            return .object(["item": .object(["terminal": .object(termObj)])])
+        default:
+            return .object(["text": .string(ref.copyToken)])
+        }
+    }
+
     public func sendUserCascadeMessage(
         cascadeId: String,
         message: String,
@@ -7046,7 +7149,8 @@ extension AntigravityRPCClient {
         instanceUuidOverride: String? = nil,
         deliveryStrategy: MessageDeliveryStrategy = .unspecified,
         clientMessageId: String? = nil,
-        knownSlashCommands: [SlashCommandItem] = []
+        knownSlashCommands: [SlashCommandItem] = [],
+        draftParts: [ComposerDraftPart] = []
     ) async throws {
         let resolvedClientMessageId: String? = {
             if let explicit = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
@@ -7057,7 +7161,8 @@ extension AntigravityRPCClient {
         let encodedPayload = Self.buildUserCascadeMessagePayloadItems(
             message: message,
             attachments: attachments,
-            knownSlashCommands: knownSlashCommands
+            knownSlashCommands: knownSlashCommands,
+            draftParts: draftParts
         )
         let items = encodedPayload.items
         let mediaItems = encodedPayload.mediaItems

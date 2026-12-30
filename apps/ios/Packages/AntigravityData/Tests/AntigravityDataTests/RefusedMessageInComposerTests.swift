@@ -9,9 +9,10 @@ struct RefusedMessageInComposerTests {
     private let refusal = AntigravityRPCError.httpError(statusCode: 400, body: "rejected")
     private let file = ComposerAttachmentChip(
         id: "file-1",
-        kind: .fileMention,
-        label: "First.md",
-        targetUri: "file:///Users/dev/demo/First.md"
+        kind: .imageScreenshot,
+        label: "First.png",
+        targetUri: "attachment://photo/file-1/First.png",
+        inlineBase64Data: "AAAA"
     )
 
     /// A conversation that is open, on a computer that answers every message with `error`.
@@ -123,7 +124,7 @@ struct RefusedMessageInComposerTests {
         send(message, files: [file], in: store)
         await store.finishPendingSends()
 
-        #expect(store.boxText(of: store.composerDraftText, onHome: false).picked == ["/plan"])
+        #expect(store.composerDraft.names.map(\.copyToken) == ["/plan"])
         store.editFailedSend(for: fixture.cascadeId)
         #expect(store.composerDraftText.trimmingCharacters(in: .whitespaces) == message)
         #expect(store.composerAttachments == [file])

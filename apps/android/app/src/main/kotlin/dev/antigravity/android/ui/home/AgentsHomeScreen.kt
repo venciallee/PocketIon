@@ -191,6 +191,7 @@ import dev.antigravity.android.ui.chat.ComposerActionSlot
 import dev.antigravity.android.ui.chat.ComposerActionState
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.ComposerFieldFrame
+import dev.antigravity.android.ui.chat.ComposerInlineTextField
 import dev.antigravity.android.ui.chat.ComposerLeadingSlot
 import dev.antigravity.android.ui.chat.ComposerModelLine
 import dev.antigravity.android.ui.chat.ComposerProjectMark
@@ -200,7 +201,6 @@ import dev.antigravity.android.ui.chat.ComposerTextArea
 import dev.antigravity.android.ui.chat.LocalKnownCommands
 import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
-import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberDictationHandoff
@@ -245,7 +245,10 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ComposerAttachmentChip
-import dev.antigravity.shared.model.ComposerBoxText
+import dev.antigravity.shared.model.ActiveComposerTrigger
+import dev.antigravity.shared.model.ComposerDraft
+import dev.antigravity.shared.model.ComposerDraftPart
+import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
@@ -327,16 +330,6 @@ fun AgentsHomeScreen(
     val lang = LocalAppLanguage.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val composerWorkflowCommand by remember(coordinator) {
-        coordinator.chatState.map { it.composerWorkflowCommand }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand },
-    )
-    val pickedCommands by remember(coordinator) {
-        coordinator.chatState.map { it.pickedCommands(HOME_BOX) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.pickedCommands(HOME_BOX) },
-    )
     val failedSendCascadeIds by remember(coordinator) {
         coordinator.chatState.map { it.lastFailedSendByCascadeId.keys }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
@@ -395,30 +388,39 @@ fun AgentsHomeScreen(
         style.reducedMotion -> HomeMotion.FADE
         else -> HomeMotion.FULL
     }
-    var overrideDraftText by rememberSaveable(composerDraftOverride) {
-        mutableStateOf(composerDraftOverride ?: "")
+    var overrideDraft by remember(composerDraftOverride) {
+        mutableStateOf(ComposerDraft.plain(composerDraftOverride ?: ""))
+    }
+    var overrideSelection by remember(composerDraftOverride) {
+        mutableStateOf(TextRange((composerDraftOverride ?: "").length))
     }
     val homeDraft = rememberHomeDraft(coordinator.chatStore)
     // The page doesn't read the text and what follows from it here, only where it is shown: a letter composes the input
     // box again and not all of Home.
+    val currentHomeDraft by remember(homeDraft, composerDraftOverride) {
+        derivedStateOf { if (composerDraftOverride != null) overrideDraft else homeDraft.draft }
+    }
+    val currentHomeSelection by remember(homeDraft, composerDraftOverride) {
+        derivedStateOf { if (composerDraftOverride != null) overrideSelection else homeDraft.selection }
+    }
     val draftText by remember(homeDraft, composerDraftOverride) {
-        derivedStateOf { if (composerDraftOverride != null) overrideDraftText else homeDraft.text }
+        derivedStateOf { currentHomeDraft.plainText }
     }
-    val box by remember(homeDraft, composerDraftOverride) {
-        derivedStateOf { ComposerBoxText.of(draftText, pickedCommands) }
+    fun updateHomeDraft(updated: ComposerDraft, selection: TextRange? = null) {
+        if (composerDraftOverride != null) {
+            overrideDraft = updated
+            overrideSelection = selection ?: TextRange(updated.toInlineTextSnapshot().text.length)
+        } else {
+            homeDraft.put(updated, selection)
+        }
     }
-    fun updateHomeDraft(updated: String) {
-        if (composerDraftOverride != null) overrideDraftText = updated else homeDraft.put(updated)
-    }
-    fun updateHomeText(typed: String) {
-        val updated = box.draft(typed)
-        coordinator.chatStore.setPickedCommands(HOME_BOX, box.picked)
-        if (composerDraftOverride != null) overrideDraftText = updated else homeDraft.type(updated)
-    }
-    fun pickHomeCommand(command: SlashCommandItem) {
-        val picked = box.picking(command)
-        coordinator.chatStore.setPickedCommands(HOME_BOX, picked.picked)
-        updateHomeDraft(picked.draft())
+    fun updateHomeDraftFromEdit(nextDraft: ComposerDraft, nextSelection: TextRange) {
+        if (composerDraftOverride != null) {
+            overrideDraft = nextDraft
+            overrideSelection = nextSelection
+        } else {
+            homeDraft.type(nextDraft, nextSelection)
+        }
     }
 
     val pairedLocalHosts = remember(
@@ -462,6 +464,26 @@ fun AgentsHomeScreen(
             allProjects.firstOrNull { it.id == workspaceState.selectedProjectId }
                 ?: connectionState.defaultProject(allProjects, hostScope)
         }
+    }
+    fun pickHomeCommand(command: SlashCommandItem) {
+        val (nextDraft, nextSel) = applyHomeInlinePick(
+            draft = currentHomeDraft,
+            cursor = currentHomeSelection.end,
+            hasTouched = homeDraft.hasTouched,
+            ref = ComposerNameRef.fromSlashCommand(command),
+            replaceSlashOnly = true,
+        )
+        updateHomeDraft(nextDraft, nextSel)
+    }
+    fun pickHomeMention(candidate: dev.antigravity.shared.model.ContextCandidateItem) {
+        val (nextDraft, nextSel) = applyHomeInlinePick(
+            draft = currentHomeDraft,
+            cursor = currentHomeSelection.end,
+            hasTouched = homeDraft.hasTouched,
+            ref = ComposerNameRef.fromMentionCandidate(candidate, workspaceUri = selectedProject?.workspaceUri.orEmpty()),
+            replaceSlashOnly = false,
+        )
+        updateHomeDraft(nextDraft, nextSel)
     }
     val isCloudScopedForProjectPlaceholder = hostScope is AgentsHostFilterScope.AntigravityCloud ||
         (hostScope is AgentsHostFilterScope.AllHosts && isCloudOnlyOnline)
@@ -691,6 +713,17 @@ fun AgentsHomeScreen(
         dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
 
+    val homeActiveTrigger by remember(homeDraft, composerDraftOverride) {
+        derivedStateOf {
+            if (composerDraftOverride != null) {
+                null
+            } else {
+                val snap = currentHomeDraft.toInlineTextSnapshot()
+                ComposerDraft.activeTriggerInInlineText(snap, currentHomeSelection.end)
+            }
+        }
+    }
+
     val homeSlashMatches by remember(
         homeDraft,
         composerDraftOverride,
@@ -707,24 +740,37 @@ fun AgentsHomeScreen(
             if (composerDraftOverride != null || isSlashPopupDismissed) {
                 emptyList<SlashCommandItem>()
             } else {
-                coordinator.filteredSlashCommands(
-                    draft = if (isSlashPopupForced) "/" else draftText,
-                    isRemoteAgent = isSelectedProjectCloud,
-                    isNewConversation = true,
-                )
+                val trigger = homeActiveTrigger
+                if (!isSlashPopupForced && trigger !is ActiveComposerTrigger.Slash) {
+                    emptyList()
+                } else {
+                    val snap = currentHomeDraft.toInlineTextSnapshot()
+                    val filterDraft = if (isSlashPopupForced) {
+                        val prefix = currentHomeDraft.plainText.trimEnd()
+                        if (prefix.isEmpty()) "/" else "$prefix /"
+                    } else {
+                        val slashTrigger = trigger as ActiveComposerTrigger.Slash
+                        ComposerDraft.copyTextInInlineText(snap, 0, slashTrigger.endExclusive)
+                    }
+                    coordinator.filteredSlashCommands(
+                        draft = filterDraft,
+                        isRemoteAgent = isSelectedProjectCloud,
+                        isNewConversation = true,
+                    )
+                }
             }
         }
     }
 
     // Stays open while a `/query` is typed on, also when nothing matches it.
-    val homeSlashQuery by remember(homeDraft, composerDraftOverride) {
+    val homeSlashQuery by remember(homeDraft, composerDraftOverride, isSlashPopupForced) {
         derivedStateOf {
-            if (isSlashPopupForced) "" else SlashCommandItem.activeSlashContext(draftText)?.query.orEmpty()
+            if (isSlashPopupForced) "" else (homeActiveTrigger as? ActiveComposerTrigger.Slash)?.query.orEmpty()
         }
     }
     val isHomeSlashPopupOpen = composerDraftOverride == null &&
         !isSlashPopupDismissed &&
-        (homeSlashMatches.isNotEmpty() || homeSlashQuery.isNotEmpty())
+        (isSlashPopupForced || homeActiveTrigger is ActiveComposerTrigger.Slash)
     LaunchedEffect(
         isHomeSlashPopupOpen,
         isSelectedProjectCloud,
@@ -763,7 +809,12 @@ fun AgentsHomeScreen(
             if (composerDraftOverride != null || isMentionPopupDismissed || isHomeSlashPopupOpen) {
                 null
             } else {
-                dev.antigravity.shared.model.MentionContextEngine.activeMentionContext(draftText)
+                (homeActiveTrigger as? ActiveComposerTrigger.Mention)?.let { trigger ->
+                    dev.antigravity.shared.model.MentionMatchContext(
+                        query = trigger.query,
+                        tokenStartIndex = trigger.start,
+                    )
+                }
             }
         }
     }
@@ -784,7 +835,7 @@ fun AgentsHomeScreen(
             isFeedbackSheetOpen = true
             return true
         }
-        updateHomeDraft("")
+        updateHomeDraft(ComposerDraft.EMPTY, TextRange.Zero)
         when (cmd.command.lowercase()) {
             "/model" -> onOpenModelPicker()
             "/permissions" -> onOpenPermissionsPreset(isSelectedProjectCloud)
@@ -796,19 +847,19 @@ fun AgentsHomeScreen(
 
     fun submitHomePrompt() {
         voiceController.stopRecording()
-        val workflowCommand = coordinator.chatState.value.composerWorkflowCommand
-        val text = PromptCapsule.messageOf(workflowCommand, draftText.trim())
+        val submittedDraft = currentHomeDraft
+        val text = submittedDraft.plainText.trim()
+        val draftParts = if (submittedDraft.hasNames) submittedDraft.parts else emptyList()
         val attachments = workspaceState.attachedComposerChips
-        if (text.isEmpty() && attachments.isEmpty()) return
-        if (workflowCommand == null) {
+        if (submittedDraft.isBlank && attachments.isEmpty()) return
+        if (!submittedDraft.hasNames) {
             val clientAction = SlashCommandItem.matchImmediateClientAction(text)
             if (clientAction != null && handleHomeClientSlashAction(clientAction, rawDraftForArgs = text)) {
                 return
             }
         }
-        coordinator.chatStore.setComposerWorkflowCommand(null)
         if (coordinator.isVerificationMode) {
-            updateHomeDraft("")
+            updateHomeDraft(ComposerDraft.EMPTY, TextRange.Zero)
             coordinator.workspaceStore.clearComposerChips()
             val target = if (coordinator.isInteractiveDemoMode) {
                 coordinator.startDemoConversation(
@@ -833,6 +884,7 @@ fun AgentsHomeScreen(
                         isCloud = isSelectedProjectCloud,
                         permissionPreset = activePermissionPreset,
                         isOptimisticDraft = false,
+                        draftParts = draftParts,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -895,7 +947,7 @@ fun AgentsHomeScreen(
             branchName = resolvedBranchNameForSend,
             localProjectId = if (isSelectedProjectCloud) null else selectedProject?.localProjectId,
         )
-        updateHomeDraft("")
+        updateHomeDraft(ComposerDraft.EMPTY, TextRange.Zero)
         coordinator.workspaceStore.clearComposerChips()
         // Navigate to the newly created draft BEFORE launching `sendMessage` so a fast `StartCascade`
         // migration on the background thread cannot be overwritten back to `draftId` by `openConversation`.
@@ -919,6 +971,7 @@ fun AgentsHomeScreen(
                     localProjectId = if (isSelectedProjectCloud) null else selectedProject?.localProjectId,
                     selectedBranchName = resolvedBranchNameForSend,
                     createNewWorktree = shouldCreateNewWorktreeForSend,
+                    draftParts = draftParts,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -2129,14 +2182,15 @@ fun AgentsHomeScreen(
                         }
                         val homeDictationHandoff = rememberDictationHandoff(homeInputFocusRequester)
                         val isHomeVoiceActive = voiceController.isVoiceSessionUiActive
-                        val hasHomeContent = draftText.isNotBlank() ||
-                            workspaceState.attachedComposerChips.isNotEmpty() ||
-                            !composerWorkflowCommand.isNullOrBlank()
+                        val homeAboveChips = remember(workspaceState.attachedComposerChips) {
+                            workspaceState.attachedComposerChips.filter { it.isAboveTextAttachment }
+                        }
+                        val hasHomeContent = !currentHomeDraft.isBlank || homeAboveChips.isNotEmpty()
                         val isHomeComposerExpanded = isHomeVoiceActive || isComposerExpandedState(
                             isInputFocused = isHomeInputFocused,
-                            draftText = draftText,
-                            hasAttachments = workspaceState.attachedComposerChips.isNotEmpty(),
-                            workflowCommand = composerWorkflowCommand,
+                            draftText = if (currentHomeDraft.isEmpty) "" else draftText.ifEmpty { "x" },
+                            hasAttachments = homeAboveChips.isNotEmpty() || currentHomeDraft.hasNames,
+                            workflowCommand = null,
                         )
                         val homeVoiceContextHint = remember(draftText, scopedSummaries) {
                             buildList {
@@ -2153,12 +2207,6 @@ fun AgentsHomeScreen(
                             "输入任何问题，@ 引用文件，/ 快捷操作",
                         )
                         val knownCommands = LocalKnownCommands.current
-                        val homeSlashVisual = remember(colors.slotIonBlueText, knownCommands) {
-                            SlashCommandHighlightVisualTransformation(colors.slotIonBlueText, knownCommands)
-                        }
-                        val homeCommands = remember(composerWorkflowCommand, box.picked) {
-                            (listOfNotNull(composerWorkflowCommand) + box.picked).distinct()
-                        }
                         val triggerHomeAddContext: () -> Unit = {
                             keyboardController?.hide()
                             if (coordinator.isVerificationMode) {
@@ -2168,12 +2216,23 @@ fun AgentsHomeScreen(
                             }
                         }
                         val triggerHomeVoice: () -> Unit = {
+                            val baseSnap = currentHomeDraft.toInlineTextSnapshot()
+                            val baseCursor = currentHomeSelection.end.coerceIn(0, baseSnap.text.length)
                             voiceController.toggleRecording(
-                                existingDraft = draftText,
+                                existingDraft = "",
                                 appLanguage = lang,
                                 contextTextHint = homeVoiceContextHint,
-                            ) { updated ->
-                                updateHomeDraft(updated)
+                            ) { dictatedChunk ->
+                                val cleaned = dictatedChunk.trim()
+                                if (cleaned.isEmpty()) {
+                                    updateHomeDraft(ComposerDraft.fromInlineTextSnapshot(baseSnap), TextRange(baseCursor))
+                                } else {
+                                    val needsLeading = baseCursor > 0 && !baseSnap.text[baseCursor - 1].isWhitespace()
+                                    val needsTrailing = baseCursor < baseSnap.text.length && !baseSnap.text[baseCursor].isWhitespace()
+                                    val insertion = (if (needsLeading) " " else "") + cleaned + (if (needsTrailing) " " else "")
+                                    val res = ComposerDraft.insertingTextInInlineText(baseSnap, baseCursor, insertion)
+                                    updateHomeDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+                                }
                             }
                         }
 
@@ -2222,18 +2281,31 @@ fun AgentsHomeScreen(
                                     ),
                                     dictationLanguage = voiceController.preferredLanguage,
                                     onSelectDictationLanguage = { chosen ->
+                                        val baseSnap = currentHomeDraft.toInlineTextSnapshot()
+                                        val baseCursor = currentHomeSelection.end.coerceIn(0, baseSnap.text.length)
                                         voiceController.selectLanguage(
                                             language = chosen,
                                             appLanguage = lang,
-                                            existingDraft = draftText,
+                                            existingDraft = "",
                                             contextTextHint = homeVoiceContextHint,
-                                            onDraftUpdated = { updateHomeDraft(it) },
+                                            onDraftUpdated = { dictatedChunk ->
+                                                val cleaned = dictatedChunk.trim()
+                                                if (cleaned.isEmpty()) {
+                                                    updateHomeDraft(ComposerDraft.fromInlineTextSnapshot(baseSnap), TextRange(baseCursor))
+                                                } else {
+                                                    val needsLeading = baseCursor > 0 && !baseSnap.text[baseCursor - 1].isWhitespace()
+                                                    val needsTrailing = baseCursor < baseSnap.text.length && !baseSnap.text[baseCursor].isWhitespace()
+                                                    val insertion = (if (needsLeading) " " else "") + cleaned + (if (needsTrailing) " " else "")
+                                                    val res = ComposerDraft.insertingTextInInlineText(baseSnap, baseCursor, insertion)
+                                                    updateHomeDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+                                                }
+                                            },
                                         )
                                     },
                                     onDictate = triggerHomeVoice,
                                     onStopDictation = {
                                         voiceController.stopRecordingAndKeepDraft()
-                                        if (draftText.isNotBlank() || voiceController.confirmedTranscript.isNotBlank()) {
+                                        if (!currentHomeDraft.isBlank || voiceController.confirmedTranscript.isNotBlank()) {
                                             homeDictationHandoff.start()
                                         }
                                     },
@@ -2249,13 +2321,8 @@ fun AgentsHomeScreen(
                         ) {
                             if (!isHomeVoiceActive) {
                                 ComposerAttachmentsStrip(
-                                    chips = workspaceState.attachedComposerChips,
+                                    chips = homeAboveChips,
                                     onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
-                                    commands = homeCommands,
-                                    onRemoveCommand = { command ->
-                                        if (command == composerWorkflowCommand) coordinator.chatStore.setComposerWorkflowCommand(null)
-                                        updateHomeDraft(box.draftWithout(command))
-                                    },
                                     onOpenPastedText = { activeHomePastedTextChip = it },
                                     modifier = Modifier
                                         .padding(horizontal = style.metrics.composerTextInset)
@@ -2281,101 +2348,42 @@ fun AgentsHomeScreen(
                                 isLit = homeDictationHandoff.isLit,
                                 voiceController = voiceController,
                                 draftText = draftText,
-                                isUnderChips = workspaceState.attachedComposerChips.isNotEmpty() || homeCommands.isNotEmpty(),
+                                isUnderChips = homeAboveChips.isNotEmpty(),
                             ) { minHeight ->
-                                var homeFieldValue by remember {
-                                    mutableStateOf(
-                                        TextFieldValue(
-                                            text = box.text,
-                                            selection = TextRange(box.text.length),
-                                        ),
-                                        policy = neverEqualPolicy(),
-                                    )
-                                }
-                                val resolvedHomeFieldValue = if (homeFieldValue.text == box.text) {
-                                    homeFieldValue
-                                } else {
-                                    TextFieldValue(
-                                        text = box.text,
-                                        selection = TextRange(box.text.length),
-                                    )
-                                }
-                                SideEffect {
-                                    if (homeFieldValue.text != box.text) {
-                                        homeFieldValue = resolvedHomeFieldValue
-                                    }
-                                }
-                                BasicTextField(
-                                    value = resolvedHomeFieldValue,
-                                    onValueChange = { nextFieldValue ->
-                                        val updated = nextFieldValue.text
-                                        if (isHomeAutocompleteOpen &&
-                                            dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
-                                                previous = box.text,
-                                                updated = updated,
-                                            ) &&
-                                            homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                                        ) {
-                                            return@BasicTextField
-                                        }
-                                        val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
-                                            previous = box.text,
-                                            updated = updated,
-                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
-                                            limit = homeLongTextLimit,
-                                        )
-                                        if (extraction != null) {
-                                            coordinator.workspaceStore.addComposerChip(
-                                                ComposerAttachmentChip.pastedText(
-                                                    id = "pasted-${System.nanoTime()}",
-                                                    text = extraction.card.text,
-                                                ),
-                                            )
-                                            val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
-                                            homeFieldValue = TextFieldValue(
-                                                text = extraction.remainingText,
-                                                selection = TextRange(clampedCursor),
-                                            )
-                                            voiceController.handleUserDraftChanged(box.draft(extraction.remainingText))
-                                            updateHomeText(extraction.remainingText)
-                                            return@BasicTextField
-                                        }
-                                        homeFieldValue = nextFieldValue
-                                        voiceController.handleUserDraftChanged(box.draft(updated))
-                                        updateHomeText(updated)
+                                ComposerInlineTextField(
+                                    draft = currentHomeDraft,
+                                    selection = currentHomeSelection,
+                                    onDraftAndSelectionChange = { nextDraft, nextSelection ->
+                                        voiceController.handleUserDraftChanged(nextDraft.plainText)
+                                        updateHomeDraftFromEdit(nextDraft, nextSelection)
                                         isSlashPopupDismissed = false
                                         isSlashPopupForced = false
                                         isMentionPopupDismissed = false
                                     },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = minHeight)
-                                        .focusRequester(homeInputFocusRequester)
-                                        .onFocusChanged { isHomeInputFocused = it.isFocused }
-                                        .onPreviewKeyEvent { keyEvent ->
-                                            if (isHomeAutocompleteOpen &&
-                                                keyEvent.type == KeyEventType.KeyDown &&
-                                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                                                homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
-                                            ) {
-                                                true
-                                            } else {
-                                                false
-                                            }
-                                        }
-                                        .testTag("home-composer-input"),
-                                    textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
-                                    visualTransformation = homeSlashVisual,
-                                    cursorBrush = SolidColor(colors.slotIonBlue),
+                                    isExpanded = isHomeComposerExpanded,
+                                    minHeight = minHeight,
+                                    placeholder = placeholderCopy,
+                                    focusRequester = homeInputFocusRequester,
+                                    knownCommands = knownCommands,
+                                    longTextLimit = homeLongTextLimit,
                                     maxLines = COMPOSER_MAX_LINES,
-                                    decorationBox = { innerTextField ->
-                                        ComposerFieldFrame(
-                                            isExpanded = isHomeComposerExpanded,
-                                            minHeight = minHeight,
-                                            placeholder = placeholderCopy.takeIf { box.text.isEmpty() },
-                                            innerTextField = innerTextField,
-                                        )
+                                    testTagName = "home-composer-input",
+                                    onAddPastedTextChip = { coordinator.workspaceStore.addComposerChip(it) },
+                                    onSelectHighlightedAutocomplete = {
+                                        isHomeAutocompleteOpen && homeAutocompleteActionHolder.selectHighlighted?.invoke() == true
                                     },
+                                    onDismissAutocomplete = {
+                                        if (isHomeAutocompleteOpen) {
+                                            isSlashPopupDismissed = true
+                                            isSlashPopupForced = false
+                                            isMentionPopupDismissed = true
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                    onFocusChanged = { isHomeInputFocused = it },
+                                    onTouched = { homeDraft.hasTouched = true },
                                 )
                             }
                             if (isHomeComposerExpanded && !isHomeVoiceActive) {
@@ -2555,23 +2563,32 @@ fun AgentsHomeScreen(
                                 hostDisplayName = effectiveHomeHostDisplayName,
                                 maxHeight = homePopupMaxHeight,
                                 onSelectCandidate = { candidate ->
-                                    val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
-                                        candidate = candidate,
-                                        workspaceUri = selectedProject?.workspaceUri.orEmpty(),
-                                    )
-                                    coordinator.workspaceStore.addComposerChip(chip)
-                                    updateHomeDraft(dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText))
+                                    pickHomeMention(candidate)
                                 },
                                 isGoogleDriveEnabled = isGoogleDriveEnabled,
                                 onSelectGoogleDrive = {
                                     if (isGoogleDriveEnabled) {
-                                        val base = dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText)
-                                        updateHomeDraft(
-                                            dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
-                                                base,
-                                                token = "@drive:",
-                                            ),
-                                        )
+                                        val snap = currentHomeDraft.toInlineTextSnapshot()
+                                        val trigger = ComposerDraft.activeTriggerInInlineText(snap, currentHomeSelection.end)
+                                        val res = if (trigger is ActiveComposerTrigger.Mention) {
+                                            val stripped = snap.text.removeRange(trigger.start, trigger.endExclusive)
+                                            val delta = -(trigger.endExclusive - trigger.start)
+                                            val newSpans = snap.spans.mapNotNull { span ->
+                                                when {
+                                                    span.endExclusive <= trigger.start -> span
+                                                    span.start >= trigger.endExclusive -> span.copy(start = span.start + delta, endExclusive = span.endExclusive + delta)
+                                                    else -> null
+                                                }
+                                            }
+                                            ComposerDraft.insertingTextInInlineText(
+                                                dev.antigravity.shared.model.InlineTextSnapshot(stripped, newSpans),
+                                                trigger.start,
+                                                "@drive:",
+                                            )
+                                        } else {
+                                            ComposerDraft.insertingTextInInlineText(snap, currentHomeSelection.end, "@drive:")
+                                        }
+                                        updateHomeDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
                                         isMentionPopupDismissed = false
                                     } else {
                                         isMentionPopupDismissed = true
@@ -2582,12 +2599,7 @@ fun AgentsHomeScreen(
                                 onTopCandidateChanged = { topCandidate ->
                                     homeAutocompleteActionHolder.selectHighlighted = topCandidate?.let { candidate ->
                                         {
-                                            val chip = dev.antigravity.shared.model.MentionContextEngine.toAttachmentChip(
-                                                candidate = candidate,
-                                                workspaceUri = selectedProject?.workspaceUri.orEmpty(),
-                                            )
-                                            coordinator.workspaceStore.addComposerChip(chip)
-                                            updateHomeDraft(dev.antigravity.shared.model.MentionContextEngine.applySelection(draftText))
+                                            pickHomeMention(candidate)
                                             true
                                         }
                                     }
@@ -2658,7 +2670,12 @@ fun AgentsHomeScreen(
                 onDismiss = { activeHomePastedTextChip = null },
                 onEdit = {
                     coordinator.workspaceStore.removeComposerChip(chip.id)
-                    updateHomeDraft(box.draft(if (box.text.isBlank()) decoded else "$decoded\n\n${box.text}"))
+                    val merged = if (currentHomeDraft.isBlank) {
+                        ComposerDraft.plain(decoded)
+                    } else {
+                        ComposerDraft.of(listOf(ComposerDraftPart.Text("$decoded\n\n")) + currentHomeDraft.parts)
+                    }
+                    updateHomeDraft(merged)
                     activeHomePastedTextChip = null
                 },
             )
@@ -2672,29 +2689,52 @@ fun AgentsHomeScreen(
                 isNewConversationContext = true,
                 workspaceUriOverride = selectedProject?.workspaceUri.orEmpty(),
                 instanceUuidOverride = selectedProject?.originInstanceUuid,
+                onInsertInlineNames = { refs ->
+                    var snap = currentHomeDraft.toInlineTextSnapshot()
+                    var cursor = currentHomeSelection.end
+                    val touched = homeDraft.hasTouched
+                    for (ref in refs) {
+                        val res = ComposerDraft.insertingFromSheetInInlineText(snap, cursor, touched, ref)
+                        snap = res.snapshot
+                        cursor = res.selectionEnd
+                    }
+                    updateHomeDraft(ComposerDraft.fromInlineTextSnapshot(snap), TextRange(cursor))
+                },
                 onTriggerMentions = { token ->
                     isSlashPopupForced = false
-                    updateHomeDraft(
-                        dev.antigravity.shared.model.MentionContextEngine.appendMentionTrigger(
-                            draftText,
-                            token = token,
-                        ),
-                    )
+                    val snap = currentHomeDraft.toInlineTextSnapshot()
+                    val c = currentHomeSelection.end.coerceIn(0, snap.text.length)
+                    val needsSpace = c > 0 && !snap.text[c - 1].isWhitespace()
+                    val res = ComposerDraft.insertingTextInInlineText(snap, c, (if (needsSpace) " " else "") + token)
+                    updateHomeDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
                     isMentionPopupDismissed = false
                 },
                 onTriggerActions = {
                     isMentionPopupDismissed = true
                     isSlashPopupDismissed = false
-                    val prepared = dev.antigravity.shared.model.MentionContextEngine.prepareSlashTriggerDraft(draftText)
-                    if (prepared != null) {
-                        updateHomeDraft(prepared)
-                        isSlashPopupForced = false
-                    } else {
-                        isSlashPopupForced = true
-                    }
+                    val snap = currentHomeDraft.toInlineTextSnapshot()
+                    val c = currentHomeSelection.end.coerceIn(0, snap.text.length)
+                    val needsSpace = c > 0 && !snap.text[c - 1].isWhitespace()
+                    val res = ComposerDraft.insertingTextInInlineText(snap, c, if (needsSpace) " /" else "/")
+                    updateHomeDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
+                    isSlashPopupForced = false
                 },
                 onActivateBrowserWorkflow = {
-                    coordinator.chatStore.setComposerWorkflowCommand("/browser")
+                    val ref = ComposerNameRef.fromCommandToken("/browser", coordinator.knownCommands())
+                        ?: ComposerNameRef(
+                            kind = dev.antigravity.shared.model.PromptCapsuleKind.SLASH_COMMAND,
+                            label = "/browser",
+                            address = "browser",
+                            scopeKind = dev.antigravity.shared.model.ContextScopeKind.SLASH_COMMAND,
+                        )
+                    val snap = currentHomeDraft.toInlineTextSnapshot()
+                    val res = ComposerDraft.insertingFromSheetInInlineText(
+                        snap,
+                        currentHomeSelection.end,
+                        homeDraft.hasTouched,
+                        ref,
+                    )
+                    updateHomeDraft(res.draft, TextRange(res.selectionStart, res.selectionEnd))
                 },
                 onOpenDriveSetup = onOpenCustomizations,
                 onOpenSettings = onOpenSettings,
@@ -2775,54 +2815,12 @@ fun AgentsHomeScreen(
         }
 
         if (isFeedbackSheetOpen) {
-            val lastErrCode by coordinator.lastRecordedErrorCode.collectAsStateWithLifecycle()
-            val lastErrTs by coordinator.lastRecordedErrorEpochMs.collectAsStateWithLifecycle()
-            val activeHost = connectionState.activeHost
-            val connLabel = when {
-                !connectionState.hasPairedBackend -> "Offline"
-                activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
-                else -> "LAN"
-            }
-            val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-            dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
-                environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
-                    deviceModel = android.os.Build.MODEL ?: "Android",
-                    osVersion = "Android ${android.os.Build.VERSION.RELEASE ?: ""}".trim(),
-                    appVersion = dev.antigravity.android.BuildConfig.VERSION_NAME,
-                    appBuild = dev.antigravity.android.BuildConfig.VERSION_CODE.toString(),
-                    desktopVersion = activeHost?.version,
-                    connectionLabel = connLabel,
-                    lastErrorCode = lastErrCode,
-                ),
-                lastErrorAtMs = lastErrTs,
+            HomeFeedbackSheetHost(
+                coordinator = coordinator,
+                connectionState = connectionState,
                 initialTitle = feedbackInitialTitle,
-                onCompleted = { outcome ->
-                    updateHomeDraft("")
-                    when (outcome) {
-                        is dev.antigravity.shared.model.FeedbackSubmissionOutcome.Posted -> {
-                            coordinator.postActionFeedback(
-                                dev.antigravity.shared.model.ActionFeedback.feedbackPosted(
-                                    id = "feedback-posted-${outcome.issue.number}",
-                                    issueNumber = outcome.issue.number,
-                                ),
-                            ) {
-                                runCatching { feedbackUriHandler.openUri(outcome.issue.htmlUrl) }
-                            }
-                        }
-                        is dev.antigravity.shared.model.FeedbackSubmissionOutcome.OpenedInBrowser -> {
-                            if (outcome.bodyCopiedSeparately) {
-                                coordinator.postActionFeedback(
-                                    dev.antigravity.shared.model.ActionFeedback.feedbackBodyCopied(
-                                        id = "feedback-body-copied",
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                },
-                onDismiss = {
-                    isFeedbackSheetOpen = false
-                },
+                onClearDraft = { updateHomeDraft(ComposerDraft.EMPTY) },
+                onDismiss = { isFeedbackSheetOpen = false },
             )
         }
 
@@ -2843,6 +2841,86 @@ fun AgentsHomeScreen(
             )
         }
     }
+}
+
+/** Applies an inline slash command or mention pick into the Home composer draft. */
+private fun applyHomeInlinePick(
+    draft: ComposerDraft,
+    cursor: Int,
+    hasTouched: Boolean,
+    ref: ComposerNameRef,
+    replaceSlashOnly: Boolean,
+): Pair<ComposerDraft, TextRange> {
+    val snap = draft.toInlineTextSnapshot()
+    val trigger = ComposerDraft.activeTriggerInInlineText(snap, cursor)
+    val matchesTrigger = if (replaceSlashOnly) {
+        trigger is ActiveComposerTrigger.Slash
+    } else {
+        trigger is ActiveComposerTrigger.Mention
+    }
+    val res = if (matchesTrigger && trigger != null) {
+        ComposerDraft.pickingInInlineText(snap, trigger.start, trigger.endExclusive, ref)
+    } else {
+        ComposerDraft.insertingFromSheetInInlineText(snap, cursor, hasTouched, ref)
+    }
+    return res.draft to TextRange(res.selectionStart, res.selectionEnd)
+}
+
+@Composable
+private fun HomeFeedbackSheetHost(
+    coordinator: AntigravityCoreCoordinator,
+    connectionState: ConnectionState,
+    initialTitle: String?,
+    onClearDraft: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val lastErrCode by coordinator.lastRecordedErrorCode.collectAsStateWithLifecycle()
+    val lastErrTs by coordinator.lastRecordedErrorEpochMs.collectAsStateWithLifecycle()
+    val activeHost = connectionState.activeHost
+    val connLabel = when {
+        !connectionState.hasPairedBackend -> "Offline"
+        activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
+        else -> "LAN"
+    }
+    val feedbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
+        environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
+            deviceModel = android.os.Build.MODEL ?: "Android",
+            osVersion = "Android ${android.os.Build.VERSION.RELEASE ?: ""}".trim(),
+            appVersion = dev.antigravity.android.BuildConfig.VERSION_NAME,
+            appBuild = dev.antigravity.android.BuildConfig.VERSION_CODE.toString(),
+            desktopVersion = activeHost?.version,
+            connectionLabel = connLabel,
+            lastErrorCode = lastErrCode,
+        ),
+        lastErrorAtMs = lastErrTs,
+        initialTitle = initialTitle,
+        onCompleted = { outcome ->
+            onClearDraft()
+            when (outcome) {
+                is dev.antigravity.shared.model.FeedbackSubmissionOutcome.Posted -> {
+                    coordinator.postActionFeedback(
+                        dev.antigravity.shared.model.ActionFeedback.feedbackPosted(
+                            id = "feedback-posted-${outcome.issue.number}",
+                            issueNumber = outcome.issue.number,
+                        ),
+                    ) {
+                        runCatching { feedbackUriHandler.openUri(outcome.issue.htmlUrl) }
+                    }
+                }
+                is dev.antigravity.shared.model.FeedbackSubmissionOutcome.OpenedInBrowser -> {
+                    if (outcome.bodyCopiedSeparately) {
+                        coordinator.postActionFeedback(
+                            dev.antigravity.shared.model.ActionFeedback.feedbackBodyCopied(
+                                id = "feedback-body-copied",
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+        onDismiss = onDismiss,
+    )
 }
 
 /** The computers this phone is paired with, without the ones the account's list no longer has. */

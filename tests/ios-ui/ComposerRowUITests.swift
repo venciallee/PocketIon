@@ -145,7 +145,15 @@ extension AntigravityInteractiveUITests {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-verify", "UE07_CHAT_AND_COMPOSER"]
         app.launch()
-        XCTAssertTrue(app.buttons["composer-chip-ratelimit"].firstMatch.waitForExistence(timeout: 10))
+        let inputWithFile = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertTrue(inputWithFile.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 6) {
+                ((inputWithFile.value as? String) ?? "").contains("ratelimit.go")
+            },
+            "UE07_CHAT_AND_COMPOSER must show ratelimit.go inline inside the composer field"
+        )
+        XCTAssertFalse(app.buttons["composer-chip-ratelimit"].exists)
         assertComposerRow("with a file", action: PocketIonAccessibilityID.Composer.send, in: app)
         try assertModelStandsBesidePlus(in: app)
 
