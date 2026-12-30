@@ -15,6 +15,7 @@ A table that doesn't fit: up to three columns become a list (the first is the ti
 goes under it), as SwiftUI's Table advises for iPhone. Four or more stay a table and swipe, all of it together. You can tell
 because the last column in view is cut and fades, and the line under it counts the columns. Names are never cut: they wrap."""
 from v2common import *
+from v2spec import UE
 import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
     import v2_steps_rail as SR
@@ -270,6 +271,27 @@ class Chat:
         """Several files share one surface, like a grouped list."""
         ln = f'<div style="height: 1px; margin-left: {52 if s.plat == "ios" else 56}px; background: {s.line}"></div>'
         return s.box(ln.join(rows))
+
+    def numbers(s, add, rem, size=None):
+        """Lines added and removed: green and red as on the review page, even digits, never broken."""
+        return (f'<span style="display: inline-flex; gap: 6px; flex: none; font-size: {size or s.z["ws"]}px; line-height: 1.34; font-variant-numeric: tabular-nums; white-space: nowrap">'
+                f'<span style="color: {tone(s.th, "emerald", True)}">+{add:,}</span><span style="color: {tone(s.th, "coral", True)}">−{rem:,}</span></span>')
+
+    def pill(s, word, size=None):
+        """The button on a surface, as high as one in a row (size: its text at 200 %)."""
+        ios, h_ = s.plat == 'ios', UE['size']['button']['row'][1 if s.plat == 'ios' else 2]
+        fs = size or (15 if ios else 14)
+        return (f'<button style="height: {round(size * 1.34) + 16 if size else h_}px; padding: 0 16px; border-radius: {h_ if size else h_ // 2}px; flex: none; background: {rgba(s.t["ink"], .07 if s.th == "light" else .11)}; color: {s.t["ink"]}; '
+                f'font-size: {fs}px; font-weight: {600 if ios else 500}; white-space: nowrap">{word}</button>')
+
+    def changes(s, n, add, rem, zh=False, word=None, arrow=None, under=''):
+        """What the turn changed on disk, the last thing before the actions: one line, and what opens under it (v2_changes)."""
+        ios, h_ = s.plat == 'ios', UE['size']['row']['one'][1 if s.plat == 'ios' else 2]
+        w = UE['words']['counts']['filesChanged'][2 if zh else 0 if n == 1 else 1].replace('{n}', str(n))
+        arrow = arrow or f'<span style="display: flex; flex: none; transform: rotate({90 if under else 0}deg)">{ic("chev_r", 12, s.t["muted"], 2.4)}</span>'
+        return s.box(f'<div style="display: flex; align-items: center; gap: 8px; min-height: {h_}px; padding: 0 16px"><button aria-expanded="{str(bool(under)).lower()}" style="flex: 1; min-width: 0; height: {h_}px; display: flex; align-items: center; gap: 8px">'
+                     f'<span style="font-size: {s.z["ws"]}px; line-height: 1.34; font-weight: {600 if ios else 500}; color: {s.t["ink"]}; white-space: nowrap">{w}</span>{s.numbers(add, rem)}{arrow}</button>'
+                     f'{s.pill(word or UE["words"]["fixed"]["review"][1 if zh else 0])}</div>{under}')
 
     def pic(s, h_, tint='#E9EDF5', label='', w=None, bars=(30, 52, 70, 60, 92, 48, 34)):
         b = ''.join(f'<span style="flex: 1; height: {v}%; border-radius: 3px 3px 0 0; background: {"#255CE6" if v == max(bars) else "#B8C6E8"}"></span>' for v in bars)

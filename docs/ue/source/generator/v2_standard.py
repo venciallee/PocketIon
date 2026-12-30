@@ -133,8 +133,8 @@ def controls_and():
 
 
 def corners():
-    c = lambda r, name, use, nm, w=120, h=72: f'<div style="display: flex; flex-direction: column; gap: 8px; width: 168px"><span style="width: {w}px; height: {h}px; border-radius: {r}; background: {D["card"]}; box-shadow: 0 0 0 1px {D["hair2"]}; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700">{name}</span><span style="font-size: 13px; line-height: 18px; color: {BODY}">{use}</span>{code(nm)}</div>'
-    i = c('36px', 'Round', 'Anything you tap', 'Capsule()') + c('22px', '22', 'A box', 'card') + c('12px', '12', 'Picture, code block', 'codeBlock') + c('5px', '5', 'Code in a sentence', 'inlineChip') 
+    c = lambda r, name, use, nm, w=120, h=72, cw=168: f'<div style="display: flex; flex-direction: column; gap: 8px; width: {cw}px"><span style="width: {w}px; height: {h}px; border-radius: {r}; background: {D["card"]}; box-shadow: 0 0 0 1px {D["hair2"]}; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700">{name}</span><span style="font-size: 13px; line-height: 18px; color: {BODY}">{use}</span>{code(nm)}</div>'
+    i = ''.join(c(*x, cw=148) for x in (('36px', 'Round', 'Anything you tap', 'Capsule()'), ('22px', '22', 'A box', 'card'), ('16px', '16', 'What stands in a reply', 'reply'), ('12px', '12', 'Picture, code anywhere else', 'codeBlock'), ('5px', '5', 'Code in a sentence', 'inlineChip')))
     a = c('36px', 'Round', 'Buttons', 'full') + c('20px 20px 4px 4px', '20 · 4', 'A box, between its rows 4', 'card · xs4') + c('12px', '12', 'Icon tile, picture, code', 'md12') + c('28px 28px 0 0', '28', 'A sheet', 'sheet')
     return f'<div style="display: flex; justify-content: space-between"><div style="width: 786px; display: flex; justify-content: space-between">{i}</div><div style="width: 786px; display: flex; justify-content: space-between">{a}</div></div>'
 

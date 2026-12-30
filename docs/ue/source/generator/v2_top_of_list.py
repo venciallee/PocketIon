@@ -66,7 +66,7 @@ def opened(th, plat, what):
     """A whole screen, right after it opened. The answer stands above the composer; what comes, comes in above it."""
     k = CT.Chat(th, plat)
     x = CT.text(k, 'en')
-    before = k.bubble(x['ask']) + k.work(CT.SUM) + x['reply'] + k.actions() + CT.gap(CT.TURN)
+    before = k.bubble(x['ask']) + k.work(CT.SUM) + x['reply'] + CT.gap(CT.PARA) + k.changes(2, 61, 4) + k.actions() + CT.gap(CT.TURN)
     inner = {'full': lambda: CT.prev(k, 'en') + before + later(k),
              'all': lambda: k.bubble(CT.PREV['en'][0]) + CT.gap(20) + k.p(CT.PREV['en'][1]) + k.actions()}.get(what, lambda: slot(th, plat, STATES[what][2]) + later(k))()
     return CT.ios_screen(th, inner) if plat == 'ios' else CT.and_screen(inner)
