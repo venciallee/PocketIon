@@ -129,7 +129,7 @@ public class ConversationSyncStore(
     @kotlin.concurrent.Volatile
     private var activeSummaryStreamTargetKey: String? = null
     @kotlin.concurrent.Volatile
-    private var activeSummaryStreamTargetUuids: Set<String> = emptySet()
+    private var healthySummaryStreamTargetKeys: Set<String> = emptySet()
     // An open connection (or a healthy peer) does not establish delivery for this host.
     private val _approvalPushHosts = MutableStateFlow<Set<String>>(emptySet())
     internal val approvalPushHosts: StateFlow<Set<String>> = _approvalPushHosts.asStateFlow()
@@ -1045,7 +1045,7 @@ public class ConversationSyncStore(
         }
         stopSummarySubscriptionStream()
         activeSummaryStreamTargetKey = requestedTargetKey
-        activeSummaryStreamTargetUuids = effectiveTargets.mapNotNull { it.first }.toSet()
+        healthySummaryStreamTargetKeys = emptySet()
         val capturedStreamGeneration = summaryStreamGeneration.value
         val cleanEofDelayMs = if (isRelay) 5_000L else 2_000L
         val healthMutex = Mutex()
@@ -1136,6 +1136,7 @@ public class ConversationSyncStore(
                                                     }
                                                     val (primaryHealthy, primaryDegraded, exitedFallback) = healthMutex.withLock {
                                                         healthyTargetKeys.add(targetKey)
+                                                        healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
                                                         val removed = degradedTargetKeys.remove(targetKey)
                                                         val pHealthy = primaryTargetKey in healthyTargetKeys
                                                         val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
@@ -1260,7 +1261,7 @@ public class ConversationSyncStore(
                                             launch {
                                                 while (isActive && collectorJob.isActive) {
                                                     val hasRunning = _state.value.summaries.any { s ->
-                                                        s.isEffectivelyRunning &&
+                                                        s.isActivelyWorking &&
                                                             (targetUuid == null || s.originInstanceUuid == targetUuid)
                                                     }
                                                     val thresholdMs = if (hasRunning) activeStreamSilenceWatchdogMs else idleStreamSilenceProbeMs
@@ -1294,7 +1295,7 @@ public class ConversationSyncStore(
                                                     val silentMs = nowMs - lastFrameAtMs
                                                     if (silentMs < thresholdMs) continue
                                                     val stillHasRunning = _state.value.summaries.any { s ->
-                                                        s.isEffectivelyRunning &&
+                                                        s.isActivelyWorking &&
                                                             (targetUuid == null || s.originInstanceUuid == targetUuid)
                                                     }
                                                     if (stillHasRunning) {
@@ -1309,6 +1310,7 @@ public class ConversationSyncStore(
                                                                 force = false,
                                                                 includeStreaming = true,
                                                                 includeUnary = false,
+                                                                hostId = targetUuid,
                                                             )
                                                         } catch (ce: CancellationException) {
                                                             throw ce
@@ -1394,6 +1396,7 @@ public class ConversationSyncStore(
                                         approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-watchdog-recycle")
                                         val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
+                                            healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
                                             val pHealthy = primaryTargetKey in healthyTargetKeys
                                             val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
                                             pHealthy to pDegraded
@@ -1415,6 +1418,7 @@ public class ConversationSyncStore(
                                         approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-empty-eof")
                                         val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
+                                            healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
                                             val pHealthy = primaryTargetKey in healthyTargetKeys
                                             val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
                                             pHealthy to pDegraded
@@ -1472,6 +1476,7 @@ public class ConversationSyncStore(
                                     )
                                     val (primaryHealthy, primaryDegraded, enteredNow) = healthMutex.withLock {
                                         healthyTargetKeys.remove(targetKey)
+                                        healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
                                         var newlyDegraded = false
                                         if (enterShortPollingFallback) {
                                             degradedTargetKeys.add(targetKey)
@@ -1596,6 +1601,7 @@ public class ConversationSyncStore(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
+                healthySummaryStreamTargetKeys = emptySet()
                 _state.update { prev ->
                     prev.copy(
                         isStreamHealthy = false,
@@ -1615,10 +1621,17 @@ public class ConversationSyncStore(
         healthySummaryStreamTargetsOverrideForTesting?.let { override ->
             return if (targetUuid.isNullOrBlank()) override.isNotEmpty() else targetUuid in override
         }
-        if (summaryStreamJob?.isActive != true || !_state.value.isStreamHealthy) return false
-        if (targetUuid.isNullOrBlank()) return true
-        return targetUuid in activeSummaryStreamTargetUuids
+        if (summaryStreamJob?.isActive != true) return false
+        if (targetUuid.isNullOrBlank()) return _state.value.isStreamHealthy
+        return targetUuid in healthySummaryStreamTargetKeys
     }
+
+    public fun hasBackgroundWorkingOnTarget(targetUuid: String?): Boolean =
+        _state.value.summaries.any { s ->
+            !s.isCloud &&
+                s.isBackgroundWorking &&
+                (targetUuid.isNullOrBlank() || s.originInstanceUuid == targetUuid)
+        }
 
     public fun stopSummarySubscriptionStream() {
         summaryStreamGeneration.update { it + 1L }
@@ -1626,7 +1639,7 @@ public class ConversationSyncStore(
         summaryStreamJob?.cancel()
         summaryStreamJob = null
         activeSummaryStreamTargetKey = null
-        activeSummaryStreamTargetUuids = emptySet()
+        healthySummaryStreamTargetKeys = emptySet()
         _state.update { it.copy(isStreamHealthy = false, isUsingShortPollingFallback = false) }
     }
 

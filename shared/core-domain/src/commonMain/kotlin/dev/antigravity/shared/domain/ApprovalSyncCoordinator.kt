@@ -151,6 +151,7 @@ public data class ConversationSyncRecord(
     public val nextRetryAtMs: Long? = null,
     public val consecutiveFailures: Int = 0,
     public val homePresentation: String = "idle",
+    public val isBackgroundWorking: Boolean = false,
     internal val lastFocusedSummaryAtMs: Long? = null,
     internal val lastQuietCheckAtMs: Long? = null,
 ) {
@@ -447,6 +448,7 @@ public class ApprovalSyncCoordinator(
                     isRunning && !coveredByPush && existingConv.lastStepVerifiedAtMs != null &&
                         (nowMs - existingConv.lastStepVerifiedAtMs) > runningPriorityVerifyStaleMs -> "stale-running"
                     isRunning -> "running"
+                    summary.isBackgroundWorking -> "background-running"
                     else -> "idle"
                 }
                 val isCompletedWithoutApproval = isAuthoritativeTerminal && activeForCid == 0
@@ -471,6 +473,7 @@ public class ApprovalSyncCoordinator(
                     nextRetryAtMs = if (isCompletedWithoutApproval) null else existingConv.nextRetryAtMs,
                     consecutiveFailures = if (isCompletedWithoutApproval) 0 else existingConv.consecutiveFailures,
                     homePresentation = presentation,
+                    isBackgroundWorking = summary.isBackgroundWorking,
                     // An isolated update can be the only signal that the existing last step changed.
                     // Snapshot batches must leave unrelated tails alone.
                     lastFocusedSummaryAtMs = if (summaries.size == 1 && isRunning &&
@@ -1609,6 +1612,7 @@ public class ApprovalSyncCoordinator(
         val runningCount = hostConvs.count {
             it.summaryStatus == CortexStepStatus.IN_PROGRESS || it.summaryStatus == CortexStepStatus.PENDING
         }
+        val bgRunningCount = hostConvs.count { it.isBackgroundWorking }
         val waitingCount = snap.activeApprovals(hostId = targetHost).size
         val staleRunningCount = hostConvs.count { conv ->
             val isRunning = conv.summaryStatus == CortexStepStatus.IN_PROGRESS ||
@@ -1630,9 +1634,32 @@ public class ApprovalSyncCoordinator(
                 "lastApprovalVerified=${formatAgeSeconds(health.lastApprovalVerifiedAt, nowMs)}",
         )
         lines.add(
-            "  running=$runningCount waiting=$waitingCount staleRunning=$staleRunningCount " +
+            "  running=$runningCount bg=$bgRunningCount waiting=$waitingCount staleRunning=$staleRunningCount " +
                 "pendingCatchUp=$pendingCatchUpCount failures=${health.consecutiveSyncFailures} authInvalid=${health.authInvalidated}",
         )
+        if (selectedHostId.isNullOrBlank()) {
+            val peerHostIds = (hostHealthTracker.allSnapshots().keys + snap.conversationsByKey.values.map { it.hostId })
+                .filter { it.isNotBlank() && it != targetHost && it != "cloud" && it != "default-host" }
+                .distinct()
+                .sorted()
+                .take(3)
+            for (peerHostId in peerHostIds) {
+                val peerHealth = hostHealthTracker.snapshot(peerHostId)
+                val peerTag = OperationDiagnosticTrace.anonymizeTag("h", peerHostId) ?: "h#00000000"
+                val peerConvs = snap.conversationsByKey.values.filter { it.hostId == peerHostId }
+                val peerRunning = peerConvs.count {
+                    it.summaryStatus == CortexStepStatus.IN_PROGRESS || it.summaryStatus == CortexStepStatus.PENDING
+                }
+                val peerBg = peerConvs.count { it.isBackgroundWorking }
+                val peerWaiting = snap.activeApprovals(hostId = peerHostId).size
+                lines.add(
+                    "  [peer] host=$peerTag transport=${peerHealth.transportState.label} sync=${peerHealth.syncState.label} " +
+                        "streamHealthy=${peerHealth.streamHealthy} lastStreamFrame=${formatAgeSeconds(peerHealth.lastStreamFrameAt, nowMs)} " +
+                        "lastSummaryVerified=${formatAgeSeconds(peerHealth.lastSummaryVerifiedAt, nowMs)} " +
+                        "running=$peerRunning bg=$peerBg waiting=$peerWaiting",
+                )
+            }
+        }
 
         val allActive = snap.activeApprovals()
         val staleApprovals = allActive.count { it.isStaleUnverified }

@@ -908,7 +908,6 @@ public class AntigravityCoreCoordinator(
         }
         if (hasList && !isListMissing(hostId)) {
             failedPeerSyncKeys.update { it - peerSyncKey(hostId) }
-            recordVerifiedList(hostId)
         }
     }
 
@@ -950,7 +949,11 @@ public class AntigravityCoreCoordinator(
         // The user may have picked another computer during the download, so ask for the selection now.
         reconcileSelectedProjectForScope(connectionStore.state.value.selectedHostScope)
         settingsStore.syncConversationPermissionPresetsFromSummaries(conversationSyncStore.state.value.summaries)
-        return !isListMissing(hostId)
+        val listPresent = !isListMissing(hostId)
+        if (listPresent && hostId.isNotBlank()) {
+            recordVerifiedList(hostId)
+        }
+        return listPresent
     }
 
     private fun isListMissing(hostId: String): Boolean =
@@ -5437,9 +5440,11 @@ public class AntigravityCoreCoordinator(
         }
         val effectiveTargetUuid = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
         val resolvedIncludeJetbox = includeJetboxSnapshot
-            ?: (userInitiated || !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                effectiveTargetUuid != null &&
-                conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid)))
+            ?: (userInitiated ||
+                !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                    effectiveTargetUuid != null &&
+                    conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid)) ||
+                conversationSyncStore.hasBackgroundWorkingOnTarget(effectiveTargetUuid))
         val forceProjectIndexRefresh = userInitiated || forceInvalidateTargetCache
         val fetchStartMono = deviceSwitchTelemetry.nowMs()
         val result = try {
@@ -6546,7 +6551,11 @@ public class AntigravityCoreCoordinator(
         // automatic background refreshes, but let explicit user-initiated Retry/pull-to-refresh
         // fetch an authoritative snapshot so stale cached conversations are pruned cleanly.
         fun needsSnapshot(uuid: String): Boolean =
-            includeJetboxSnapshot ?: (userInitiated || !conversationSyncStore.hasHealthySummaryStreamForTarget(uuid))
+            includeJetboxSnapshot ?: (
+                userInitiated ||
+                    !conversationSyncStore.hasHealthySummaryStreamForTarget(uuid) ||
+                    conversationSyncStore.hasBackgroundWorkingOnTarget(uuid)
+                )
         val knownReachable = client.currentCachedRelayInstances()
             .ifEmpty { connState.availableRelayInstances }
             .filter { it.status.isReachable }

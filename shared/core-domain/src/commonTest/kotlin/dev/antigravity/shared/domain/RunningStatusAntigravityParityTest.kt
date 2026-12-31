@@ -23,6 +23,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -513,5 +514,205 @@ class RunningStatusAntigravityParityTest {
         assertFalse(afterCancel.hasRunningSubagents)
         assertEquals(0, afterCancel.backgroundTaskCount)
         assertEquals(0, afterCancel.effectiveRunningBackgroundTaskCount)
+    }
+
+    @Test
+    fun getAllCascadeTrajectoriesProto3OmittedActivityClearsPreviousGactBackgroundState() = runTest {
+        val store = ConversationSyncStore(
+            scope = backgroundScope,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val (runningGact, _) = JsonStepAndSummaryDecoder.decodeTrajectorySummariesResponse(
+            json.parseToJsonElement(
+                """
+                {
+                  "trajectorySummaries": {
+                    "cid-gact-bg": {
+                      "summary": "Background build watch",
+                      "status": "CASCADE_RUN_STATUS_IDLE",
+                      "stepCount": 42,
+                      "lastModifiedTime": "2026-12-21T23:50:00Z",
+                      "notFullyIdle": true,
+                      "hasActivity": true,
+                      "backgroundTaskCount": 1,
+                      "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        val first = runningGact.single()
+        assertFalse(
+            first.hasAuthoritativeActivityState,
+            "Non-authoritative GetAllCascadeTrajectories must not latch hasAuthoritativeActivityState=true from present-only proto3 fields",
+        )
+        assertTrue(first.isBackgroundWorking)
+        assertEquals(1, first.effectiveRunningBackgroundTaskCount)
+
+        // When the background task finishes, proto3 JSON omits default false/0 activity fields.
+        val (clearedGact, _) = JsonStepAndSummaryDecoder.decodeTrajectorySummariesResponse(
+            json.parseToJsonElement(
+                """
+                {
+                  "trajectorySummaries": {
+                    "cid-gact-bg": {
+                      "summary": "Background build watch",
+                      "status": "CASCADE_RUN_STATUS_IDLE",
+                      "stepCount": 42,
+                      "lastModifiedTime": "2026-12-21T23:51:00Z",
+                      "workspaces": [{"workspaceFolderAbsoluteUri": "file:///Users/dev/sample-svc"}]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        val merged = store.mergeIncomingSummary(existing = first, incoming = clearedGact.single())
+        assertFalse(merged.notFullyIdle)
+        assertFalse(merged.hasActivity)
+        assertEquals(0, merged.backgroundTaskCount)
+        assertFalse(merged.isBackgroundWorking)
+        assertFalse(merged.isEffectivelyRunning)
+    }
+
+    @Test
+    fun peerBackgroundWorkingTriggersAuthoritativeJetboxSnapshotOnAutoRefreshAndReportsPeerHealth() = runTest {
+        val activeId = "host-active-bg-heal"
+        val peerId = "host-peer-bg-heal"
+        val instancesPayload =
+            """[[["$activeId",["active-mac","2.42.0",true],1,[1740000000,0]],["$peerId",["peer-mac","2.42.0",true],1,[1740000000,0]]],5]"""
+        val jspb = headersOf(HttpHeaders.ContentType, "application/json+protobuf")
+        val lock = kotlinx.coroutines.sync.Mutex()
+        var peerJetboxSnapshots = 0
+
+        fun base64(raw: String): String = okio.ByteString.of(*raw.encodeToByteArray()).base64()
+
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val body = (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+            when {
+                path.endsWith("/ListInstances") -> respond(instancesPayload, HttpStatusCode.OK, jspb)
+                path.endsWith("/StreamProxyCommand") -> {
+                    val isPeer = body.contains(peerId)
+                    if (isPeer) {
+                        lock.withLock { peerJetboxSnapshots += 1 }
+                    }
+                    val updatesJson = if (isPeer) {
+                        """{"updates":{"cid-peer-stuck":{"summary":"Peer build watch","status":"CASCADE_RUN_STATUS_IDLE","stepCount":24,"lastModifiedTime":"2026-12-21T23:55:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                    } else {
+                        """{"updates":{"cid-active-ok":{"summary":"Active chat","status":"CASCADE_RUN_STATUS_IDLE","stepCount":4,"lastModifiedTime":"2026-12-21T23:55:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                    }
+                    val frame = dev.antigravity.shared.protocol.ConnectEnvelope.encode(updatesJson.encodeToByteArray())
+                    val boqBody = """[["${okio.ByteString.of(*frame).base64()}",[["content-type","application/connect+json"]]]]"""
+                    respond(boqBody, HttpStatusCode.OK, jspb)
+                }
+                path.endsWith("/ProxyCommand") -> {
+                    val isPeer = body.contains(peerId)
+                    val payload = when {
+                        body.contains("GetWorkspaceInfos") ->
+                            """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-svc"}]}"""
+                        body.contains("GetAllCascadeTrajectories") && isPeer ->
+                            """{"trajectorySummaries":{"cid-peer-stuck":{"summary":"Peer build watch","status":"CASCADE_RUN_STATUS_IDLE","stepCount":24,"lastModifiedTime":"2026-12-21T23:55:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                        body.contains("GetAllCascadeTrajectories") ->
+                            """{"trajectorySummaries":{"cid-active-ok":{"summary":"Active chat","status":"CASCADE_RUN_STATUS_IDLE","stepCount":4,"lastModifiedTime":"2026-12-21T23:55:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                        else -> "{}"
+                    }
+                    respond("""["${base64(payload)}",[]]""", HttpStatusCode.OK, jspb)
+                }
+                else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val coordinator = AntigravityCoreCoordinator(
+            secretStore = InMemorySecretStore(),
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                AntigravityKmpRpcClient(
+                    host = host,
+                    csrfToken = csrf,
+                    sessionCookie = cookie,
+                    authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid,
+                    relayApiKey = relayApiKey,
+                    tlsConfig = tlsConfig,
+                    httpClientOverride = HttpClient(engine),
+                ).also { it.readRequestCoordinator.shutdownNow() }
+            },
+        )
+        try {
+            coordinator.connectCloudRelay(
+                relayUrlString = "https://antigravity.google.com/r/$activeId",
+                sessionCookie = "SAPISID=test; __Secure-1PAPISID=test",
+                authUser = "0",
+                resolvedInstanceUuid = activeId,
+                relayApiKey = "AI" + "zaSyPEERBGHEAL000000000000000000000",
+                startSummaryStream = false,
+            )
+            // Seed a Jetbox-authoritative stale background-working item on the peer host while
+            // both hosts report healthy summary streams.
+            val stalePeerBg = CascadeSummary(
+                cascadeId = "cid-peer-stuck",
+                title = "Peer build watch",
+                workspaceUri = "file:///Users/dev/sample-svc",
+                status = CortexStepStatus.UNSPECIFIED,
+                stepCount = 24,
+                originInstanceUuid = peerId,
+                originHostName = "peer-mac",
+                notFullyIdle = true,
+                hasActivity = true,
+                backgroundTaskCount = 1,
+                hasAuthoritativeActivityState = true,
+            )
+            coordinator.conversationSyncStore.upsertSummary(stalePeerBg)
+            coordinator.approvalSyncCoordinator.onSummaryBatchReceived(
+                hostId = peerId,
+                summaries = listOf(stalePeerBg),
+                source = ApprovalDiscoverySource.SUMMARY_STREAM,
+            )
+            val beforeDiag = coordinator.approvalSyncCoordinator.formatDiagnosticsLines(
+                hostHealthTracker = coordinator.hostSyncHealthTracker,
+                selectedHostId = null,
+                activeHostId = activeId,
+                resolvedHostId = activeId,
+                streamHostId = activeId,
+            ).joinToString("\n")
+            assertTrue(
+                beforeDiag.contains("[peer]") && beforeDiag.contains("bg=1"),
+                "All-computers Host Sync Health diagnostics must expose peer background-working count: $beforeDiag",
+            )
+
+            coordinator.conversationSyncStore.healthySummaryStreamTargetsOverrideForTesting = setOf(activeId, peerId)
+            coordinator.refreshWorkspacesAndSummaries(
+                hostScope = AgentsHostFilterScope.AllHosts,
+                skipRelayListRefresh = true,
+                userInitiated = false,
+            )
+
+            val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 5_000L
+            while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline) {
+                val peerSummary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cid-peer-stuck" }
+                if (peerSummary != null && !peerSummary.isBackgroundWorking) break
+                kotlinx.coroutines.delay(30L)
+            }
+
+            assertTrue(
+                lock.withLock { peerJetboxSnapshots } >= 1,
+                "Auto refresh must request authoritative Jetbox snapshot for peer host carrying background-working items",
+            )
+            val healed = coordinator.syncState.value.summaries.first { it.cascadeId == "cid-peer-stuck" }
+            assertFalse(healed.isBackgroundWorking, "Authoritative Jetbox snapshot must clear stale peer background-working state")
+            assertFalse(healed.isEffectivelyRunning)
+            assertEquals(0, healed.backgroundTaskCount)
+            assertNotNull(
+                coordinator.hostSyncHealthTracker.snapshot(peerId).lastSummaryVerifiedAt,
+                "Background peer refresh must record summary verification in HostSyncHealthTracker",
+            )
+        } finally {
+            coordinator.conversationSyncStore.healthySummaryStreamTargetsOverrideForTesting = null
+            coordinator.close()
+        }
     }
 }

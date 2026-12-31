@@ -621,4 +621,101 @@ struct RunningStatusAntigravityParityTests {
         #expect(refreshed.isUnread == false)
         #expect(refreshed.effectiveRunningBackgroundTaskCount == 2)
     }
+
+    @Test
+    @MainActor
+    func getAllCascadeTrajectoriesProto3OmittedActivityClearsPreviousGactBackgroundState() throws {
+        let host = RemoteHostInstance(
+            instanceId: "host-a",
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/host-a")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+
+        let runningEntry = try #require(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "cid-gact-bg-ios",
+                value: .object([
+                    "summary": .string("Background build watch"),
+                    "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                    "stepCount": .number(42),
+                    "lastModifiedTime": .string("2026-12-21T23:50:00Z"),
+                    "notFullyIdle": .bool(true),
+                    "hasActivity": .bool(true),
+                    "backgroundTaskCount": .number(1),
+                    "workspaces": .array([
+                        .object(["workspaceFolderAbsoluteUri": .string("file:///Users/dev/sample-svc")])
+                    ])
+                ])
+            )
+        )
+        #expect(runningEntry.hasAuthoritativeActivityState == false)
+        #expect(runningEntry.isBackgroundWorking == true)
+        #expect(runningEntry.effectiveRunningBackgroundTaskCount == 1)
+
+        let clearedEntry = try #require(
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: "cid-gact-bg-ios",
+                value: .object([
+                    "summary": .string("Background build watch"),
+                    "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                    "stepCount": .number(42),
+                    "lastModifiedTime": .string("2026-12-21T23:51:00Z"),
+                    "workspaces": .array([
+                        .object(["workspaceFolderAbsoluteUri": .string("file:///Users/dev/sample-svc")])
+                    ])
+                ])
+            )
+        )
+        var merged = clearedEntry
+        store.applyActivityStatePreservingMerge(
+            existing: runningEntry,
+            merged: &merged,
+            incoming: clearedEntry
+        )
+        #expect(merged.notFullyIdle == false)
+        #expect(merged.hasActivity == false)
+        #expect(merged.backgroundTaskCount == 0)
+        #expect(merged.isBackgroundWorking == false)
+        #expect(merged.isEffectivelyRunning == false)
+    }
+
+    @Test
+    func hostSyncHealthDiagnosticsIncludesPeerAndBackgroundCount() {
+        let tracker = HostSyncHealthTracker()
+        let coordinator = ApprovalSyncCoordinator()
+        let peerBg = CascadeSummary(
+            cascadeId: "cid-peer-bg-diag",
+            title: "Peer background task",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            status: .unspecified,
+            stepCount: 15,
+            originInstanceUuid: "host-peer",
+            originHostName: "Peer Mac",
+            notFullyIdle: true,
+            backgroundTaskCount: 1,
+            hasAuthoritativeActivityState: true
+        )
+        tracker.recordStreamConnected(hostId: "host-active")
+        tracker.recordStreamConnected(hostId: "host-peer")
+        coordinator.onSummaryBatchReceived(
+            hostId: "host-peer",
+            summaries: [peerBg],
+            source: .summaryStream
+        )
+
+        let report = coordinator.formatDiagnosticsLines(
+            hostHealthTracker: tracker,
+            selectedHostId: nil,
+            activeHostId: "host-active",
+            resolvedHostId: "host-active",
+            streamHostId: "host-active"
+        ).joined(separator: "\n")
+
+        #expect(report.contains("running=0 bg=0"))
+        #expect(report.contains("[peer]"))
+        #expect(report.contains("bg=1"))
+    }
 }

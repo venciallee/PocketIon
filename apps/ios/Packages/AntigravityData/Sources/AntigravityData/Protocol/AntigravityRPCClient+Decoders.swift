@@ -1973,14 +1973,6 @@ extension AntigravityRPCClient {
         let backgroundTaskCount = isKilled
             ? 0
             : max(0, obj["backgroundTaskCount"]?.intValue ?? obj["background_task_count"]?.intValue ?? 0)
-        let hasExplicitActivityField = obj["notFullyIdle"] != nil
-            || obj["not_fully_idle"] != nil
-            || obj["hasActivity"] != nil
-            || obj["has_activity"] != nil
-            || obj["hasRunningSubagents"] != nil
-            || obj["has_running_subagents"] != nil
-            || obj["backgroundTaskCount"] != nil
-            || obj["background_task_count"] != nil
         let isBackgroundWorking = (status == .done || status == .unspecified)
             && !hasRunningSubagents
             && (notFullyIdle || backgroundTaskCount > 0)
@@ -2112,7 +2104,9 @@ extension AntigravityRPCClient {
             backgroundTaskCount: backgroundTaskCount,
             hasAuthoritativeAnnotations: hasAuthoritativeAnnotations,
             hasExplicitStatus: hasRawStatusField || status != .unspecified,
-            hasAuthoritativeActivityState: authoritativeActivityState || hasExplicitActivityField
+            // Only Jetbox (authoritativeActivityState == true) is authoritative for proto3 omitted
+            // default activity fields (notFullyIdle == false, backgroundTaskCount == 0).
+            hasAuthoritativeActivityState: authoritativeActivityState
         )
     }
 
