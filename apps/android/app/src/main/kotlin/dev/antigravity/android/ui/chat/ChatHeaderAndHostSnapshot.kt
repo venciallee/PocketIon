@@ -135,10 +135,6 @@ internal fun rememberChatHeaderAndHostSnapshot(
             else -> coordinator.isHostOnlineForSummary(activeSummary)
         }
     }
-    val isUnsentPageSendBlocked = unsentPage != null &&
-        !coordinator.isVerificationMode &&
-        (connectionState.hasPairedBackend || connectionState.isConnected) &&
-        (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
     val hostNameInSentences = if (resolvedIsCloud) UeWords.cloud(lang) else cleanHostLabel
     val isCloudRelay = connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
     val offlinePresentation = ChatOfflinePresentation.evaluate(
@@ -152,6 +148,10 @@ internal fun rememberChatHeaderAndHostSnapshot(
             connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting,
         needsGoogleSignIn = connectionState.needsGoogleSignIn,
     )
+    val isUnsentPageSendBlocked = unsentPage != null &&
+        !coordinator.isVerificationMode &&
+        (connectionState.hasPairedBackend || connectionState.isConnected) &&
+        offlinePresentation.isOfflineShown
     val computerLabel = ComputerWords.label(hostNameInSentences, lang)
     val pairedLocalHosts = remember(connectionState.knownHosts, connectionState.activeHost) {
         coordinator.pairedLocalHosts()

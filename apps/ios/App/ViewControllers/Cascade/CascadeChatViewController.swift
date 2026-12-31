@@ -276,7 +276,7 @@ public struct CascadeChatViewController: View {
     private var isUnsentPageSendBlocked: Bool {
         guard unsentPage != nil else { return false }
         guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
-        return !store.isDeviceNetworkReachable || !isActiveSessionHostOnline
+        return chatOfflinePresentation.isOfflineShown
     }
 
     /// What the unsent page says of its computer, in the middle and in the pill.
@@ -3215,7 +3215,8 @@ public struct CascadeChatViewController: View {
             return (waitingStep, waitingReq)
         }()
         let isCurrentTargetHostOnline = store.isDeviceNetworkReachable
-            && isActiveSessionHostOnline
+            && (isActiveSessionHostOnline
+                || (isActiveSessionCloud && store.activeHost.channel == .cloudRelay && !store.needsGoogleSignIn))
             && (isActiveSessionCloud || store.isLiveBackendConnected)
         let isHeaderOffline = chatOfflinePresentation.isOfflineShown
         let hasReadableBodyInDisplayItems = allDisplayItems.contains(where: {
@@ -4820,7 +4821,7 @@ public struct CascadeChatViewController: View {
             }
             return
         }
-        if !store.isDeviceNetworkReachable || !isActiveSessionHostOnline {
+        if chatOfflinePresentation.isOfflineShown {
             Task { await reconnectConversation() }
         } else {
             store.syncStepsForCascade(store.activeCascadeId, pollUntilIdle: true, forceRefresh: true)

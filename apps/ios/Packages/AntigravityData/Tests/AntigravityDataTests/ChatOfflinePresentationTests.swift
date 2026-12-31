@@ -156,4 +156,57 @@ final class ChatOfflinePresentationTests: XCTestCase {
         store.applyRelayProbeMetadata(probe, allowCrossHostFallback: true)
         XCTAssertFalse(store.isCloudOnline)
     }
+
+    @MainActor
+    func testOpenConversationOfflineAndEarlierMessagesStayAvailableForCloudRelayWhenUnprobedOrConnecting() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-mac-2",
+            hostname: "Demo Mac",
+            version: "2.40.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/demo-mac-2")!,
+            isOnline: false,
+            latencyMs: 0
+        )
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            createInitialRPCClient: false
+        )
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.isLiveBackendConnected = false
+        store.isCloudOnline = false
+        store.isCloudReauthRequired = false
+        store.isConnectingToBackend = false
+
+        let cloudId = "v1/default/jetski_remote_agents/cloud-session-open-1"
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cloudId,
+                title: "Cloud Review",
+                workspaceUri: "cloud://demo/PocketIon",
+                status: .done,
+                stepCount: 20,
+                isCloud: true,
+                originHostName: "Antigravity"
+            )
+        ]
+        store.activeCascadeId = cloudId
+
+        XCTAssertFalse(store.isOpenConversationOffline, "Unprobed Cloud Relay with internet and valid auth must not mark sheets or earlier paging offline")
+        XCTAssertTrue(store.canAskForEarlierMessages(of: cloudId))
+
+        // Expired Google sign-in must surface as offline and block earlier-message requests.
+        store.isCloudReauthRequired = true
+        XCTAssertTrue(store.isOpenConversationOffline)
+        XCTAssertFalse(store.canAskForEarlierMessages(of: cloudId))
+
+        // Losing device internet must surface as offline even when Google sign-in is valid.
+        store.isCloudReauthRequired = false
+        store.isDeviceNetworkReachable = false
+        XCTAssertTrue(store.isOpenConversationOffline)
+        XCTAssertFalse(store.canAskForEarlierMessages(of: cloudId))
+    }
 }

@@ -705,7 +705,9 @@ internal fun ChatTimelineListContent(
             ?.let { cleanHostLabel }
             ?: matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
     }
-    val isEmbedHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline
+    val isEmbedHostOnline = !connectionState.hasPairedBackend ||
+        isActiveSessionHostOnline ||
+        (resolvedIsCloud && isCloudRelay && connectionState.isDeviceNetworkReachable && !connectionState.needsGoogleSignIn)
     val isPhoneOnline = connectionState.isDeviceNetworkReachable
     val embedHost = remember(embedHostName, isEmbedHostOnline, isPhoneOnline) {
         EmbedHost(name = embedHostName, isOnline = isEmbedHostOnline, isPhoneOnline = isPhoneOnline)
@@ -962,7 +964,7 @@ internal fun ChatTimelineListContent(
                         QueuedInlineBubblesSection(
                             items = activeQueuedMessages,
                             editingMessageId = activeEditingQueuedId,
-                            isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,
+                            isHostOnline = isEmbedHostOnline,
                             hostDisplayName = hostNameInSentences,
                             unsentSlots = activeUnsentSlots,
                             onEditItem = onBeginEditingQueued,
