@@ -365,8 +365,6 @@ internal fun NotebookLmProgressFooter(
 internal fun SheetListScope.notebookLmErrorBody(
     language: AppLanguage,
     error: NotebookLmError,
-    customClientIdInput: String = "",
-    onCustomClientIdChange: (String) -> Unit = {},
 ) {
     item(key = "error-alert-card") {
         val style = LocalPocketIonStyle.current
@@ -395,11 +393,11 @@ internal fun SheetListScope.notebookLmErrorBody(
             )
             NotebookLmError.ClientNotConfigured -> Triple(
                 SolidGlyphs.Lock,
-                if (language == AppLanguage.ZH_HANS) "需要配置 Google OAuth Client ID" else "Google OAuth client needed",
+                if (language == AppLanguage.ZH_HANS) "此版本未配置 Google 登录" else "Google sign-in unavailable",
                 if (language == AppLanguage.ZH_HANS) {
-                    "请填入个人 Google Cloud 项目的 OAuth Client ID（需开启 notebook.googleapis.com），或改为分享 PDF 导入。"
+                    "当前安装包未内置 Google 登录配置，你可以直接导出 PDF 分享到 NotebookLM。"
                 } else {
-                    "Paste a personal Google Cloud OAuth Client ID (with notebook.googleapis.com enabled), or share as PDF instead."
+                    "Direct NotebookLM sign-in isn't set up in this build. Share as PDF to import your note instead."
                 },
             )
             is NotebookLmError.RateLimited -> Triple(
@@ -422,40 +420,6 @@ internal fun SheetListScope.notebookLmErrorBody(
         )
     }
 
-    if (error == NotebookLmError.ClientNotConfigured) {
-        section(key = "error-oauth-client-id") {
-            item(key = "row-oauth-client-id") {
-                val style = LocalPocketIonStyle.current
-                androidx.compose.foundation.text.BasicTextField(
-                    value = customClientIdInput,
-                    onValueChange = onCustomClientIdChange,
-                    singleLine = true,
-                    textStyle = style.typography.body.copy(color = style.colors.inkReading),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(style.colors.inkReading),
-                    decorationBox = { inner ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                        ) {
-                            if (customClientIdInput.isEmpty()) {
-                                Text(
-                                    text = "123456-abc.apps.googleusercontent.com",
-                                    style = style.typography.body,
-                                    color = style.colors.inkSecondary,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("field-notebooklm-client-id"),
-                )
-            }
-        }
-    }
-
     if (error is NotebookLmError.WorkspaceAccountNotSupported && !error.email.isNullOrBlank()) {
         section(key = "error-refused-account") {
             item(key = "row-refused-email") {
@@ -472,17 +436,15 @@ internal fun SheetListScope.notebookLmErrorBody(
 internal fun NotebookLmErrorFooter(
     language: AppLanguage,
     error: NotebookLmError,
-    canConnectWithCustomClientId: Boolean = false,
-    onSaveClientIdAndConnect: () -> Unit = {},
     onUseAnotherAccount: () -> Unit,
     onConnectAgain: () -> Unit,
     onOpenNotebookLmExternal: () -> Unit,
     onChooseAnotherNotebook: () -> Unit,
     onRetry: () -> Unit,
     onSharePdfInstead: () -> Unit,
+    onClose: () -> Unit = {},
 ) {
     val app = UeWords.notebookApp(language)
-    val primaryEnabled = error != NotebookLmError.ClientNotConfigured || canConnectWithCustomClientId
     val (primaryText, primaryAction, secondaryText, secondaryAction) = when (error) {
         is NotebookLmError.WorkspaceAccountNotSupported -> Quad(
             UeWords.useAnotherAccount(language), onUseAnotherAccount,
@@ -501,8 +463,8 @@ internal fun NotebookLmErrorFooter(
             UeWords.sharePdfInstead(language), onSharePdfInstead,
         )
         NotebookLmError.ClientNotConfigured -> Quad(
-            UeWords.connectGoogle(language), onSaveClientIdAndConnect,
             UeWords.sharePdfInstead(language), onSharePdfInstead,
+            UeWords.close(language), onClose,
         )
         is NotebookLmError.RateLimited,
         is NotebookLmError.NothingSynced,
@@ -518,7 +480,6 @@ internal fun NotebookLmErrorFooter(
         PocketIonPrimaryButton(
             text = primaryText,
             onClick = primaryAction,
-            enabled = primaryEnabled,
             size = PocketIonButtonSize.MEDIUM_56,
             modifier = Modifier.fillMaxWidth().testTag("btn-notebooklm-error-primary"),
         )

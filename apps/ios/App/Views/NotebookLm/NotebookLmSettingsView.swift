@@ -12,7 +12,6 @@ public struct NotebookLmSettingsView: View {
     @State private var showNotebookPicker: Bool = false
     @State private var searchQuery: String = ""
     @State private var isConnecting: Bool = false
-    @State private var customClientIdInput: String = NotebookLmService.shared.customClientId
     @State private var connectError: String? = nil
 
     public init(language: AppLanguage) {
@@ -113,28 +112,11 @@ public struct NotebookLmSettingsView: View {
                     )
                 }
 
-                if service.buildConfiguredClientId.isEmpty {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        PocketIonGroupedCard(cornerRadius: PocketIonSpec.Corner.box) {
-                            TextField("Google OAuth Client ID (xxx.apps.googleusercontent.com)", text: $customClientIdInput)
-                                .pocketIonFont(.callout)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .autocorrectionDisabled()
-                                #if canImport(UIKit)
-                                .textInputAutocapitalization(.never)
-                                .keyboardType(.URL)
-                                #endif
-                                .padding(.horizontal, PocketIonSpacing.s16)
-                                .padding(.vertical, PocketIonSpacing.s12)
-                                .accessibilityIdentifier("field-settings-notebooklm-client-id")
-                        }
-                        if let connectError, !connectError.isEmpty {
-                            Text(connectError)
-                                .pocketIonFont(.footnote)
-                                .foregroundStyle(AntigravityTheme.statusErrorText)
-                                .padding(.horizontal, PocketIonSpacing.s4)
-                        }
-                    }
+                if let connectError, !connectError.isEmpty {
+                    Text(connectError)
+                        .pocketIonFont(.footnote)
+                        .foregroundStyle(AntigravityTheme.statusErrorText)
+                        .padding(.horizontal, PocketIonSpacing.s4)
                 }
 
                 Text(PocketIonWords.notebookRenamed(language))
@@ -142,9 +124,6 @@ public struct NotebookLmSettingsView: View {
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
                 notebookLmSolidButton(PocketIonWords.connectGoogle(language), isLoading: isConnecting) {
-                    if service.buildConfiguredClientId.isEmpty {
-                        service.setCustomClientId(customClientIdInput)
-                    }
                     connectError = nil
                     isConnecting = true
                     Task {
@@ -153,8 +132,8 @@ public struct NotebookLmSettingsView: View {
                         if case .failure(let err) = res {
                             if case .clientNotConfigured = err {
                                 connectError = language.t(
-                                    "Enter your Google Cloud OAuth Client ID above first.",
-                                    "请先在上方填入你的 Google Cloud OAuth Client ID。"
+                                    "Google sign-in isn't configured in this build. You can still share notes as PDF.",
+                                    "当前安装包未配置 Google 登录，仍可在会话中分享 PDF 导入。"
                                 )
                             } else {
                                 connectError = language.t("Couldn't connect Google.", "无法连接 Google。")

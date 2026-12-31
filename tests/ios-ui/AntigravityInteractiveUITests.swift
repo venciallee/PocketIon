@@ -6515,10 +6515,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(sharePdfButton.waitForExistence(timeout: 4), "Expected Share as PDF instead fallback action")
 
         connectButton.tap()
-        let clientIdField = app.textFields["field-notebooklm-client-id"].firstMatch
+        let errorPrimaryButton = app.buttons["btn-notebooklm-error-primary"].firstMatch
         XCTAssertTrue(
-            clientIdField.waitForExistence(timeout: 5),
-            "Expected honest OAuth Client ID setup field instead of generic 'NotebookLM didn't answer' when unconfigured"
+            errorPrimaryButton.waitForExistence(timeout: 5),
+            "Expected clean unavailable state with Share as PDF primary action when OAuth Client ID is not built in"
+        )
+        let errorSecondaryButton = app.buttons["btn-notebooklm-error-secondary"].firstMatch
+        XCTAssertTrue(
+            errorSecondaryButton.waitForExistence(timeout: 4),
+            "Expected Close secondary action on unavailable state"
         )
     }
 }

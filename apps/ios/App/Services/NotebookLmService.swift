@@ -94,7 +94,6 @@ public final class NotebookLmService {
     private static let keychainExpiryKey = "oauth_expires_at"
     private static let emailDefaultsKey = "pocketion.notebooklm.email.v1"
     private static let prefsDefaultsKey = "pocketion.notebooklm.prefs.v1"
-    private static let customClientIdDefaultsKey = "pocketion.notebooklm.custom_client_id.v1"
     private static let savedNotePrefix = "pocketion.notebooklm.saved_note.v1."
 
     public private(set) var connectedEmail: String? = nil
@@ -115,30 +114,11 @@ public final class NotebookLmService {
         return readKeychain(Self.keychainAccessToken) != nil || readKeychain(Self.keychainRefreshToken) != nil
     }
 
-    public var buildConfiguredClientId: String {
+    public var configuredClientId: String {
         let raw = (Bundle.main.infoDictionary?["POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if raw.isEmpty || raw.hasPrefix("$(") { return "" }
         return raw
-    }
-
-    public var customClientId: String {
-        UserDefaults.standard.string(forKey: Self.customClientIdDefaultsKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
-
-    public func setCustomClientId(_ raw: String) {
-        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.customClientIdDefaultsKey)
-        } else {
-            UserDefaults.standard.set(clean, forKey: Self.customClientIdDefaultsKey)
-        }
-    }
-
-    public var configuredClientId: String {
-        let builtIn = buildConfiguredClientId
-        return builtIn.isEmpty ? customClientId : builtIn
     }
 
     private init() {

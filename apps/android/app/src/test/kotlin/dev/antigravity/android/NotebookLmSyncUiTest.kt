@@ -558,49 +558,45 @@ class NotebookLmSyncUiTest {
     }
 
     @Test
-    fun clientNotConfiguredShowsHonestSetupCardWithClientIdField() {
-        var savedAndConnected = false
+    fun clientNotConfiguredErrorOffersPdfFallbackWithoutManualClientIdField() {
+        var sharedPdf = false
+        var closed = false
         composeRule.setContent {
-            var clientId by remember { mutableStateOf("") }
             AntigravityTheme(darkTheme = false, language = AppLanguage.ENGLISH) {
                 PocketIonModalSheet(
                     kind = SheetKind.Short,
                     header = SheetHeader.Title(UeWords.syncTo(UeWords.notebookApp(AppLanguage.ENGLISH), AppLanguage.ENGLISH)),
-                    onDismiss = {},
+                    onDismiss = { closed = true },
                     pinned = {
                         NotebookLmErrorFooter(
                             language = AppLanguage.ENGLISH,
                             error = NotebookLmError.ClientNotConfigured,
-                            canConnectWithCustomClientId = clientId.trim().isNotEmpty(),
-                            onSaveClientIdAndConnect = { savedAndConnected = true },
                             onUseAnotherAccount = {},
                             onConnectAgain = {},
                             onOpenNotebookLmExternal = {},
                             onChooseAnotherNotebook = {},
                             onRetry = {},
-                            onSharePdfInstead = {},
+                            onSharePdfInstead = { sharedPdf = true },
+                            onClose = { closed = true },
                         )
                     },
                 ) {
                     notebookLmErrorBody(
                         language = AppLanguage.ENGLISH,
                         error = NotebookLmError.ClientNotConfigured,
-                        customClientIdInput = clientId,
-                        onCustomClientIdChange = { clientId = it },
                     )
                 }
             }
         }
 
-        composeRule.onNodeWithText("Google OAuth client needed").assertIsDisplayed()
-        composeRule.onNodeWithTag("field-notebooklm-client-id").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-notebooklm-error-primary").assertIsNotEnabled()
-        composeRule.onNodeWithTag("field-notebooklm-client-id")
-            .performTextInput("123456-abc.apps.googleusercontent.com")
+        composeRule.onNodeWithText("Google sign-in unavailable").assertIsDisplayed()
+        composeRule.onNodeWithTag("card-notebooklm-error").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-notebooklm-error-primary")
             .assertIsEnabled()
             .performClick()
-        assertTrue(savedAndConnected)
+        assertTrue(sharedPdf)
+        composeRule.onNodeWithTag("btn-notebooklm-error-secondary").performClick()
+        assertTrue(closed)
     }
 
     @Test

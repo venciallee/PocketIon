@@ -40,7 +40,6 @@ object NotebookLmAuthClient {
     private const val KEY_SAVED_NOTE_PREFIX = "saved_note_"
     private const val KEY_PENDING_VERIFIER = "pending_pkce_verifier"
     private const val KEY_PENDING_STATE = "pending_pkce_state"
-    private const val KEY_CUSTOM_CLIENT_ID = "custom_oauth_client_id"
     private const val METADATA_CLIENT_ID = "POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID"
 
     const val REDIRECT_URI: String = NotebookLmOAuthProtocol.FALLBACK_REDIRECT_URI
@@ -80,7 +79,7 @@ object NotebookLmAuthClient {
         return _connectedEmail.value != null
     }
 
-    fun buildConfiguredClientId(context: Context): String {
+    fun configuredClientId(context: Context): String {
         val raw = runCatching {
             val appInfo = context.packageManager.getApplicationInfo(
                 context.packageName,
@@ -90,21 +89,6 @@ object NotebookLmAuthClient {
         }.getOrDefault("")
         if (raw.isEmpty() || raw.startsWith("\${")) return ""
         return raw
-    }
-
-    fun customClientId(context: Context): String =
-        prefs(context).getString(KEY_CUSTOM_CLIENT_ID, null)?.trim().orEmpty()
-
-    fun setCustomClientId(context: Context, raw: String) {
-        val clean = raw.trim()
-        prefs(context).edit().apply {
-            if (clean.isEmpty()) remove(KEY_CUSTOM_CLIENT_ID) else putString(KEY_CUSTOM_CLIENT_ID, clean)
-        }.apply()
-    }
-
-    fun configuredClientId(context: Context): String {
-        val builtIn = buildConfiguredClientId(context)
-        return builtIn.ifEmpty { customClientId(context) }
     }
 
     fun isOAuthConfigured(context: Context): Boolean = configuredClientId(context).isNotEmpty()
