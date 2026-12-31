@@ -499,8 +499,6 @@ public struct AntigravityRootContainerView: View {
                         )
                     case .sideQuestion:
                         SideQuestionSheetView(store: store)
-                    case .replyQuote(let text):
-                        ReplyQuoteSheetView(store: store, replyText: text)
                     case .swarmBoard(let stepIndex):
                         SwarmBoardSheetView(store: store, stepIndex: stepIndex)
                     case .activityCenter(let initialTab, let initialTaskId):

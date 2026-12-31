@@ -819,25 +819,12 @@ internal fun ChatTimelineListContent(
                             ChatAssistantMarkdownBlockItem(
                                 entry = entry,
                                 openLinkInText = openLinkInText,
-                                onSelectFeedback = { feedbackKind ->
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        try {
-                                            coordinator.submitStepFeedback(
-                                                cascadeId = activeCascadeId,
-                                                stepIndex = entry.step.stepIndex,
-                                                feedback = feedbackKind,
-                                                modelName = entry.step.recordedModelId ?: effectiveModelId,
-                                                isCloudOverride = resolvedIsCloud,
-                                                instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                            )
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                        }
-                                    }
+                                onQuoteReply = { text ->
+                                    coordinator.workspaceStore.quoteReplyToComposer(
+                                        passage = text,
+                                        chipId = "quote-${java.util.UUID.randomUUID().toString().lowercase()}",
+                                    )
                                 },
-                                onForkConversation = { forkTarget -> onFork(entry.step.stepIndex, forkTarget) },
-                                onQuoteReply = { text -> dialogState.pendingQuoteReplyText = text },
                             )
                         } else {
                             val resolvedRow = when (entry) {

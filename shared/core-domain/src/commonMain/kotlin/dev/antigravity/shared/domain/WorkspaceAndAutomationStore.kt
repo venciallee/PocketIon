@@ -1924,6 +1924,23 @@ public class WorkspaceAndAutomationStore(
         }
     }
 
+    public fun quoteReplyToComposer(passage: String, chipId: String) {
+        val cleaned = passage.trim()
+        if (cleaned.isEmpty()) return
+        _state.update { prev ->
+            if (prev.attachedComposerChips.any { it.isReplyQuote && it.decodedReplyQuote() == cleaned }) {
+                prev
+            } else {
+                prev.copy(
+                    attachedComposerChips = prev.attachedComposerChips + ComposerAttachmentChip.replyQuote(
+                        id = chipId,
+                        text = cleaned,
+                    ),
+                )
+            }
+        }
+    }
+
     public fun removeComposerChip(chipId: String) {
         _state.update { prev ->
             prev.copy(

@@ -625,7 +625,12 @@ private fun ChatSingleStepTimelineRow(
             isHistoricalFork = step.stepIndex < latestConversationalStepIndex,
             isForkingConversation = isForkingConversation,
             onForkConversation = { forkTarget -> onFork(step.stepIndex, forkTarget) },
-            onQuoteReply = { text -> dialogState.pendingQuoteReplyText = text },
+            onQuoteReply = { text ->
+                coordinator.workspaceStore.quoteReplyToComposer(
+                    passage = text,
+                    chipId = "quote-${java.util.UUID.randomUUID().toString().lowercase()}",
+                )
+            },
             isCloudConversation = resolvedIsCloud,
             isPendingOptimistic = isPendingOptimistic,
             onRevertToStep = { targetIndex ->

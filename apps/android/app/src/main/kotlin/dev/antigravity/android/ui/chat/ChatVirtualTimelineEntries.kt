@@ -41,7 +41,6 @@ import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
-import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
@@ -282,8 +281,6 @@ internal fun flattenChatTimelineEntries(
 internal fun ChatAssistantMarkdownBlockItem(
     entry: ChatVirtualTimelineEntry.AssistantMarkdownBlock,
     openLinkInText: (String) -> Unit,
-    onSelectFeedback: (MessageFeedbackKind) -> Unit,
-    onForkConversation: (ForkConversationTarget) -> Unit,
     onQuoteReply: (String) -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
@@ -293,7 +290,7 @@ internal fun ChatAssistantMarkdownBlockItem(
     val haptic = LocalHapticFeedback.current
     val step = entry.step
     val fullResponse = step.plannerResponse?.response.orEmpty()
-    val allowOlderLongPress = !entry.isLatestAssistantReply && !entry.isStepActivelyStreaming
+    val allowLongPress = !entry.isStepActivelyStreaming && fullResponse.isNotBlank()
 
     var menuExpanded by remember(entry.key) { mutableStateOf(false) }
     var menuAnchorOffset by remember(entry.key) { mutableStateOf(Offset.Zero) }
@@ -303,7 +300,7 @@ internal fun ChatAssistantMarkdownBlockItem(
             .fillMaxWidth()
             .padding(top = entry.topGapDp.dp, bottom = entry.bottomGapDp.dp)
             .then(
-                if (allowOlderLongPress) {
+                if (allowLongPress) {
                     Modifier.pointerInput(entry.key) {
                         detectTapGestures(
                             onLongPress = { offset ->
@@ -323,7 +320,7 @@ internal fun ChatAssistantMarkdownBlockItem(
             onLinkClick = openLinkInText,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (allowOlderLongPress && menuExpanded) {
+        if (allowLongPress && menuExpanded) {
             Box(
                 modifier = Modifier.offset {
                     IntOffset(
@@ -349,48 +346,15 @@ internal fun ChatAssistantMarkdownBlockItem(
                         },
                         modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
                     )
-                    if (fullResponse.isNotBlank()) {
-                        DropdownMenuItem(
-                            text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
-                            leadingIcon = { Icon(Icons.Rounded.FormatQuote, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                onQuoteReply(fullResponse)
-                            },
-                            modifier = Modifier.testTag("menu-assistant-quote-${step.stepIndex}"),
-                        )
-                    }
-                    if (entry.forkTargets.isNotEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                            leadingIcon = { Icon(ChatGlyphs.Branch, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                onForkConversation(entry.forkTargets.first())
-                            },
-                            modifier = Modifier.testTag("menu-assistant-fork-${step.stepIndex}"),
-                        )
-                    }
-                    if (entry.showFooterActions) {
-                        DropdownMenuItem(
-                            text = { Text(tr("Good", "赞"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                            leadingIcon = { Icon(ChatGlyphs.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                onSelectFeedback(MessageFeedbackKind.POSITIVE)
-                            },
-                            modifier = Modifier.testTag("menu-assistant-good-${step.stepIndex}"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(tr("Bad", "踩"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                            leadingIcon = { Icon(ChatGlyphs.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                onSelectFeedback(MessageFeedbackKind.NEGATIVE)
-                            },
-                            modifier = Modifier.testTag("menu-assistant-bad-${step.stepIndex}"),
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                        leadingIcon = { Icon(Icons.Rounded.FormatQuote, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            onQuoteReply(fullResponse)
+                        },
+                        modifier = Modifier.testTag("menu-assistant-quote-${step.stepIndex}"),
+                    )
                 }
             }
         }

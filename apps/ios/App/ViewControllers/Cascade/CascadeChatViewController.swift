@@ -1335,11 +1335,7 @@ public struct CascadeChatViewController: View {
     #if canImport(UIKit)
     private struct AssistantReplyMenuContext {
         let step: CascadeStep
-        let feedback: MessageFeedbackKind?
         let isCloudConversation: Bool
-        let hasWorkspace: Bool
-        let isForkingConversation: Bool
-        let showAssistantFooter: Bool
     }
 
     private func buildLiveTimelineEntries(
@@ -1468,11 +1464,7 @@ public struct CascadeChatViewController: View {
                     if plan.items.count > 1 {
                         assistantReplyContextsByStepId[step.id] = AssistantReplyMenuContext(
                             step: step,
-                            feedback: rowFeedback,
-                            isCloudConversation: isActiveSessionCloud,
-                            hasWorkspace: rowHasWorkspace,
-                            isForkingConversation: rowIsForking,
-                            showAssistantFooter: showFooter
+                            isCloudConversation: isActiveSessionCloud
                         )
                         let stepIsActive = (step.status == .inProgress || step.status == .pending)
                             && store.isCascadeStreamingForDisplay
@@ -1722,45 +1714,37 @@ public struct CascadeChatViewController: View {
         let context: AssistantReplyMenuContext
         switch entry {
         case .singleStep(
-            let step, _, _, let currentFeedback, _, let isCloudConversation,
-            let hasWorkspace, _, _, let isForkingConversation, let showAssistantFooter, _, _
+            let step, _, _, _, _, let isCloudConversation,
+            _, _, _, _, _, _, _
         ):
             guard ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) else {
                 return nil
             }
             context = AssistantReplyMenuContext(
                 step: step,
-                feedback: currentFeedback,
-                isCloudConversation: isCloudConversation,
-                hasWorkspace: hasWorkspace,
-                isForkingConversation: isForkingConversation,
-                showAssistantFooter: showAssistantFooter
+                isCloudConversation: isCloudConversation
             )
         case .assistantMarkdownBlock(_, let stepId, _, _, _, _, _, _, _, _):
             guard let resolved = assistantReplyContextsByStepId[stepId] else { return nil }
             context = resolved
         case .assistantReplyTrailing(
-            let step, _, _, let feedback, let isCloudConversation, let hasWorkspace,
-            _, let isForkingConversation, let showAssistantFooter, _, _
+            let step, _, _, _, let isCloudConversation, _,
+            _, _, _, _, _
         ):
             context = AssistantReplyMenuContext(
                 step: step,
-                feedback: feedback,
-                isCloudConversation: isCloudConversation,
-                hasWorkspace: hasWorkspace,
-                isForkingConversation: isForkingConversation,
-                showAssistantFooter: showAssistantFooter
+                isCloudConversation: isCloudConversation
             )
         default:
             return nil
         }
 
         let step = context.step
-        let currentFeedback = context.feedback
         let isCloudConversation = context.isCloudConversation
-        let hasWorkspace = context.hasWorkspace
-        let isForkingConversation = context.isForkingConversation
-        let showAssistantFooter = context.showAssistantFooter
+        if step.type != .userInput,
+           (step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            return nil
+        }
 
         return UIContextMenuConfiguration(
             identifier: entry.id as NSString,
@@ -1855,73 +1839,23 @@ public struct CascadeChatViewController: View {
                             }
                         )
                     }
-                } else {
-                    if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
-                        elements.append(
-                            UIAction(
-                                title: lang.t("Copy", "复制"),
-                                image: UIImage(systemName: "doc.on.doc")
-                            ) { _ in
-                                MarkdownClipboardHelper.copyText(responseText)
-                            }
-                        )
-                        elements.append(
-                            UIAction(
-                                title: PocketIonWords.quote(lang),
-                                image: UIImage(systemName: "text.quote")
-                            ) { _ in
-                                store.presentedSheet = .replyQuote(text: responseText)
-                            }
-                        )
-                    }
-                    if showAssistantFooter,
-                       (step.type == .plannerResponse || step.type == .notifyUser),
-                       let responseText = step.plannerResponse?.response,
-                       !responseText.isEmpty,
-                       step.status != .inProgress,
-                       step.status != .pending,
-                       step.status != .error {
-                        elements.append(
-                            UIAction(
-                                title: lang.t("Good", "赞"),
-                                image: UIImage(systemName: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            ) { _ in
-                                store.toggleStepFeedback(for: step, kind: .positive)
-                            }
-                        )
-                        elements.append(
-                            UIAction(
-                                title: lang.t("Bad", "踩"),
-                                image: UIImage(systemName: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                            ) { _ in
-                                store.toggleStepFeedback(for: step, kind: .negative)
-                            }
-                        )
-                        if store.canForkStep(
-                            step,
-                            isCloudConversation: isCloudConversation,
-                            isStepActivelyStreaming: false
-                        ) {
-                            let forkActions: [UIAction] = ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace).map { target in
-                                UIAction(
-                                    title: target == .newWorktree
-                                        ? lang.t("Fork in new worktree", "在新的 Worktree 中分叉")
-                                        : lang.t("Fork in current folder", "在当前文件夹中分叉"),
-                                    image: UIImage(systemName: target == .newWorktree ? "arrow.triangle.branch" : "folder"),
-                                    attributes: isForkingConversation ? [.disabled] : []
-                                ) { _ in
-                                    store.forkConversation(fromStep: step, target: target)
-                                }
-                            }
-                            elements.append(
-                                UIMenu(
-                                    title: lang.t("Fork", "分叉"),
-                                    image: UIImage(systemName: "arrow.triangle.branch"),
-                                    children: forkActions
-                                )
-                            )
+                } else if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
+                    elements.append(
+                        UIAction(
+                            title: lang.t("Copy", "复制"),
+                            image: UIImage(systemName: "doc.on.doc")
+                        ) { _ in
+                            MarkdownClipboardHelper.copyText(responseText)
                         }
-                    }
+                    )
+                    elements.append(
+                        UIAction(
+                            title: PocketIonWords.quote(lang),
+                            image: UIImage(systemName: "text.quote")
+                        ) { _ in
+                            store.quoteReplyToComposer(responseText)
+                        }
+                    )
                 }
                 return UIMenu(children: elements)
             }

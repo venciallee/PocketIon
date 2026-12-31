@@ -542,7 +542,6 @@ private struct AssistantMessageFooterRow: View {
     var isForking: Bool = false
     var createdAt: Date? = nil
     var onFork: (ForkConversationTarget) -> Void = { _ in }
-    var onQuote: (String) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appLanguage) private var lang
     @Environment(\.dynamicTypeSize) private var textSize
@@ -639,15 +638,6 @@ private struct AssistantMessageFooterRow: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy response", "复制回复"))
                 .accessibilityIdentifier("btn-assistant-copy-\(stepIndex)")
-
-                Button {
-                    onQuote(proseText)
-                } label: {
-                    actionIcon("text.quote", color: AntigravityTheme.inkSecondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(PocketIonWords.quote(lang))
-                .accessibilityIdentifier("btn-assistant-quote-\(stepIndex)")
 
                 if !forkTargets.isEmpty {
                     if isForking {
@@ -3462,9 +3452,6 @@ internal struct AssistantReplyTrailingView: View {
                     createdAt: step.createdAt,
                     onFork: { target in
                         store.forkConversation(fromStep: step, target: target)
-                    },
-                    onQuote: { text in
-                        store.presentedSheet = .replyQuote(text: text)
                     }
                 )
             }
@@ -3727,9 +3714,6 @@ public struct CascadeStepCellView: View {
                                     createdAt: step.createdAt,
                                     onFork: { target in
                                         store.forkConversation(fromStep: step, target: target)
-                                    },
-                                    onQuote: { text in
-                                        store.presentedSheet = .replyQuote(text: text)
                                     }
                                 )
                             }

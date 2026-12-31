@@ -3803,23 +3803,23 @@ private fun PlannerResponseStepView(
             }
         }
 
-        // Borderless v2 Rich Markdown prose (Board 090) — older replies expose long-press menu
+        // Borderless v2 Rich Markdown prose (Board 090) — long-press exposes Copy and Quote
         if (planner.response.isNotBlank()) {
             if (renderProse) {
-                var olderReplyMenuExpanded by remember(step.id) { mutableStateOf(false) }
-                var olderReplyMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
+                var replyMenuExpanded by remember(step.id) { mutableStateOf(false) }
+                var replyMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            if (!isLatestAssistantReply && !isStepActivelyStreaming) {
+                            if (!isStepActivelyStreaming) {
                                 Modifier.pointerInput(step.id) {
                                     detectTapGestures(
                                         onLongPress = { offset ->
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            olderReplyMenuAnchorOffset = offset
-                                            olderReplyMenuExpanded = true
+                                            replyMenuAnchorOffset = offset
+                                            replyMenuExpanded = true
                                         },
                                     )
                                 }
@@ -3840,79 +3840,48 @@ private fun PlannerResponseStepView(
                             }
                         },
                     )
-                    if (!isLatestAssistantReply && !isStepActivelyStreaming) {
+                    if (!isStepActivelyStreaming) {
                         Box(
                             modifier = Modifier.offset {
                                 IntOffset(
-                                    olderReplyMenuAnchorOffset.x.roundToInt(),
-                                    olderReplyMenuAnchorOffset.y.roundToInt(),
+                                    replyMenuAnchorOffset.x.roundToInt(),
+                                    replyMenuAnchorOffset.y.roundToInt(),
                                 )
                             },
                         ) {
                             DropdownMenu(
-                                expanded = olderReplyMenuExpanded,
-                                onDismissRequest = { olderReplyMenuExpanded = false },
+                                expanded = replyMenuExpanded,
+                                onDismissRequest = { replyMenuExpanded = false },
                                 containerColor = colors.surfaceMenu,
                                 shape = RoundedCornerShape(style.radii.card),
                                 border = BorderStroke(1.dp, colors.cardBorder),
                             ) {
-                            DropdownMenuItem(
-                                text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(ChatGlyphs.Copy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    olderReplyMenuExpanded = false
-                                    val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
-                                },
-                                modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
-                            )
-                            DropdownMenuItem(
-                                text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                leadingIcon = { Icon(Icons.Rounded.FormatQuote, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    olderReplyMenuExpanded = false
-                                    onQuoteReply(planner.response)
-                                },
-                                modifier = Modifier.testTag("menu-assistant-quote-${step.stepIndex}"),
-                            )
-                            if (forkTargets.isNotEmpty()) {
                                 DropdownMenuItem(
-                                    text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                    leadingIcon = { Icon(ChatGlyphs.Branch, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                    text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                    leadingIcon = { Icon(ChatGlyphs.Copy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
                                     onClick = {
-                                        olderReplyMenuExpanded = false
-                                        onForkConversation(forkTargets.first())
+                                        replyMenuExpanded = false
+                                        val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
                                     },
-                                    modifier = Modifier.testTag("menu-assistant-fork-${step.stepIndex}"),
-                                )
-                            }
-                            if (showFooterActions) {
-                                DropdownMenuItem(
-                                    text = { Text(tr("Good", "赞"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                    leadingIcon = { Icon(ChatGlyphs.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
-                                    onClick = {
-                                        olderReplyMenuExpanded = false
-                                        onSelectFeedback(MessageFeedbackKind.POSITIVE)
-                                    },
-                                    modifier = Modifier.testTag("menu-assistant-good-${step.stepIndex}"),
+                                    modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(tr("Bad", "踩"), style = style.typography.bodyMedium, color = colors.inkReading) },
-                                    leadingIcon = { Icon(ChatGlyphs.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                    text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                    leadingIcon = { Icon(Icons.Rounded.FormatQuote, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
                                     onClick = {
-                                        olderReplyMenuExpanded = false
-                                        onSelectFeedback(MessageFeedbackKind.NEGATIVE)
+                                        replyMenuExpanded = false
+                                        onQuoteReply(planner.response)
                                     },
-                                    modifier = Modifier.testTag("menu-assistant-bad-${step.stepIndex}"),
+                                    modifier = Modifier.testTag("menu-assistant-quote-${step.stepIndex}"),
                                 )
-                            }
                             }
                         }
                     }
                 }
             }
 
-            // 32dp round action buttons (Copy · Quote · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
+            // 32dp round action buttons (Copy · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
             val showsFooterActions = showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming
             if (!isStepActivelyStreaming) {
                 turnChangesSlot?.invoke(showsFooterActions)
@@ -3966,28 +3935,6 @@ private fun PlannerResponseStepView(
                                 imageVector = if (didCopyProse) Icons.Rounded.Check else ChatGlyphs.Copy,
                                 contentDescription = if (didCopyProse) tr("Copied", "已复制") else tr("Copy", "复制"),
                                 tint = if (didCopyProse) colors.statusDone else colors.inkSecondary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-
-                        // Quote
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clickable(
-                                    interactionSource = null,
-                                    indication = actionRipple,
-                                    role = Role.Button,
-                                ) {
-                                    onQuoteReply(planner.response)
-                                }
-                                .testTag("btn-assistant-quote-${step.stepIndex}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FormatQuote,
-                                contentDescription = UeWords.quote(lang),
-                                tint = colors.inkSecondary,
                                 modifier = Modifier.size(17.dp),
                             )
                         }
