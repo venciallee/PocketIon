@@ -1132,7 +1132,7 @@ class DuplicateSendPreventionTest {
                 resolvedInstanceUuid = uuid,
                 startSummaryStream = false,
             )
-            coordinator.chatStore.selectCascade(cid)
+            coordinator.chatStore.setActiveCascade(cid)
             val screenshot = ComposerAttachmentChip(
                 id = "img-stop-1",
                 kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
@@ -1237,7 +1237,7 @@ class DuplicateSendPreventionTest {
                 httpClientOverride = HttpClient(engine),
             )
 
-            chatStore.selectCascade(cid)
+            chatStore.setActiveCascade(cid)
             val sendDeferred = async(Dispatchers.Default) {
                 chatStore.sendMessage(
                     client = client,

@@ -36,13 +36,20 @@ extension AntigravitySessionStore {
     ) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty || !draftParts.isEmpty else { return }
-        let (restored, above): (ComposerDraft, [ComposerAttachmentChip]) = !draftParts.isEmpty
-            ? (ComposerDraft(parts: draftParts), attachments.filter(\.isAboveTextAttachment))
-            : ComposerDraft.empty.restoring(
+        let restored: ComposerDraft
+        let above: [ComposerAttachmentChip]
+        if !draftParts.isEmpty {
+            restored = ComposerDraft(parts: draftParts)
+            above = attachments.filter(\.isAboveTextAttachment)
+        } else {
+            let result = ComposerDraft.empty.restoring(
                 message: trimmed,
                 attachments: attachments,
                 known: knownCommands
             )
+            restored = result.draft
+            above = result.aboveTextAttachments
+        }
         guard isComposerOpen(for: cascadeId) else {
             if above.isEmpty, savedDraftObject(forCascadeId: cascadeId).isBlank {
                 saveDraftObject(restored, forCascadeId: cascadeId)
