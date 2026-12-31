@@ -1969,6 +1969,8 @@ public final class AntigravitySessionStore {
     internal struct PendingUnreadOverride: Sendable {
         let isUnread: Bool
         let expiresAt: Date
+        let baselineUpdatedAt: Date
+        let baselineStepCount: Int
     }
 
     internal let projectionStore: LocalProjectionStore
@@ -4966,7 +4968,9 @@ public final class AntigravitySessionStore {
                             merged.status = .inProgress
                         }
 
-                        let latestViewed = [existing.lastUserViewTime, incoming.lastUserViewTime].compactMap { $0 }.max()
+                        let latestViewed: Date? = incoming.hasAuthoritativeAnnotations
+                            ? incoming.lastUserViewTime
+                            : [existing.lastUserViewTime, incoming.lastUserViewTime].compactMap { $0 }.max()
                         merged.lastUserViewTime = latestViewed
 
                         let isActivelyRunningOrWaiting = merged.status == .inProgress
@@ -4998,11 +5002,36 @@ public final class AntigravitySessionStore {
 
                         if isForegroundViewingThisChat && !merged.isEffectivelyRunning && merged.status != .waiting && merged.status != .blocked {
                             merged.isUnread = false
-                            if hasNewActivity || incoming.isUnread || existing.isEffectivelyRunning {
+                            if hasNewActivity || incoming.isUnread || existing.isEffectivelyRunning || self.isServerViewBehind(incoming) {
                                 let viewedStamp = max(now, merged.updatedAt)
-                                merged.lastUserViewTime = max(latestViewed ?? .distantPast, viewedStamp)
                                 self.locallyViewedAtByCascadeId[preferredCid] = viewedStamp
                                 foregroundViewedToSync.append(merged)
+                            }
+                        } else if merged.isArchived {
+                            merged.isUnread = false
+                        } else if merged.isEffectivelyRunning {
+                            merged.isUnread = false
+                        } else if merged.status == .waiting || merged.status == .blocked {
+                            merged.isUnread = true
+                        } else if incoming.hasAuthoritativeAnnotations {
+                            if incoming.isUnread {
+                                merged.isUnread = true
+                                self.locallyViewedAtByCascadeId.removeValue(forKey: preferredCid)
+                                self.locallyViewedAtByCascadeId.removeValue(forKey: matchedKey)
+                            } else if hasNewActivity || settledFromRunning {
+                                let nextUnread = self.resolveUnreadForNewSummaryActivity(
+                                    existing: existing,
+                                    merged: merged,
+                                    incoming: incoming,
+                                    stepCountAdvanced: stepCountAdvanced
+                                )
+                                merged.isUnread = nextUnread
+                                if nextUnread {
+                                    self.locallyViewedAtByCascadeId.removeValue(forKey: preferredCid)
+                                    self.locallyViewedAtByCascadeId.removeValue(forKey: matchedKey)
+                                }
+                            } else {
+                                merged.isUnread = false
                             }
                         } else if hasNewActivity || settledFromRunning {
                             let nextUnread = self.resolveUnreadForNewSummaryActivity(
@@ -5016,8 +5045,6 @@ public final class AntigravitySessionStore {
                                 self.locallyViewedAtByCascadeId.removeValue(forKey: preferredCid)
                                 self.locallyViewedAtByCascadeId.removeValue(forKey: matchedKey)
                             }
-                        } else if merged.isEffectivelyRunning {
-                            merged.isUnread = false
                         } else if let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey], merged.updatedAt <= localViewed {
                             merged.isUnread = false
                         } else if let latestViewed, merged.hasKnownTime, merged.updatedAt <= latestViewed {
@@ -5026,7 +5053,9 @@ public final class AntigravitySessionStore {
                             merged.isUnread = incoming.isUnread
                         }
 
-                        if let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey], merged.updatedAt <= localViewed {
+                        if !incoming.hasAuthoritativeAnnotations,
+                           let localViewed = self.locallyViewedAtByCascadeId[preferredCid] ?? self.locallyViewedAtByCascadeId[matchedKey],
+                           merged.updatedAt <= localViewed {
                             merged.isUnread = false
                         }
                         merged.isUnread = self.resolveMergedUnreadState(
@@ -5085,12 +5114,37 @@ public final class AntigravitySessionStore {
                         }
                     } else {
                         var fresh = incoming
-                        if let localViewed = self.locallyViewedAtByCascadeId[cid], fresh.updatedAt <= localViewed {
+                        let isFreshForegroundViewing = (self.activeCascadeId == cid
+                            || AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId))
+                            && self.activeRoute == .cascadeChat(self.activeCascadeId)
+                        if isFreshForegroundViewing && !fresh.isEffectivelyRunning && fresh.status != .waiting && fresh.status != .blocked {
                             fresh.isUnread = false
+                            if incoming.isUnread || self.isServerViewBehind(incoming) {
+                                foregroundViewedToSync.append(fresh)
+                            }
+                        } else {
+                            if !fresh.hasAuthoritativeAnnotations,
+                               let localViewed = self.locallyViewedAtByCascadeId[cid],
+                               fresh.updatedAt <= localViewed {
+                                fresh.isUnread = false
+                            } else if fresh.hasAuthoritativeAnnotations && fresh.isUnread {
+                                self.locallyViewedAtByCascadeId.removeValue(forKey: cid)
+                            }
+                            fresh.isUnread = self.resolveMergedUnreadState(
+                                cascadeId: cid,
+                                fallbackUnread: fresh.isUnread,
+                                incoming: incoming,
+                                now: now
+                            )
+                        }
+                        if fresh.isUnread != incoming.isUnread {
                             fresh.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                                 status: fresh.status,
                                 stepCount: fresh.stepCount,
-                                isUnread: false
+                                isUnread: fresh.isUnread,
+                                isBackgroundWorking: fresh.isBackgroundWorking,
+                                backgroundTaskCount: fresh.backgroundTaskCount,
+                                hasRunningSubagents: fresh.hasRunningSubagents
                             )
                         }
                         byId[cid] = fresh
@@ -5804,9 +5858,14 @@ public final class AntigravitySessionStore {
         ttl: TimeInterval = 45.0
     ) {
         guard !cascadeId.isEmpty else { return }
+        let current = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
         pendingUnreadOverrideByCascadeId[cascadeId] = PendingUnreadOverride(
             isUnread: isUnread,
-            expiresAt: Date().addingTimeInterval(ttl)
+            expiresAt: Date().addingTimeInterval(ttl),
+            baselineUpdatedAt: current?.updatedAt ?? .distantPast,
+            baselineStepCount: current?.stepCount ?? 0
         )
     }
 
@@ -5942,7 +6001,6 @@ public final class AntigravitySessionStore {
         locallyViewedAtByCascadeId[canonicalId] = viewedAt
         if let idx {
             summaries[idx].isUnread = false
-            summaries[idx].lastUserViewTime = viewedAt
             if hasPairedBackend || isLiveBackendConnected {
                 summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: summaries[idx].status,
@@ -5954,6 +6012,39 @@ public final class AntigravitySessionStore {
         return record
     }
 
+    internal func isServerViewBehind(_ summary: CascadeSummary) -> Bool {
+        if summary.isArchived { return false }
+        guard let serverViewed = summary.lastUserViewTime else {
+            return summary.hasKnownTime || summary.stepCount > 0
+        }
+        guard summary.hasKnownTime else { return false }
+        if summary.isCloud {
+            return floor(summary.updatedAt.timeIntervalSince1970) > serverViewed.timeIntervalSince1970
+        }
+        return summary.updatedAt.timeIntervalSince(serverViewed) > 0.5
+    }
+
+    internal func confirmServerViewedTime(cascadeId: String, viewedAt: Date) {
+        guard !cascadeId.isEmpty, viewedAt.timeIntervalSince1970 > 0 else { return }
+        confirmServerViewedTimes([cascadeId: viewedAt])
+    }
+
+    internal func confirmServerViewedTimes(_ viewedAtByCascadeId: [String: Date]) {
+        guard !viewedAtByCascadeId.isEmpty else { return }
+        for idx in summaries.indices {
+            let cid = summaries[idx].cascadeId
+            let confirmed = viewedAtByCascadeId[cid]
+                ?? viewedAtByCascadeId.first(where: {
+                    AntigravityCloudDetector.matchesCascadeIdentifier(cid, $0.key)
+                })?.value
+            guard let confirmed, confirmed.timeIntervalSince1970 > 0 else { continue }
+            let nextViewed = max(summaries[idx].lastUserViewTime ?? .distantPast, confirmed)
+            if summaries[idx].lastUserViewTime != nextViewed {
+                summaries[idx].lastUserViewTime = nextViewed
+            }
+        }
+    }
+
     internal func revertMarkReadToUnread(cascadeId: String) {
         guard !cascadeId.isEmpty else { return }
         clearPendingMarkRead(cascadeId: cascadeId)
@@ -5963,8 +6054,6 @@ public final class AntigravitySessionStore {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
         }) {
             summaries[idx].isUnread = true
-            let shifted = max(946_685_000.0, summaries[idx].updatedAt.timeIntervalSince1970 - 60.0)
-            summaries[idx].lastUserViewTime = Date(timeIntervalSince1970: shifted)
             if hasPairedBackend || isLiveBackendConnected {
                 summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                     status: summaries[idx].status,
@@ -6011,9 +6100,11 @@ public final class AntigravitySessionStore {
         }
         guard !isVerificationMode, !record.cascadeId.hasPrefix("cas-") else { return true }
 
+        let isCloudTarget = existing?.isCloud == true
+            || AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: record.cascadeId)
         let canReachBackend = isDeviceNetworkReachable
             && !isNetworkingSuspended
-            && (isLiveBackendConnected || (existing?.isCloud == true && isCloudOnline))
+            && (isLiveBackendConnected || (isCloudTarget && isCloudOnline))
         guard canReachBackend else { return true }
 
         do {
@@ -6045,12 +6136,15 @@ public final class AntigravitySessionStore {
                     return false
                 }
             } else if let activeClient = rpcClient {
-                try await activeClient.setCascadeUnread(
+                if let confirmedViewed = try await activeClient.setCascadeUnread(
                     cascadeId: record.cascadeId,
                     isUnread: false,
                     updatedAt: record.baselineUpdatedAt.timeIntervalSince1970 > 0 ? record.baselineUpdatedAt : nil,
-                    instanceUuidOverride: record.instanceUuidOverride
-                )
+                    instanceUuidOverride: record.instanceUuidOverride,
+                    isCloud: isCloudTarget
+                ) {
+                    confirmServerViewedTime(cascadeId: record.cascadeId, viewedAt: confirmedViewed)
+                }
                 clearPendingMarkRead(cascadeId: record.cascadeId)
                 return true
             } else {
@@ -6103,7 +6197,9 @@ public final class AntigravitySessionStore {
                 clearPendingMarkRead(cascadeId: record.cascadeId)
                 continue
             }
-            let canReachForRecord = isLiveBackendConnected || (existing?.isCloud == true && isCloudOnline)
+            let isCloudTarget = existing?.isCloud == true
+                || AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: record.cascadeId)
+            let canReachForRecord = isLiveBackendConnected || (isCloudTarget && isCloudOnline)
             guard canReachForRecord else { continue }
             do {
                 if let engineRef = kmpEngine, engineRef.supportsNativePinSync {
@@ -6133,12 +6229,15 @@ public final class AntigravitySessionStore {
                         }
                     }
                 } else if let activeClient = rpcClient {
-                    try await activeClient.setCascadeUnread(
+                    if let confirmedViewed = try await activeClient.setCascadeUnread(
                         cascadeId: record.cascadeId,
                         isUnread: false,
                         updatedAt: record.baselineUpdatedAt.timeIntervalSince1970 > 0 ? record.baselineUpdatedAt : nil,
-                        instanceUuidOverride: record.instanceUuidOverride ?? existing?.originInstanceUuid
-                    )
+                        instanceUuidOverride: record.instanceUuidOverride ?? existing?.originInstanceUuid,
+                        isCloud: isCloudTarget
+                    ) {
+                        confirmServerViewedTime(cascadeId: record.cascadeId, viewedAt: confirmedViewed)
+                    }
                     clearPendingMarkRead(cascadeId: record.cascadeId)
                     flushedCount += 1
                 }
@@ -6191,7 +6290,13 @@ public final class AntigravitySessionStore {
                     AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
                 })
             if let matchedKey, let override = pendingUnreadOverrideByCascadeId[matchedKey] {
+                let supersededByNewerActivity = !override.isUnread && (
+                    (override.baselineStepCount > 0 && incoming.stepCount > override.baselineStepCount)
+                        || (override.baselineUpdatedAt > .distantPast
+                            && incoming.updatedAt.timeIntervalSince(override.baselineUpdatedAt) > 1.0)
+                )
                 if override.expiresAt <= now
+                    || supersededByNewerActivity
                     || (incoming.hasAuthoritativeAnnotations && incoming.isUnread == override.isUnread) {
                     pendingUnreadOverrideByCascadeId.removeValue(forKey: matchedKey)
                 } else {
@@ -6213,6 +6318,9 @@ public final class AntigravitySessionStore {
         incoming: CascadeSummary,
         stepCountAdvanced: Bool = false
     ) -> Bool {
+        if merged.isArchived {
+            return false
+        }
         if merged.isEffectivelyRunning {
             return false
         }
@@ -6222,14 +6330,28 @@ public final class AntigravitySessionStore {
         if merged.status == .cancelled {
             return incoming.isUnread
         }
-        let latestViewed = [existing?.lastUserViewTime, incoming.lastUserViewTime, merged.lastUserViewTime]
-            .compactMap { $0 }
-            .max()
+        let latestViewed: Date? = incoming.hasAuthoritativeAnnotations
+            ? incoming.lastUserViewTime
+            : [existing?.lastUserViewTime, incoming.lastUserViewTime, merged.lastUserViewTime]
+                .compactMap { $0 }
+                .max()
         let coveredByViewTime: Bool = {
             guard let latestViewed, merged.hasKnownTime else { return false }
+            if merged.isCloud || incoming.isCloud {
+                return floor(merged.updatedAt.timeIntervalSince1970) <= latestViewed.timeIntervalSince1970
+            }
             return merged.updatedAt.timeIntervalSince(latestViewed) <= 0.5
         }()
         let settledFromRunning = (existing?.isEffectivelyRunning == true) && !merged.isEffectivelyRunning
+        if incoming.hasAuthoritativeAnnotations {
+            if incoming.isUnread {
+                return true
+            }
+            if settledFromRunning || stepCountAdvanced {
+                return !coveredByViewTime && latestViewed == nil
+            }
+            return false
+        }
         if settledFromRunning || stepCountAdvanced {
             if coveredByViewTime {
                 return incoming.isUnread
@@ -6237,9 +6359,6 @@ public final class AntigravitySessionStore {
             return true
         }
         if coveredByViewTime && !incoming.isUnread {
-            return false
-        }
-        if incoming.hasAuthoritativeAnnotations && !incoming.isUnread {
             return false
         }
         return true
@@ -6289,7 +6408,7 @@ public final class AntigravitySessionStore {
                !prevSummary.isEffectivelyRunning,
                prevSummary.status != .waiting,
                prevSummary.status != .blocked,
-               (prevSummary.isUnread || wasOpenedRunning) {
+               (prevSummary.isUnread || wasOpenedRunning || isServerViewBehind(prevSummary)) {
                 syncViewedReadStateToBackend(cascadeId: canonicalPrev, summary: prevSummary, force: prevSummary.isUnread)
             }
         }
@@ -6344,6 +6463,8 @@ public final class AntigravitySessionStore {
         guard hasPairedBackend || isLiveBackendConnected,
               isSummaryHostOnline(matchedSummary) else { return }
         let targetUuid = matchedSummary?.originInstanceUuid ?? record.instanceUuidOverride
+        let isCloudTarget = matchedSummary?.isCloud == true
+            || AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: canonicalId)
         let updatedAtForSync = max(markerUpdatedAt, record.baselineUpdatedAt)
         let clientRef = rpcClient
         let engineRef = kmpEngine
@@ -6368,13 +6489,17 @@ public final class AntigravitySessionStore {
                         break
                     }
                 } else if let activeClient = self?.rpcClient ?? clientRef {
-                    try await activeClient.setCascadeUnread(
+                    let confirmedViewed = try await activeClient.setCascadeUnread(
                         cascadeId: canonicalId,
                         isUnread: false,
                         updatedAt: updatedAtForSync.timeIntervalSince1970 > 0 ? updatedAtForSync : nil,
-                        instanceUuidOverride: targetUuid
+                        instanceUuidOverride: targetUuid,
+                        isCloud: isCloudTarget
                     )
                     guard let self else { return }
+                    if let confirmedViewed {
+                        self.confirmServerViewedTime(cascadeId: canonicalId, viewedAt: confirmedViewed)
+                    }
                     self.clearPendingMarkRead(cascadeId: canonicalId)
                     self.lastSyncedViewedMarkerByCascadeId[canonicalId] = (updatedAt: updatedAtForSync, stepCount: max(markerStepCount, record.baselineStepCount))
                 }

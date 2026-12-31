@@ -9051,7 +9051,18 @@ public class AntigravityKmpRpcClient(
 
         val mergedStepCount = maxOf(existing.stepCount, resolvedIncoming.stepCount)
         val mergedUpdatedAt = maxOf(existing.updatedAtEpochMs, resolvedIncoming.updatedAtEpochMs)
-        val latestViewed = listOfNotNull(existing.lastUserViewTimeEpochMs, resolvedIncoming.lastUserViewTimeEpochMs).maxOrNull()
+        val preferIncomingAnnotations = when {
+            resolvedIncoming.hasAuthoritativeAnnotations && !existing.hasAuthoritativeAnnotations -> true
+            !resolvedIncoming.hasAuthoritativeAnnotations && existing.hasAuthoritativeAnnotations -> false
+            resolvedIncoming.hasAuthoritativeAnnotations && existing.hasAuthoritativeAnnotations ->
+                resolvedIncoming.stepCount >= existing.stepCount && incomingAtMs >= existingAtMs
+            else -> incomingAtMs >= existingAtMs
+        }
+        val latestViewed = when {
+            resolvedIncoming.hasAuthoritativeAnnotations || existing.hasAuthoritativeAnnotations ->
+                if (preferIncomingAnnotations) resolvedIncoming.lastUserViewTimeEpochMs else existing.lastUserViewTimeEpochMs
+            else -> listOfNotNull(existing.lastUserViewTimeEpochMs, resolvedIncoming.lastUserViewTimeEpochMs).maxOrNull()
+        }
         val chosenIsTerminalErrorOrCancel = chosenStatus == CortexStepStatus.ERROR || chosenStatus == CortexStepStatus.CANCELLED
         val mergedHasAuthActivity = existing.hasAuthoritativeActivityState || resolvedIncoming.hasAuthoritativeActivityState
         val takeIncomingActivity = when {
@@ -9084,17 +9095,18 @@ public class AntigravityKmpRpcClient(
             !mergedHasRunningSubagents &&
             (mergedNotFullyIdle || mergedBackgroundTaskCount > 0)
         val resolvedUnread = when {
+            resolvedArchived -> false
             chosenStatus == CortexStepStatus.IN_PROGRESS ||
                 chosenStatus == CortexStepStatus.PENDING ||
                 mergedNotFullyIdle ||
                 mergedHasRunningSubagents ||
                 mergedBackgroundTaskCount > 0 -> false
-            latestViewed != null && mergedUpdatedAt > 0L -> (mergedUpdatedAt - latestViewed) > 500L ||
-                chosenStatus == CortexStepStatus.WAITING ||
-                chosenStatus == CortexStepStatus.BLOCKED
-            else -> existing.isUnread || resolvedIncoming.isUnread ||
-                chosenStatus == CortexStepStatus.WAITING ||
-                chosenStatus == CortexStepStatus.BLOCKED
+            chosenStatus == CortexStepStatus.WAITING ||
+                chosenStatus == CortexStepStatus.BLOCKED -> true
+            resolvedIncoming.hasAuthoritativeAnnotations || existing.hasAuthoritativeAnnotations ->
+                if (preferIncomingAnnotations) resolvedIncoming.isUnread else existing.isUnread
+            latestViewed != null && mergedUpdatedAt > 0L -> (mergedUpdatedAt - latestViewed) > 500L
+            else -> existing.isUnread || resolvedIncoming.isUnread
         }
         val resolvedSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
             status = chosenStatus,
@@ -12472,6 +12484,11 @@ public class AntigravityKmpRpcClient(
         return false
     }
 
+    private sealed class DirectCloudConfigUpsertResult {
+        data class Ok(val serverLastUserViewTimeEpochMs: Long?) : DirectCloudConfigUpsertResult()
+        object FallbackToDesktop : DirectCloudConfigUpsertResult()
+    }
+
     private suspend fun tryUpsertConversationConfigDirectCloud(
         cascadeId: String,
         pinned: Boolean? = null,
@@ -12480,21 +12497,42 @@ public class AntigravityKmpRpcClient(
         markedAsUnread: Boolean? = null,
         lastUserViewTimeEpochMs: Long? = null,
         updateLastUserViewTime: Boolean = false,
-    ): Boolean {
-        if (channel != RemoteConnectionChannel.CLOUD_RELAY) return false
-        if (!isKnownCloudCascade(cascadeId)) return false
+        isCloud: Boolean = false,
+    ): Boolean = tryUpsertConversationConfigDirectCloudWithResult(
+        cascadeId = cascadeId,
+        pinned = pinned,
+        archived = archived,
+        title = title,
+        markedAsUnread = markedAsUnread,
+        lastUserViewTimeEpochMs = lastUserViewTimeEpochMs,
+        updateLastUserViewTime = updateLastUserViewTime,
+        isCloud = isCloud,
+    ) is DirectCloudConfigUpsertResult.Ok
+
+    private suspend fun tryUpsertConversationConfigDirectCloudWithResult(
+        cascadeId: String,
+        pinned: Boolean? = null,
+        archived: Boolean? = null,
+        title: String? = null,
+        markedAsUnread: Boolean? = null,
+        lastUserViewTimeEpochMs: Long? = null,
+        updateLastUserViewTime: Boolean = false,
+        isCloud: Boolean = false,
+    ): DirectCloudConfigUpsertResult {
+        if (channel != RemoteConnectionChannel.CLOUD_RELAY) return DirectCloudConfigUpsertResult.FallbackToDesktop
+        if (!isKnownCloudCascade(cascadeId, isCloud = isCloud)) return DirectCloudConfigUpsertResult.FallbackToDesktop
         val allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
         val disabled = stateMutex.withLock {
             directOnePlatformCloudUnsupported || "UpsertConversationConfig" in unsupportedDirectOnePlatformMethods
         }
         if (disabled) {
             if (!allowDesktopFallback) throw toDirectCloudRpcError("update conversation", "disabled")
-            return false
+            return DirectCloudConfigUpsertResult.FallbackToDesktop
         }
         val candidates = buildDirectCloudConversationCandidates(cascadeId)
         if (candidates.isEmpty()) {
             if (!allowDesktopFallback) throw toDirectCloudRpcError("update conversation", "http-404:conversation-not-found")
-            return false
+            return DirectCloudConfigUpsertResult.FallbackToDesktop
         }
         val startMs = currentTimeMillis()
         var lastReason = "not-found"
@@ -12519,8 +12557,9 @@ public class AntigravityKmpRpcClient(
                 ) {
                     is DirectOnePlatformUnaryResult.Ok -> {
                         recordDirectCloudConversationMatch(cascadeId, candidate)
+                        val serverViewedAtMs = DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(res.payload)
                         logStepSyncDiag("CloudConfig(directCloud) OK cid=${cascadeId.take(28)} t=${currentTimeMillis() - startMs}ms")
-                        return true
+                        return DirectCloudConfigUpsertResult.Ok(serverViewedAtMs)
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> lastReason = res.detail
                     is DirectOnePlatformUnaryResult.Unavailable -> {
@@ -12539,7 +12578,7 @@ public class AntigravityKmpRpcClient(
         if (!allowDesktopFallback) {
             throw toDirectCloudRpcError("update conversation", lastReason, timedOut = lastReason == "timeout")
         }
-        return false
+        return DirectCloudConfigUpsertResult.FallbackToDesktop
     }
 
     private suspend fun tryDeleteConversationDirectCloud(cascadeId: String): Boolean {
@@ -18884,6 +18923,7 @@ public class AntigravityKmpRpcClient(
      * Synchronizes conversation read/unread state to Direct OnePlatform Cloud
      * (`UpsertConversationConfig.last_user_view_time`) or Desktop / Cloud Relay
      * (`UpdateConversationAnnotations` with `markedAsUnread` + `lastUserViewTime` fallback).
+     * Returns the server-confirmed `lastUserViewTimeEpochMs` when marking read (if available).
      */
     @Throws(Throwable::class)
     public suspend fun setCascadeUnread(
@@ -18891,8 +18931,9 @@ public class AntigravityKmpRpcClient(
         isUnread: Boolean,
         updatedAtEpochMs: Long? = null,
         instanceUuidOverride: String? = null,
-    ) {
-        if (cascadeId.isBlank()) return
+        isCloud: Boolean = false,
+    ): Long? {
+        if (cascadeId.isBlank()) return null
         val nowMs = currentTimeMillis()
         val targetViewEpochMs = if (isUnread) {
             // Strictly older than `updatedAtEpochMs` by 60s (and > Jan 1 2000 so Timestamp decodes)
@@ -18901,13 +18942,18 @@ public class AntigravityKmpRpcClient(
         } else {
             maxOf(nowMs, (updatedAtEpochMs ?: 0L) + 1_000L)
         }
-        if (tryUpsertConversationConfigDirectCloud(
+        when (
+            val directRes = tryUpsertConversationConfigDirectCloudWithResult(
                 cascadeId = cascadeId,
                 markedAsUnread = isUnread,
                 updateLastUserViewTime = !isUnread,
+                isCloud = isCloud,
             )
         ) {
-            return
+            is DirectCloudConfigUpsertResult.Ok -> {
+                return if (isUnread) null else (directRes.serverLastUserViewTimeEpochMs ?: targetViewEpochMs)
+            }
+            DirectCloudConfigUpsertResult.FallbackToDesktop -> Unit
         }
         val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             pinnedInstanceForCascade(cascadeId) ?: instanceUuidOverride
@@ -18935,6 +18981,7 @@ public class AntigravityKmpRpcClient(
                 instanceUuidOverride = effectiveInstanceUuid,
                 perCallTimeoutMs = 8_000L,
             )
+            return if (isUnread) null else targetViewEpochMs
         } catch (e: AntigravityRpcError.HttpError) {
             if (e.statusCode == 400) {
                 val fallbackBody = buildJsonObject {
@@ -18948,6 +18995,7 @@ public class AntigravityKmpRpcClient(
                     instanceUuidOverride = effectiveInstanceUuid,
                     perCallTimeoutMs = 8_000L,
                 )
+                return if (isUnread) null else targetViewEpochMs
             } else {
                 throw e
             }
@@ -18959,15 +19007,21 @@ public class AntigravityKmpRpcClient(
         cascadeId: String,
         viewedAtEpochMs: Long = currentTimeMillis(),
         instanceUuidOverride: String? = null,
-    ) {
-        if (cascadeId.isBlank()) return
-        if (tryUpsertConversationConfigDirectCloud(
+        isCloud: Boolean = false,
+    ): Long? {
+        if (cascadeId.isBlank()) return null
+        when (
+            val directRes = tryUpsertConversationConfigDirectCloudWithResult(
                 cascadeId = cascadeId,
                 markedAsUnread = false,
                 updateLastUserViewTime = true,
+                isCloud = isCloud,
             )
         ) {
-            return
+            is DirectCloudConfigUpsertResult.Ok -> {
+                return directRes.serverLastUserViewTimeEpochMs ?: viewedAtEpochMs
+            }
+            DirectCloudConfigUpsertResult.FallbackToDesktop -> Unit
         }
         val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             pinnedInstanceForCascade(cascadeId) ?: instanceUuidOverride
@@ -18985,6 +19039,7 @@ public class AntigravityKmpRpcClient(
             instanceUuidOverride = effectiveInstanceUuid,
             perCallTimeoutMs = 6_000L,
         )
+        return viewedAtEpochMs
     }
 
     /**
@@ -18992,6 +19047,7 @@ public class AntigravityKmpRpcClient(
      * - Direct OnePlatform Cloud: `UpsertConversationConfig` per conversation (bounded sequential/low-concurrency).
      * - Desktop / Cloud Relay: single `UpdateConversationAnnotations` RPC per host using `cascadeIds: [...]`,
      *   falling back to singular `cascadeId` only when an older host rejects `cascadeIds`.
+     * Returns confirmed `lastUserViewTimeEpochMs` per cascadeId when marking read.
      */
     @Throws(Throwable::class)
     public suspend fun setCascadesUnreadBatch(
@@ -18999,18 +19055,20 @@ public class AntigravityKmpRpcClient(
         isUnread: Boolean,
         updatedAtByCascadeId: Map<String, Long> = emptyMap(),
         instanceUuidOverride: String? = null,
-    ) {
+        cloudCascadeIds: Set<String> = emptySet(),
+    ): Map<String, Long> {
         val cleanIds = cascadeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (cleanIds.isEmpty()) return
+        if (cleanIds.isEmpty()) return emptyMap()
         if (cleanIds.size == 1) {
             val single = cleanIds.first()
-            setCascadeUnread(
+            val confirmedMs = setCascadeUnread(
                 cascadeId = single,
                 isUnread = isUnread,
                 updatedAtEpochMs = updatedAtByCascadeId[single],
                 instanceUuidOverride = instanceUuidOverride,
+                isCloud = single in cloudCascadeIds,
             )
-            return
+            return if (confirmedMs != null) mapOf(single to confirmedMs) else emptyMap()
         }
 
         val nowMs = currentTimeMillis()
@@ -19025,8 +19083,18 @@ public class AntigravityKmpRpcClient(
             maxOf(nowMs, (maxUpdatedMs ?: 0L) + 1_000L)
         }
 
-        val cloudIds = cleanIds.filter { AntigravityCloudDetector.isCloudWorkspaceUri("", cascadeId = it) }
-        val localIds = cleanIds.filterNot { it in cloudIds }
+        val cloudIds = mutableListOf<String>()
+        val localIds = mutableListOf<String>()
+        for (cid in cleanIds) {
+            if (cid in cloudCascadeIds || isKnownCloudCascade(cid)) {
+                cloudIds.add(cid)
+            } else {
+                localIds.add(cid)
+            }
+        }
+
+        val confirmedByCascadeId = linkedMapOf<String, Long>()
+        val confirmedMutex = Mutex()
 
         if (cloudIds.isNotEmpty()) {
             // Bounded small-payload writes (<=2 concurrent) to avoid flooding Direct Cloud.
@@ -19036,12 +19104,16 @@ public class AntigravityKmpRpcClient(
                     launch {
                         semaphore.acquire()
                         try {
-                            setCascadeUnread(
+                            val confirmedMs = setCascadeUnread(
                                 cascadeId = cid,
                                 isUnread = isUnread,
                                 updatedAtEpochMs = updatedAtByCascadeId[cid],
                                 instanceUuidOverride = instanceUuidOverride,
+                                isCloud = true,
                             )
+                            if (confirmedMs != null) {
+                                confirmedMutex.withLock { confirmedByCascadeId[cid] = confirmedMs }
+                            }
                         } finally {
                             semaphore.release()
                         }
@@ -19050,7 +19122,7 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        if (localIds.isEmpty()) return
+        if (localIds.isEmpty()) return confirmedByCascadeId
 
         val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             instanceUuidOverride ?: localIds.firstNotNullOfOrNull { pinnedInstanceForCascade(it) }
@@ -19078,7 +19150,12 @@ public class AntigravityKmpRpcClient(
                 instanceUuidOverride = effectiveInstanceUuid,
                 perCallTimeoutMs = 10_000L,
             )
-            return
+            if (!isUnread) {
+                for (cid in localIds) {
+                    confirmedByCascadeId[cid] = targetViewEpochMs
+                }
+            }
+            return confirmedByCascadeId
         } catch (c: CancellationException) {
             throw c
         } catch (e: AntigravityRpcError.HttpError) {
@@ -19090,18 +19167,23 @@ public class AntigravityKmpRpcClient(
                     launch {
                         semaphore.acquire()
                         try {
-                            setCascadeUnread(
+                            val confirmedMs = setCascadeUnread(
                                 cascadeId = cid,
                                 isUnread = isUnread,
                                 updatedAtEpochMs = updatedAtByCascadeId[cid],
                                 instanceUuidOverride = effectiveInstanceUuid,
+                                isCloud = false,
                             )
+                            if (confirmedMs != null) {
+                                confirmedMutex.withLock { confirmedByCascadeId[cid] = confirmedMs }
+                            }
                         } finally {
                             semaphore.release()
                         }
                     }
                 }
             }
+            return confirmedByCascadeId
         }
     }
 

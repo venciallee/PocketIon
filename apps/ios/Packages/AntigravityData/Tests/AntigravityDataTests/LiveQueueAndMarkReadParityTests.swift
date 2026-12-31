@@ -1315,5 +1315,194 @@ struct LiveQueueAndMarkReadParityTests {
         }
         #expect(settledSynced)
     }
+
+    @Test("Cloud unread matches live boq-jetski _.rBc, decodes server view timestamp, and recovers from stale local view time")
+    func cloudReadStateMatchesBoqJetskiAndRecoversFromStaleLocalViewTime() async throws {
+        func pbVarint(_ field: Int, _ value: UInt64) -> Data {
+            var out = Data()
+            func appendVarint(_ v: UInt64) {
+                var n = v
+                while n >= 0x80 {
+                    out.append(UInt8((n & 0x7F) | 0x80))
+                    n >>= 7
+                }
+                out.append(UInt8(n))
+            }
+            appendVarint(UInt64((field << 3) | 0))
+            appendVarint(value)
+            return out
+        }
+        func pbLen(_ field: Int, _ payload: Data) -> Data {
+            var out = Data()
+            func appendVarint(_ v: UInt64) {
+                var n = v
+                while n >= 0x80 {
+                    out.append(UInt8((n & 0x7F) | 0x80))
+                    n >>= 7
+                }
+                out.append(UInt8(n))
+            }
+            appendVarint(UInt64((field << 3) | 2))
+            appendVarint(UInt64(payload.count))
+            out.append(payload)
+            return out
+        }
+        func pbStr(_ field: Int, _ text: String) -> Data { pbLen(field, Data(text.utf8)) }
+        func pbTs(_ field: Int, secs: Int64, nanos: Int32 = 0) -> Data {
+            var payload = pbVarint(1, UInt64(bitPattern: secs))
+            if nanos > 0 { payload.append(pbVarint(2, UInt64(nanos))) }
+            return pbLen(field, payload)
+        }
+
+        let baseSec: Int64 = 1_780_000_000
+        // 1. Direct Cloud ListConversations exact boq-jetski _.rBc parity:
+        //    - never-viewed Cloud entry (even > 7 days old) decodes immediately as unread
+        //    - same-second lastModified (baseSec.800) vs lastUserViewTime (baseSec.100) -> read
+        //    - next-second lastModified ((baseSec+1).000) vs lastUserViewTime (baseSec.800) -> unread
+        //    - markedAsUnread=true with lastUserViewTime >= lastModified -> unread
+        //    - archived=true with no lastUserViewTime -> read
+        let oldNeverViewed = pbStr(1, "Old Unviewed Cloud")
+            + pbVarint(2, 6)
+            + pbTs(3, secs: baseSec - 10 * 86_400)
+            + pbStr(4, "v1/default/jetski_remote_agents_3p/old-unviewed")
+            + pbVarint(5, 1)
+        let sameSecondRead = pbStr(1, "Same Second Read")
+            + pbVarint(2, 6)
+            + pbTs(3, secs: baseSec, nanos: 800_000_000)
+            + pbStr(4, "v1/default/jetski_remote_agents_3p/same-sec")
+            + pbVarint(5, 1)
+            + pbLen(15, pbTs(7, secs: baseSec, nanos: 100_000_000))
+        let nextSecondUnread = pbStr(1, "Next Second Unread")
+            + pbVarint(2, 6)
+            + pbTs(3, secs: baseSec + 1, nanos: 0)
+            + pbStr(4, "v1/default/jetski_remote_agents_3p/next-sec")
+            + pbVarint(5, 1)
+            + pbLen(15, pbTs(7, secs: baseSec, nanos: 800_000_000))
+        let manualUnread = pbStr(1, "Manually Marked Unread")
+            + pbVarint(2, 6)
+            + pbTs(3, secs: baseSec - 60)
+            + pbStr(4, "v1/default/jetski_remote_agents_3p/manual-unread")
+            + pbVarint(5, 1)
+            + pbLen(15, pbTs(7, secs: baseSec) + pbVarint(8, 1))
+        let archivedUnviewed = pbStr(1, "Archived Unviewed")
+            + pbVarint(2, 6)
+            + pbTs(3, secs: baseSec - 30)
+            + pbStr(4, "v1/default/jetski_remote_agents_3p/archived-unviewed")
+            + pbVarint(5, 1)
+            + pbLen(15, pbVarint(4, 1))
+
+        let page = DirectOnePlatformCodec.decodeListConversationsResponse(
+            pbLen(1, oldNeverViewed)
+                + pbLen(1, sameSecondRead)
+                + pbLen(1, nextSecondUnread)
+                + pbLen(1, manualUnread)
+                + pbLen(1, archivedUnviewed)
+        )
+        let decodedById = Dictionary(uniqueKeysWithValues: page.summaries.map { ($0.cascadeId, $0) })
+        #expect(decodedById["v1/default/jetski_remote_agents_3p/old-unviewed"]?.isUnread == true)
+        #expect(decodedById["v1/default/jetski_remote_agents_3p/same-sec"]?.isUnread == false)
+        #expect(decodedById["v1/default/jetski_remote_agents_3p/next-sec"]?.isUnread == true)
+        #expect(decodedById["v1/default/jetski_remote_agents_3p/manual-unread"]?.isUnread == true)
+        #expect(decodedById["v1/default/jetski_remote_agents_3p/archived-unviewed"]?.isUnread == false)
+
+        // 2. UpsertConversationConfigResponse decodes server-stamped config.last_user_view_time (field 1 -> field 6)
+        let upsertResp = pbLen(1, pbStr(1, "v1/default/jetski_remote_agents_3p/cid-1") + pbTs(6, secs: baseSec + 42, nanos: 250_000_000))
+        let decodedServerView = DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(upsertResp)
+        #expect(decodedServerView != nil)
+        #expect(abs((decodedServerView?.timeIntervalSince1970 ?? 0) - Double(baseSec + 42) - 0.25) < 0.01)
+
+        // 3. Authoritative Cloud summary (isUnread=true, lastUserViewTime=nil OR markedAsUnread=true)
+        //    must override stale cached local lastUserViewTime and locallyViewedAtByCascadeId.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-cloud-stale-view-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let kmp = MockKmpMarkReadEngine()
+        let host = RemoteHostInstance(
+            instanceId: "host-cloud-stale",
+            hostname: "Mac-Stale",
+            endpointUrl: "https://antigravity.google.com",
+            channel: .cloudRelay,
+            isOnline: true
+        )
+        let cidUnviewed = "v1/default/jetski_remote_agents_3p/stale-local-view"
+        let cidManualUnread = "v1/default/jetski_remote_agents_3p/desktop-marked-unread"
+        let updatedDate = Date(timeIntervalSince1970: Double(baseSec - 60))
+        let staleLocalViewed = Date(timeIntervalSince1970: Double(baseSec + 60))
+
+        let staleCachedUnviewed = CascadeSummary(
+            cascadeId: cidUnviewed,
+            title: "Stale Local Read",
+            projectSlug: "PocketIon",
+            workspaceUri: "cloud://owner/PocketIon",
+            branchName: "main",
+            status: .done,
+            stepCount: 8,
+            currentStepIndex: 8,
+            totalSteps: 8,
+            updatedAt: updatedDate,
+            isUnread: false,
+            isCloud: true,
+            originInstanceUuid: nil,
+            originHostName: "Antigravity",
+            lastUserViewTime: staleLocalViewed,
+            hasAuthoritativeAnnotations: true
+        )
+        var staleCachedManual = staleCachedUnviewed
+        staleCachedManual.cascadeId = cidManualUnread
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [staleCachedUnviewed, staleCachedManual],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: kmp,
+            createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+        store.activeRoute = .tabRoot
+        store.locallyViewedAtByCascadeId[cidUnviewed] = staleLocalViewed
+        store.locallyViewedAtByCascadeId[cidManualUnread] = staleLocalViewed
+
+        var serverUnviewed = staleCachedUnviewed
+        serverUnviewed.isUnread = true
+        serverUnviewed.lastUserViewTime = nil
+
+        var serverManualUnread = staleCachedManual
+        serverManualUnread.isUnread = true
+        serverManualUnread.lastUserViewTime = staleLocalViewed // markedAsUnread=true keeps old view time
+
+        await store.applyKmpSummaryUpdatesBatch(
+            [serverUnviewed, serverManualUnread],
+            generation: store.summaryStreamGeneration
+        )
+
+        let recoveredUnviewed = store.summaries.first(where: { $0.cascadeId == cidUnviewed })
+        #expect(recoveredUnviewed?.isUnread == true)
+        #expect(recoveredUnviewed?.lastUserViewTime == nil)
+        let recoveredManual = store.summaries.first(where: { $0.cascadeId == cidManualUnread })
+        #expect(recoveredManual?.isUnread == true)
+
+        // 4. Leaving a chat that was NOT opened while running but still has missing server lastUserViewTime
+        //    must sync viewed state to backend.
+        var openIdleNoServerView = staleCachedUnviewed
+        openIdleNoServerView.cascadeId = "v1/default/jetski_remote_agents_3p/leave-sync-idle"
+        openIdleNoServerView.isUnread = false
+        openIdleNoServerView.lastUserViewTime = nil
+        store.summaries.append(openIdleNoServerView)
+        store.activeRoute = .cascadeChat(openIdleNoServerView.cascadeId)
+        store.activeRoute = .tabRoot
+        var leaveSynced = false
+        for _ in 0..<40 {
+            leaveSynced = kmp.lock.withLock { kmp.syncViewedCalls.contains(openIdleNoServerView.cascadeId) }
+            if leaveSynced { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(leaveSynced)
+    }
 }
+
 

@@ -4920,7 +4920,9 @@ extension AntigravitySessionStore {
                    !AntigravityCloudDetector.isNoProjectSlug(copy.projectSlug) {
                     copy.branchName = existing.branchName
                 }
-                copy.lastUserViewTime = [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
+                copy.lastUserViewTime = remote.hasAuthoritativeAnnotations
+                    ? remote.lastUserViewTime
+                    : [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
                 if copy.originInstanceUuid == nil {
                     copy.originInstanceUuid = existing.originInstanceUuid
                     copy.originHostName = copy.originHostName ?? existing.originHostName
@@ -4958,18 +4960,30 @@ extension AntigravitySessionStore {
                 let settledFromRunningOnReconnect = existing.isEffectivelyRunning
                     && !copy.isEffectivelyRunning
                     && copy.status != .cancelled
-                if copy.isEffectivelyRunning {
+                if copy.isArchived {
+                    copy.isUnread = false
+                } else if copy.isEffectivelyRunning {
                     copy.isUnread = false
                 } else if isForegroundViewingHandshake && copy.status != .waiting && copy.status != .blocked {
                     copy.isUnread = false
+                } else if copy.status == .waiting || copy.status == .blocked {
+                    copy.isUnread = true
+                } else if remote.hasAuthoritativeAnnotations {
+                    if remote.isUnread {
+                        copy.isUnread = true
+                        locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
+                        locallyViewedAtByCascadeId.removeValue(forKey: existing.cascadeId)
+                    } else if settledFromRunningOnReconnect && remote.lastUserViewTime == nil {
+                        copy.isUnread = true
+                    } else {
+                        copy.isUnread = false
+                    }
                 } else if let localViewed = locallyViewedAtByCascadeId[copy.cascadeId] ?? locallyViewedAtByCascadeId[existing.cascadeId],
                           copy.updatedAt <= localViewed {
                     copy.isUnread = false
                 } else if let latestViewed = copy.lastUserViewTime,
                           copy.hasKnownTime,
                           copy.updatedAt.timeIntervalSince(latestViewed) <= 0.5,
-                          copy.status != .waiting,
-                          copy.status != .blocked,
                           !remote.isUnread {
                     copy.isUnread = false
                 } else if settledFromRunningOnReconnect {
@@ -4998,9 +5012,12 @@ extension AntigravitySessionStore {
                 }
             } else {
                 let handshakeNow = Date()
-                if let localViewed = locallyViewedAtByCascadeId[copy.cascadeId],
+                if !remote.hasAuthoritativeAnnotations,
+                   let localViewed = locallyViewedAtByCascadeId[copy.cascadeId],
                    copy.updatedAt <= localViewed {
                     copy.isUnread = false
+                } else if remote.hasAuthoritativeAnnotations && remote.isUnread {
+                    locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
                 }
                 copy.isUnread = resolveMergedUnreadState(
                     cascadeId: copy.cascadeId,

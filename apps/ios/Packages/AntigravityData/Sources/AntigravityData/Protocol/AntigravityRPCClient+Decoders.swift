@@ -1992,22 +1992,6 @@ extension AntigravityRPCClient {
             status = .cancelled
         }
 
-        let isUnread: Bool
-        if offlineRemoteControlCache || isProactiveExcluded {
-            isUnread = false
-        } else if status == .inProgress || status == .pending || notFullyIdle || hasRunningSubagents || backgroundTaskCount > 0 {
-            isUnread = false
-        } else if explicitMarkedAsUnread {
-            isUnread = true
-        } else if let explicitUnread {
-            isUnread = explicitUnread
-        } else if let updatedDate, let lastViewedDate {
-            isUnread = updatedDate.timeIntervalSince(lastViewedDate) > 0.5
-                || status == .waiting
-        } else {
-            isUnread = statusRaw.uppercased() == "CASCADE_RUN_STATUS_DONE" || status == .waiting
-        }
-
         let isPinned = obj["isPinned"]?.boolValue
             ?? annotations?["pinned"]?.boolValue
             ?? annotations?["isPinned"]?.boolValue
@@ -2016,6 +2000,26 @@ extension AntigravityRPCClient {
             ?? annotations?["archived"]?.boolValue
             ?? annotations?["isArchived"]?.boolValue
             ?? false
+
+        let lastModifiedDate = Self.parseProtoTimestamp(obj["lastModifiedTime"])
+        let isUnread: Bool
+        if isArchived || offlineRemoteControlCache || isProactiveExcluded {
+            isUnread = false
+        } else if status == .inProgress || status == .pending || notFullyIdle || hasRunningSubagents || backgroundTaskCount > 0 {
+            isUnread = false
+        } else if explicitMarkedAsUnread {
+            isUnread = true
+        } else if let explicitUnread {
+            isUnread = explicitUnread
+        } else if isCloud, let lastModifiedDate, floor(lastModifiedDate.timeIntervalSince1970) > 0 {
+            let viewedSec = lastViewedDate?.timeIntervalSince1970 ?? 0
+            isUnread = floor(lastModifiedDate.timeIntervalSince1970) > viewedSec || status == .waiting
+        } else if let updatedDate, let lastViewedDate {
+            isUnread = updatedDate.timeIntervalSince(lastViewedDate) > 0.5
+                || status == .waiting
+        } else {
+            isUnread = statusRaw.uppercased() == "CASCADE_RUN_STATUS_DONE" || status == .waiting
+        }
         let permissionPreset = Self.parseAgentPermissionPreset(
             annotations?["permissionPreset"]
                 ?? annotations?["permission_preset"]

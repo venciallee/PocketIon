@@ -599,22 +599,6 @@ public object JsonStepAndSummaryDecoder {
             trajMeta?.bool("isUnread"),
         ).firstOrNull { it != null }
 
-        val isUnread = when {
-            offlineRemoteControlCache || isProactiveExcluded -> false
-            status == CortexStepStatus.IN_PROGRESS ||
-                status == CortexStepStatus.PENDING ||
-                notFullyIdle ||
-                hasRunningSubagents ||
-                backgroundTaskCount > 0 -> false
-            explicitMarkedAsUnread -> true
-            explicitUnread != null -> explicitUnread
-            updatedEpochMs != null && lastViewedEpochMs != null ->
-                (updatedEpochMs - lastViewedEpochMs) > 500L ||
-                    status == CortexStepStatus.WAITING
-            else -> statusRaw.equals("CASCADE_RUN_STATUS_DONE", ignoreCase = true) ||
-                status == CortexStepStatus.WAITING
-        }
-
         val isPinned = obj.bool("isPinned")
             ?: annotations?.bool("pinned")
             ?: annotations?.bool("isPinned")
@@ -623,6 +607,26 @@ public object JsonStepAndSummaryDecoder {
             ?: annotations?.bool("archived")
             ?: annotations?.bool("isArchived")
             ?: false
+
+        val lastModifiedEpochMs = parseProtoTimestampEpochMs(obj["lastModifiedTime"])
+        val isUnread = when {
+            isArchived || offlineRemoteControlCache || isProactiveExcluded -> false
+            status == CortexStepStatus.IN_PROGRESS ||
+                status == CortexStepStatus.PENDING ||
+                notFullyIdle ||
+                hasRunningSubagents ||
+                backgroundTaskCount > 0 -> false
+            explicitMarkedAsUnread -> true
+            explicitUnread != null -> explicitUnread
+            isCloud && lastModifiedEpochMs != null && lastModifiedEpochMs > 0L ->
+                ((lastModifiedEpochMs / 1000L) * 1000L) > (lastViewedEpochMs ?: 0L) ||
+                    status == CortexStepStatus.WAITING
+            updatedEpochMs != null && lastViewedEpochMs != null ->
+                (updatedEpochMs - lastViewedEpochMs) > 500L ||
+                    status == CortexStepStatus.WAITING
+            else -> statusRaw.equals("CASCADE_RUN_STATUS_DONE", ignoreCase = true) ||
+                status == CortexStepStatus.WAITING
+        }
         val permissionPreset = parseAgentPermissionPreset(
             annotations?.get("permissionPreset")
                 ?: annotations?.get("permission_preset")
