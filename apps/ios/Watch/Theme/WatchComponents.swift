@@ -1046,12 +1046,28 @@ public enum WatchMarkVariant: Equatable, Sendable {
     case done(isUnread: Bool = false)
     case error
     case idle
-    case cached
+    case cached(dot: PocketIonConversationState.Accent? = nil)
     case openRingOnly(tint: Color = WatchTheme.ink)
+
+    public init(_ mark: WatchHomeMark, isAnimated: Bool = true) {
+        if mark.isGrey {
+            self = .cached(dot: mark.dot)
+        } else if mark.isSpinning {
+            self = .running(isAnimated: isAnimated)
+        } else {
+            switch mark.dot {
+            case .amber: self = .waitingApproval
+            case .coral: self = .error
+            case .emerald: self = .done(isUnread: true)
+            case nil: self = .done(isUnread: false)
+            }
+        }
+    }
 }
 
 /// The mark on the Watch, in the whole 24 square: ring blue and gold, prompt in ink. Only the dot in the gap says the
-/// state. Idle and cached are grey. `openRingOnly` is progress and has no prompt.
+/// state. When disconnected or queued (`cached`), the ring and prompt turn grey while keeping the status dot.
+/// `openRingOnly` is progress and has no prompt.
 public struct WatchPocketIonMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -1084,9 +1100,9 @@ public struct WatchPocketIonMark: View {
     /// The ring's one colour, or nil where it is blue and gold.
     private var ringTint: Color? {
         switch variant {
-        case .waitingApproval, .running, .done, .error:
+        case .waitingApproval, .running, .done, .error, .idle:
             return nil
-        case .idle, .cached:
+        case .cached:
             return WatchTheme.markGrey
         case .openRingOnly(let tint):
             return tint
@@ -1106,8 +1122,18 @@ public struct WatchPocketIonMark: View {
             return WatchTheme.markFailedDot
         case .done(let isUnread):
             return isUnread ? WatchTheme.emerald : nil
-        case .running, .idle, .cached, .openRingOnly:
+        case .cached(let dot):
+            return dot.map(Self.dotColor(for:))
+        case .running, .idle, .openRingOnly:
             return nil
+        }
+    }
+
+    private static func dotColor(for accent: PocketIonConversationState.Accent) -> Color {
+        switch accent {
+        case .amber: return WatchTheme.amber
+        case .coral: return WatchTheme.markFailedDot
+        case .emerald: return WatchTheme.emerald
         }
     }
 

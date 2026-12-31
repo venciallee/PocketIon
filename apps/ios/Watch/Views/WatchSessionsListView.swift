@@ -90,27 +90,8 @@ public struct WatchSessionsListView: View {
     }
 
     private func mark(for session: WatchSessionSnapshot, _ waiting: WatchLocalQueuedMessage?) -> WatchMarkVariant {
-        let runs = WatchMarkVariant.running(isAnimated: !store.isVerificationMode)
-        if let waiting, waiting.isNewTask {
-            switch waiting.stage {
-            case .transcribing, .starting: return runs
-            case .queued, .notUnderstood: return .cached
-            case .notSent: return .error
-            }
-        }
-        let hasWaiting = waiting != nil || session.latestQueuedBubble != nil
-        // While a message still waits to be sent, what went on here may be out of date.
-        let isConnected = store.linkState(for: session).isOk && (session.status == .done || !hasWaiting)
-        let state = session.conversationState(isConnected: isConnected)
-        if state.hasGreyMark(isConnected: isConnected) { return .cached }
-        switch state {
-        case .needsYou: return .waitingApproval
-        case .running: return runs
-        case .failed: return .error
-        case .unread: return .done(isUnread: true)
-        case .read: return session.status == .idle ? .idle : .done()
-        case .notConnected: return .cached
-        }
+        let resolved = WatchHomeMark.of(session, waiting: waiting, link: store.linkState(for: session))
+        return WatchMarkVariant(resolved, isAnimated: !store.isVerificationMode)
     }
 
     // MARK: - Before the first computer
