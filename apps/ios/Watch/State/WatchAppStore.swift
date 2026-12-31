@@ -1105,7 +1105,7 @@ public final class WatchAppStore {
                 try? await Task.sleep(for: .seconds(WatchForegroundPolling.tick))
                 guard !Task.isCancelled, self.isSceneActive, !self.isVerificationMode else { break }
                 #if canImport(WatchConnectivity) && os(watchOS)
-                if !self.hasSyncedFromPhone, WCSession.isSupported() {
+                if WCSession.isSupported() {
                     let session = WCSession.default
                     if session.activationState == .activated {
                         let reachable = session.isReachable
@@ -1121,7 +1121,8 @@ public final class WatchAppStore {
                                 needsUnlockAfterReboot: needsUnlock
                             )
                         }
-                        if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext) {
+                        if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext),
+                           !self.hasSyncedFromPhone || existing.generatedAt > self.snapshot.generatedAt {
                             self.applyReceivedSnapshot(existing)
                         }
                     }
@@ -1203,6 +1204,14 @@ public final class WatchAppStore {
         guard decision.shouldAttemptLiveMessage else {
             isRefreshingFromPhone = false
             refreshInitialSyncRunningState()
+            #if canImport(os)
+            if userInitiated || !hasSyncedFromPhone {
+                let companionId = (Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") as? String) ?? "unknown"
+                Self.logger.info(
+                    "Watch refresh skipped: iPhone unreachable (companionId=\(companionId, privacy: .public), companionInstalled=\(session.isCompanionAppInstalled, privacy: .public), needsUnlock=\(session.iOSDeviceNeedsUnlockAfterRebootForReachability, privacy: .public), userInitiated=\(userInitiated, privacy: .public))"
+                )
+            }
+            #endif
             if userInitiated {
                 showToast(PocketIonWords.noIPhone(language))
             }
@@ -1261,7 +1270,7 @@ public final class WatchAppStore {
                 let fallbackContext = WatchConnectivityCodec.decodeSnapshotPayload(activeSession.receivedApplicationContext)
                 #if canImport(os)
                 Self.logger.error(
-                    "requestRefresh sendMessage failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public)): \(nsError.localizedDescription, privacy: .public)"
+                    "Watch requestRefresh failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public)): \(nsError.localizedDescription, privacy: .public)"
                 )
                 #endif
                 if shouldQueueFallback && activated && companionInstalled {
@@ -1774,9 +1783,10 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
         let existingSnapshot = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
         #if canImport(os)
+        let companionId = (Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") as? String) ?? "unknown"
         let errorDesc = error?.localizedDescription ?? "none"
         WatchAppStore.logger.info(
-            "WCSession activation completed (state=\(activationState.rawValue, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public), hasContext=\(existingSnapshot != nil, privacy: .public), error=\(errorDesc, privacy: .public))"
+            "Watch WCSession activated (state=\(activationState.rawValue, privacy: .public), companionId=\(companionId, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public), hasContext=\(existingSnapshot != nil, privacy: .public), error=\(errorDesc, privacy: .public))"
         )
         #endif
         let weakStore = store
@@ -1805,7 +1815,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
         #if canImport(os)
         WatchAppStore.logger.info(
-            "WCSession reachability changed (reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public))"
+            "Watch WCSession reachability changed (reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public))"
         )
         #endif
         let weakStore = store
@@ -1831,7 +1841,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
         #if canImport(os)
         WatchAppStore.logger.info(
-            "WCSession companion state changed (reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public))"
+            "Watch WCSession companion state changed (reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public))"
         )
         #endif
         let weakStore = store

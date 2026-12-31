@@ -62,6 +62,7 @@ public struct ChatComposerView: View {
     public var onSelectHighlightedAutocomplete: (() -> Bool)?
     public var onDismissExternalAutocomplete: (() -> Bool)?
     @State private var isInputFocused: Bool = false
+    @State private var hasMarkedText: Bool = false
 
     @State private var localDraft: ComposerDraft
     @State private var localCursorOffset: Int = 0
@@ -488,7 +489,7 @@ public struct ChatComposerView: View {
         }
         return ComposerModelChipFormatting.isComposerExpanded(
             isInputFocused: isInputFocused,
-            draftText: currentDraft.isEmpty ? "" : (currentDraftText.isEmpty ? "x" : currentDraftText),
+            draftText: (currentDraft.isEmpty && !hasMarkedText) ? "" : (currentDraftText.isEmpty ? "x" : currentDraftText),
             hasAttachmentsOrWorkflow: hasAboveTextRow || currentDraft.hasNames,
             isVoiceActive: voiceManager.isVoiceSessionUIActive
         )
@@ -1122,7 +1123,11 @@ public struct ChatComposerView: View {
     /// The one text field, in every state: it keeps the keyboard, so it must never leave the view tree.
     private func composerInputLine(expanded: Bool, isVoiceActive: Bool) -> some View {
         ZStack(alignment: .leading) {
-            if currentDraft.isEmpty && !isVoiceActive {
+            if ComposerModelChipFormatting.shouldShowPlaceholder(
+                isDraftEmpty: currentDraft.isEmpty,
+                hasMarkedText: hasMarkedText,
+                isVoiceActive: isVoiceActive
+            ) {
                 placeholderView
                     .padding(.vertical, PocketIonSpacing.s4)
             }
@@ -1179,6 +1184,7 @@ public struct ChatComposerView: View {
             cursorOffset: cursorOffsetBinding,
             isFocused: $isInputFocused,
             hasTouched: hasTouchedBinding,
+            hasMarkedText: $hasMarkedText,
             placeholder: resolvedPlaceholder,
             isLargePlaceholderHidden: isTextLarge,
             knownCommands: store.knownCommands,

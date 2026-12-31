@@ -353,6 +353,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
     @Binding var cursorOffset: Int
     @Binding var isFocused: Bool
     @Binding var hasTouched: Bool
+    @Binding var hasMarkedText: Bool
     let placeholder: String
     let isLargePlaceholderHidden: Bool
     let knownCommands: KnownCommands
@@ -617,6 +618,14 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             tv.selectedRange = NSRange(location: clamped, length: 0)
             updateActiveTriggerHighlight(in: tv, draft: draft)
             tv.invalidateIntrinsicContentSize()
+            if parent.hasMarkedText && tv.markedTextRange == nil {
+                Task { @MainActor [weak self] in
+                    guard let self, self.textView?.markedTextRange == nil else { return }
+                    if self.parent.hasMarkedText {
+                        self.parent.hasMarkedText = false
+                    }
+                }
+            }
         }
 
         func extractDraft(from tv: InlineComposerUITextView) -> ComposerDraft {
@@ -801,6 +810,13 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             }
         }
 
+        private func syncMarkedTextState(from tv: InlineComposerUITextView) {
+            let hasMarked = (tv.markedTextRange.map { !$0.isEmpty } ?? false) && tv.hasText
+            if parent.hasMarkedText != hasMarked {
+                parent.hasMarkedText = hasMarked
+            }
+        }
+
         // MARK: - UITextViewDelegate
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -815,6 +831,12 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         func textViewDidEndEditing(_ textView: UITextView) {
             if parent.isFocused {
                 parent.isFocused = false
+            }
+            if let tv = textView as? InlineComposerUITextView {
+                syncMarkedTextState(from: tv)
+                if tv.markedTextRange == nil {
+                    publishLiveState(from: tv)
+                }
             }
         }
 
@@ -865,7 +887,8 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             if !parent.hasTouched {
                 parent.hasTouched = true
             }
-            // While IME composing Chinese/Pinyin, update live text without converting any token to a name.
+            syncMarkedTextState(from: tv)
+            // While IME composing Chinese/Pinyin, hide placeholder immediately without converting any token to a name.
             if tv.markedTextRange != nil {
                 tv.invalidateIntrinsicContentSize()
                 return
@@ -878,6 +901,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isApplyingProgrammaticUpdate,
                   let tv = textView as? InlineComposerUITextView else { return }
+            syncMarkedTextState(from: tv)
             if tv.markedTextRange != nil { return }
             let cursor = tv.selectedRange.location
             if parent.cursorOffset != cursor {

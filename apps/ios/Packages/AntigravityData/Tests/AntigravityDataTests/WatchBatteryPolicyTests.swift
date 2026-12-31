@@ -233,12 +233,24 @@ import Testing
         #expect(WatchForegroundPolling(openChatStatus: .done, hasActiveWork: true) == .active)
     }
 
-    @Test("Before the first snapshot arrives, Watch polls at the active cadence instead of waiting 30s")
-    func pollsActivelyBeforeFirstSync() {
-        let waiting = WatchForegroundPolling(openChatStatus: nil, hasActiveWork: false, hasSyncedFromPhone: false)
-        #expect(waiting == .active)
-        #expect(waiting.interval == 8.0)
-        #expect(waiting.isDue(lastRequestAt: now.addingTimeInterval(-8), lastSnapshotAt: .distantPast, now: now))
+    @Test("Before the first sync arrives, Home polls at the fast cadence instead of waiting 30s")
+    func awaitsFirstSyncFast() {
+        let unsynced = WatchForegroundPolling(
+            openChatStatus: nil,
+            hasActiveWork: false,
+            hasSyncedFromPhone: false
+        )
+        #expect(unsynced == .runningChat)
+        #expect(unsynced.interval == WatchForegroundPolling.tick)
+        #expect(unsynced.isDue(lastRequestAt: now.addingTimeInterval(-WatchForegroundPolling.tick), lastSnapshotAt: .distantPast, now: now))
+
+        let syncedIdle = WatchForegroundPolling(
+            openChatStatus: nil,
+            hasActiveWork: false,
+            hasSyncedFromPhone: true
+        )
+        #expect(syncedIdle == .idle)
+        #expect(syncedIdle.interval == 30)
     }
 
     // MARK: - Leading-edge swipe-back

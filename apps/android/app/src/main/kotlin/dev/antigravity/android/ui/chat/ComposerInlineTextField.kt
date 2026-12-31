@@ -529,7 +529,7 @@ internal fun ComposerInlineTextField(
                 ComposerFieldFrame(
                     isExpanded = isExpanded,
                     minHeight = minHeight,
-                    placeholder = placeholder.takeIf { snapshot.text.isEmpty() },
+                    placeholder = placeholder.takeIf { snapshot.text.isEmpty() && resolvedValue.text.isEmpty() },
                 ) {
                     Box(
                         modifier = Modifier

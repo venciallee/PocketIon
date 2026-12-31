@@ -287,8 +287,16 @@ public final class WatchConnectivityBridge: NSObject {
             if session.activationState == .activated && session.isPaired && !hasLoggedUninstalledWatchWarning {
                 hasLoggedUninstalledWatchWarning = true
                 #if canImport(os)
+                let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
                 Self.logger.warning(
-                    "Watch is paired but isWatchAppInstalled=false and isReachable=false; skipping push. For local installs, embed PocketIonWatch inside PocketIon.app (--with-watch)."
+                    "Watch is paired but isWatchAppInstalled=false and isReachable=false; skipping push (bundle=\(bundleId, privacy: .public)). For local installs, embed PocketIonWatch inside PocketIon.app (--with-watch)."
+                )
+                #endif
+            } else if immediate || force {
+                #if canImport(os)
+                let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
+                Self.logger.info(
+                    "Skipped Watch snapshot push (bundle=\(bundleId, privacy: .public), state=\(session.activationState.rawValue, privacy: .public), paired=\(session.isPaired, privacy: .public), watchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), reachable=\(session.isReachable, privacy: .public))"
                 )
                 #endif
             }
@@ -385,6 +393,9 @@ public final class WatchConnectivityBridge: NSObject {
             #if canImport(os)
             Self.logger.error("updateApplicationContext failed (bytes=\(packed.data.count, privacy: .public)): \(error.localizedDescription, privacy: .public)")
             #endif
+            if session.isWatchAppInstalled, let store = attachedStore {
+                scheduleContextRetry(after: 5.0, from: store)
+            }
         }
     }
     #endif
@@ -929,8 +940,9 @@ extension WatchConnectivityBridge: WCSessionDelegate {
             return
         }
         #if canImport(os)
+        let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
         Self.logger.info(
-            "iOS WCSession activated (isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
+            "iOS WCSession activated (bundle=\(bundleId, privacy: .public), isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
         )
         #endif
         Task { @MainActor in
@@ -951,7 +963,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     public nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         #if canImport(os)
         Self.logger.info(
-            "iOS WCSession watch state changed (isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
+            "iOS WCSession watch state changed (state=\(session.activationState.rawValue, privacy: .public), isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
         )
         #endif
         guard session.activationState == .activated,
