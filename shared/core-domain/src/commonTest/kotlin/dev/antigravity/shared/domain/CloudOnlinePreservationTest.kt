@@ -1,12 +1,16 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentsHostFilterScope
-import dev.antigravity.shared.model.RelayInstanceInfo
-import dev.antigravity.shared.model.RelayInstanceStatus
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.platform.InMemoryPreferencesStore
+import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import dev.antigravity.shared.platform.NoopNetworkReachabilityMonitor
+import dev.antigravity.shared.platform.StaticPowerStateProvider
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.RelayInstanceInfo
+import dev.antigravity.shared.protocol.RelayInstanceStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -16,10 +20,18 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 
 class CloudOnlinePreservationTest {
+    private fun newStore(): ConnectionDomainStore = ConnectionDomainStore(
+        secretStore = InMemorySecretStore(),
+        networkMonitor = NoopNetworkReachabilityMonitor(),
+        powerStateProvider = StaticPowerStateProvider(),
+        preferencesStore = InMemoryPreferencesStore(),
+        projectionStorage = InMemoryProjectionStorage(),
+    )
+
     @Test
     fun markCloudOnlineHealsCloudRelayWithoutClaimingLocalHostOnline() = runTest {
         withContext(Dispatchers.Default) {
-            val store = ConnectionDomainStore()
+            val store = newStore()
             val macHost = RemoteHostInstance(
                 instanceId = "demo-mac-1",
                 hostname = "Demo Mac",
@@ -52,7 +64,7 @@ class CloudOnlinePreservationTest {
     @Test
     fun markCloudOnlineRespectsNoNetworkAndDirectHostChannel() = runTest {
         withContext(Dispatchers.Default) {
-            val relayStore = ConnectionDomainStore()
+            val relayStore = newStore()
             val relayHost = RemoteHostInstance(
                 instanceId = "demo-mac-relay",
                 hostname = "Demo Mac",
@@ -69,7 +81,7 @@ class CloudOnlinePreservationTest {
             relayStore.markCloudOnline()
             assertFalse(relayStore.state.value.isCloudOnline, "Must not mark Cloud online while device has no network")
 
-            val directStore = ConnectionDomainStore()
+            val directStore = newStore()
             val directHost = RemoteHostInstance(
                 instanceId = "direct-192.168.1.50",
                 hostname = "Direct Mac",
@@ -90,7 +102,7 @@ class CloudOnlinePreservationTest {
     @Test
     fun markAllChannelHostsOfflinePreservesCloudOnlineOnLocalTimeoutButClearsOnUnauthorized() = runTest {
         withContext(Dispatchers.Default) {
-            val store = ConnectionDomainStore()
+            val store = newStore()
             val macHost = RemoteHostInstance(
                 instanceId = "demo-mac-2",
                 hostname = "Demo Mac",

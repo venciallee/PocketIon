@@ -16,7 +16,6 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ChatOfflinePresentation
 import dev.antigravity.shared.model.ComputerWords
-import dev.antigravity.shared.model.ConnectionLifecyclePhase
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -25,6 +24,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.barTitle
+import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
