@@ -5506,10 +5506,15 @@ public class AntigravityCoreCoordinator(
                             failureStartedAtMs = syncStartedAtMs,
                         )
                     } else {
+                        val isAllUnreachable = e is AntigravityRpcError.HttpError &&
+                            e.statusCode == 503 &&
+                            e.body.contains("no reachable", ignoreCase = true)
                         connectionStore.markAllChannelHostsOffline(
                             error = e,
                             preserveCloudOnline = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                                effectiveScope is AgentsHostFilterScope.LocalHost,
+                                effectiveScope !is AgentsHostFilterScope.AntigravityCloud &&
+                                e !is AntigravityRpcError.Unauthorized &&
+                                !isAllUnreachable,
                             failureStartedAtMs = syncStartedAtMs,
                         )
                     }
@@ -5585,8 +5590,17 @@ public class AntigravityCoreCoordinator(
                 result.availableRelayInstances.isNotEmpty() &&
                 result.availableRelayInstances.all { !it.status.isReachable }
             ) {
+                consecutiveSyncFailures += 1
+                val threshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                    effectiveHost.channel,
+                    AntigravityRpcError.HttpError(504, "Sync timed out"),
+                )
+                val connSnapshot = connectionStore.state.value
                 connectionStore.markAllChannelHostsOffline(
                     errorMessage = "No reachable Antigravity Desktop instances online",
+                    preserveCloudOnline = connSnapshot.isCloudOnline &&
+                        !connSnapshot.requiresCloudSignIn &&
+                        consecutiveSyncFailures < threshold,
                     failureStartedAtMs = syncStartedAtMs,
                 )
                 wakeOfflineRecoveryLoopIfNeeded()
@@ -8355,6 +8369,9 @@ public class AntigravityCoreCoordinator(
                 recordChatOpenStage(cascadeId, ChatOpenTimeline.STAGE_REMOTE_CONFIRMED_CAUGHT_UP)
             }
             lastBackendActivityAtMs = currentTimeMillis()
+            if (resolvedCloud && connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                connectionStore.markCloudOnline()
+            }
             if (steps.isNotEmpty() || latestPageRunStatus != null) {
                 reconcileLiveRunStatusAndOptimisticWindow(
                     cascadeId = cascadeId,
@@ -19636,7 +19653,16 @@ public class AntigravityCoreCoordinator(
                                             errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
                                         )
                                     } else {
-                                        connectionStore.markAllChannelHostsOffline(error = e)
+                                        val isAllUnreachable = e is AntigravityRpcError.HttpError &&
+                                            e.statusCode == 503 &&
+                                            e.body.contains("no reachable", ignoreCase = true)
+                                        connectionStore.markAllChannelHostsOffline(
+                                            error = e,
+                                            preserveCloudOnline = activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                                                liveConn.isCloudOnline &&
+                                                e !is AntigravityRpcError.Unauthorized &&
+                                                !isAllUnreachable,
+                                        )
                                         conversationSyncStore.stopSummarySubscriptionStream()
                                     }
                                 }
@@ -20015,8 +20041,10 @@ public class AntigravityCoreCoordinator(
                                             AntigravityRpcError.HttpError(503, "No reachable Antigravity Desktop instances online"),
                                         )
                                     } else {
+                                        val connSnapshot = connectionStore.state.value
                                         connectionStore.markAllChannelHostsOffline(
                                             errorMessage = "No reachable Antigravity Desktop instances online",
+                                            preserveCloudOnline = connSnapshot.isCloudOnline && !connSnapshot.requiresCloudSignIn,
                                         )
                                         wakeOfflineRecoveryLoopIfNeeded()
                                     }

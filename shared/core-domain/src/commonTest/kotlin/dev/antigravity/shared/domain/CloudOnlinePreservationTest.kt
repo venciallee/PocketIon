@@ -1,0 +1,131 @@
+package dev.antigravity.shared.domain
+
+import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.RelayInstanceInfo
+import dev.antigravity.shared.model.RelayInstanceStatus
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import dev.antigravity.shared.protocol.AntigravityRpcError
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+
+class CloudOnlinePreservationTest {
+    @Test
+    fun markCloudOnlineHealsCloudRelayWithoutClaimingLocalHostOnline() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = ConnectionDomainStore()
+            val macHost = RemoteHostInstance(
+                instanceId = "demo-mac-1",
+                hostname = "Demo Mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/demo-mac-1",
+                isOnline = false,
+            )
+            store.seedVerificationConnection(
+                activeHost = macHost,
+                knownHosts = listOf(macHost),
+                isCloudOnline = false,
+            )
+            store.markAllChannelHostsOffline(
+                error = AntigravityRpcError.HttpError(504, "local timeout"),
+                preserveCloudOnline = false,
+            )
+            assertFalse(store.state.value.isCloudOnline)
+            assertFalse(store.state.value.isConnected)
+
+            store.markCloudOnline()
+
+            val after = store.state.value
+            assertTrue(after.isCloudOnline, "Verified Direct Cloud RPC must heal isCloudOnline")
+            assertFalse(after.isConnected, "Healing Direct Cloud must not mark an offline local Mac online")
+            assertFalse(after.requiresCloudSignIn)
+            assertEquals("Cloud Online · Local hosts offline", after.statusText)
+        }
+    }
+
+    @Test
+    fun markCloudOnlineRespectsNoNetworkAndDirectHostChannel() = runTest {
+        withContext(Dispatchers.Default) {
+            val relayStore = ConnectionDomainStore()
+            val relayHost = RemoteHostInstance(
+                instanceId = "demo-mac-relay",
+                hostname = "Demo Mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/demo-mac-relay",
+                isOnline = false,
+            )
+            relayStore.seedVerificationConnection(
+                activeHost = relayHost,
+                knownHosts = listOf(relayHost),
+                isCloudOnline = false,
+            )
+            relayStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            relayStore.markCloudOnline()
+            assertFalse(relayStore.state.value.isCloudOnline, "Must not mark Cloud online while device has no network")
+
+            val directStore = ConnectionDomainStore()
+            val directHost = RemoteHostInstance(
+                instanceId = "direct-192.168.1.50",
+                hostname = "Direct Mac",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                endpointUrl = "https://192.168.1.50:42100",
+                isOnline = false,
+            )
+            directStore.seedVerificationConnection(
+                activeHost = directHost,
+                knownHosts = listOf(directHost),
+                isCloudOnline = false,
+            )
+            directStore.markCloudOnline()
+            assertFalse(directStore.state.value.isCloudOnline, "Direct LAN host has no independent Direct Cloud channel")
+        }
+    }
+
+    @Test
+    fun markAllChannelHostsOfflinePreservesCloudOnlineOnLocalTimeoutButClearsOnUnauthorized() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = ConnectionDomainStore()
+            val macHost = RemoteHostInstance(
+                instanceId = "demo-mac-2",
+                hostname = "Demo Mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/demo-mac-2",
+                isOnline = true,
+            )
+            store.seedVerificationConnection(
+                activeHost = macHost,
+                knownHosts = listOf(macHost),
+                isCloudOnline = true,
+            )
+            store.syncRelayInstances(
+                instances = listOf(
+                    RelayInstanceInfo("demo-mac-2", "Demo Mac", "2.40.0", status = RelayInstanceStatus.CONNECTED),
+                ),
+            )
+            store.selectHostScope(AgentsHostFilterScope.AllHosts)
+
+            // Non-auth local timeout with preserveCloudOnline = true marks local host offline while keeping Cloud online.
+            store.markAllChannelHostsOffline(
+                error = AntigravityRpcError.HttpError(504, "Cloud Relay host probe timed out transiently"),
+                preserveCloudOnline = true,
+            )
+            assertFalse(store.state.value.isConnected)
+            assertTrue(store.state.value.isCloudOnline, "Local Mac timeout must preserve Direct Cloud online state")
+
+            // Auth expiration MUST clear isCloudOnline even if preserveCloudOnline = true is passed.
+            store.markAllChannelHostsOffline(
+                error = AntigravityRpcError.Unauthorized("Session expired"),
+                preserveCloudOnline = true,
+            )
+            assertFalse(store.state.value.isCloudOnline, "401 Unauthorized must always clear isCloudOnline")
+            assertTrue(store.state.value.requiresCloudSignIn)
+            assertTrue(store.state.value.needsGoogleSignIn)
+        }
+    }
+}
