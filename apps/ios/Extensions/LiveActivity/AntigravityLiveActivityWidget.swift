@@ -1004,7 +1004,7 @@ public struct AntigravityLiveActivityWidget: Widget {
             )
             .activityBackgroundTint(LiveActivityStyle.lockCardTint)
             .activitySystemActionForegroundColor(LiveActivityStyle.inkPrimary)
-            .widgetURL(URL(string: "pocketion://cascade/\(focusCascadeId)"))
+            .widgetURL(Self.cascadeURL(for: focusCascadeId))
         } dynamicIsland: { context in
             let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: context.state.preferredLanguageCode)
             let focusStale = context.isStale && context.state.canRenderStaleForFocus
@@ -1016,9 +1016,9 @@ public struct AntigravityLiveActivityWidget: Widget {
             let fallbackCascadeId = context.state.effectiveIslandFallbackCascadeId(fallback: context.attributes.cascadeId)
             let focusEffectivePhase: AntigravityActivityAttributes.Phase = isJustResolved ? .completed : context.state.phase
             let frontEffectivePhase: AntigravityActivityAttributes.Phase = isJustResolved ? .completed : context.state.effectiveFrontPhase
-            let focusURL = URL(string: "pocketion://cascade/\(focusCascadeId)")
-            let frontURL = URL(string: "pocketion://cascade/\(frontCascadeId)")
-            let fallbackURL = URL(string: "pocketion://cascade/\(fallbackCascadeId)")
+            let focusURL = Self.cascadeURL(for: focusCascadeId)
+            let frontURL = Self.cascadeURL(for: frontCascadeId)
+            let fallbackURL = Self.cascadeURL(for: fallbackCascadeId)
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -1092,6 +1092,13 @@ public struct AntigravityLiveActivityWidget: Widget {
             .keylineTint(keylineColor(for: frontEffectivePhase, isStale: frontStale))
         }
         .supplementalActivityFamilies([.small])
+    }
+
+    private static func cascadeURL(for cascadeId: String) -> URL? {
+        let trimmed = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return URL(string: "pocketion://home") }
+        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? trimmed
+        return URL(string: "pocketion://cascade/\(encoded)") ?? URL(string: "pocketion://home")
     }
 
     private func keylineColor(

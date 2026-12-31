@@ -444,11 +444,21 @@ public final class WatchAppStore {
             activeApprovalSheet = nil
             voice.cancel()
             navigationPath = [.chat(cascadeId: cascadeId)]
+            requestRefreshFromPhone(userInitiated: false, focusCascadeId: cascadeId)
         case .approval(let cascadeId):
             voice.cancel()
-            if let cascadeId,
-               let matching = snapshot.sessions.first(where: { $0.cascadeId == cascadeId })?.pendingApproval {
-                activeApprovalSheet = matching
+            if let cascadeId {
+                if let matching = snapshot.sessions.first(where: { $0.cascadeId == cascadeId })?.pendingApproval
+                    ?? (snapshot.activeApproval?.cascadeId == cascadeId ? snapshot.activeApproval : nil) {
+                    navigationPath = [.chat(cascadeId: cascadeId)]
+                    activeApprovalSheet = matching
+                } else {
+                    // Target approval may not have synced yet or was already resolved on iPhone:
+                    // open the target conversation directly instead of showing another session's approval.
+                    activeApprovalSheet = nil
+                    navigationPath = [.chat(cascadeId: cascadeId)]
+                    requestRefreshFromPhone(userInitiated: false, focusCascadeId: cascadeId)
+                }
             } else if let active = snapshot.activeApproval
                         ?? snapshot.sessions.first(where: { $0.pendingApproval != nil })?.pendingApproval {
                 activeApprovalSheet = active
@@ -456,6 +466,42 @@ public final class WatchAppStore {
                 navigationPath = []
                 showToast(PocketIonWords.nothingToApprove(language))
             }
+        }
+    }
+
+    /// Fallback when watchOS launches the companion app from a Live Activity via
+    /// `NSUserActivityTypeLiveActivity` without delivering a specific `widgetURL`.
+    public func handleLiveActivityContinuation() {
+        if navigationPath.isEmpty && activeApprovalSheet == nil {
+            let route = snapshot.liveActivityFallbackRoute()
+            if route != .home {
+                handleDeepLinkRoute(route)
+                return
+            }
+        }
+        requestRefreshFromPhone(userInitiated: false, focusCascadeId: focusedCascadeId)
+    }
+
+    /// Opens the conversation and sends a quick text reply submitted from a watchOS notification action.
+    public func handleNotificationReply(cascadeId: String, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            handleDeepLinkRoute(cascadeId.isEmpty ? .newVoiceTask : .voiceReply(cascadeId: cascadeId))
+            return
+        }
+        activeApprovalSheet = nil
+        voice.cancel()
+        if cascadeId.isEmpty {
+            navigationPath = []
+            send(trimmed, to: newTaskTarget)
+        } else {
+            navigationPath = [.chat(cascadeId: cascadeId)]
+            let question = session(for: cascadeId)?.question
+            let target: WatchVoiceTarget = question.map {
+                .answer(cascadeId: cascadeId, requestId: $0.requestId)
+            } ?? .reply(cascadeId: cascadeId)
+            send(trimmed, to: target)
+            requestRefreshFromPhone(userInitiated: false, focusCascadeId: cascadeId)
         }
     }
 

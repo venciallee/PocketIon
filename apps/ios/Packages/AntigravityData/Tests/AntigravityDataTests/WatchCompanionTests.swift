@@ -424,6 +424,197 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertNil(
             WatchDeepLinkRoute.parse(url: try XCTUnwrap(URL(string: "https://example.com/voice")))
         )
+
+        // Cloud cascade IDs contain `/` segments and must never be truncated when launched from
+        // Live Activities (`pocketion://cascade/<id>`) or watch complications (`pocketion-watch://...`).
+        let cloudCascadeId = "v1/default/remote_pool/11111111-2222-3333-4444-555555555555"
+        let cloudRoutes: [WatchDeepLinkRoute] = [
+            .session(cascadeId: cloudCascadeId),
+            .approval(cascadeId: cloudCascadeId),
+            .voiceReply(cascadeId: cloudCascadeId)
+        ]
+        for route in cloudRoutes {
+            XCTAssertEqual(WatchDeepLinkRoute.parse(url: route.url), route)
+        }
+        XCTAssertEqual(
+            WatchDeepLinkRoute.parse(url: try XCTUnwrap(URL(string: "pocketion://cascade/\(cloudCascadeId)"))),
+            .session(cascadeId: cloudCascadeId)
+        )
+        XCTAssertEqual(
+            WatchDeepLinkRoute.parse(url: try XCTUnwrap(URL(string: "pocketion://c/\(cloudCascadeId)"))),
+            .session(cascadeId: cloudCascadeId)
+        )
+        XCTAssertEqual(
+            WatchDeepLinkRoute.parse(url: try XCTUnwrap(URL(string: "pocketion://cascade/v1%2Fdefault%2Fabc"))),
+            .session(cascadeId: "v1/default/abc")
+        )
+    }
+
+    func testWatchNotificationRouteResolution() {
+        let cloudCascadeId = "v1/default/remote_pool/11111111-2222-3333-4444-555555555555"
+
+        // Default tap on a completion/error notification opens the target conversation directly.
+        XCTAssertEqual(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: ["cascadeId": cloudCascadeId],
+                categoryIdentifier: "",
+                actionIdentifier: WatchDeepLinkRoute.defaultNotificationActionIdentifier
+            ),
+            .session(cascadeId: cloudCascadeId)
+        )
+
+        // Default tap on an approval notification opens that conversation's approval route.
+        XCTAssertEqual(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: ["cascadeId": cloudCascadeId],
+                categoryIdentifier: WatchConnectivityCodec.approvalNotificationCategory,
+                actionIdentifier: WatchDeepLinkRoute.defaultNotificationActionIdentifier
+            ),
+            .approval(cascadeId: cloudCascadeId)
+        )
+
+        // Missing cascadeId falls back cleanly without crashing.
+        XCTAssertEqual(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: [:],
+                categoryIdentifier: "",
+                actionIdentifier: WatchDeepLinkRoute.defaultNotificationActionIdentifier
+            ),
+            .home
+        )
+        XCTAssertEqual(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: [:],
+                categoryIdentifier: WatchConnectivityCodec.approvalNotificationCategory,
+                actionIdentifier: WatchDeepLinkRoute.defaultNotificationActionIdentifier
+            ),
+            .approval(cascadeId: nil)
+        )
+
+        // Quick voice reply routes to the conversation (or new task if no cascadeId).
+        XCTAssertEqual(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: ["cascadeId": cloudCascadeId],
+                categoryIdentifier: WatchConnectivityCodec.approvalNotificationCategory,
+                actionIdentifier: WatchConnectivityCodec.replyVoiceActionIdentifier
+            ),
+            .voiceReply(cascadeId: cloudCascadeId)
+        )
+        XCTAssertEqual(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: [:],
+                categoryIdentifier: WatchConnectivityCodec.approvalNotificationCategory,
+                actionIdentifier: WatchConnectivityCodec.replyVoiceActionIdentifier
+            ),
+            .newVoiceTask
+        )
+
+        // Dismiss and background allow/deny actions must not hijack navigation.
+        XCTAssertNil(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: ["cascadeId": cloudCascadeId],
+                categoryIdentifier: WatchConnectivityCodec.approvalNotificationCategory,
+                actionIdentifier: WatchDeepLinkRoute.dismissNotificationActionIdentifier
+            )
+        )
+        XCTAssertNil(
+            WatchDeepLinkRoute.fromNotification(
+                userInfo: ["cascadeId": cloudCascadeId],
+                categoryIdentifier: WatchConnectivityCodec.approvalNotificationCategory,
+                actionIdentifier: WatchConnectivityCodec.allowActionIdentifier
+            )
+        )
+    }
+
+    func testWatchLiveActivityFallbackRoutePriority() {
+        let approval = WatchVerificationFixtures.makePendingApproval()
+        let waitingSession = WatchSessionSnapshot(
+            cascadeId: "cas-wait",
+            title: "Waiting",
+            status: .waitingApproval,
+            isCloud: false,
+            currentStepIndex: 2,
+            totalSteps: 5,
+            statusSubtitle: "Waiting",
+            hasUnread: false
+        )
+        let runningSession = WatchSessionSnapshot(
+            cascadeId: "v1/default/pool/run-1",
+            title: "Running Cloud",
+            status: .running,
+            isCloud: true,
+            currentStepIndex: 3,
+            totalSteps: 6,
+            statusSubtitle: "Working",
+            hasUnread: false
+        )
+        let failedUnread = WatchSessionSnapshot(
+            cascadeId: "cas-err",
+            title: "Failed",
+            status: .error,
+            isCloud: false,
+            currentStepIndex: 4,
+            totalSteps: 4,
+            statusSubtitle: "Failed",
+            hasUnread: true
+        )
+        let doneUnread = WatchSessionSnapshot(
+            cascadeId: "cas-unread",
+            title: "Done",
+            status: .done,
+            isCloud: false,
+            currentStepIndex: 4,
+            totalSteps: 4,
+            statusSubtitle: "Done",
+            hasUnread: true
+        )
+        let doneRead = WatchSessionSnapshot(
+            cascadeId: "cas-read",
+            title: "Read",
+            status: .done,
+            isCloud: false,
+            currentStepIndex: 4,
+            totalSteps: 4,
+            statusSubtitle: "Done",
+            hasUnread: false
+        )
+
+        func snapshot(sessions: [WatchSessionSnapshot], activeApproval: WatchPendingApproval? = nil) -> WatchCompanionSnapshot {
+            WatchCompanionSnapshot(
+                activeDeviceId: "cloud",
+                activeDeviceName: "Cloud",
+                activeDeviceKind: .cloud,
+                activeDeviceOnline: true,
+                devices: [],
+                sessions: sessions,
+                activeApproval: activeApproval
+            )
+        }
+
+        XCTAssertEqual(
+            snapshot(sessions: [runningSession], activeApproval: approval).liveActivityFallbackRoute(),
+            .approval(cascadeId: approval.cascadeId)
+        )
+        XCTAssertEqual(
+            snapshot(sessions: [runningSession, waitingSession]).liveActivityFallbackRoute(),
+            .session(cascadeId: "cas-wait")
+        )
+        XCTAssertEqual(
+            snapshot(sessions: [doneUnread, runningSession]).liveActivityFallbackRoute(),
+            .session(cascadeId: "v1/default/pool/run-1")
+        )
+        XCTAssertEqual(
+            snapshot(sessions: [doneUnread, failedUnread]).liveActivityFallbackRoute(),
+            .session(cascadeId: "cas-err")
+        )
+        XCTAssertEqual(
+            snapshot(sessions: [doneRead, doneUnread]).liveActivityFallbackRoute(),
+            .session(cascadeId: "cas-unread")
+        )
+        XCTAssertEqual(
+            snapshot(sessions: [doneRead]).liveActivityFallbackRoute(),
+            .home
+        )
     }
 
     func testWatchApprovalRiskClassifierAndTieredPermissions() throws {

@@ -3,19 +3,29 @@ import AppIntents
 import AntigravityData
 
 /// Coordinates cold- and warm-launch deep-link routes triggered by Apple Watch Complications,
-/// Smart Stack widgets, Siri Shortcuts, and the Apple Watch Ultra Action Button (`AppIntents`).
+/// Smart Stack widgets, mirrored notifications, Siri Shortcuts, and the Action Button (`AppIntents`).
 @MainActor
 public final class WatchLaunchRouteCoordinator {
     public static let shared = WatchLaunchRouteCoordinator()
 
+    private struct PendingNotificationReply {
+        let cascadeId: String
+        let text: String
+    }
+
     private var pendingRoute: WatchDeepLinkRoute?
+    private var pendingNotificationReply: PendingNotificationReply?
     private weak var attachedStore: WatchAppStore?
 
     private init() {}
 
     public func attach(store: WatchAppStore) {
         self.attachedStore = store
-        if let route = pendingRoute {
+        if let reply = pendingNotificationReply {
+            pendingNotificationReply = nil
+            pendingRoute = nil
+            store.handleNotificationReply(cascadeId: reply.cascadeId, text: reply.text)
+        } else if let route = pendingRoute {
             pendingRoute = nil
             store.handleDeepLinkRoute(route)
         }
@@ -25,7 +35,17 @@ public final class WatchLaunchRouteCoordinator {
         if let store = attachedStore {
             store.handleDeepLinkRoute(route)
         } else {
+            pendingNotificationReply = nil
             pendingRoute = route
+        }
+    }
+
+    public func enqueueReply(cascadeId: String, text: String) {
+        if let store = attachedStore {
+            store.handleNotificationReply(cascadeId: cascadeId, text: text)
+        } else {
+            pendingRoute = nil
+            pendingNotificationReply = PendingNotificationReply(cascadeId: cascadeId, text: text)
         }
     }
 }
