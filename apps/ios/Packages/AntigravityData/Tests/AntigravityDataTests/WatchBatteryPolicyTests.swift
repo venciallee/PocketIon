@@ -253,6 +253,66 @@ import Testing
         #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: -50, dy: 0, predictedDx: -60), "Leftward drag must not pop")
     }
 
+    @Test("Sync now always attempts live sendMessage even when isReachable lags false")
+    func syncNowAttemptsLiveEvenWhenReachableLags() {
+        let installedUnreachable = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: true,
+            hasSyncedFromPhone: false,
+            userInitiated: true
+        )
+        #expect(installedUnreachable.shouldAttemptLiveMessage)
+        #expect(installedUnreachable.shouldQueueUserInfoFallbackOnFailure)
+
+        let uninstalledUnreachable = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: false,
+            hasSyncedFromPhone: false,
+            userInitiated: true
+        )
+        #expect(uninstalledUnreachable.shouldAttemptLiveMessage)
+        #expect(!uninstalledUnreachable.shouldQueueUserInfoFallbackOnFailure)
+    }
+
+    @Test("Automatic refresh wakes iPhone before first sync when installed, then respects reachability")
+    func automaticRefreshWakesOnceBeforeFirstSyncThenRespectsReachability() {
+        let firstSyncInstalled = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: true,
+            hasSyncedFromPhone: false,
+            userInitiated: false
+        )
+        #expect(firstSyncInstalled.shouldAttemptLiveMessage)
+        #expect(firstSyncInstalled.shouldQueueUserInfoFallbackOnFailure)
+
+        let firstSyncUninstalled = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: false,
+            hasSyncedFromPhone: false,
+            userInitiated: false
+        )
+        #expect(!firstSyncUninstalled.shouldAttemptLiveMessage)
+        #expect(!firstSyncUninstalled.shouldQueueUserInfoFallbackOnFailure)
+
+        let syncedUnreachable = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: true,
+            hasSyncedFromPhone: true,
+            userInitiated: false
+        )
+        #expect(!syncedUnreachable.shouldAttemptLiveMessage)
+        #expect(!syncedUnreachable.shouldQueueUserInfoFallbackOnFailure)
+
+        let syncedReachable = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: true,
+            isCompanionAppInstalled: true,
+            hasSyncedFromPhone: true,
+            userInitiated: false
+        )
+        #expect(syncedReachable.shouldAttemptLiveMessage)
+        #expect(syncedReachable.shouldQueueUserInfoFallbackOnFailure)
+    }
+
     // MARK: - Voice recording
 
     @Test("Muted time counts neither as silence nor towards the longest recording")

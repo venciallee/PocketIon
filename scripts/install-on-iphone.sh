@@ -3,6 +3,7 @@
 # PocketIon — Build, Sign & Install on Physical iPhone + Start Live Bridge
 # Usage on your Mac (with iPhone connected via USB or same Wi-Fi):
 #   bash scripts/install-on-iphone.sh
+#   bash scripts/install-on-iphone.sh --with-watch   # Embed PocketIonWatch.app inside PocketIon.app/Watch (required for WCSession pairing)
 # Optional overrides:
 #   TEAM_ID=ABCDE12345 BUNDLE_PREFIX=com.thousandtimes.pocketion bash scripts/install-on-iphone.sh
 # ==============================================================================
@@ -12,10 +13,15 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 WITH_BRIDGE=0
+WITH_WATCH=0
 SYNC_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --with-bridge) WITH_BRIDGE=1 ;;
+    --with-watch)
+      WITH_WATCH=1
+      SYNC_ARGS+=("$arg")
+      ;;
     --swift-only|--rebuild-kmp|--clean|--require-kmp) SYNC_ARGS+=("$arg") ;;
   esac
 done
@@ -776,6 +782,13 @@ rm -f "$SETTINGS_JSON_FILE"
 
 ACTUAL_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" 2>/dev/null || echo "${BUNDLE_PREFIX}")"
 echo "[+] Built app bundle  : ${APP_PATH} (${ACTUAL_BUNDLE_ID})"
+if [[ "$WITH_WATCH" -eq 1 ]]; then
+  if [[ -d "$APP_PATH/Watch/PocketIonWatch.app" ]]; then
+    echo "[+] Embedded Watch app: ${APP_PATH}/Watch/PocketIonWatch.app"
+  else
+    echo "[!] Warning: --with-watch was set, but ${APP_PATH}/Watch/PocketIonWatch.app was not found in the built bundle." >&2
+  fi
+fi
 echo "[*] Installing PocketIon.app onto ${DEVICE_NAME}..."
 xcrun devicectl device install app --device "$CORE_DEVICE_ID" "$APP_PATH"
 if ! xcrun devicectl device process launch --device "$CORE_DEVICE_ID" "$ACTUAL_BUNDLE_ID" >/dev/null 2>&1; then
@@ -785,6 +798,11 @@ fi
 
 echo ""
 echo "[PASS] PocketIon.app installed on ${DEVICE_NAME}!"
+if [[ "$WITH_WATCH" -eq 1 ]]; then
+  echo "       [Watch] PocketIonWatch.app is embedded in PocketIon.app/Watch so WatchConnectivity pairs reliably."
+  echo "               iOS will sync/install it to your paired Apple Watch automatically (or open iPhone Watch app -> PocketIon -> Install)."
+  echo "               If an older standalone Watch build was installed directly onto the Watch earlier, remove it on the Watch first so iOS installs the embedded companion."
+fi
 echo "       1. In Antigravity Desktop on your Mac/PC, click 'Remote Control' to open the QR code."
 echo "       2. On your iPhone -> Settings tab -> tap 'Scan Remote Control QR Code' and sign in with Google."
 echo "       (No bridge script or Tailscale needed — works over Wi-Fi and 5G cellular!)"
