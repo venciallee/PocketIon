@@ -36,8 +36,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android-build-and-lint:
-    name: Android Debug Build & Lint (PR Fast)
+  android-build:
+    name: Android Debug Build & Guardrails (PR Fast)
     if: >-
       github.event_name == 'pull_request' &&
       !(
@@ -76,14 +76,46 @@ jobs:
           python3 verification/verify_ui_standard.py --self-test
           python3 verification/verify_ui_standard.py
 
-      - name: Assemble Debug APK & Run Android Lint (Debug)
+      - name: Assemble Debug APK
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew \
-            :apps:android:app:assembleDebug \
-            :apps:android:app:lintDebug \
-            --no-daemon
+          ./gradlew :apps:android:app:assembleDebug --no-daemon
+
+  android-lint:
+    name: Android Lint (PR Fast)
+    if: >-
+      github.event_name == 'pull_request' &&
+      !(
+        startsWith(github.base_ref, 'release/') ||
+        startsWith(github.head_ref, 'release/') ||
+        contains(github.event.pull_request.labels.*.name, 'full-e2e') ||
+        contains(github.event.pull_request.labels.*.name, 'release') ||
+        contains(github.event.pull_request.labels.*.name, 'full-verification')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android Lint (Debug)
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :apps:android:app:lintDebug --no-daemon
 
   android-unit-tests:
     name: Android JVM & Compose E2E Tests (Shard ${{ matrix.shard }}/2)
