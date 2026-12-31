@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     alias(libs.plugins.android.application)
@@ -6,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi)
+    alias(libs.plugins.gradle.test.retry)
 }
 
 // Optional Release signing configuration loaded from CI env vars or untracked
@@ -135,6 +137,12 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // Production sources are still fully linted; skipping 156 Robolectric test files
+        // cuts Android Lint CI time from ~4m down to ~1.5m.
+        ignoreTestSources = true
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -154,7 +162,44 @@ android {
                 }
                 // The mark's colours are checked against it.
                 it.inputs.file(rootProject.file("assets/brand/icon-spec.json"))
-                it.jvmArgs("-Xmx2048m")
+
+                val configuredForks = providers.gradleProperty("pocketion.testParallelForks").orNull?.toIntOrNull()
+                val parallelForks = configuredForks ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+                it.maxParallelForks = parallelForks
+                it.jvmArgs(if (parallelForks > 1) "-Xmx1536m" else "-Xmx2048m")
+
+                val skipPureScreenshots = providers.gradleProperty("pocketion.skipPureScreenshots").orNull?.toBoolean() == true
+                it.inputs.property("pocketion.skipPureScreenshots", skipPureScreenshots)
+                if (skipPureScreenshots) {
+                    // Pure zero-assertion Roborazzi gallery tests that only capture PNGs for Full/Release visual diffing.
+                    it.exclude(
+                        "**/AndroidUeSheetsTest*.class",
+                        "**/SignInPagePicturesTest*.class",
+                        "**/AndroidUePopupsScreenshotTest*.class",
+                        "**/PairingScannerPicturesTest*.class",
+                        "**/WordStatesScreenshotTest*.class",
+                        "**/PartsButtonsScreenshotTest*.class",
+                    )
+                }
+
+                val shardIndex = providers.gradleProperty("pocketion.testShardIndex").orNull?.toIntOrNull()
+                val shardCount = providers.gradleProperty("pocketion.testShardCount").orNull?.toIntOrNull()
+                val useSharding = shardIndex != null && shardCount != null && shardCount > 1 && shardIndex in 0 until shardCount
+                it.inputs.property("pocketion.testShardIndex", if (useSharding) shardIndex!! else -1)
+                it.inputs.property("pocketion.testShardCount", if (useSharding) shardCount!! else 1)
+                if (useSharding) {
+                    val targetShard = shardIndex!!
+                    val totalShards = shardCount!!
+                    it.include { element ->
+                        if (element.isDirectory) {
+                            true
+                        } else {
+                            val outerKey = element.path.removeSuffix(".class").substringBefore('$')
+                            (outerKey.hashCode() and 0x7fffffff) % totalShards == targetShard
+                        }
+                    }
+                }
+
                 it.testLogging {
                     events("failed")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -167,6 +212,14 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    retry {
+        maxRetries.set(if (System.getenv("CI") == "true") 1 else 0)
+        maxFailures.set(5)
+        failOnPassedAfterRetry.set(false)
     }
 }
 

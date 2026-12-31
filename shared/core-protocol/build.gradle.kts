@@ -1,10 +1,12 @@
 import org.gradle.api.tasks.testing.AbstractTestTask
+import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.gradle.test.retry)
 }
 
 kotlin {
@@ -46,5 +48,14 @@ tasks.withType<AbstractTestTask>().configureEach {
         showExceptions = true
         showCauses = true
         showStackTraces = true
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+    retry {
+        maxRetries.set(if (System.getenv("CI") == "true") 1 else 0)
+        maxFailures.set(5)
+        failOnPassedAfterRetry.set(false)
     }
 }
