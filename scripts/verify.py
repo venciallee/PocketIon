@@ -70,6 +70,7 @@ PY_COMPILE_FILES = [
     "scripts/sync-upstream-rpc-catalog.py",
     "scripts/run-doc-sync-agent.py",
     "scripts/ai_doc_review.py",
+    "scripts/github_housekeeping.py",
     "scripts/audit-release-e2e-gaps.py",
     "scripts/mac-companion-bridge.py",
     "verification/adaptive_batch_gatekeeper.py",

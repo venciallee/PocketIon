@@ -753,7 +753,7 @@ def render_audit_issue_body(
     if result.findings:
         lines.extend(
             [
-                "### Layer 2 — AI Semantic Audit & Pruning Findings",
+                LAYER2_FINDINGS_HEADER,
                 "",
                 "| Severity | Category | Location | Finding | Suggested Fix |",
                 "| :---: | :--- | :--- | :--- | :--- |",
@@ -838,6 +838,27 @@ def upsert_sticky_pr_comment(
         print(f"::warning::Unable to post/update sticky PR doc-hygiene comment: {exc}", file=sys.stderr)
 
 
+LAYER2_FINDINGS_HEADER = "### Layer 2 — AI Semantic Audit & Pruning Findings"
+
+
+def should_auto_close_audit_issue(
+    result: AiDocReviewResult,
+    *,
+    deterministic_violations: list[dict[str, Any]],
+    existing_body: str,
+) -> bool:
+    """Return True when every drift category recorded on an open `[Doc-Audit]` issue is verified clean."""
+    if deterministic_violations or result.findings:
+        return False
+    if result.status == "PASS":
+        return True
+    # When AI review is skipped (e.g. no AI key configured or non-doc push), still auto-close
+    # issues that only tracked Layer 1 deterministic violations so they cannot get stuck open.
+    if result.status == "SKIPPED" and LAYER2_FINDINGS_HEADER not in existing_body:
+        return True
+    return False
+
+
 def upsert_audit_tracking_issue(
     repo: str,
     github_token: str,
@@ -860,6 +881,7 @@ def upsert_audit_tracking_issue(
     }
 
     existing_num: Optional[int] = None
+    existing_body = ""
     try:
         req = urllib.request.Request(f"{api_base}?state=open&per_page=100", headers=headers, method="GET")
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -867,8 +889,10 @@ def upsert_audit_tracking_issue(
         for iss in issues:
             if "pull_request" in iss:
                 continue
-            if AUDIT_ISSUE_MARKER in str(iss.get("body", "")) or str(iss.get("title", "")) == AUDIT_ISSUE_TITLE:
+            body_text = str(iss.get("body", ""))
+            if AUDIT_ISSUE_MARKER in body_text or str(iss.get("title", "")) == AUDIT_ISSUE_TITLE:
                 existing_num = int(iss["number"])
+                existing_body = body_text
                 break
     except Exception as exc:
         print(f"::warning::Unable to list issues for [Doc-Audit] tracking: {exc}", file=sys.stderr)
@@ -876,16 +900,26 @@ def upsert_audit_tracking_issue(
 
     has_drift = bool(deterministic_violations) or bool(result.findings)
     if not has_drift:
-        # Auto-close an open tracking issue ONLY when we ran a clean check (not skipped/error fallback)
-        if existing_num is not None and result.status == "PASS":
+        if existing_num is not None and should_auto_close_audit_issue(
+            result,
+            deterministic_violations=deterministic_violations,
+            existing_body=existing_body,
+        ):
             try:
+                if result.status == "PASS":
+                    close_msg = (
+                        f"✅ Documentation audit (`{result.mode}` on `{ref_label or 'main'}`) passed with "
+                        "0 deterministic violations and 0 AI findings. Closing automatically."
+                    )
+                else:
+                    close_msg = (
+                        f"✅ Layer 1 deterministic documentation hygiene audit (`{result.mode}` on "
+                        f"`{ref_label or 'main'}`) passed with 0 violations (AI audit: `{result.status}`, "
+                        "no unresolved AI findings on this issue). Closing automatically."
+                    )
                 comment_req = urllib.request.Request(
                     f"{api_base}/{existing_num}/comments",
-                    data=json.dumps(
-                        {
-                            "body": f"✅ Documentation audit (`{result.mode}` on `{ref_label or 'main'}`) passed with 0 deterministic violations and 0 AI findings. Closing automatically."
-                        }
-                    ).encode("utf-8"),
+                    data=json.dumps({"body": close_msg}).encode("utf-8"),
                     headers=headers,
                     method="POST",
                 )
@@ -1121,6 +1155,24 @@ def _run_self_test() -> int:
         http_post=fake_anthropic,
     )
     assert parse_ai_json_response(reply2, "anthropic", "claude-haiku-4-5", "self-test").status == "PASS"
+
+    # 6. Auto-close decision policy for [Doc-Audit] tracking issues
+    skipped_res = AiDocReviewResult(status="SKIPPED", provider="none", model="none", summary="No AI key", mode="diff")
+    err_res = AiDocReviewResult(status="ERROR_FALLBACK", provider="gemini", model="gemini-2.5-flash", summary="HTTP 500", mode="diff")
+    det_only_body = render_audit_issue_body(
+        skipped_res,
+        deterministic_violations=[{"rule_id": "DOC-STALE-001", "file": "docs/a.md", "line": 1, "message": "Broken link"}],
+        ref_label="main",
+    )
+    assert should_auto_close_audit_issue(pass_res, deterministic_violations=[], existing_body=issue_body) is True
+    assert should_auto_close_audit_issue(skipped_res, deterministic_violations=[], existing_body=det_only_body) is True
+    assert should_auto_close_audit_issue(skipped_res, deterministic_violations=[], existing_body=issue_body) is False
+    assert should_auto_close_audit_issue(err_res, deterministic_violations=[], existing_body=det_only_body) is False
+    assert should_auto_close_audit_issue(
+        skipped_res,
+        deterministic_violations=[{"rule_id": "DOC-STALE-001"}],
+        existing_body=det_only_body,
+    ) is False
 
     print("ai_doc_review.py --self-test PASSED")
     return 0
