@@ -1356,6 +1356,7 @@ public struct CascadeChatViewController: View {
         resolvedTopPaginationState: HistoryPaginationTopState,
         showExplicitLoadEarlierPill: Bool,
         assistantFooterEligibleStepIds: Set<String>,
+        pendingSteerBadgeStepIds: Set<String>,
         latestConversationalStepIndex: Int,
         lastUserStepIndex: Int?,
         isCurrentTargetHostOnline: Bool,
@@ -1566,7 +1567,8 @@ public struct CascadeChatViewController: View {
                         isForkingConversation: rowIsForking,
                         showAssistantFooter: showFooter,
                         isLatestAssistantReply: isLatestReply,
-                        isAgentReplyInCurrentTurn: isAgentReplyInCurrentTurn
+                        isAgentReplyInCurrentTurn: isAgentReplyInCurrentTurn,
+                        showsPendingSteerBadge: pendingSteerBadgeStepIds.contains(step.id)
                     )
                 )
             case .evidenceGroupHeader(
@@ -1723,7 +1725,7 @@ public struct CascadeChatViewController: View {
         switch entry {
         case .singleStep(
             let step, _, _, _, _, let isCloudConversation,
-            _, _, _, _, _, _, _
+            _, _, _, _, _, _, _, _
         ):
             guard ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) else {
                 return nil
@@ -2027,6 +2029,7 @@ public struct CascadeChatViewController: View {
         latestConversationalStepIndex: Int,
         lastUserStepIndex: Int?,
         assistantFooterEligibleCount: Int,
+        pendingSteerBadgeCount: Int,
         inlineSubagentWaitingsCount: Int
     ) -> Int {
         var hasher = Hasher()
@@ -2073,6 +2076,7 @@ public struct CascadeChatViewController: View {
         hasher.combine(lastUserStepIndex)
         hasher.combine(store.isForkingConversation)
         hasher.combine(assistantFooterEligibleCount)
+        hasher.combine(pendingSteerBadgeCount)
         hasher.combine(store.expandedEvidenceGroupIds.count)
         hasher.combine(store.collapsedLiveEvidenceGroupIds.count)
         hasher.combine(store.additionalEvidenceStepsByGroup)
@@ -2574,7 +2578,8 @@ public struct CascadeChatViewController: View {
             _,
             let showAssistantFooter,
             let isLatestAssistantReply,
-            _
+            _,
+            let showsPendingSteerBadge
         ):
             CascadeStepCellView(
                 store: store,
@@ -2585,6 +2590,7 @@ public struct CascadeChatViewController: View {
                 precomputedHasWorkspace: hasWorkspace,
                 precomputedIsHistoricalFork: isHistoricalFork,
                 precomputedIsLastUserStep: isLastUserStepForFailedMatch,
+                precomputedShowsPendingSteerBadge: showsPendingSteerBadge,
                 showAssistantFooter: showAssistantFooter,
                 isLatestAssistantReply: isLatestAssistantReply,
                 onRequestRevert: { askToRevert(step) },
@@ -3313,6 +3319,10 @@ public struct CascadeChatViewController: View {
                                         in: allDisplayItems,
                                         isSessionStreaming: store.isCascadeStreamingForDisplay
                                     )
+                                    let pendingSteerBadgeStepIds = CascadeStep.pendingSteerBadgeStepIds(
+                                        in: store.activeSteps,
+                                        isSessionStreaming: store.isCascadeStreamingForDisplay
+                                    )
                                     let builtTimeline = buildLiveTimelineEntries(
                                         renderedRows: renderedRows,
                                         activePendingWaitingStep: activePendingWaitingStep,
@@ -3323,6 +3333,7 @@ public struct CascadeChatViewController: View {
                                         resolvedTopPaginationState: resolvedTopPaginationState,
                                         showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
                                         assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+                                        pendingSteerBadgeStepIds: pendingSteerBadgeStepIds,
                                         latestConversationalStepIndex: latestConversationalStepIndex,
                                         lastUserStepIndex: lastUserStepIndex,
                                         isCurrentTargetHostOnline: isCurrentTargetHostOnline,
@@ -3341,6 +3352,7 @@ public struct CascadeChatViewController: View {
                                         latestConversationalStepIndex: latestConversationalStepIndex,
                                         lastUserStepIndex: lastUserStepIndex,
                                         assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
+                                        pendingSteerBadgeCount: pendingSteerBadgeStepIds.count,
                                         inlineSubagentWaitingsCount: builtTimeline.inlineSubagentWaitingsCount
                                     )
                                     let fresh = ChatScrollBookkeeping.CachedTimelineBuild(
@@ -6157,7 +6169,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isForkingConversation: Bool,
         showAssistantFooter: Bool,
         isLatestAssistantReply: Bool,
-        isAgentReplyInCurrentTurn: Bool
+        isAgentReplyInCurrentTurn: Bool,
+        showsPendingSteerBadge: Bool
     )
     case assistantMarkdownBlock(
         id: String,
@@ -6249,7 +6262,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var needsKnownCommands: Bool {
         switch self {
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _, _):
             return step.type == .userInput
         case .queuedInlineSection:
             return true
@@ -6262,7 +6275,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         switch self {
         case .historyTopStatusSlot:
             return Self.historyTopStatusSlotId
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.displayId)-\(step.type.rawValue)"
         case .assistantMarkdownBlock(let id, _, _, _, _, _, _, _, _, _):
             return id
@@ -6308,7 +6321,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     /// Empty space at the top of the cell, above what the reader sees of the row.
     var spaceAbove: CGFloat {
         switch self {
-        case .singleStep(_, _, let gap, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(_, _, let gap, _, _, _, _, _, _, _, _, _, _, _):
             return gap.top
         case .assistantMarkdownBlock(_, _, _, _, _, _, _, let topGap, _, _):
             return topGap
@@ -6364,7 +6377,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceRailChrome
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _, _):
             if step.isWaitingForUser || step.effectiveRequestedInteraction != nil {
                 return .interactiveOrSpecial
             }
@@ -7230,7 +7243,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 }
             case .assistantReplyTrailing:
                 hasContentEntry = true
-            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn, _):
                 hasContentEntry = true
                 let hasBody = CascadeTimelineCompleteness.hasReadableBodyStep(step)
                 if hasBody {
@@ -7341,7 +7354,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             let answerId = newIds.last { id in
                 guard let entry = newEntriesById[id] else { return false }
                 switch entry {
-                case .singleStep(_, _, _, _, _, _, _, _, _, _, _, let isLatestReply, _):
+                case .singleStep(_, _, _, _, _, _, _, _, _, _, _, let isLatestReply, _, _):
                     return isLatestReply
                 case .assistantMarkdownBlock(_, _, _, let isFirstBlock, _, let isLatestReply, _, _, _, _):
                     return isFirstBlock && isLatestReply
@@ -7882,7 +7895,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedLatestReplyVisible = true
                     onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
                 }
-            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn, _):
                 if !reportedFirstRowVisible {
                     reportedFirstRowVisible = true
                     onVisibilityMilestone?(lastCascadeId, "visible")
@@ -8027,7 +8040,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
               let id = dataSource?.itemIdentifier(for: path),
               let entry = entriesById[id] else { return nil }
         switch entry {
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _),
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _, _),
              .assistantReplyTrailing(let step, _, _, _, _, _, _, _, _, _, _),
              .evidenceStepRow(_, let step, _, _, _, _),
              .evidenceNoteRow(_, let step, _),

@@ -56,6 +56,7 @@ import dev.antigravity.shared.model.ComposerNameRef
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.KnownCommands
+import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MissingSkill
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.SemanticIcon
@@ -690,5 +691,29 @@ class MessageChipsUiTest {
         showFailed(AppLanguage.ZH_HANS) {}
         composeRule.onNodeWithText("没有找到 /release-notes").assertIsDisplayed()
         composeRule.onNodeWithText("编辑").assertIsDisplayed()
+    }
+
+    @Test
+    fun steeredBadgeShowsWhilePendingAndHidesOnceConsumed() {
+        val pendingState = mutableStateOf(true)
+        val steeredStep = CascadeStep(
+            cascadeId = "cas-steer-ui",
+            stepIndex = 2,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Focus on typing latency",
+            deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+        )
+        show {
+            UserInputStepView(
+                step = steeredStep,
+                showsPendingSteerBadge = pendingState.value,
+            )
+        }
+        composeRule.onNodeWithTag("step-user-steered-badge").assertIsDisplayed()
+
+        composeRule.runOnUiThread { pendingState.value = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("step-user-steered-badge").assertDoesNotExist()
     }
 }

@@ -16,6 +16,7 @@ public struct UserPromptContextBubbleView: View {
     public let store: AntigravitySessionStore?
     public let isQueuedInOutbox: Bool
     public let deliveryStrategy: MessageDeliveryStrategy
+    public let showsPendingSteerBadge: Bool
     public let isTargetHostOnline: Bool?
     public let createdAt: Date?
     public let stepIndex: Int?
@@ -49,6 +50,7 @@ public struct UserPromptContextBubbleView: View {
         store: AntigravitySessionStore? = nil,
         isQueuedInOutbox: Bool = false,
         deliveryStrategy: MessageDeliveryStrategy = .unspecified,
+        showsPendingSteerBadge: Bool = false,
         isTargetHostOnline: Bool? = nil,
         createdAt: Date? = nil,
         stepIndex: Int? = nil,
@@ -70,6 +72,7 @@ public struct UserPromptContextBubbleView: View {
         self.store = store
         self.isQueuedInOutbox = isQueuedInOutbox
         self.deliveryStrategy = deliveryStrategy
+        self.showsPendingSteerBadge = showsPendingSteerBadge
         self.isTargetHostOnline = isTargetHostOnline
         self.createdAt = createdAt
         self.stepIndex = stepIndex
@@ -450,7 +453,7 @@ public struct UserPromptContextBubbleView: View {
                     failedSendActionRow(reason: failedReason)
                 }
 
-                if deliveryStrategy == .nextInvocation && !isQueuedInOutbox && !isFailedSend {
+                if showsPendingSteerBadge && deliveryStrategy == .nextInvocation && !isQueuedInOutbox && !isFailedSend {
                     HStack(spacing: PocketIonSpacing.s4) {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .bold))
@@ -3476,6 +3479,7 @@ public struct CascadeStepCellView: View {
     public let precomputedLastUserStepIndex: Int?
     public let precomputedIsHistoricalFork: Bool?
     public let precomputedIsLastUserStep: Bool?
+    public let precomputedShowsPendingSteerBadge: Bool?
     public let showAssistantFooter: Bool
     public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
@@ -3495,6 +3499,7 @@ public struct CascadeStepCellView: View {
         precomputedLastUserStepIndex: Int? = nil,
         precomputedIsHistoricalFork: Bool? = nil,
         precomputedIsLastUserStep: Bool? = nil,
+        precomputedShowsPendingSteerBadge: Bool? = nil,
         showAssistantFooter: Bool = true,
         isLatestAssistantReply: Bool = true,
         onRequestRevert: (() -> Void)? = nil,
@@ -3510,6 +3515,7 @@ public struct CascadeStepCellView: View {
         self.precomputedLastUserStepIndex = precomputedLastUserStepIndex
         self.precomputedIsHistoricalFork = precomputedIsHistoricalFork
         self.precomputedIsLastUserStep = precomputedIsLastUserStep
+        self.precomputedShowsPendingSteerBadge = precomputedShowsPendingSteerBadge
         self.showAssistantFooter = showAssistantFooter
         self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
@@ -3614,6 +3620,17 @@ public struct CascadeStepCellView: View {
                     step,
                     isCloudConversation: isCloudConversation
                 )
+                let showsPendingSteerBadge: Bool = {
+                    if let precomputedShowsPendingSteerBadge {
+                        return precomputedShowsPendingSteerBadge
+                    }
+                    guard step.deliveryStrategy == .nextInvocation, !step.isQueuedInOutbox else { return false }
+                    let steps = store.untrackedStepsSnapshot(for: step.cascadeId)
+                    return CascadeStep.pendingSteerBadgeStepIds(
+                        in: steps,
+                        isSessionStreaming: store.isCascadeStreamingForDisplay
+                    ).contains(step.id)
+                }()
                 UserPromptContextBubbleView(
                     promptText: step.userInput,
                     contextChips: step.attachedMentions,
@@ -3622,6 +3639,7 @@ public struct CascadeStepCellView: View {
                     store: store,
                     isQueuedInOutbox: step.isQueuedInOutbox,
                     deliveryStrategy: step.deliveryStrategy,
+                    showsPendingSteerBadge: showsPendingSteerBadge,
                     isTargetHostOnline: isTargetHostOnline,
                     createdAt: step.createdAt,
                     stepIndex: step.stepIndex,

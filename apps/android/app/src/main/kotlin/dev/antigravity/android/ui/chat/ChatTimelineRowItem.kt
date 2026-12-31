@@ -114,6 +114,7 @@ internal fun ChatTimelineRowItem(
     lastUserStepIndex: Int?,
     latestConversationalStepIndex: Int,
     assistantFooterEligibleStepIds: Set<String>,
+    pendingSteerBadgeStepIds: Set<String>,
     latestAssistantReplyStepId: String?,
     terminalErrorStepIndex: Int?,
     supersededWaitingStepIds: Set<String>,
@@ -304,6 +305,7 @@ internal fun ChatTimelineRowItem(
                 lastUserStepIndex = lastUserStepIndex,
                 latestConversationalStepIndex = latestConversationalStepIndex,
                 showFooterActions = !coordinator.isVerificationMode && row.step.id in assistantFooterEligibleStepIds,
+                showsPendingSteerBadge = row.step.id in pendingSteerBadgeStepIds,
                 isLatestAssistantReply = row.step.id == latestAssistantReplyStepId,
                 terminalErrorStepIndex = terminalErrorStepIndex,
                 isSupersededWaiting = row.step.id in supersededWaitingStepIds,
@@ -368,6 +370,7 @@ private fun ChatSingleStepTimelineRow(
     lastUserStepIndex: Int?,
     latestConversationalStepIndex: Int,
     showFooterActions: Boolean,
+    showsPendingSteerBadge: Boolean,
     isLatestAssistantReply: Boolean,
     terminalErrorStepIndex: Int?,
     isSupersededWaiting: Boolean,
@@ -633,6 +636,7 @@ private fun ChatSingleStepTimelineRow(
             },
             isCloudConversation = resolvedIsCloud,
             isPendingOptimistic = isPendingOptimistic,
+            showsPendingSteerBadge = showsPendingSteerBadge,
             onRevertToStep = { targetIndex ->
                 dialogState.pendingRevertStepIndex = targetIndex
             },

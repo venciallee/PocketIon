@@ -261,6 +261,7 @@ internal fun CascadeStepItemView(
     onQuoteReply: (String) -> Unit = {},
     isCloudConversation: Boolean = false,
     isPendingOptimistic: Boolean = false,
+    showsPendingSteerBadge: Boolean = false,
     onRevertToStep: (Int) -> Unit = {},
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
@@ -689,6 +690,7 @@ internal fun CascadeStepItemView(
                 onOpenLink = onOpenLink,
                 failedSend = failedSend,
                 retryingStatus = retryingStatus,
+                showsPendingSteerBadge = showsPendingSteerBadge,
                 onRetryFailedSend = onRetryFailedSend,
                 onEditFailedSend = onEditFailedSend,
                 onDismissFailedSend = onDismissFailedSend,
@@ -715,6 +717,7 @@ internal fun UserInputStepView(
     onOpenLink: ((String) -> Unit)? = null,
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
+    showsPendingSteerBadge: Boolean = false,
     onRetryFailedSend: () -> Unit = {},
     onEditFailedSend: () -> Unit = {},
     onDismissFailedSend: () -> Unit = {},
@@ -1062,7 +1065,7 @@ internal fun UserInputStepView(
                                 }
                             }
 
-                            if (step.deliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION && !step.isQueuedInOutbox && !isFailed) {
+                            if (showsPendingSteerBadge && step.deliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION && !step.isQueuedInOutbox && !isFailed) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
