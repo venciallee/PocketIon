@@ -231,6 +231,7 @@ public final class WatchVoiceSession {
 
     private func finish(sends: Bool) {
         limit?.cancel()
+        if !sends { startLimit?.cancel() }
         guard let target = page?.target else { return }
         guard !isSample else {
             if sends { onSend(target, nil) }
@@ -238,7 +239,7 @@ public final class WatchVoiceSession {
         }
         then { [weak self, engine] in
             guard sends, let self, self.engine === engine else { return await engine.discard() }
-            let sound = await engine.finish()
+            let sound = await engine.finishForSend()
             guard !self.hasFailed else { return }
             if let sound { self.onSend(target, sound) } else { self.onProblem(target, .unavailable) }
         }

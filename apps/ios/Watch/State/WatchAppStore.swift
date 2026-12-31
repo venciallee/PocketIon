@@ -104,6 +104,7 @@ public final class WatchAppStore {
     /// Recordings the iPhone hasn't answered yet, and those of them that went as a message.
     @ObservationIgnored var soundsOnTheWay: Set<String> = []
     @ObservationIgnored var messagesOnTheWay: Set<String> = []
+    @ObservationIgnored var inFlightVoiceTargets: [String: (target: WatchVoiceTarget, cascadeId: String)] = [:]
 
     // MARK: - Said out loud. See `WatchAppStore+SpokenStatus`.
     /// The switch at the end of Computers.
@@ -1500,6 +1501,11 @@ public final class WatchAppStore {
             snapshot.sessions[idx].recentMessages.append(bubble)
             snapshot.sessions[idx].status = .running
             snapshot.sessions[idx].statusSubtitle = "Running"
+        } else if var guest = guestSessions[cascadeId] {
+            guest.recentMessages.append(bubble)
+            guest.status = .running
+            guest.statusSubtitle = "Running"
+            guestSessions[cascadeId] = guest
         }
         echoSentMessage(bubble, in: cascadeId)
         persistCachedSnapshot()

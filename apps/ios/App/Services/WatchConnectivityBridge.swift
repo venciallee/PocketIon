@@ -1001,8 +1001,9 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     public nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             Task {
+                let context = await WatchConnectivityBridge.shared.voiceTranscriptionContext(for: audioRequest.command)
                 Self.sendBack(await Self.answer(audioRequest, isQueued: false) {
-                    await WatchVoiceTranscriptionService.shared.transcribe($0)
+                    await WatchVoiceTranscriptionService.shared.transcribe($0, context: context)
                 })
             }
             return
@@ -1025,8 +1026,9 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             let replyBox = WatchReplyHandlerBox(replyHandler)
             Task {
+                let context = await WatchConnectivityBridge.shared.voiceTranscriptionContext(for: audioRequest.command)
                 let response = await Self.answer(audioRequest, isQueued: false) {
-                    await WatchVoiceTranscriptionService.shared.transcribe($0)
+                    await WatchVoiceTranscriptionService.shared.transcribe($0, context: context)
                 }
                 if let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) {
                     replyBox.send(payload)
@@ -1076,15 +1078,66 @@ extension WatchConnectivityBridge: WCSessionDelegate {
 
         Task {
             defer { try? FileManager.default.removeItem(at: stagedURL) }
+            let context = await WatchConnectivityBridge.shared.voiceTranscriptionContext(for: request.command)
             Self.sendBack(await Self.answer(request, isQueued: true) { request in
                 await WatchVoiceTranscriptionService.shared.transcribeAudioFile(
                     at: stagedURL,
                     sessionId: request.sessionId,
                     localeHint: request.localeHint,
-                    purpose: request.purpose
+                    purpose: request.purpose,
+                    context: context
                 )
             })
         }
+    }
+
+    /// Captures conversation language, app language, and installed keyboards on `@MainActor`
+    /// so Watch voice transcription resolves bilingual `zh`/`en` locales accurately.
+    func voiceTranscriptionContext(for command: WatchRemoteCommand?) -> WatchVoiceTranscriptionService.TranscriptionContext {
+        let keyboards = UITextInputMode.activeInputModes
+            .compactMap(\.primaryLanguage)
+            .filter { lang in
+                let lower = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return !lower.isEmpty && lower != "dictation" && lower != "emoji"
+            }
+
+        var snippets: [String] = []
+        if let store = attachedStore {
+            if let rawCid = command?.cascadeId, !rawCid.isEmpty {
+                let cid = store.currentCascadeId(for: rawCid)
+                let recentTexts = (store.stepsByCascadeId[cid] ?? [])
+                    .reversed()
+                    .compactMap { step -> String? in
+                        let candidate = step.type == .userInput
+                            ? step.userInput
+                            : step.plannerResponse?.response
+                        let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        return trimmed.isEmpty ? nil : String(trimmed.prefix(160))
+                    }
+                    .prefix(4)
+                snippets.append(contentsOf: recentTexts)
+                if let summary = store.summaries.first(where: { $0.cascadeId == cid }) {
+                    if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                        snippets.append(String(preview.prefix(160)))
+                    }
+                    if !summary.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        snippets.append(summary.title)
+                    }
+                }
+            } else {
+                for summary in store.summaries.prefix(3) {
+                    if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                        snippets.append(String(preview.prefix(120)))
+                    }
+                }
+            }
+        }
+        let hint = snippets.isEmpty ? nil : snippets.joined(separator: "\n")
+        return WatchVoiceTranscriptionService.TranscriptionContext(
+            appLanguage: language,
+            contextTextHint: hint,
+            installedKeyboardLanguages: keyboards
+        )
     }
 
     /// Writes a recording down and does what it is for. Both take longer than iOS gives an app it has just woken.

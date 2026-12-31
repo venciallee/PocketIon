@@ -226,10 +226,37 @@ extension WatchAppStore {
     // MARK: - The iPhone's answer
 
     func receive(_ response: WatchVoiceTranscriptResponse) {
-        guard let message = queuedMessages.first(where: { $0.commandId == response.sessionId }) else { return }
-        let cameAsMessage = messagesOnTheWay.remove(message.id) != nil
-        soundsOnTheWay.remove(message.id)
+        let cameAsMessage = messagesOnTheWay.remove(response.sessionId) != nil
+        soundsOnTheWay.remove(response.sessionId)
+        let inFlightMeta = inFlightVoiceTargets.removeValue(forKey: response.sessionId)
         let words = response.committedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let message = queuedMessages.first(where: { $0.commandId == response.sessionId }) else {
+            // If a live snapshot already settled the transcribing row before the reply arrived,
+            // still echo the transcribed words if the open conversation doesn't show them yet.
+            if let inFlightMeta,
+               !inFlightMeta.target.isNewTask,
+               response.commandAck?.accepted == true,
+               !words.isEmpty {
+                let alreadyShown = session(for: inFlightMeta.cascadeId).map { existing in
+                    displayedMessages(for: existing).contains {
+                        $0.isUser && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == words
+                    }
+                } ?? false
+                if !alreadyShown {
+                    echo(
+                        WatchChatBubbleItem(
+                            id: "sent-\(response.sessionId)",
+                            isUser: true,
+                            isVoiceInput: true,
+                            text: words
+                        ),
+                        in: inFlightMeta.cascadeId
+                    )
+                }
+                WatchHaptics.success()
+            }
+            return
+        }
         if let ack = response.commandAck {
             guard ack.accepted || !words.isEmpty else { return notHeard(message, response.failure ?? .notUnderstood) }
             settle(message.saying(words, stage: .starting).withoutSound(), with: ack)
@@ -319,6 +346,7 @@ extension WatchAppStore {
         guard let payload = WatchConnectivityCodec.encodeVoiceAudioRequestPayload(request) else { return sendFile(message) }
         soundsOnTheWay.insert(message.id)
         messagesOnTheWay.insert(message.id)
+        inFlightVoiceTargets[message.id] = (target: message.target, cascadeId: message.cascadeId)
         session.sendMessageNonisolated(
             payload,
             replyHandler: { [weak self] reply in
@@ -349,6 +377,7 @@ extension WatchAppStore {
         let command = message.target.mayWait ? message.target.command(id: message.id, createdAt: message.createdAt) : nil
         let note = WatchVoiceFileNote(sessionId: message.id, localeHint: Locale.preferredLanguages.first, command: command)
         soundsOnTheWay.insert(message.id)
+        inFlightVoiceTargets[message.id] = (target: message.target, cascadeId: message.cascadeId)
         WCSession.default.transferFile(url, metadata: note.metadata)
         #endif
     }
@@ -356,6 +385,7 @@ extension WatchAppStore {
     /// watchOS gave up on a file.
     func fileFailed(_ id: String) {
         soundsOnTheWay.remove(id)
+        inFlightVoiceTargets.removeValue(forKey: id)
         guard let message = queuedMessages.first(where: { $0.id == id }), message.stage != .notSent else { return }
         notHeard(message, .other)
     }
@@ -363,6 +393,7 @@ extension WatchAppStore {
     func cancelTransfers(of commandId: String) {
         soundsOnTheWay.remove(commandId)
         messagesOnTheWay.remove(commandId)
+        inFlightVoiceTargets.removeValue(forKey: commandId)
         #if canImport(WatchConnectivity) && os(watchOS)
         guard !isVerificationMode, WCSession.default.activationState == .activated else { return }
         for transfer in WCSession.default.outstandingUserInfoTransfers

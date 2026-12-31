@@ -121,6 +121,26 @@ struct WatchOutboxTests {
         #expect([sound].settled(with: snapshot(sessions: [session("x", title: "")]), .english) == [sound])
     }
 
+    @Test("A transcribing reply is not dropped by a racing delivered snapshot before its words arrive")
+    func transcribingReplySurvivesRacingSnapshot() {
+        var transcribing = WatchLocalQueuedMessage(
+            commandId: "v1", cascadeId: "cas-1", isNewTask: false, title: "Diagnose input",
+            text: "", createdAt: now, stage: .transcribing, lastStepIndex: 4
+        )
+        let delivered = [WatchQueuedMessageStatus(commandId: "v1", cascadeId: "cas-1", state: .delivered)]
+        // Wire-compacted snapshot without the new message yet must keep the transcribing entry
+        // so WatchAppStore.receive(_:) can still echo the transcribed words when replyHandler lands.
+        let olderMsg = WatchChatBubbleItem(id: "u-4", isUser: true, text: "Old message", stepIndex: 4)
+        #expect([transcribing].settled(with: snapshot(delivered, sessions: [session(messages: [olderMsg])]), .english) == [transcribing])
+        #expect([transcribing].settled(with: snapshot(delivered, sessions: [session(messages: [])]), .english) == [transcribing])
+        // Once the snapshot actually carries a newer confirmed user message, it settles cleanly.
+        let newerMsg = WatchChatBubbleItem(id: "u-5", isUser: true, text: "New voice reply", stepIndex: 5)
+        #expect([transcribing].settled(with: snapshot(delivered, sessions: [session(messages: [olderMsg, newerMsg])]), .english).isEmpty)
+        // A transcribing reply whose words are already known settles immediately on delivered.
+        transcribing = transcribing.saying("New voice reply", stage: .starting)
+        #expect([transcribing].settled(with: snapshot(delivered), .english).isEmpty)
+    }
+
     @Test("The words give a new task its title, and a second try gets a new id")
     func wordsAndAgain() {
         var sound = task(text: "", stage: .transcribing)

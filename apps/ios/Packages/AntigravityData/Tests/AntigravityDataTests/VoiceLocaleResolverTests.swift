@@ -491,4 +491,62 @@ final class VoiceLocaleResolverTests: XCTestCase {
         XCTAssertEqual(VoiceWaveformNormalizer.smoothLevelForDelta(previous: 0.5, incoming: 0.9, deltaSeconds: .nan), 0.5)
         XCTAssertEqual(VoiceWaveformNormalizer.smoothLevelForDelta(previous: 0.01, incoming: 0, deltaSeconds: 0.016), 0)
     }
+
+    func testWatchTranscriptionLocalesNeverStarveChineseOnEnglishWatchOrEnglishOnTraditionalChineseWatch() {
+        let iosSupported: Set<String> = ["en-US", "en-GB", "en-AU", "zh-CN", "zh-TW", "zh-HK", "ja-JP"]
+
+        // 1. Regression: en-CN Watch + Chinese conversation context MUST try zh-CN first, then en-US (never ["en-US", "en-GB"])
+        let enCnWithChineseChat = VoiceLocaleResolver.resolveWatchTranscriptionLocales(
+            watchLocaleHint: "en-CN",
+            preference: .auto,
+            appLanguage: .english,
+            phonePreferredLanguages: ["en-CN", "zh-Hans-CN"],
+            contextTextHint: "现在输入怎么这么卡",
+            supportedLocaleTags: iosSupported
+        )
+        XCTAssertEqual(enCnWithChineseChat, ["zh-CN", "en-US"])
+
+        // 2. Regression: en-CN Watch with NO conversation context & NO Chinese OS pref MUST still include zh-CN as slot #2
+        let enCnNoContext = VoiceLocaleResolver.resolveWatchTranscriptionLocales(
+            watchLocaleHint: "en-CN",
+            preference: .auto,
+            appLanguage: .english,
+            phonePreferredLanguages: ["en-CN"],
+            supportedLocaleTags: iosSupported
+        )
+        XCTAssertEqual(enCnNoContext, ["en-US", "zh-CN"])
+
+        // 3. Regression: zh-Hant-TW Watch MUST include en-US as slot #2 (never ["zh-TW", "zh-HK"])
+        let zhTwWatch = VoiceLocaleResolver.resolveWatchTranscriptionLocales(
+            watchLocaleHint: "zh-Hant-TW",
+            preference: .auto,
+            appLanguage: .zhHans,
+            phonePreferredLanguages: ["zh-Hant-TW"],
+            supportedLocaleTags: iosSupported
+        )
+        XCTAssertEqual(zhTwWatch, ["zh-TW", "en-US"])
+
+        // 4. English-OS iPhone with Chinese keyboard installed prioritizes zh-CN even without chat context
+        let enPhoneWithChineseKeyboard = VoiceLocaleResolver.resolveWatchTranscriptionLocales(
+            watchLocaleHint: "en-US",
+            preference: .auto,
+            appLanguage: .english,
+            phonePreferredLanguages: ["en-US"],
+            installedKeyboardLanguages: ["en-US", "zh-Hans"],
+            supportedLocaleTags: iosSupported
+        )
+        XCTAssertEqual(enPhoneWithChineseKeyboard, ["zh-CN", "en-US"])
+
+        // 5. Underscore-formatted supported locales (zh_CN / en_US) match cleanly
+        let underscoreSupported: Set<String> = ["en_US", "en_GB", "zh_CN"]
+        let underscoreResolved = VoiceLocaleResolver.resolveWatchTranscriptionLocales(
+            watchLocaleHint: "en-CN",
+            preference: .auto,
+            appLanguage: .english,
+            phonePreferredLanguages: ["en-CN"],
+            contextTextHint: "帮我看下日志",
+            supportedLocaleTags: underscoreSupported
+        )
+        XCTAssertEqual(underscoreResolved, ["zh_CN", "en_US"])
+    }
 }

@@ -1889,6 +1889,74 @@ public enum VoiceLocaleResolver {
         return nil
     }
 
+    /// Resolves up to `maxCount` distinct-language-family speech recognition locales for Apple Watch
+    /// audio transcribed on the paired iPhone. Reuses `buildCandidateLocaleTags` +
+    /// `buildAutoDetectionAllowedLocales` so regional hints like `en-CN` (`["en-US", "en-GB"]`) or
+    /// `zh-Hant-TW` (`["zh-TW", "zh-HK"]`) never crowd out the alternate bilingual language family.
+    public static func resolveWatchTranscriptionLocales(
+        watchLocaleHint: String?,
+        preference: VoiceDictationLanguage,
+        appLanguage: AppLanguage,
+        phonePreferredLanguages: [String],
+        installedKeyboardLanguages: [String] = [],
+        contextTextHint: String? = nil,
+        lastDetectedLocaleTag: String? = nil,
+        supportedLocaleTags: Set<String>,
+        fallbackLocaleTag: String? = nil,
+        maxCount: Int = 2
+    ) -> [String] {
+        guard maxCount > 0 else { return [] }
+        var combinedPreferred: [String] = []
+        var seenRaw = Set<String>()
+        func appendRaw(_ tag: String?) {
+            guard let trimmed = tag?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty,
+                  seenRaw.insert(trimmed.lowercased()).inserted else { return }
+            combinedPreferred.append(trimmed)
+        }
+        appendRaw(watchLocaleHint)
+        for lang in phonePreferredLanguages.prefix(4) {
+            appendRaw(lang)
+        }
+
+        let candidates = buildCandidateLocaleTags(
+            preference: preference,
+            appLanguage: appLanguage,
+            systemPreferredLanguages: combinedPreferred,
+            installedKeyboardLanguages: installedKeyboardLanguages,
+            contextTextHint: contextTextHint,
+            lastDetectedLocaleTag: lastDetectedLocaleTag,
+            fallbackLocaleTag: fallbackLocaleTag
+        )
+        let allowed = buildAutoDetectionAllowedLocales(
+            candidates: candidates,
+            includeBilingualFallback: true,
+            maxCount: maxCount
+        )
+
+        var resolved: [String] = []
+        var seenResolved = Set<String>()
+        var seenPrimary = Set<String>()
+        for desired in allowed {
+            let expanded = normalizeSpeechLocaleTags(desired)
+            guard let matched = resolveBestLocaleTag(
+                candidates: expanded.isEmpty ? [desired] : expanded,
+                supportedLocaleTags: supportedLocaleTags
+            ) else { continue }
+            let primary = primaryLanguageCode(matched) ?? matched.lowercased()
+            let bucket = (primary == "yue") ? "zh" : primary
+            if seenPrimary.insert(bucket).inserted && seenResolved.insert(matched).inserted {
+                resolved.append(matched)
+            }
+            if resolved.count >= maxCount { break }
+        }
+        if resolved.isEmpty, let fallback = fallbackLocaleTag,
+           let matched = resolveBestLocaleTag(candidates: [fallback], supportedLocaleTags: supportedLocaleTags) {
+            resolved.append(matched)
+        }
+        return resolved
+    }
+
     public static func shortDisplayLabel(forLocaleTag localeTag: String?) -> String {
         let cleaned = (localeTag ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -27,6 +27,24 @@ public actor WatchVoiceTranscriptionService {
     private nonisolated static let logger = Logger(subsystem: "com.thousandtimes.pocketion", category: "WatchVoice")
     #endif
 
+    /// Context captured on the iPhone before transcribing Watch audio so bilingual locale selection
+    /// matches `VoiceInputManager` (conversation language, app language, and installed keyboards).
+    public struct TranscriptionContext: Sendable, Equatable {
+        public var appLanguage: AppLanguage
+        public var contextTextHint: String?
+        public var installedKeyboardLanguages: [String]
+
+        public init(
+            appLanguage: AppLanguage = .english,
+            contextTextHint: String? = nil,
+            installedKeyboardLanguages: [String] = []
+        ) {
+            self.appLanguage = appLanguage
+            self.contextTextHint = contextTextHint
+            self.installedKeyboardLanguages = installedKeyboardLanguages
+        }
+    }
+
     private init() {}
 
     private nonisolated static func nothing(_ sessionId: String, _ failure: WatchVoiceFailure) -> WatchVoiceTranscriptResponse {
@@ -37,7 +55,10 @@ public actor WatchVoiceTranscriptionService {
     }
 
     /// Writes down what came along with a message.
-    public func transcribe(_ request: WatchVoiceAudioRequest) async -> WatchVoiceTranscriptResponse {
+    public func transcribe(
+        _ request: WatchVoiceAudioRequest,
+        context: TranscriptionContext = .init()
+    ) async -> WatchVoiceTranscriptResponse {
         guard !request.pcm16MonoData.isEmpty else { return Self.nothing(request.sessionId, .notUnderstood) }
 
         let isPacked = request.format == .aac
@@ -60,7 +81,8 @@ public actor WatchVoiceTranscriptionService {
             at: tempURL,
             sessionId: request.sessionId,
             localeHint: request.localeHint,
-            purpose: request.purpose
+            purpose: request.purpose,
+            context: context
         )
     }
 
@@ -69,32 +91,96 @@ public actor WatchVoiceTranscriptionService {
         at fileURL: URL,
         sessionId: String,
         localeHint: String?,
-        purpose: WatchVoiceCapturePurpose
+        purpose: WatchVoiceCapturePurpose,
+        context: TranscriptionContext = .init()
     ) async -> WatchVoiceTranscriptResponse {
         #if canImport(Speech) && os(iOS)
         guard await isAllowedToListen() else { return Self.nothing(sessionId, .speechOff) }
 
-        let locales = Self.resolveCandidateLocales(localeHint: localeHint, purpose: purpose)
+        let plan = Self.resolveCandidateLocales(localeHint: localeHint, purpose: purpose, context: context)
+        let locales = plan.locales
         var failure: WatchVoiceFailure?
+        var primaryBest: (candidate: VoiceTranscriptCandidate, intent: WatchVoiceApprovalIntent)?
 
-        for localeId in locales {
+        for (index, localeId) in locales.enumerated() {
             guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else { continue }
             guard recognizer.isAvailable else {
                 // Without a network only languages that are on the iPhone work.
                 failure = failure ?? .noNetwork
                 continue
             }
-            let outcome = await Self.recognizeFile(at: fileURL, using: recognizer)
+            var outcome = await Self.recognizeFile(at: fileURL, using: recognizer, requiresOnDevice: false)
+            if outcome.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               outcome.failure != .speechOff,
+               outcome.failure != .notUnderstood,
+               recognizer.supportsOnDeviceRecognition {
+                let onDevice = await Self.recognizeFile(at: fileURL, using: recognizer, requiresOnDevice: true)
+                if !onDevice.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    outcome = onDevice
+                }
+            }
             let cleaned = outcome.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleaned.isEmpty {
+                let candidate = VoiceTranscriptCandidate(
+                    localeTag: localeId,
+                    text: cleaned,
+                    averageConfidence: outcome.averageConfidence,
+                    hasPopulatedConfidence: outcome.hasPopulatedConfidence
+                )
                 let intent: WatchVoiceApprovalIntent = (purpose == .approvalConfirmation)
                     ? WatchVoiceApprovalParser.parseIntent(from: cleaned)
                     : .none
-                if purpose == .approvalConfirmation && intent == .none && locales.count > 1 {
-                    // Try alternate bilingual recognizer (e.g. zh-CN <-> en-US) before giving up on intent.
-                    failure = .notUnderstood
+
+                if let earlier = primaryBest {
+                    if purpose == .approvalConfirmation {
+                        if intent != .none {
+                            Self.rememberDetectedLocale(fromTranscript: cleaned, activeLocale: localeId)
+                            return WatchVoiceTranscriptResponse(
+                                sessionId: sessionId,
+                                committedText: cleaned,
+                                partialText: "",
+                                isFinal: true,
+                                detectedApprovalIntent: intent,
+                                errorMessage: nil
+                            )
+                        }
+                        failure = .notUnderstood
+                        continue
+                    }
+                    let winner = VoiceLocaleResolver.chooseBetterAutoDetectTranscript(
+                        primary: earlier.candidate,
+                        alternate: candidate
+                    )
+                    let winnerText = winner.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Self.rememberDetectedLocale(fromTranscript: winnerText, activeLocale: winner.localeTag)
+                    return WatchVoiceTranscriptResponse(
+                        sessionId: sessionId,
+                        committedText: winnerText,
+                        partialText: "",
+                        isFinal: true,
+                        detectedApprovalIntent: .none,
+                        errorMessage: nil
+                    )
+                }
+
+                let nextLocale = (index + 1 < locales.count) ? locales[index + 1] : nil
+                let shouldProbeApproval = (purpose == .approvalConfirmation && intent == .none && nextLocale != nil)
+                let shouldProbeBilingual = (purpose != .approvalConfirmation)
+                    && (plan.preference == .auto)
+                    && (nextLocale != nil)
+                    && VoiceLocaleResolver.shouldProbeAlternateLocale(
+                        primary: candidate,
+                        alternateLocaleTag: nextLocale,
+                        activeSpeechDurationMs: 2_000,
+                        isFinal: true
+                    )
+                if shouldProbeApproval || shouldProbeBilingual {
+                    primaryBest = (candidate, intent)
+                    if shouldProbeApproval { failure = .notUnderstood }
                     continue
                 }
+
+                Self.rememberDetectedLocale(fromTranscript: cleaned, activeLocale: localeId)
                 return WatchVoiceTranscriptResponse(
                     sessionId: sessionId,
                     committedText: cleaned,
@@ -106,6 +192,21 @@ public actor WatchVoiceTranscriptionService {
             }
             // The first language is the one that was most likely spoken.
             failure = failure ?? outcome.failure
+        }
+
+        if let earlier = primaryBest, purpose != .approvalConfirmation {
+            let winnerText = earlier.candidate.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !winnerText.isEmpty {
+                Self.rememberDetectedLocale(fromTranscript: winnerText, activeLocale: earlier.candidate.localeTag)
+                return WatchVoiceTranscriptResponse(
+                    sessionId: sessionId,
+                    committedText: winnerText,
+                    partialText: "",
+                    isFinal: true,
+                    detectedApprovalIntent: earlier.intent,
+                    errorMessage: nil
+                )
+            }
         }
 
         return Self.nothing(sessionId, failure ?? .other)
@@ -171,63 +272,73 @@ public actor WatchVoiceTranscriptionService {
 
     private nonisolated static func resolveCandidateLocales(
         localeHint: String?,
-        purpose: WatchVoiceCapturePurpose
-    ) -> [String] {
-        var candidates: [String] = []
-        if let hint = localeHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
-            candidates.append(contentsOf: VoiceLocaleResolver.normalizeSpeechLocaleTags(hint))
-        }
-        if let saved = UserDefaults.standard.string(forKey: preferredLanguageDefaultsKey),
-           saved != VoiceDictationLanguage.auto.rawValue {
-            candidates.append(contentsOf: VoiceLocaleResolver.normalizeSpeechLocaleTags(saved))
-        }
-        if let last = UserDefaults.standard.string(forKey: lastDetectedLocaleDefaultsKey), !last.isEmpty {
-            candidates.append(contentsOf: VoiceLocaleResolver.normalizeSpeechLocaleTags(last))
-        }
-        for preferred in Locale.preferredLanguages.prefix(3) {
-            candidates.append(contentsOf: VoiceLocaleResolver.normalizeSpeechLocaleTags(preferred))
-        }
-        if purpose == .approvalConfirmation {
-            candidates.append("en-US")
-            candidates.append("zh-CN")
-        } else {
-            candidates.append("en-US")
-            candidates.append("zh-CN")
-        }
-
+        purpose: WatchVoiceCapturePurpose,
+        context: TranscriptionContext
+    ) -> (locales: [String], preference: VoiceDictationLanguage) {
+        let preference = VoiceDictationLanguage.fromTag(
+            UserDefaults.standard.string(forKey: preferredLanguageDefaultsKey)
+        )
+        let lastDetected = UserDefaults.standard.string(forKey: lastDetectedLocaleDefaultsKey)
         let supported = Set(SFSpeechRecognizer.supportedLocales().map(\.identifier))
-        var seen = Set<String>()
-        var resolved: [String] = []
-        for tag in candidates {
-            if let matched = supported.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }),
-               seen.insert(matched).inserted {
-                resolved.append(matched)
+        let fallback = SFSpeechRecognizer()?.locale.identifier
+        let locales = VoiceLocaleResolver.resolveWatchTranscriptionLocales(
+            watchLocaleHint: localeHint,
+            preference: preference,
+            appLanguage: context.appLanguage,
+            phonePreferredLanguages: Locale.preferredLanguages,
+            installedKeyboardLanguages: context.installedKeyboardLanguages,
+            contextTextHint: purpose == .approvalConfirmation ? nil : context.contextTextHint,
+            lastDetectedLocaleTag: lastDetected,
+            supportedLocaleTags: supported,
+            fallbackLocaleTag: fallback,
+            maxCount: 2
+        )
+        return (locales, preference)
+    }
+
+    private nonisolated static func rememberDetectedLocale(fromTranscript text: String, activeLocale: String) {
+        let resolved: String
+        if let inferred = VoiceLocaleResolver.inferLocaleTag(fromText: text) {
+            let activeNorm = activeLocale.replacingOccurrences(of: "_", with: "-").lowercased()
+            if inferred.hasPrefix("zh") && (activeNorm.hasPrefix("zh") || activeNorm.hasPrefix("yue")) {
+                resolved = activeLocale
+            } else {
+                resolved = inferred
             }
+        } else {
+            resolved = activeLocale
         }
-        if resolved.isEmpty, let fallback = SFSpeechRecognizer()?.locale.identifier {
-            resolved.append(fallback)
-        }
-        return Array(resolved.prefix(2))
+        let trimmed = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UserDefaults.standard.set(trimmed, forKey: lastDetectedLocaleDefaultsKey)
     }
 
     private struct RecognitionOutcome: Sendable {
         let transcript: String
+        var averageConfidence: Double = 0.0
+        var hasPopulatedConfidence: Bool = false
         var failure: WatchVoiceFailure = .notUnderstood
     }
 
     private nonisolated static func recognizeFile(
         at url: URL,
-        using recognizer: SFSpeechRecognizer
+        using recognizer: SFSpeechRecognizer,
+        requiresOnDevice: Bool
     ) async -> RecognitionOutcome {
         await withCheckedContinuation { continuation in
             let request = SFSpeechURLRecognitionRequest(url: url)
             request.shouldReportPartialResults = false
+            request.taskHint = .dictation
             request.addsPunctuation = true
+            if requiresOnDevice {
+                request.requiresOnDeviceRecognition = true
+            }
 
             final class ResumeGuard: @unchecked Sendable {
                 private let lock = NSLock()
                 private var isFinished = false
                 private var taskBox: SFSpeechRecognitionTask?
+                private var latestPartial: RecognitionOutcome?
                 private let continuation: CheckedContinuation<RecognitionOutcome, Never>
 
                 init(_ continuation: CheckedContinuation<RecognitionOutcome, Never>) {
@@ -240,7 +351,15 @@ public actor WatchVoiceTranscriptionService {
                     lock.unlock()
                 }
 
-                func finish(_ outcome: RecognitionOutcome) {
+                func recordPartial(_ outcome: RecognitionOutcome) {
+                    lock.lock()
+                    if !isFinished {
+                        self.latestPartial = outcome
+                    }
+                    lock.unlock()
+                }
+
+                func finish(_ outcome: RecognitionOutcome, allowPartialFallback: Bool = false) {
                     lock.lock()
                     if isFinished {
                         lock.unlock()
@@ -249,9 +368,18 @@ public actor WatchVoiceTranscriptionService {
                     isFinished = true
                     let taskToCancel = self.taskBox
                     self.taskBox = nil
+                    let fallback = self.latestPartial
+                    self.latestPartial = nil
                     lock.unlock()
                     taskToCancel?.cancel()
-                    continuation.resume(returning: outcome)
+                    if allowPartialFallback,
+                       outcome.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let fallback,
+                       !fallback.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        continuation.resume(returning: fallback)
+                    } else {
+                        continuation.resume(returning: outcome)
+                    }
                 }
             }
 
@@ -259,20 +387,43 @@ public actor WatchVoiceTranscriptionService {
             let recognitionTask = recognizer.recognitionTask(with: request) { result, error in
                 if let result {
                     let text = result.bestTranscription.formattedString
+                    let segments = result.bestTranscription.segments
+                    let populated = segments.filter { $0.confidence > 0 }
+                    let avgConfidence = populated.isEmpty
+                        ? 0.0
+                        : populated.reduce(0.0) { $0 + Double($1.confidence) } / Double(populated.count)
+                    let outcome = RecognitionOutcome(
+                        transcript: text,
+                        averageConfidence: avgConfidence,
+                        hasPopulatedConfidence: !populated.isEmpty
+                    )
                     if result.isFinal {
-                        guardBox.finish(RecognitionOutcome(transcript: text))
+                        guardBox.finish(outcome)
+                        return
                     }
-                } else if let error {
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        guardBox.recordPartial(outcome)
+                    }
+                }
+                if let error {
                     let problem = error as NSError
-                    logger.info("Recognition ended: \(problem.domain, privacy: .public) \(problem.code, privacy: .public)")
+                    logger.info(
+                        "Recognition ended (locale=\(recognizer.locale.identifier, privacy: .public), onDevice=\(requiresOnDevice, privacy: .public)): \(problem.domain, privacy: .public) \(problem.code, privacy: .public)"
+                    )
                     let failure = WatchVoiceFailure(speechErrorDomain: problem.domain, code: problem.code)
-                    guardBox.finish(RecognitionOutcome(transcript: "", failure: failure))
+                    guardBox.finish(
+                        RecognitionOutcome(transcript: "", failure: failure),
+                        allowPartialFallback: failure != .speechOff
+                    )
                 }
             }
             guardBox.attach(recognitionTask)
 
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + longestRecognition) {
-                guardBox.finish(RecognitionOutcome(transcript: "", failure: .other))
+                guardBox.finish(
+                    RecognitionOutcome(transcript: "", failure: .other),
+                    allowPartialFallback: true
+                )
             }
         }
     }

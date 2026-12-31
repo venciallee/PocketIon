@@ -1200,6 +1200,7 @@ struct LiveQueueAndMarkReadParityTests {
         #expect(pageMap[unknownTime.cascadeId]?.isUnread == false)
     }
 
+    @MainActor
     @Test("Cloud UpsertConversationConfig encodes marked_as_unread and selectCascade syncs missing server view time")
     func cloudUpsertMarkedAsUnreadAndSelectCascadeSyncsMissingServerViewTime() async throws {
         // 1. DirectOnePlatformCodec.encodeUpsertConversationConfigRequest parity with live boq-jetski
@@ -1260,8 +1261,8 @@ struct LiveQueueAndMarkReadParityTests {
         let host = RemoteHostInstance(
             instanceId: "host-cloud-view",
             hostname: "Mac-View",
-            endpointUrl: "https://antigravity.google.com",
             channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com")!,
             isOnline: true
         )
         let settledNoServerView = CascadeSummary(

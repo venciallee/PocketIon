@@ -36,8 +36,10 @@ public actor WatchVoiceEngine {
 
     private static let logger = Logger(subsystem: "com.thousandtimes.pocketion", category: "WatchVoice")
     private static let sampleRate = 16_000.0
-    private static let bitRate = 16_000
+    private static let bitRate = 24_000
     private static let meterInterval = Duration.milliseconds(60)
+    /// Brief trailing capture after the finger lifts so the last syllable is not clipped on stop.
+    private static let finishTailDrain = Duration.milliseconds(150)
 
     private let meter: WatchSoundMeter
     private var recorder: AVAudioRecorder?
@@ -74,6 +76,7 @@ public actor WatchVoiceEngine {
                 AVEncoderBitRateKey: Self.bitRate,
             ])
             recorder.isMeteringEnabled = true
+            recorder.prepareToRecord()
             guard recorder.record() else { throw Problem.unavailable }
             self.recorder = recorder
             startMetering()
@@ -103,8 +106,20 @@ public actor WatchVoiceEngine {
         return finished
     }
 
+    /// Hands the recording over for sending, briefly draining the microphone if still recording so
+    /// trailing syllables right as the finger lifts are preserved.
+    public func finishForSend() async -> URL? {
+        if let active = recorder, active.isRecording {
+            try? await Task.sleep(for: Self.finishTailDrain)
+            guard recorder === active else { return nil }
+        }
+        return finish()
+    }
+
     public func discard() {
-        guard let url = finish() else { return }
+        pause()
+        guard let url = finished else { return }
+        finished = nil
         do {
             try FileManager.default.removeItem(at: url)
         } catch {

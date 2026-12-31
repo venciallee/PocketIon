@@ -222,7 +222,17 @@ private extension WatchLocalQueuedMessage {
         if let report {
             switch report.state {
             // The conversation may need a moment longer than the answer.
-            case .delivered: return isNewTask && !isThere(in: snapshot) ? moved(to: .starting) : nil
+            case .delivered:
+                if isNewTask { return isThere(in: snapshot) ? nil : moved(to: .starting) }
+                // A reply still waiting on its transcript has no words yet. If the live snapshot
+                // races ahead of the transcript response, keep it until the response lands or the
+                // snapshot already displays the confirmed user message.
+                if stage == .transcribing, said.isEmpty {
+                    let alreadyVisible = snapshot.sessions.first(where: { $0.cascadeId == cascadeId })?
+                        .showsAnyUserMessage(after: lastStepIndex) ?? false
+                    return alreadyVisible ? nil : self
+                }
+                return nil
             case .failed: return moved(to: .notSent)
             case .queued:
                 let link = WatchLinkState.resolve(
@@ -246,6 +256,16 @@ private extension WatchSessionSnapshot {
             guard message.isUser, message.deliveryState == state else { return false }
             if let lastStepIndex, let stepIndex = message.stepIndex, stepIndex <= lastStepIndex { return false }
             return message.text.trimmingCharacters(in: .whitespacesAndNewlines) == said
+        }
+    }
+
+    func showsAnyUserMessage(after lastStepIndex: Int?) -> Bool {
+        recentMessages.contains { message in
+            guard message.isUser, message.deliveryState == nil else { return false }
+            if let lastStepIndex, let stepIndex = message.stepIndex {
+                return stepIndex > lastStepIndex
+            }
+            return lastStepIndex == nil
         }
     }
 }
