@@ -2011,7 +2011,10 @@ extension AntigravityRPCClient {
                     // cross-host fallback is disabled and an unprobed peer remains CONNECTED in ListInstances —
                     // persist any confirmed-dead zombies without poisoning transiently-failed hosts to
                     // .disconnected, and surface a transient 504.
+                    let anyPeerVerifiedAlive = liveVerifiedUuids.contains { $0 != selectedHostUuid }
+                        || recentlyVerifiedIds.contains { $0 != selectedHostUuid }
                     let selectedFailedTransientlyWithoutFallback = !allowCrossHostFallback
+                        && !anyPeerVerifiedAlive
                         && selectedHostUuid.map { transientFailedOnlineCandidates.contains($0) && !definitelyFailedUuids.contains($0) } == true
                     if (!downgradedAllFailed.contains(where: \.status.isReachable) || selectedFailedTransientlyWithoutFallback)
                         && !transientFailedOnlineCandidates.isEmpty {

@@ -5949,7 +5949,11 @@ public class AntigravityKmpRpcClient(
                     // cross-host fallback is disabled and an unprobed peer remains CONNECTED in ListInstances —
                     // persist any confirmed-dead zombies without poisoning transiently-failed hosts to
                     // DISCONNECTED, and surface a transient 504.
+                    val anyPeerVerifiedAlive = probeOutcomes.any { (uuid, outcome, _) ->
+                        uuid != selectedInst.uuid && outcome == RelayLivenessOutcome.ALIVE
+                    } || recentlyVerifiedIds.any { it != selectedInst.uuid }
                     val selectedFailedTransientlyWithoutFallback = !allowCrossHostFallback &&
+                        !anyPeerVerifiedAlive &&
                         selectedInst.uuid in transientFailedOnlineCandidates &&
                         selectedInst.uuid !in definitelyFailedUuids
                     if ((downgradedAllFailed.none { it.status.isReachable } || selectedFailedTransientlyWithoutFallback) &&
