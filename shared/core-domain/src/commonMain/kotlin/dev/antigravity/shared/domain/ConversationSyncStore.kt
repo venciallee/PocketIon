@@ -1778,11 +1778,12 @@ public class ConversationSyncStore(
         val currentBaselineSteps = _state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }?.stepCount ?: 0
+        val nowMs = currentTimeMillis()
         val holdEntry = AcknowledgedSummaryApprovalHold(
             waitingInteractionKey = waitingInteractionKey,
             resolvedStatus = resolvedTargetStatus,
             stepCountBaseline = currentBaselineSteps,
-            acknowledgedAtMs = currentTimeMillis(),
+            acknowledgedAtMs = nowMs,
         )
         acknowledgedSummaryApprovals.update { prev ->
             val matchedKey = prev.keys.firstOrNull {
@@ -1794,12 +1795,15 @@ public class ConversationSyncStore(
                 .takeLast(16)
             prev + (matchedKey to kept)
         }
+        val acknowledgedKeys = activeAcknowledgedSummaryHolds(cascadeId, nowMs)
+            .mapTo(mutableSetOf()) { it.waitingInteractionKey }
+            .apply { add(waitingInteractionKey) }
         val nextIndex = childWaitingByParentId.updateAndGet { prev ->
             val updated = prev.toMutableMap()
             for ((parentKey, children) in prev) {
                 val nextChildren = children.mapValues { (_, child) ->
                     val remaining = child.waitingSteps.filterNot {
-                        it.waitingInteractionKey == waitingInteractionKey ||
+                        it.waitingInteractionKey in acknowledgedKeys ||
                             (!targetCascadeId.isNullOrBlank() && child.childCascadeId == targetCascadeId && child.waitingSteps.size <= 1)
                     }
                     if (remaining.size == child.waitingSteps.size) child
@@ -1815,14 +1819,14 @@ public class ConversationSyncStore(
                 if (summary.cascadeId != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(summary.cascadeId, cascadeId)) {
                     summary
                 } else {
-                    val remainingFromSummary = summary.pendingWaitingSteps.filterNot { it.waitingInteractionKey == waitingInteractionKey }
+                    val remainingFromSummary = summary.pendingWaitingSteps.filterNot { it.waitingInteractionKey in acknowledgedKeys }
                     val remaining = if (remainingWaitingSteps != null) {
                         val merged = linkedMapOf<String, CascadeStep>()
                         for (ws in remainingFromSummary) {
                             if (ws.isWaitingForUser) merged[ws.waitingInteractionKey] = ws
                         }
                         for (ws in remainingWaitingSteps) {
-                            if (ws.isWaitingForUser && ws.waitingInteractionKey != waitingInteractionKey) {
+                            if (ws.isWaitingForUser && ws.waitingInteractionKey !in acknowledgedKeys) {
                                 merged[ws.waitingInteractionKey] = ws
                             }
                         }

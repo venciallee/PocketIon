@@ -1019,8 +1019,9 @@ private fun CloudPluginCatalogRow(
                     }
                 } else {
                     {
+                        val language = LocalAppLanguage.current
                         Text(
-                            text = tr("Not connected", "未连接"),
+                            text = UeWords.notConnected(language),
                             style = style.typography.bodyMedium,
                             color = style.colors.inkSecondary,
                             maxLines = 1,

@@ -949,7 +949,7 @@ public struct CustomizationsSettingsView: View {
                         openURL(authURL)
                     }
                 } else {
-                    Text(lang.t("Not connected", "未连接"))
+                    Text(PocketIonWords.notConnected(lang))
                         .pocketIonFont(.subhead, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .accessibilityIdentifier("status-plugin-\(plugin.id)")

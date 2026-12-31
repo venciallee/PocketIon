@@ -624,4 +624,52 @@ class HomeApprovalResolutionTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun clearResolvedWaitingStepIgnoresAlreadyAcknowledgedStepsInStaleRemainingSnapshot() = runTest {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            val cid = "cas-out-of-order-clear"
+            val steps = (230..233).map { idx ->
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = idx,
+                    type = CortexStepType.CODE_ACTION,
+                    status = CortexStepStatus.WAITING,
+                    requestedInteraction = RequestedInteraction(
+                        kind = RequestedInteraction.MemberKind.FILE_PERMISSION,
+                        filePermission = FilePermissionInteractionSpec(
+                            absolutePathUri = "file:///Users/dev/repo/File$idx.kt",
+                        ),
+                        rawMemberKey = "filePermission",
+                    ),
+                )
+            }
+            val store = coordinator.conversationSyncStore
+            store.upsertSummary(
+                CascadeSummary(
+                    cascadeId = cid,
+                    title = "Out-of-order clear",
+                    workspaceUri = "file:///Users/dev/repo",
+                    status = CortexStepStatus.WAITING,
+                    stepCount = 234,
+                    updatedAtEpochMs = 1_740_000_000_000L,
+                    pendingWaitingSteps = steps,
+                ),
+            )
+
+            // Simulate steps 231, 232, 233 clearing first, then step 230 clearing last with a stale
+            // snapshot of remainingWaitingSteps captured before 231..233 finished.
+            store.clearResolvedWaitingStep(cid, steps[1].waitingInteractionKey, remainingWaitingSteps = listOf(steps[0], steps[2], steps[3]))
+            store.clearResolvedWaitingStep(cid, steps[2].waitingInteractionKey, remainingWaitingSteps = listOf(steps[0], steps[3]))
+            store.clearResolvedWaitingStep(cid, steps[3].waitingInteractionKey, remainingWaitingSteps = listOf(steps[0]))
+            store.clearResolvedWaitingStep(cid, steps[0].waitingInteractionKey, remainingWaitingSteps = listOf(steps[1], steps[2], steps[3]))
+
+            val summary = store.state.value.summaries.first { it.cascadeId == cid }
+            assertEquals(CortexStepStatus.IN_PROGRESS, summary.status)
+            assertTrue(summary.pendingWaitingSteps.isEmpty())
+        } finally {
+            coordinator.close()
+        }
+    }
 }

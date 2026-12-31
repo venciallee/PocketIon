@@ -2232,8 +2232,10 @@ class CloudRelayAuthAndSyncRegressionTest {
             val validKey = "AI" + "zaSyPERFHANDSHAKE00000000000000000000"
             val primaryUuid = "11111111-1111-4111-8111-111111111111"
             val slowPeerUuid = "22222222-2222-4222-8222-222222222222"
-            var listProjectsCalls = 0
-            var listConversationsCalls = 0
+            val listProjectsCalls = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val listConversationsCalls = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val listProjectsHit = CompletableDeferred<Unit>()
+            val listConversationsHit = CompletableDeferred<Unit>()
             var resolvedCallbackHost: String? = null
 
             val engine = MockEngine { request ->
@@ -2247,7 +2249,8 @@ class CloudRelayAuthAndSyncRegressionTest {
                         )
                     }
                     path.endsWith("/ListProjects") -> {
-                        listProjectsCalls += 1
+                        listProjectsCalls.update { it + 1 }
+                        listProjectsHit.complete(Unit)
                         respond(
                             content = ByteArray(0),
                             status = HttpStatusCode.OK,
@@ -2255,7 +2258,8 @@ class CloudRelayAuthAndSyncRegressionTest {
                         )
                     }
                     path.endsWith("/ListConversations") -> {
-                        listConversationsCalls += 1
+                        listConversationsCalls.update { it + 1 }
+                        listConversationsHit.complete(Unit)
                         respond(
                             content = "service unavailable",
                             status = HttpStatusCode.ServiceUnavailable,
@@ -2268,22 +2272,30 @@ class CloudRelayAuthAndSyncRegressionTest {
                             // Simulate a sleeping secondary peer stalling past the secondary handshake cap
                             kotlinx.coroutines.delay(6_000L)
                             respond("gateway timeout", HttpStatusCode.GatewayTimeout)
-                        } else if (request.url.toString().contains("GetWorkspaceInfos")) {
-                            val payload = """{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc","activeBranch":"main"}]}"""
-                            val b64 = okio.ByteString.of(*payload.encodeToByteArray()).base64()
-                            respond(
-                                content = """["$b64",[["content-type","application/json"]]]""",
-                                status = HttpStatusCode.OK,
-                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                            )
                         } else {
-                            val payload = """{"trajectorySummaries":{"cas-fast-1":{"summary":"Fast primary chat","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
-                            val b64 = okio.ByteString.of(*payload.encodeToByteArray()).base64()
-                            respond(
-                                content = """["$b64",[["content-type","application/json"]]]""",
-                                status = HttpStatusCode.OK,
-                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                            )
+                            // Allow background Direct Cloud prewarm coroutines to dispatch before
+                            // verifyConnection()'s finally block cancels unfinished prewarms.
+                            kotlinx.coroutines.withTimeoutOrNull(500L) {
+                                listProjectsHit.await()
+                                listConversationsHit.await()
+                            }
+                            if (request.url.toString().contains("GetWorkspaceInfos")) {
+                                val payload = """{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc","activeBranch":"main"}]}"""
+                                val b64 = okio.ByteString.of(*payload.encodeToByteArray()).base64()
+                                respond(
+                                    content = """["$b64",[["content-type","application/json"]]]""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            } else {
+                                val payload = """{"trajectorySummaries":{"cas-fast-1":{"summary":"Fast primary chat","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                                val b64 = okio.ByteString.of(*payload.encodeToByteArray()).base64()
+                                respond(
+                                    content = """["$b64",[["content-type","application/json"]]]""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
                         }
                     }
                     else -> respond("", HttpStatusCode.NotFound)
@@ -2330,22 +2342,13 @@ class CloudRelayAuthAndSyncRegressionTest {
             )
             assertTrue(elapsedMs < 5_000L, "Secondary peer stall must be capped well under 5s ($diag)")
             assertFalse(handshake.initialSyncCompleted, "Timed-out secondary peer must still schedule deferred background hydration ($diag)")
-            // Target verification no longer waits for the auxiliary Direct Cloud calls (see the
-            // "Decoupled P0-1 Target Verification" note in verifyConnection). They are background
-            // prewarms with their own deadline that go through the task scheduler, so on a fast run the
-            // handshake returns before they are sent, and on a loaded simulator one of them can expire in
-            // the scheduler queue and never be sent. What this test guards is that neither is repeated:
-            // wait for them to settle, then check that each was sent at most once and that the Direct
-            // Cloud prewarm did run.
-            var cloudWaitMs = 0L
-            while ((listProjectsCalls < 1 || listConversationsCalls < 1) && cloudWaitMs < 3_000L) {
-                kotlinx.coroutines.delay(20L)
-                cloudWaitMs += 20L
-            }
+            // Wait briefly for any unexpected retries to surface, then verify each Direct Cloud prewarm ran once.
             kotlinx.coroutines.delay(250L)
-            assertTrue(listProjectsCalls + listConversationsCalls >= 1, "Direct Cloud prewarm must run ($diag)")
-            assertTrue(listProjectsCalls <= 1, "Empty 200 Direct Cloud ListProjects must not be called redundantly a second time (calls=$listProjectsCalls, $diag)")
-            assertTrue(listConversationsCalls <= 1, "Direct Cloud ListConversations must fail fast with maxRetries=0 during initial handshake (calls=$listConversationsCalls, $diag)")
+            val projectsCount = listProjectsCalls.value
+            val conversationsCount = listConversationsCalls.value
+            assertTrue(projectsCount + conversationsCount >= 1, "Direct Cloud prewarm must run ($diag)")
+            assertTrue(projectsCount <= 1, "Empty 200 Direct Cloud ListProjects must not be called redundantly a second time (calls=$projectsCount, $diag)")
+            assertTrue(conversationsCount <= 1, "Direct Cloud ListConversations must fail fast with maxRetries=0 during initial handshake (calls=$conversationsCount, $diag)")
             val primaryWorkspaces = if (handshakeHasWorkspace) {
                 handshake.workspaces
             } else {

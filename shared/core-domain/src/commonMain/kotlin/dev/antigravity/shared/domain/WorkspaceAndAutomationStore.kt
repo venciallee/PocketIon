@@ -113,6 +113,8 @@ public data class WorkspaceAndAutomationState(
     public val automationsLoadFailure: SheetListFailure? = null,
     /** Changes with the set of hosts to read, so that an answer about the previous set is dropped. */
     internal val automationsReadGeneration: Int = 0,
+    /** Monotonic fetch sequence of the newest full automations read committed to [automations]. */
+    internal val lastAppliedAutomationsFetchSeq: Long = 0L,
     public val cloudTriggerAuthState: CloudTriggerAuthState = CloudTriggerAuthState(),
     public val isAuthorizingCloudTriggers: Boolean = false,
     public val isAwaitingCloudTriggerOAuthReturn: Boolean = false,
@@ -185,6 +187,7 @@ public class WorkspaceAndAutomationStore(
     )
     public val state: StateFlow<WorkspaceAndAutomationState> = _state.asStateFlow()
     private val automationsReadAt = MutableStateFlow(AutomationsReadAt())
+    private val automationsFetchSequence = MutableStateFlow(0L)
 
     /** For [NamedAutomationsReader], by computer. They are forgotten together with the automations of that computer. */
     internal val repliesLookedAt: MutableStateFlow<Map<String, Set<String>>> = MutableStateFlow(emptyMap())
@@ -551,6 +554,7 @@ public class WorkspaceAndAutomationStore(
             return _state.value.automations
         }
         val askedAtMs = currentTimeMillis()
+        val fetchSeq = automationsFetchSequence.updateAndGet { it + 1L }
         val readGeneration = _state.updateAndGet {
             if (silent) it else it.copy(isLoadingAutomations = true)
         }.automationsReadGeneration
@@ -576,9 +580,14 @@ public class WorkspaceAndAutomationStore(
                 // Commit automations immediately once fetched so slow `ListTriggerOptions`
                 // never holds the Automations list or loading indicator hostage.
                 var lostComputers = emptySet<String>()
+                var appliedCommit = false
                 val committed = _state.updateAndGet { prev ->
                     lostComputers = emptySet()
-                    if (prev.automationsReadGeneration != readGeneration) return@updateAndGet prev
+                    appliedCommit = false
+                    if (prev.automationsReadGeneration != readGeneration || fetchSeq < prev.lastAppliedAutomationsFetchSeq) {
+                        return@updateAndGet prev
+                    }
+                    appliedCommit = true
                     val remote = result.itemsKeepingUnavailable(prev.automations)
                     lostComputers = prev.automations.computers(client) - remote.computers(client)
                     prev.copy(
@@ -593,9 +602,10 @@ public class WorkspaceAndAutomationStore(
                         automationsLoadFailure = null,
                         lastCapabilityError = null,
                         automationSetupIssue = prev.automationSetupIssue?.stillOpenIn(remote),
+                        lastAppliedAutomationsFetchSeq = fetchSeq,
                     )
                 }
-                if (committed.automationsReadGeneration == readGeneration) {
+                if (appliedCommit && committed.automationsReadGeneration == readGeneration) {
                     automationsReadAt.update {
                         it.copy(page = askedAtMs, onlyComputerOfPage = targetInstanceUuid?.trim()?.takeIf(String::isNotEmpty))
                     }

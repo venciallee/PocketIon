@@ -12272,6 +12272,10 @@ public class AntigravityCoreCoordinator(
                         approved = decision !is InteractionDecision.Reject,
                         remainingWaitingSteps = remainingWaitings,
                     )
+                    if (waitingStepsForConversation(targetCid).isEmpty()) {
+                        clearNotificationStateForCascade(targetCid)
+                        conversationSyncStore.clearStepConfirmedWaiting(targetCid)
+                    }
                 }
                 alreadySettled?.takeIf { failIfAlreadySettled }?.let { throw it }
                 dispatched
