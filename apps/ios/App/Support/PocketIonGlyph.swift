@@ -6,6 +6,8 @@ enum PocketIonGlyph: String {
     /// The same branch with a heavier line, for captions.
     case branchSmall = "branch-small"
     case chat
+    /// Compact downward chevron for caption-sized sheet triggers (matches the 11pt design glyph).
+    case chevronDownSmall = "chevron-down-small"
     /// The system's half-filled circle swaps its sides in dark mode; this one does not.
     case contrast
     case folderPlus = "folder-plus"

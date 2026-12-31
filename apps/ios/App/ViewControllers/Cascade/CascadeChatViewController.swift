@@ -4874,10 +4874,8 @@ public struct CascadeChatViewController: View {
                                     .truncationMode(.tail)
                             }
 
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                                .accessibilityHidden(true)
+                            PocketIonGlyphView(.chevronDownSmall, side: 11)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         .background {
                             // Its highlight reaches out on all sides; the words stay still under the name.
