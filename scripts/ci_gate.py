@@ -54,6 +54,7 @@ PATH_FILTERED_WORKFLOWS: tuple[str, ...] = (
 ALL_PR_CI_WORKFLOWS: tuple[str, ...] = ALWAYS_REQUIRED_WORKFLOWS + PATH_FILTERED_WORKFLOWS
 
 IGNORED_WORKFLOWS: frozenset[str] = frozenset({
+    "auto-enable-automerge.yml",
     "ci-gate.yml",
     "delete-merged-branch.yml",
     "macos-queue.yml",

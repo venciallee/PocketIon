@@ -1,0 +1,58 @@
+name: Auto-Enable Auto-Merge
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, ready_for_review, reopened, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: auto-enable-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  enable-auto-merge:
+    name: Arm squash auto-merge for owner same-repo PRs
+    # Strict allowlist: only non-draft PRs opened by the repository owner from a branch
+    # inside this repository targeting main, unless opted out with `no-auto-merge`.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Enable squash auto-merge unless already armed
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_PAT || github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          already_armed="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [ "$already_armed" = "true" ]; then
+            echo "::notice::PR #${PR_NUMBER} already has auto-merge enabled; keeping existing actor."
+            exit 0
+          fi
+
+          if gh pr merge "$PR_NUMBER" --repo "$GH_REPO" --auto --squash; then
+            echo "::notice::Enabled squash auto-merge on PR #${PR_NUMBER}."
+            exit 0
+          fi
+
+          merge_state="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json mergeStateStatus --jq '.mergeStateStatus')"
+          if [ "$merge_state" = "CLEAN" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$GH_REPO" --squash
+            echo "::notice::PR #${PR_NUMBER} was already CLEAN; squash-merged directly."
+            exit 0
+          fi
+
+          echo "::warning::Could not enable auto-merge on PR #${PR_NUMBER} (mergeStateStatus=${merge_state})."
+          exit 1
