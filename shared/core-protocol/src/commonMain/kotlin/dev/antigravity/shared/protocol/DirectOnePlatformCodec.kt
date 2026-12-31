@@ -14,13 +14,16 @@ import dev.antigravity.shared.model.CloudTriggerOption
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CustomizationsCatalog
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.LongText
+import dev.antigravity.shared.model.PluginCatalogItem
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RequestedInteraction
+import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SwarmBoardPost
 import dev.antigravity.shared.model.SwarmMemberItem
 import dev.antigravity.shared.model.ThinkingEffortLevel
@@ -2986,6 +2989,466 @@ public object DirectOnePlatformCodec {
             else -> hour
         }
         return "$hour12:${min.toString().padStart(2, '0')} $amPm"
+    }
+
+    // =========================================================================
+    // Cloud Remote Plugins (`ListPlugins` & `ListInstalledPlugins`)
+    // =========================================================================
+
+    public data class DecodedCloudPluginConnection(
+        public val connectionId: String,
+        /** `0 = STATE_UNSPECIFIED`, `1 = CONNECTED`, `2 = EXPIRED` */
+        public val state: Int,
+        public val account: String,
+        public val isDefault: Boolean,
+    )
+
+    public data class DecodedCloudPluginSkill(
+        public val name: String,
+        public val description: String,
+        public val disableSlashCommand: Boolean,
+    )
+
+    public data class DecodedCloudPluginInfo(
+        public val pluginId: String,
+        public val displayName: String,
+        public val version: String,
+        public val description: String,
+        public val logoUri: String,
+        public val authRequired: Boolean,
+        public val connections: List<DecodedCloudPluginConnection>,
+        public val authorizeUri: String,
+        public val connectUri: String,
+        public val authorName: String,
+        public val skills: List<DecodedCloudPluginSkill>,
+        public val mcpServerCount: Int,
+        public val remoteInstalled: Boolean?,
+        public val hasHooks: Boolean,
+        public val singleAccount: Boolean,
+    )
+
+    public data class DecodedCloudInstalledPlugin(
+        public val name: String,
+        public val displayName: String,
+        public val description: String,
+        public val disabled: Boolean,
+        public val forceDisabled: Boolean,
+        public val disabledReason: String,
+        public val isBuiltIn: Boolean,
+        public val authRequired: Boolean,
+        public val authorizeUri: String,
+        public val connectUri: String,
+        public val isAuthenticated: Boolean,
+        public val skillCount: Int,
+        public val agentCount: Int,
+        public val mcpServerCount: Int,
+        public val ruleCount: Int,
+        public val hasHooks: Boolean,
+    )
+
+    /**
+     * Encodes `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/ListPlugins` request:
+     * - field 1 (`string`): `return_to_app` (optional)
+     */
+    public fun encodeListPluginsRequest(returnToApp: String = ""): ByteArray = ProtoWriter().apply {
+        val cleaned = returnToApp.trim()
+        if (cleaned.isNotEmpty()) {
+            writeStringField(1, cleaned)
+        }
+    }.toByteArray()
+
+    /**
+     * Decodes `ListPluginsResponse` (`repeated PluginInfo plugins = 1`).
+     */
+    public fun decodeListPluginsResponse(data: ByteArray): List<DecodedCloudPluginInfo> {
+        val r = Reader(data)
+        val out = mutableListOf<DecodedCloudPluginInfo>()
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            if (field == 1 && wire == 2) {
+                val sub = r.readLengthDelimited() ?: continue
+                decodeCloudPluginInfo(sub)?.let { out.add(it) }
+            } else {
+                r.skipField(wire)
+            }
+        }
+        return out
+    }
+
+    private fun decodeCloudPluginInfo(data: ByteArray): DecodedCloudPluginInfo? {
+        val r = Reader(data)
+        var pluginId = ""
+        var displayName = ""
+        var version = ""
+        var description = ""
+        var logoUri = ""
+        var authRequired = false
+        val connections = mutableListOf<DecodedCloudPluginConnection>()
+        var authorizeUri = ""
+        var connectUri = ""
+        var authorName = ""
+        val skills = mutableListOf<DecodedCloudPluginSkill>()
+        var mcpServerCount = 0
+        var remoteInstalled: Boolean? = null
+        var hasHooks = false
+        var singleAccount = false
+
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> pluginId = r.readString()?.trim().orEmpty()
+                field == 2 && wire == 2 -> displayName = r.readString()?.trim().orEmpty()
+                field == 3 && wire == 2 -> version = r.readString()?.trim().orEmpty()
+                field == 4 && wire == 2 -> description = r.readString()?.trim().orEmpty()
+                field == 5 && wire == 2 -> logoUri = r.readString()?.trim().orEmpty()
+                field == 6 && wire == 0 -> authRequired = (r.readVarint() ?: 0UL) != 0UL
+                field == 7 && wire == 2 -> {
+                    r.readLengthDelimited()?.let { connections.add(decodeCloudPluginConnection(it)) }
+                }
+                field == 8 && wire == 2 -> authorizeUri = r.readString()?.trim().orEmpty()
+                field == 10 && wire == 2 -> connectUri = r.readString()?.trim().orEmpty()
+                field == 13 && wire == 2 -> {
+                    r.readLengthDelimited()?.let { authorName = decodeCloudPluginAuthorName(it) }
+                }
+                field == 16 && wire == 2 -> {
+                    r.readLengthDelimited()?.let { decodeCloudPluginSkill(it)?.let { s -> skills.add(s) } }
+                }
+                field == 17 && wire == 2 -> {
+                    r.readLengthDelimited()
+                    mcpServerCount += 1
+                }
+                field == 21 && wire == 0 -> remoteInstalled = (r.readVarint() ?: 0UL) != 0UL
+                field == 22 && wire == 0 -> hasHooks = (r.readVarint() ?: 0UL) != 0UL
+                field == 23 && wire == 0 -> singleAccount = (r.readVarint() ?: 0UL) != 0UL
+                else -> r.skipField(wire)
+            }
+        }
+        if (pluginId.isEmpty() && displayName.isEmpty()) return null
+        return DecodedCloudPluginInfo(
+            pluginId = pluginId.ifEmpty { displayName },
+            displayName = displayName,
+            version = version,
+            description = description,
+            logoUri = logoUri,
+            authRequired = authRequired,
+            connections = connections,
+            authorizeUri = authorizeUri,
+            connectUri = connectUri,
+            authorName = authorName,
+            skills = skills,
+            mcpServerCount = mcpServerCount,
+            remoteInstalled = remoteInstalled,
+            hasHooks = hasHooks,
+            singleAccount = singleAccount,
+        )
+    }
+
+    private fun decodeCloudPluginConnection(data: ByteArray): DecodedCloudPluginConnection {
+        val r = Reader(data)
+        var connectionId = ""
+        var state = 0
+        var account = ""
+        var isDefault = false
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> connectionId = r.readString()?.trim().orEmpty()
+                field == 2 && wire == 0 -> state = r.readVarint()?.toInt() ?: 0
+                field == 4 && wire == 2 -> account = r.readString()?.trim().orEmpty()
+                field == 5 && wire == 0 -> isDefault = (r.readVarint() ?: 0UL) != 0UL
+                else -> r.skipField(wire)
+            }
+        }
+        return DecodedCloudPluginConnection(
+            connectionId = connectionId,
+            state = state,
+            account = account,
+            isDefault = isDefault,
+        )
+    }
+
+    private fun decodeCloudPluginAuthorName(data: ByteArray): String {
+        val r = Reader(data)
+        var name = ""
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            if (field == 1 && wire == 2) {
+                name = r.readString()?.trim().orEmpty()
+            } else {
+                r.skipField(wire)
+            }
+        }
+        return name
+    }
+
+    private fun decodeCloudPluginSkill(data: ByteArray): DecodedCloudPluginSkill? {
+        val r = Reader(data)
+        var name = ""
+        var description = ""
+        var disableSlashCommand = false
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> name = r.readString()?.trim().orEmpty()
+                field == 2 && wire == 2 -> description = r.readString()?.trim().orEmpty()
+                field == 3 && wire == 0 -> disableSlashCommand = (r.readVarint() ?: 0UL) != 0UL
+                else -> r.skipField(wire)
+            }
+        }
+        if (name.isEmpty()) return null
+        return DecodedCloudPluginSkill(
+            name = name,
+            description = description,
+            disableSlashCommand = disableSlashCommand,
+        )
+    }
+
+    /**
+     * Encodes `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/ListInstalledPlugins` request:
+     * - field 1 (`string`): `plugin_id` (optional; omit to list all installed plugins)
+     */
+    public fun encodeListInstalledPluginsRequest(pluginId: String = ""): ByteArray = ProtoWriter().apply {
+        val cleaned = pluginId.trim()
+        if (cleaned.isNotEmpty()) {
+            writeStringField(1, cleaned)
+        }
+    }.toByteArray()
+
+    /**
+     * Decodes `ListInstalledPluginsResponse` (`repeated Plugin plugins = 1`).
+     */
+    public fun decodeListInstalledPluginsResponse(data: ByteArray): List<DecodedCloudInstalledPlugin> {
+        val r = Reader(data)
+        val out = mutableListOf<DecodedCloudInstalledPlugin>()
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            if (field == 1 && wire == 2) {
+                val sub = r.readLengthDelimited() ?: continue
+                decodeCloudInstalledPlugin(sub)?.let { out.add(it) }
+            } else {
+                r.skipField(wire)
+            }
+        }
+        return out
+    }
+
+    private fun decodeCloudInstalledPlugin(data: ByteArray): DecodedCloudInstalledPlugin? {
+        val r = Reader(data)
+        var name = ""
+        var displayName = ""
+        var description = ""
+        var disabled = false
+        var forceDisabled = false
+        var disabledReason = ""
+        var isBuiltIn = false
+        var authRequired = false
+        var authorizeUri = ""
+        var connectUri = ""
+        var isAuthenticated = false
+        var skillCount = 0
+        var agentCount = 0
+        var mcpServerCount = 0
+        var ruleCount = 0
+        var hasHooks = false
+
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> name = r.readString()?.trim().orEmpty()
+                field == 4 && wire == 2 -> { r.readLengthDelimited(); skillCount += 1 }
+                field == 5 && wire == 2 -> { r.readLengthDelimited(); agentCount += 1 }
+                field == 6 && wire == 2 -> { r.readLengthDelimited(); mcpServerCount += 1 }
+                field == 7 && wire == 2 -> { r.readLengthDelimited(); ruleCount += 1 }
+                field == 8 && wire == 2 -> {
+                    val hooksJson = r.readString()?.trim().orEmpty()
+                    if (hooksJson.isNotEmpty()) hasHooks = true
+                }
+                field == 9 && wire == 0 -> disabled = (r.readVarint() ?: 0UL) != 0UL
+                field == 10 && wire == 2 -> description = r.readString()?.trim().orEmpty()
+                field == 18 && wire == 2 -> displayName = r.readString()?.trim().orEmpty()
+                field == 19 && wire == 0 -> isBuiltIn = (r.readVarint() ?: 0UL) != 0UL
+                field == 20 && wire == 0 -> forceDisabled = (r.readVarint() ?: 0UL) != 0UL
+                field == 21 && wire == 2 -> disabledReason = r.readString()?.trim().orEmpty()
+                field == 22 && wire == 0 -> authRequired = (r.readVarint() ?: 0UL) != 0UL
+                field == 23 && wire == 2 -> authorizeUri = r.readString()?.trim().orEmpty()
+                field == 24 && wire == 0 -> isAuthenticated = (r.readVarint() ?: 0UL) != 0UL
+                field == 31 && wire == 2 -> connectUri = r.readString()?.trim().orEmpty()
+                else -> r.skipField(wire)
+            }
+        }
+        if (name.isEmpty() && displayName.isEmpty()) return null
+        return DecodedCloudInstalledPlugin(
+            name = name.ifEmpty { displayName },
+            displayName = displayName,
+            description = description,
+            disabled = disabled,
+            forceDisabled = forceDisabled,
+            disabledReason = disabledReason,
+            isBuiltIn = isBuiltIn,
+            authRequired = authRequired,
+            authorizeUri = authorizeUri,
+            connectUri = connectUri,
+            isAuthenticated = isAuthenticated,
+            skillCount = skillCount,
+            agentCount = agentCount,
+            mcpServerCount = mcpServerCount,
+            ruleCount = ruleCount,
+            hasHooks = hasHooks,
+        )
+    }
+
+    private fun sanitizeCloudPluginHttpsUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || !trimmed.startsWith("https://", ignoreCase = true)) return null
+        return trimmed
+    }
+
+    /**
+     * Merges Cloud `ListPlugins` (`PluginInfo`) and `ListInstalledPlugins` (`Plugin`) into a unified
+     * [CustomizationsCatalog] marked with `isCloudCatalog = true`.
+     */
+    public fun mergeCloudPluginCatalog(
+        remotePlugins: List<DecodedCloudPluginInfo>,
+        installedPlugins: List<DecodedCloudInstalledPlugin>,
+    ): CustomizationsCatalog {
+        val installedById = LinkedHashMap<String, Pair<Int, DecodedCloudInstalledPlugin>>()
+        val installedByName = LinkedHashMap<String, Pair<Int, DecodedCloudInstalledPlugin>>()
+        installedPlugins.forEachIndexed { idx, item ->
+            val idKey = item.name.trim().lowercase()
+            if (idKey.isNotEmpty() && idKey !in installedById) {
+                installedById[idKey] = idx to item
+            }
+            val nameKey = item.displayName.trim().lowercase()
+            if (nameKey.isNotEmpty() && nameKey !in installedByName) {
+                installedByName[nameKey] = idx to item
+            }
+        }
+
+        val consumedInstalled = HashSet<Int>()
+        val plugins = mutableListOf<PluginCatalogItem>()
+        val skills = mutableListOf<SkillSummary>()
+        val seenSkillKeys = HashSet<String>()
+
+        for (remote in remotePlugins) {
+            val idKey = remote.pluginId.trim().lowercase()
+            val nameKey = remote.displayName.trim().lowercase()
+            val matchedPair = installedById[idKey] ?: nameKey.takeIf { it.isNotEmpty() }?.let { installedByName[it] }
+            if (matchedPair != null) {
+                consumedInstalled.add(matchedPair.first)
+            }
+            val installed = matchedPair?.second
+
+            val isConnected = remote.connections.any { it.state == 1 } || (installed?.isAuthenticated == true)
+            val isExpired = !isConnected && remote.connections.any { it.state == 2 }
+            val connectedAccount = remote.connections.firstOrNull { it.state == 1 && it.isDefault && it.account.isNotEmpty() }?.account
+                ?: remote.connections.firstOrNull { it.state == 1 && it.account.isNotEmpty() }?.account
+                ?: remote.connections.firstOrNull { it.account.isNotEmpty() }?.account
+            val authRequired = remote.authRequired || (installed?.authRequired == true)
+            val authorizeUri = sanitizeCloudPluginHttpsUrl(remote.authorizeUri)
+                ?: sanitizeCloudPluginHttpsUrl(remote.connectUri)
+                ?: sanitizeCloudPluginHttpsUrl(installed?.authorizeUri)
+                ?: sanitizeCloudPluginHttpsUrl(installed?.connectUri)
+
+            val isInstalled = when {
+                installed != null -> true
+                remote.remoteInstalled != null -> remote.remoteInstalled || isConnected
+                isConnected -> true
+                else -> !authRequired
+            }
+
+            val isEnabled = when {
+                installed != null && (installed.disabled || installed.forceDisabled) -> false
+                authRequired -> isConnected
+                else -> isInstalled
+            }
+
+            val resolvedName = remote.displayName.ifEmpty {
+                installed?.displayName?.ifEmpty { remote.pluginId } ?: remote.pluginId
+            }
+            val resolvedDesc = remote.description.ifEmpty { installed?.description.orEmpty() }
+            val provider = remote.authorName.ifEmpty { resolvedName }
+
+            plugins.add(
+                PluginCatalogItem(
+                    id = remote.pluginId,
+                    name = resolvedName,
+                    summary = resolvedDesc,
+                    isInstalled = isInstalled,
+                    isEnabled = isEnabled,
+                    provider = provider,
+                    accountSignedIn = isConnected,
+                    mcpStartupError = installed?.disabledReason?.takeIf { it.isNotEmpty() },
+                    scope = "Cloud",
+                    directoryName = remote.pluginId,
+                    isBuiltIn = installed?.isBuiltIn == true,
+                    skillCount = max(remote.skills.size, installed?.skillCount ?: 0),
+                    ruleCount = installed?.ruleCount ?: 0,
+                    agentCount = installed?.agentCount ?: 0,
+                    mcpServerCount = max(remote.mcpServerCount, installed?.mcpServerCount ?: 0),
+                    hasHooks = remote.hasHooks || (installed?.hasHooks == true),
+                    authRequired = authRequired,
+                    isAuthExpired = isExpired,
+                    connectedAccount = connectedAccount,
+                    authorizeUri = authorizeUri,
+                ),
+            )
+
+            if (isInstalled) {
+                for (skill in remote.skills) {
+                    val sKey = skill.name.lowercase()
+                    if (seenSkillKeys.add(sKey)) {
+                        skills.add(
+                            SkillSummary(
+                                name = skill.name,
+                                description = skill.description,
+                                scope = "Plugin",
+                                disableSlashCommand = skill.disableSlashCommand,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        installedPlugins.forEachIndexed { idx, installed ->
+            if (idx in consumedInstalled) return@forEachIndexed
+            val resolvedName = installed.displayName.ifEmpty { installed.name }
+            val authorizeUri = sanitizeCloudPluginHttpsUrl(installed.authorizeUri)
+                ?: sanitizeCloudPluginHttpsUrl(installed.connectUri)
+            val isEnabled = !installed.disabled && !installed.forceDisabled &&
+                (!installed.authRequired || installed.isAuthenticated)
+            plugins.add(
+                PluginCatalogItem(
+                    id = installed.name,
+                    name = resolvedName,
+                    summary = installed.description,
+                    isInstalled = true,
+                    isEnabled = isEnabled,
+                    provider = resolvedName,
+                    accountSignedIn = installed.isAuthenticated,
+                    mcpStartupError = installed.disabledReason.takeIf { it.isNotEmpty() },
+                    scope = "Cloud",
+                    directoryName = installed.name,
+                    isBuiltIn = installed.isBuiltIn,
+                    skillCount = installed.skillCount,
+                    ruleCount = installed.ruleCount,
+                    agentCount = installed.agentCount,
+                    mcpServerCount = installed.mcpServerCount,
+                    hasHooks = installed.hasHooks,
+                    authRequired = installed.authRequired,
+                    isAuthExpired = false,
+                    connectedAccount = null,
+                    authorizeUri = authorizeUri,
+                ),
+            )
+        }
+
+        return CustomizationsCatalog(
+            skills = skills,
+            plugins = plugins,
+            supportsPluginToggle = false,
+            isCloudCatalog = true,
+        )
     }
 
     internal fun extractCronTimezone(cron: String): String {

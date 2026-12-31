@@ -3052,6 +3052,144 @@ class ExtendedDomainStoresTest {
         assertEquals(initialGlobalModel, store.state.value.effectiveModelIdFor("cas-conv-1"))
     }
 
+    @Test
+    fun coordinatorCloudScopeLoadsCloudRemotePluginsWithoutFallingBackToDesktopHost() = runTest {
+        val desktopUuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        val requestedUrls = mutableListOf<String>()
+
+        fun encodeVarint(out: MutableList<Byte>, v: Long) {
+            var x = v.toULong()
+            while (true) {
+                if ((x and 0x7FUL.inv()) == 0UL) {
+                    out.add(x.toByte())
+                    return
+                }
+                out.add(((x and 0x7FUL) or 0x80UL).toByte())
+                x = x shr 7
+            }
+        }
+        fun fieldStr(out: MutableList<Byte>, field: Int, value: String) {
+            val bytes = value.encodeToByteArray()
+            encodeVarint(out, ((field shl 3) or 2).toLong())
+            encodeVarint(out, bytes.size.toLong())
+            bytes.forEach { out.add(it) }
+        }
+        fun fieldVarint(out: MutableList<Byte>, field: Int, value: Long) {
+            encodeVarint(out, ((field shl 3) or 0).toLong())
+            encodeVarint(out, value)
+        }
+        fun fieldMsg(out: MutableList<Byte>, field: Int, sub: List<Byte>) {
+            encodeVarint(out, ((field shl 3) or 2).toLong())
+            encodeVarint(out, sub.size.toLong())
+            out.addAll(sub)
+        }
+
+        val listPluginsPayload = buildList<Byte> {
+            val conn = buildList<Byte> {
+                fieldStr(this, 1, "conn-1")
+                fieldVarint(this, 2, 1L) // CONNECTED
+                fieldStr(this, 4, "octocat")
+                fieldVarint(this, 5, 1L)
+            }
+            val gh = buildList<Byte> {
+                fieldStr(this, 1, "github")
+                fieldStr(this, 2, "GitHub")
+                fieldStr(this, 4, "Access GitHub repos.")
+                fieldVarint(this, 6, 1L) // auth_required
+                fieldMsg(this, 7, conn)
+                fieldVarint(this, 21, 1L) // remote_installed
+            }
+            fieldMsg(this, 1, gh)
+        }.toByteArray()
+
+        val mockEngine = io.ktor.client.engine.mock.MockEngine { req ->
+            val url = req.url.toString()
+            requestedUrls.add(url)
+            when {
+                url.contains("/ApiService/ListInstances") -> respond(
+                    content = """[[["$desktopUuid",["dev-mac-mini","2.42.0",true],1,[1740000000,0]]],5]""",
+                    status = io.ktor.http.HttpStatusCode.OK,
+                    headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json+protobuf"),
+                )
+                url.endsWith("JetskiRemoteAgentProxyService/ListPlugins") -> respond(
+                    content = listPluginsPayload,
+                    status = io.ktor.http.HttpStatusCode.OK,
+                    headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/x-protobuf"),
+                )
+                url.endsWith("JetskiRemoteAgentProxyService/ListInstalledPlugins") -> respond(
+                    content = ByteArray(0),
+                    status = io.ktor.http.HttpStatusCode.OK,
+                    headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/x-protobuf"),
+                )
+                else -> respond(
+                    content = """{"plugins":[]}""",
+                    status = io.ktor.http.HttpStatusCode.OK,
+                    headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+
+        val secretStore = dev.antigravity.shared.platform.InMemorySecretStore().apply {
+            saveCredentials(
+                dev.antigravity.shared.platform.SavedBackendCredentials(
+                    endpointUrlString = "https://antigravity.google.com/r/$desktopUuid",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    hostname = "dev-mac-mini",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    authUser = "0",
+                    resolvedInstanceUuid = desktopUuid,
+                    relayApiKey = "test-api-key",
+                ),
+            )
+        }
+        val coordinator = AntigravityCoreCoordinator(
+            secretStore = secretStore,
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enablePostConnectHydration = false,
+            enableForegroundHeartbeatLoop = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
+                    host = host,
+                    csrfToken = csrf,
+                    sessionCookie = cookie,
+                    authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid,
+                    relayApiKey = relayApiKey,
+                    tlsConfig = tlsConfig,
+                    httpClientOverride = io.ktor.client.HttpClient(mockEngine),
+                )
+            },
+        )
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                coordinator.restoreSavedSession(startSummaryStream = false)
+                coordinator.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud)
+
+                assertEquals(
+                    "global|online:cloud",
+                    coordinator.connectionState.value.customizationsConnectivityKey("global"),
+                )
+
+                requestedUrls.clear()
+                val catalog = coordinator.refreshCustomizations(workspaceUri = null)
+
+                assertTrue(catalog.isCloudCatalog)
+                assertEquals("Cloud", coordinator.settingsStore.state.value.customizationsHostName)
+                assertEquals(listOf("github"), catalog.plugins.map { it.id })
+                assertTrue(catalog.plugins.first().accountSignedIn)
+                assertTrue(requestedUrls.any { it.endsWith("JetskiRemoteAgentProxyService/ListPlugins") })
+                assertTrue(
+                    requestedUrls.none { it.contains("GetAllPlugins") || it.contains("ProxyCommand") },
+                    "Cloud scope must not route Plugins to Desktop GetAllPlugins: $requestedUrls",
+                )
+            }
+        } finally {
+            coordinator.close()
+        }
+    }
+
     private fun WorkspaceAndAutomationState.filterScopeLabelOrDefault(): String =
         displayOptions.filterScopeLabel
 }

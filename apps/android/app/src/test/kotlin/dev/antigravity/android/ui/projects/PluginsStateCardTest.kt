@@ -1,6 +1,8 @@
 package dev.antigravity.android.ui.projects
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -97,6 +99,101 @@ class PluginsStateCardTest {
         show(CustomizationsLoadPhase.LOADED, language = AppLanguage.ZH_HANS)
         composeRule.onNodeWithText("还没有插件").assertIsDisplayed()
         composeRule.onNodeWithText("请在 MacBook Pro 的 Antigravity 中添加。").assertIsDisplayed()
+    }
+
+    @Test
+    fun `global Cloud disconnected card prompts Google sign-in instead of computer offline`() {
+        composeRule.setContent {
+            AntigravityTheme(language = AppLanguage.ENGLISH) {
+                CompositionLocalProvider(LocalGoogleSignIn provides { signIns += 1 }) {
+                    CustomizationsStateCard(
+                        phase = CustomizationsLoadPhase.DISCONNECTED,
+                        computerName = "Cloud",
+                        failure = null,
+                        errorMessage = PluginWords.cloudRequiresSignIn(AppLanguage.ENGLISH),
+                        isRetrying = false,
+                        isCloudGlobal = true,
+                        onRetry = { retries += 1 },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("Sign in to use Cloud plugins").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in to Google to see Cloud plugins.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `cloud global plugins shows Installed and Browse tabs with Connected, Connect, and Installed states`() {
+        var openedUri: String? = null
+        val plugins = listOf(
+            dev.antigravity.shared.model.PluginCatalogItem(
+                id = "github",
+                name = "GitHub",
+                summary = "Access and clone GitHub repositories.",
+                isInstalled = true,
+                isEnabled = true,
+                scope = "Cloud",
+                accountSignedIn = true,
+                authRequired = true,
+                connectedAccount = "octocat",
+            ),
+            dev.antigravity.shared.model.PluginCatalogItem(
+                id = "google-cloud-agy-remote-beta",
+                name = "Google Cloud: Antigravity Apps",
+                summary = "Build and deploy on Google Cloud.",
+                isInstalled = true,
+                isEnabled = false,
+                scope = "Cloud",
+                accountSignedIn = false,
+                authRequired = true,
+                authorizeUri = "https://accounts.example.com/oauth/gcp",
+            ),
+            dev.antigravity.shared.model.PluginCatalogItem(
+                id = "android-cli-plugin",
+                name = "Android CLI",
+                summary = "Core Android CLI tools.",
+                isInstalled = true,
+                isEnabled = true,
+                scope = "Cloud",
+            ),
+            dev.antigravity.shared.model.PluginCatalogItem(
+                id = "gmail",
+                name = "Gmail",
+                summary = "Read and send emails.",
+                isInstalled = false,
+                isEnabled = false,
+                scope = "Cloud",
+                authRequired = true,
+                authorizeUri = "https://accounts.example.com/oauth/gmail",
+            ),
+        )
+        composeRule.setContent {
+            var tab by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(1) }
+            AntigravityTheme(language = AppLanguage.ENGLISH) {
+                CloudGlobalPluginsBody(
+                    allPlugins = plugins,
+                    filteredPlugins = plugins,
+                    selectedTabIndex = tab,
+                    onSelectTab = { tab = it },
+                    searchQuery = "",
+                    onClearSearch = {},
+                    onOpenAuthorizeUri = { openedUri = it },
+                )
+            }
+        }
+        // Installed tab is selected by default: shows GitHub (Connected), Google Cloud (Connect), Android CLI (Installed); hides Browse-only Gmail
+        composeRule.onNodeWithText("GitHub").assertIsDisplayed()
+        composeRule.onNodeWithText("Connected").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Cloud: Antigravity Apps").assertIsDisplayed()
+        composeRule.onNodeWithText("Android CLI").assertIsDisplayed()
+        composeRule.onNodeWithTag("plugin-row-gmail").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("btn-connect-plugin-google-cloud-agy-remote-beta").performClick()
+        assertEquals("https://accounts.example.com/oauth/gcp", openedUri)
+
+        // Switching to Browse reveals Browse-only Gmail
+        composeRule.onNodeWithTag("cloud-plugins-tab-browse").performClick()
+        composeRule.onNodeWithText("Gmail").assertIsDisplayed()
     }
 
     private companion object {

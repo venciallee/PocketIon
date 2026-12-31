@@ -14,13 +14,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -44,12 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonLoadingContent
 import dev.antigravity.android.core.ui.components.PocketIonPageNote
 import dev.antigravity.android.core.ui.components.PocketIonPageSection
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
@@ -71,6 +77,7 @@ import dev.antigravity.android.core.ui.theme.wholeLines
 import dev.antigravity.android.ui.LoadFailedCard
 import dev.antigravity.android.ui.LoadFailedLine
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.PageContent
@@ -115,10 +122,15 @@ fun ProjectRulesAndSkillsScreen(
     val loadPhase = settingsState.customizationsLoadPhase
     val scope = rememberCoroutineScope()
     val haptics = rememberAntigravityHaptics()
+    val uriHandler = LocalUriHandler.current
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedCloudTabIndex by rememberSaveable { mutableIntStateOf(1) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var pendingEnablePlugin by remember { mutableStateOf<PluginCatalogItem?>(null) }
+
+    val isCloudGlobalMode = isGlobalCustomizations &&
+        (catalog.isCloudCatalog || connectionState.selectedHostScope == AgentsHostFilterScope.AntigravityCloud)
 
     val effectiveWorkspaceUri = if (isGlobalCustomizations) null else workspaceUri
     val effectiveInstanceUuid = if (isGlobalCustomizations) null else originInstanceUuid
@@ -144,14 +156,18 @@ fun ProjectRulesAndSkillsScreen(
         }
     }
 
-    val activeHostLabel = settingsState.customizationsHostName?.takeIf { it.isNotBlank() }
-        ?: if (loadPhase == CustomizationsLoadPhase.DISCONNECTED) {
-            null
-        } else {
-            connectionState.activeHost?.hostname?.takeIf {
-                it.isNotBlank() && (connectionState.hasPairedBackend || connectionState.isConnected)
+    val activeHostLabel = if (isCloudGlobalMode) {
+        "Cloud"
+    } else {
+        settingsState.customizationsHostName?.takeIf { it.isNotBlank() }
+            ?: if (loadPhase == CustomizationsLoadPhase.DISCONNECTED) {
+                null
+            } else {
+                connectionState.activeHost?.hostname?.takeIf {
+                    it.isNotBlank() && (connectionState.hasPairedBackend || connectionState.isConnected)
+                }
             }
-        }
+    }
 
     val showTopRefreshAction = loadPhase.showsTopRefreshButton(
         isCatalogEmpty = catalog.isEmpty,
@@ -177,7 +193,8 @@ fun ProjectRulesAndSkillsScreen(
             plugin.name.lowercase().contains(normalizedQuery) ||
                 plugin.summary.lowercase().contains(normalizedQuery) ||
                 plugin.scope.lowercase().contains(normalizedQuery) ||
-                plugin.directoryName.lowercase().contains(normalizedQuery)
+                plugin.directoryName.lowercase().contains(normalizedQuery) ||
+                plugin.connectedAccount?.lowercase()?.contains(normalizedQuery) == true
         }
     }
     val filteredAgents = if (normalizedQuery.isEmpty()) {
@@ -233,8 +250,8 @@ fun ProjectRulesAndSkillsScreen(
         }
     }
     val computerName = activeHostLabel.orEmpty()
-    // Plugins belong to a computer, so for a project in the cloud a sign-in wouldn't bring any.
-    val pluginsFailure = if (connectionState.needsGoogleSignIn && !ComputerWords.isCloud(computerName)) {
+    // Plugins for a Cloud project belong to a computer, whereas global Cloud plugins use Google sign-in.
+    val pluginsFailure = if (connectionState.needsGoogleSignIn && (isCloudGlobalMode || !ComputerWords.isCloud(computerName))) {
         connectionState.failureWithoutClient
     } else {
         settingsState.customizationsFailure
@@ -333,47 +350,62 @@ fun ProjectRulesAndSkillsScreen(
                     failure = pluginsFailure,
                     errorMessage = settingsState.customizationsErrorMessage,
                     isRetrying = retriedPhase != null,
+                    isCloudGlobal = isCloudGlobalMode,
                     onRetry = retryCard,
                 ) {
-                    val installedPlugins = filteredPlugins.filterNot { it.isBuiltIn }
-                    val builtInPlugins = filteredPlugins.filter { it.isBuiltIn }
-
-                    if (installedPlugins.isEmpty() && builtInPlugins.isEmpty() && filteredAgents.isEmpty()) {
-                        val query = searchQuery.trim()
-                        PocketIonStateCard(
-                            title = if (query.isEmpty()) {
-                                UeWords.noneYet(tr("plugins", "插件"), LocalAppLanguage.current)
-                            } else {
-                                UeWords.noMatches(query, LocalAppLanguage.current)
+                    if (isCloudGlobalMode) {
+                        CloudGlobalPluginsBody(
+                            allPlugins = catalog.plugins,
+                            filteredPlugins = filteredPlugins,
+                            selectedTabIndex = selectedCloudTabIndex,
+                            onSelectTab = { selectedCloudTabIndex = it },
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onOpenAuthorizeUri = { uri ->
+                                runCatching { uriHandler.openUri(uri) }
                             },
-                            subtitle = ComputerWords.addInAntigravity(computerName, LocalAppLanguage.current).takeIf { query.isEmpty() },
-                            icon = if (query.isEmpty()) SolidGlyphs.Puzzle else LineGlyphs.Search,
-                            iconSlot = PocketIonAccentSlot.NEUTRAL,
-                            actionText = UeWords.clearSearch(LocalAppLanguage.current).takeIf { query.isNotEmpty() },
-                            actionTestTag = "btn-state-clear-search",
-                            onActionClick = { searchQuery = "" },
-                            modifier = Modifier.testTag("customizations-empty-card"),
                         )
                     } else {
-                        if (installedPlugins.isNotEmpty()) {
-                            PluginSection(
-                                title = tr("Installed", "已安装"),
-                                plugins = installedPlugins,
-                                supportsToggle = catalog.supportsPluginToggle,
-                                onToggle = onTogglePlugin,
+                        val installedPlugins = filteredPlugins.filterNot { it.isBuiltIn }
+                        val builtInPlugins = filteredPlugins.filter { it.isBuiltIn }
+
+                        if (installedPlugins.isEmpty() && builtInPlugins.isEmpty() && filteredAgents.isEmpty()) {
+                            val query = searchQuery.trim()
+                            PocketIonStateCard(
+                                title = if (query.isEmpty()) {
+                                    UeWords.noneYet(tr("plugins", "插件"), LocalAppLanguage.current)
+                                } else {
+                                    UeWords.noMatches(query, LocalAppLanguage.current)
+                                },
+                                subtitle = ComputerWords.addInAntigravity(computerName, LocalAppLanguage.current).takeIf { query.isEmpty() },
+                                icon = if (query.isEmpty()) SolidGlyphs.Puzzle else LineGlyphs.Search,
+                                iconSlot = PocketIonAccentSlot.NEUTRAL,
+                                actionText = UeWords.clearSearch(LocalAppLanguage.current).takeIf { query.isNotEmpty() },
+                                actionTestTag = "btn-state-clear-search",
+                                onActionClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("customizations-empty-card"),
                             )
-                        }
-                        if (builtInPlugins.isNotEmpty()) {
-                            PluginSection(
-                                title = tr("Built-in", "内置"),
-                                plugins = builtInPlugins,
-                                supportsToggle = catalog.supportsPluginToggle,
-                                onToggle = onTogglePlugin,
-                            )
-                        }
-                        if (filteredAgents.isNotEmpty()) {
-                            PocketIonPageSection(title = tr("Custom agents", "自定义 Agent")) {
-                                CustomAgentRows(filteredAgents)
+                        } else {
+                            if (installedPlugins.isNotEmpty()) {
+                                PluginSection(
+                                    title = tr("Installed", "已安装"),
+                                    plugins = installedPlugins,
+                                    supportsToggle = catalog.supportsPluginToggle,
+                                    onToggle = onTogglePlugin,
+                                )
+                            }
+                            if (builtInPlugins.isNotEmpty()) {
+                                PluginSection(
+                                    title = tr("Built-in", "内置"),
+                                    plugins = builtInPlugins,
+                                    supportsToggle = catalog.supportsPluginToggle,
+                                    onToggle = onTogglePlugin,
+                                )
+                            }
+                            if (filteredAgents.isNotEmpty()) {
+                                PocketIonPageSection(title = tr("Custom agents", "自定义 Agent")) {
+                                    CustomAgentRows(filteredAgents)
+                                }
                             }
                         }
                     }
@@ -544,6 +576,7 @@ fun ProjectRulesAndSkillsScreen(
                 supportsToggle = catalog.supportsPluginToggle,
                 hostName = activeHostLabel,
                 showsStateCard = showLiveStateCard,
+                isCloudGlobal = isCloudGlobalMode,
             )?.let { PocketIonPageNote(it) }
         }
     }
@@ -574,8 +607,17 @@ fun ProjectRulesAndSkillsScreen(
 
 /** The one line at the end: where the list comes from and what can be done about it from here. */
 @Composable
-private fun customizationsNote(supportsToggle: Boolean, hostName: String?, showsStateCard: Boolean): String? = when {
+private fun customizationsNote(
+    supportsToggle: Boolean,
+    hostName: String?,
+    showsStateCard: Boolean,
+    isCloudGlobal: Boolean = false,
+): String? = when {
     showsStateCard -> null
+    isCloudGlobal -> tr(
+        "These come from Cloud. Connect or manage Cloud plugins in Antigravity.",
+        "这些内容来自云端。请在 Antigravity 中连接或管理云端插件。",
+    )
     supportsToggle -> tr(
         "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",
         "关闭插件立即生效；开启插件会让 Agent 获得新工具，因此会先请求确认。",
@@ -724,6 +766,7 @@ internal fun LiveCustomizations(
     failure: SheetListFailure?,
     errorMessage: String?,
     isRetrying: Boolean,
+    isCloudGlobal: Boolean = false,
     onRetry: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -753,6 +796,7 @@ internal fun LiveCustomizations(
                 failure = failure,
                 errorMessage = errorMessage,
                 isRetrying = isRetrying,
+                isCloudGlobal = isCloudGlobal,
                 onRetry = onRetry,
             )
         }
@@ -772,6 +816,7 @@ internal fun CustomizationsStateCard(
     failure: SheetListFailure?,
     errorMessage: String?,
     isRetrying: Boolean,
+    isCloudGlobal: Boolean = false,
     onRetry: () -> Unit,
 ) {
     val language = LocalAppLanguage.current
@@ -783,8 +828,16 @@ internal fun CustomizationsStateCard(
         CustomizationsLoadPhase.IDLE, CustomizationsLoadPhase.LOADING -> Unit
 
         CustomizationsLoadPhase.DISCONNECTED, CustomizationsLoadPhase.ERROR -> if (isUnreachable) PocketIonStateCard(
-            title = PluginWords.disconnectedTitle(computerName, language),
-            subtitle = errorMessage ?: PluginWords.notPaired(language),
+            title = if (isCloudGlobal) {
+                tr("Sign in to use Cloud plugins", "登录以使用云端插件")
+            } else {
+                PluginWords.disconnectedTitle(computerName, language)
+            },
+            subtitle = errorMessage ?: if (isCloudGlobal) {
+                PluginWords.cloudRequiresSignIn(language)
+            } else {
+                PluginWords.notPaired(language)
+            },
             icon = if (isCloud) SolidGlyphs.Puzzle else Icons.Rounded.WifiOff,
             iconSlot = PocketIonAccentSlot.NEUTRAL,
             isWorking = isRetrying,
@@ -821,6 +874,212 @@ internal fun CustomizationsStateCard(
             icon = SolidGlyphs.Puzzle,
             modifier = Modifier.testTag("customizations-empty-card"),
         )
+    }
+}
+
+@Composable
+internal fun CloudGlobalPluginsBody(
+    allPlugins: List<PluginCatalogItem>,
+    filteredPlugins: List<PluginCatalogItem>,
+    selectedTabIndex: Int,
+    onSelectTab: (Int) -> Unit,
+    searchQuery: String,
+    onClearSearch: () -> Unit,
+    onOpenAuthorizeUri: (String) -> Unit,
+) {
+    val language = LocalAppLanguage.current
+    val tabLabels = listOf(tr("Browse", "浏览"), tr("Installed", "已安装"))
+    if (allPlugins.isNotEmpty()) {
+        PocketIonSegmentedControl(
+            options = tabLabels.indices.toList(),
+            selectedOption = selectedTabIndex.coerceIn(0, 1),
+            labelFor = { tabLabels[it] },
+            onSelect = onSelectTab,
+            optionTestTag = { if (it == 0) "cloud-plugins-tab-browse" else "cloud-plugins-tab-installed" },
+        )
+    }
+
+    val isInstalledTab = selectedTabIndex == 1
+    val displayed = if (isInstalledTab) {
+        filteredPlugins.filter { it.isInstalled }
+    } else {
+        filteredPlugins
+    }
+    val query = searchQuery.trim()
+
+    if (displayed.isEmpty()) {
+        when {
+            query.isNotEmpty() -> PocketIonStateCard(
+                title = UeWords.noMatches(query, language),
+                icon = LineGlyphs.Search,
+                iconSlot = PocketIonAccentSlot.NEUTRAL,
+                actionText = UeWords.clearSearch(language),
+                actionTestTag = "btn-state-clear-search",
+                onActionClick = onClearSearch,
+                modifier = Modifier.testTag("customizations-empty-card"),
+            )
+            isInstalledTab && allPlugins.isNotEmpty() -> PocketIonStateCard(
+                title = tr("No plugins installed yet", "还没有已安装的插件"),
+                subtitle = tr(
+                    "Browse available Cloud plugins to connect them.",
+                    "在「浏览」中查看并连接可用的云端插件。",
+                ),
+                icon = SolidGlyphs.Puzzle,
+                iconSlot = PocketIonAccentSlot.NEUTRAL,
+                actionText = tr("Browse", "浏览"),
+                actionTestTag = "btn-browse-cloud-plugins",
+                onActionClick = { onSelectTab(0) },
+                modifier = Modifier.testTag("customizations-empty-card"),
+            )
+            else -> NothingInTab(
+                what = tr("plugins", "插件"),
+                computerName = "Cloud",
+                icon = SolidGlyphs.Puzzle,
+                modifier = Modifier.testTag("customizations-empty-card"),
+            )
+        }
+    } else {
+        PocketIonSegmentedGroup {
+            displayed.forEachIndexed { index, plugin ->
+                CloudPluginCatalogRow(
+                    plugin = plugin,
+                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, displayed.size),
+                    onOpenAuthorizeUri = onOpenAuthorizeUri,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudPluginCatalogRow(
+    plugin: PluginCatalogItem,
+    segmentPosition: PocketIonSegmentedPosition,
+    onOpenAuthorizeUri: (String) -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val hasError = !plugin.mcpStartupError.isNullOrBlank() || plugin.isAuthExpired
+    val componentSummary = buildPluginComponentSummary(plugin)
+    val subtitleText = when {
+        !plugin.mcpStartupError.isNullOrBlank() -> plugin.mcpStartupError.orEmpty()
+        plugin.isAuthExpired -> {
+            val acct = plugin.connectedAccount?.takeIf { it.isNotBlank() }
+            if (acct != null) {
+                tr("Reconnect required · $acct", "需要重新连接 · $acct")
+            } else {
+                tr("Reconnect required", "需要重新连接")
+            }
+        }
+        plugin.summary.isNotBlank() -> plugin.summary
+        !plugin.connectedAccount.isNullOrBlank() -> plugin.connectedAccount.orEmpty()
+        componentSummary.isNotBlank() -> componentSummary
+        else -> tr("Cloud plugin", "云端插件")
+    }
+    val slot = when {
+        hasError -> PocketIonAccentSlot.CORAL
+        plugin.authRequired && plugin.accountSignedIn -> PocketIonAccentSlot.EMERALD
+        plugin.authRequired -> PocketIonAccentSlot.ION_BLUE
+        plugin.isInstalled -> PocketIonAccentSlot.CYAN
+        else -> PocketIonAccentSlot.NEUTRAL
+    }
+    val validAuthUri = plugin.authorizeUri?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+
+    PocketIonListRow(
+        title = plugin.name,
+        titleWeight = FontWeight.Normal,
+        subtitle = subtitleText,
+        segmentPosition = segmentPosition,
+        leadingContent = {
+            PocketIonLeadingIconBox(
+                icon = SolidGlyphs.Puzzle,
+                slot = slot,
+            )
+        },
+        trailingContent = when {
+            plugin.authRequired && plugin.accountSignedIn -> {
+                {
+                    CloudPluginStatusPill(
+                        label = tr("Connected", "已连接"),
+                        dotColor = style.colors.slotEmerald,
+                        icon = null,
+                        modifier = Modifier.testTag("status-plugin-${plugin.id}"),
+                    )
+                }
+            }
+            plugin.authRequired -> {
+                if (validAuthUri != null) {
+                    {
+                        val language = LocalAppLanguage.current
+                        PocketIonSecondaryButton(
+                            text = if (plugin.isAuthExpired) UeWords.reconnect(language) else UeWords.connect(language),
+                            size = PocketIonButtonSize.SMALL_40,
+                            onClick = { onOpenAuthorizeUri(validAuthUri) },
+                            modifier = Modifier.testTag("btn-connect-plugin-${plugin.id}"),
+                        )
+                    }
+                } else {
+                    {
+                        Text(
+                            text = tr("Not connected", "未连接"),
+                            style = style.typography.bodyMedium,
+                            color = style.colors.inkSecondary,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("status-plugin-${plugin.id}"),
+                        )
+                    }
+                }
+            }
+            plugin.isInstalled -> {
+                {
+                    CloudPluginStatusPill(
+                        label = tr("Installed", "已安装"),
+                        dotColor = null,
+                        icon = Icons.Rounded.Check,
+                        modifier = Modifier.testTag("status-plugin-${plugin.id}"),
+                    )
+                }
+            }
+            else -> null
+        },
+        modifier = Modifier.testTag("plugin-row-${plugin.id}"),
+    )
+}
+
+@Composable
+private fun CloudPluginStatusPill(
+    label: String,
+    dotColor: Color?,
+    icon: ImageVector?,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    Surface(
+        shape = CircleShape,
+        color = style.colors.surfaceWell,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+            modifier = Modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s4),
+        ) {
+            if (dotColor != null) {
+                StatusDot(color = dotColor, size = style.spacing.s6, glow = false)
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = style.colors.inkSecondary,
+                    modifier = Modifier.size(style.iconSizes.inline),
+                )
+            }
+            Text(
+                text = label,
+                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = style.colors.inkReading,
+                maxLines = 1,
+            )
+        }
     }
 }
 

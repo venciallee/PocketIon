@@ -2663,6 +2663,470 @@ public enum DirectOnePlatformCodec: Sendable {
         }
     }
 
+    // MARK: - 6. Cloud Remote Plugins (`ListPlugins` & `ListInstalledPlugins`)
+
+    public struct DecodedCloudPluginConnection: Sendable, Equatable {
+        public let connectionId: String
+        /// `0 = STATE_UNSPECIFIED`, `1 = CONNECTED`, `2 = EXPIRED`
+        public let state: Int
+        public let account: String
+        public let isDefault: Bool
+    }
+
+    public struct DecodedCloudPluginSkill: Sendable, Equatable {
+        public let name: String
+        public let description: String
+        public let disableSlashCommand: Bool
+    }
+
+    public struct DecodedCloudPluginInfo: Sendable, Equatable {
+        public let pluginId: String
+        public let displayName: String
+        public let version: String
+        public let description: String
+        public let logoUri: String
+        public let authRequired: Bool
+        public let connections: [DecodedCloudPluginConnection]
+        public let authorizeUri: String
+        public let connectUri: String
+        public let authorName: String
+        public let skills: [DecodedCloudPluginSkill]
+        public let mcpServerCount: Int
+        public let remoteInstalled: Bool?
+        public let hasHooks: Bool
+        public let singleAccount: Bool
+    }
+
+    public struct DecodedCloudInstalledPlugin: Sendable, Equatable {
+        public let name: String
+        public let displayName: String
+        public let description: String
+        public let disabled: Bool
+        public let forceDisabled: Bool
+        public let disabledReason: String
+        public let isBuiltIn: Bool
+        public let authRequired: Bool
+        public let authorizeUri: String
+        public let connectUri: String
+        public let isAuthenticated: Bool
+        public let skillCount: Int
+        public let agentCount: Int
+        public let mcpServerCount: Int
+        public let ruleCount: Int
+        public let hasHooks: Bool
+    }
+
+    /// Encodes `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/ListPlugins` request:
+    /// - field 1 (`string`): `return_to_app` (optional)
+    public static func encodeListPluginsRequest(returnToApp: String = "") -> Data {
+        var w = ProtoWriter()
+        let cleaned = returnToApp.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty {
+            w.writeStringField(1, cleaned)
+        }
+        return w.data
+    }
+
+    /// Decodes `ListPluginsResponse` (`repeated PluginInfo plugins = 1`).
+    public static func decodeListPluginsResponse(_ data: Data) -> [DecodedCloudPluginInfo] {
+        var r = Reader(data: data)
+        var out: [DecodedCloudPluginInfo] = []
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            if field == 1 && wire == 2, let sub = r.readLengthDelimited() {
+                if let item = decodeCloudPluginInfo(sub) {
+                    out.append(item)
+                }
+            } else {
+                r.skipField(wireType: wire)
+            }
+        }
+        return out
+    }
+
+    private static func decodeCloudPluginInfo(_ data: Data) -> DecodedCloudPluginInfo? {
+        var r = Reader(data: data)
+        var pluginId = ""
+        var displayName = ""
+        var version = ""
+        var description = ""
+        var logoUri = ""
+        var authRequired = false
+        var connections: [DecodedCloudPluginConnection] = []
+        var authorizeUri = ""
+        var connectUri = ""
+        var authorName = ""
+        var skills: [DecodedCloudPluginSkill] = []
+        var mcpServerCount = 0
+        var remoteInstalled: Bool? = nil
+        var hasHooks = false
+        var singleAccount = false
+
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            switch (field, wire) {
+            case (1, 2): pluginId = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (2, 2): displayName = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (3, 2): version = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (4, 2): description = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (5, 2): logoUri = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (6, 0): authRequired = (r.readVarint() ?? 0) != 0
+            case (7, 2):
+                if let sub = r.readLengthDelimited() {
+                    connections.append(decodeCloudPluginConnection(sub))
+                }
+            case (8, 2): authorizeUri = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (10, 2): connectUri = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (13, 2):
+                if let sub = r.readLengthDelimited() {
+                    authorName = decodeCloudPluginAuthorName(sub)
+                }
+            case (16, 2):
+                if let sub = r.readLengthDelimited(), let skill = decodeCloudPluginSkill(sub) {
+                    skills.append(skill)
+                }
+            case (17, 2):
+                _ = r.readLengthDelimited()
+                mcpServerCount += 1
+            case (21, 0): remoteInstalled = (r.readVarint() ?? 0) != 0
+            case (22, 0): hasHooks = (r.readVarint() ?? 0) != 0
+            case (23, 0): singleAccount = (r.readVarint() ?? 0) != 0
+            default: r.skipField(wireType: wire)
+            }
+        }
+        guard !pluginId.isEmpty || !displayName.isEmpty else { return nil }
+        return DecodedCloudPluginInfo(
+            pluginId: pluginId.isEmpty ? displayName : pluginId,
+            displayName: displayName,
+            version: version,
+            description: description,
+            logoUri: logoUri,
+            authRequired: authRequired,
+            connections: connections,
+            authorizeUri: authorizeUri,
+            connectUri: connectUri,
+            authorName: authorName,
+            skills: skills,
+            mcpServerCount: mcpServerCount,
+            remoteInstalled: remoteInstalled,
+            hasHooks: hasHooks,
+            singleAccount: singleAccount
+        )
+    }
+
+    private static func decodeCloudPluginConnection(_ data: Data) -> DecodedCloudPluginConnection {
+        var r = Reader(data: data)
+        var connectionId = ""
+        var state = 0
+        var account = ""
+        var isDefault = false
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            switch (field, wire) {
+            case (1, 2): connectionId = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (2, 0): state = Int(r.readVarint() ?? 0)
+            case (4, 2): account = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (5, 0): isDefault = (r.readVarint() ?? 0) != 0
+            default: r.skipField(wireType: wire)
+            }
+        }
+        return DecodedCloudPluginConnection(
+            connectionId: connectionId,
+            state: state,
+            account: account,
+            isDefault: isDefault
+        )
+    }
+
+    private static func decodeCloudPluginAuthorName(_ data: Data) -> String {
+        var r = Reader(data: data)
+        var name = ""
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            if field == 1 && wire == 2 {
+                name = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                r.skipField(wireType: wire)
+            }
+        }
+        return name
+    }
+
+    private static func decodeCloudPluginSkill(_ data: Data) -> DecodedCloudPluginSkill? {
+        var r = Reader(data: data)
+        var name = ""
+        var description = ""
+        var disableSlashCommand = false
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            switch (field, wire) {
+            case (1, 2): name = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (2, 2): description = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (3, 0): disableSlashCommand = (r.readVarint() ?? 0) != 0
+            default: r.skipField(wireType: wire)
+            }
+        }
+        guard !name.isEmpty else { return nil }
+        return DecodedCloudPluginSkill(
+            name: name,
+            description: description,
+            disableSlashCommand: disableSlashCommand
+        )
+    }
+
+    /// Encodes `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/ListInstalledPlugins` request:
+    /// - field 1 (`string`): `plugin_id` (optional; omit to list all installed plugins)
+    public static func encodeListInstalledPluginsRequest(pluginId: String = "") -> Data {
+        var w = ProtoWriter()
+        let cleaned = pluginId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty {
+            w.writeStringField(1, cleaned)
+        }
+        return w.data
+    }
+
+    /// Decodes `ListInstalledPluginsResponse` (`repeated Plugin plugins = 1`).
+    public static func decodeListInstalledPluginsResponse(_ data: Data) -> [DecodedCloudInstalledPlugin] {
+        var r = Reader(data: data)
+        var out: [DecodedCloudInstalledPlugin] = []
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            if field == 1 && wire == 2, let sub = r.readLengthDelimited() {
+                if let item = decodeCloudInstalledPlugin(sub) {
+                    out.append(item)
+                }
+            } else {
+                r.skipField(wireType: wire)
+            }
+        }
+        return out
+    }
+
+    private static func decodeCloudInstalledPlugin(_ data: Data) -> DecodedCloudInstalledPlugin? {
+        var r = Reader(data: data)
+        var name = ""
+        var displayName = ""
+        var description = ""
+        var disabled = false
+        var forceDisabled = false
+        var disabledReason = ""
+        var isBuiltIn = false
+        var authRequired = false
+        var authorizeUri = ""
+        var connectUri = ""
+        var isAuthenticated = false
+        var skillCount = 0
+        var agentCount = 0
+        var mcpServerCount = 0
+        var ruleCount = 0
+        var hasHooks = false
+
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            switch (field, wire) {
+            case (1, 2): name = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (4, 2): _ = r.readLengthDelimited(); skillCount += 1
+            case (5, 2): _ = r.readLengthDelimited(); agentCount += 1
+            case (6, 2): _ = r.readLengthDelimited(); mcpServerCount += 1
+            case (7, 2): _ = r.readLengthDelimited(); ruleCount += 1
+            case (8, 2):
+                let hooksJson = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !hooksJson.isEmpty { hasHooks = true }
+            case (9, 0): disabled = (r.readVarint() ?? 0) != 0
+            case (10, 2): description = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (18, 2): displayName = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (19, 0): isBuiltIn = (r.readVarint() ?? 0) != 0
+            case (20, 0): forceDisabled = (r.readVarint() ?? 0) != 0
+            case (21, 2): disabledReason = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (22, 0): authRequired = (r.readVarint() ?? 0) != 0
+            case (23, 2): authorizeUri = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (24, 0): isAuthenticated = (r.readVarint() ?? 0) != 0
+            case (31, 2): connectUri = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            default: r.skipField(wireType: wire)
+            }
+        }
+        guard !name.isEmpty || !displayName.isEmpty else { return nil }
+        return DecodedCloudInstalledPlugin(
+            name: name.isEmpty ? displayName : name,
+            displayName: displayName,
+            description: description,
+            disabled: disabled,
+            forceDisabled: forceDisabled,
+            disabledReason: disabledReason,
+            isBuiltIn: isBuiltIn,
+            authRequired: authRequired,
+            authorizeUri: authorizeUri,
+            connectUri: connectUri,
+            isAuthenticated: isAuthenticated,
+            skillCount: skillCount,
+            agentCount: agentCount,
+            mcpServerCount: mcpServerCount,
+            ruleCount: ruleCount,
+            hasHooks: hasHooks
+        )
+    }
+
+    private static func sanitizeCloudPluginHttpsUrl(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed.lowercased().hasPrefix("https://") else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Merges Cloud `ListPlugins` (`PluginInfo`) and `ListInstalledPlugins` (`Plugin`) into a unified
+    /// `CustomizationsCatalog` marked with `isCloudCatalog = true`.
+    public static func mergeCloudPluginCatalog(
+        remotePlugins: [DecodedCloudPluginInfo],
+        installedPlugins: [DecodedCloudInstalledPlugin]
+    ) -> CustomizationsCatalog {
+        var installedById: [String: (Int, DecodedCloudInstalledPlugin)] = [:]
+        var installedByName: [String: (Int, DecodedCloudInstalledPlugin)] = [:]
+        for (idx, item) in installedPlugins.enumerated() {
+            let idKey = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !idKey.isEmpty, installedById[idKey] == nil {
+                installedById[idKey] = (idx, item)
+            }
+            let nameKey = item.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !nameKey.isEmpty, installedByName[nameKey] == nil {
+                installedByName[nameKey] = (idx, item)
+            }
+        }
+
+        var consumedInstalled = Set<Int>()
+        var plugins: [PluginCatalogItem] = []
+        var skills: [SkillSummary] = []
+        var seenSkillKeys = Set<String>()
+
+        for remote in remotePlugins {
+            let idKey = remote.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let nameKey = remote.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let matchedPair = installedById[idKey] ?? (!nameKey.isEmpty ? installedByName[nameKey] : nil)
+            if let pair = matchedPair {
+                consumedInstalled.insert(pair.0)
+            }
+            let installed = matchedPair?.1
+
+            let isConnected = remote.connections.contains(where: { $0.state == 1 })
+                || (installed?.isAuthenticated == true)
+            let isExpired = !isConnected && remote.connections.contains(where: { $0.state == 2 })
+            let connectedAccount = remote.connections.first(where: { $0.state == 1 && $0.isDefault && !$0.account.isEmpty })?.account
+                ?? remote.connections.first(where: { $0.state == 1 && !$0.account.isEmpty })?.account
+                ?? remote.connections.first(where: { !$0.account.isEmpty })?.account
+            let authRequired = remote.authRequired || (installed?.authRequired == true)
+            let authorizeUri = sanitizeCloudPluginHttpsUrl(remote.authorizeUri)
+                ?? sanitizeCloudPluginHttpsUrl(remote.connectUri)
+                ?? sanitizeCloudPluginHttpsUrl(installed?.authorizeUri)
+                ?? sanitizeCloudPluginHttpsUrl(installed?.connectUri)
+
+            let isInstalled: Bool = {
+                if installed != nil { return true }
+                if let explicitRemote = remote.remoteInstalled {
+                    return explicitRemote || isConnected
+                }
+                if isConnected { return true }
+                return !authRequired
+            }()
+
+            let isEnabled: Bool = {
+                if let installed, (installed.disabled || installed.forceDisabled) {
+                    return false
+                }
+                if authRequired { return isConnected }
+                return isInstalled
+            }()
+
+            let resolvedName = !remote.displayName.isEmpty
+                ? remote.displayName
+                : (!(installed?.displayName.isEmpty ?? true) ? installed!.displayName : remote.pluginId)
+            let resolvedDesc = !remote.description.isEmpty
+                ? remote.description
+                : (installed?.description ?? "")
+            let provider = !remote.authorName.isEmpty ? remote.authorName : resolvedName
+
+            plugins.append(
+                PluginCatalogItem(
+                    id: remote.pluginId,
+                    name: resolvedName,
+                    provider: provider,
+                    description: resolvedDesc,
+                    scope: "Cloud",
+                    isInstalled: isInstalled,
+                    isEnabled: isEnabled,
+                    accountSignedIn: isConnected,
+                    mcpStartupError: installed?.disabledReason.isEmpty == false ? installed?.disabledReason : nil,
+                    directoryName: remote.pluginId,
+                    isBuiltIn: installed?.isBuiltIn == true,
+                    skillCount: max(remote.skills.count, installed?.skillCount ?? 0),
+                    ruleCount: installed?.ruleCount ?? 0,
+                    agentCount: installed?.agentCount ?? 0,
+                    mcpServerCount: max(remote.mcpServerCount, installed?.mcpServerCount ?? 0),
+                    hasHooks: remote.hasHooks || (installed?.hasHooks == true),
+                    authRequired: authRequired,
+                    isAuthExpired: isExpired,
+                    connectedAccount: connectedAccount,
+                    authorizeUri: authorizeUri
+                )
+            )
+
+            if isInstalled {
+                for skill in remote.skills {
+                    let sKey = skill.name.lowercased()
+                    if seenSkillKeys.insert(sKey).inserted {
+                        skills.append(
+                            SkillSummary(
+                                name: skill.name,
+                                description: skill.description,
+                                scope: "Plugin",
+                                disableSlashCommand: skill.disableSlashCommand
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        for (idx, installed) in installedPlugins.enumerated() where !consumedInstalled.contains(idx) {
+            let resolvedName = !installed.displayName.isEmpty ? installed.displayName : installed.name
+            let authorizeUri = sanitizeCloudPluginHttpsUrl(installed.authorizeUri)
+                ?? sanitizeCloudPluginHttpsUrl(installed.connectUri)
+            let isEnabled = !installed.disabled && !installed.forceDisabled
+                && (!installed.authRequired || installed.isAuthenticated)
+            plugins.append(
+                PluginCatalogItem(
+                    id: installed.name,
+                    name: resolvedName,
+                    provider: resolvedName,
+                    description: installed.description,
+                    scope: "Cloud",
+                    isInstalled: true,
+                    isEnabled: isEnabled,
+                    accountSignedIn: installed.isAuthenticated,
+                    mcpStartupError: installed.disabledReason.isEmpty ? nil : installed.disabledReason,
+                    directoryName: installed.name,
+                    isBuiltIn: installed.isBuiltIn,
+                    skillCount: installed.skillCount,
+                    ruleCount: installed.ruleCount,
+                    agentCount: installed.agentCount,
+                    mcpServerCount: installed.mcpServerCount,
+                    hasHooks: installed.hasHooks,
+                    authRequired: installed.authRequired,
+                    isAuthExpired: false,
+                    connectedAccount: nil,
+                    authorizeUri: authorizeUri
+                )
+            )
+        }
+
+        return CustomizationsCatalog(
+            skills: skills,
+            plugins: plugins,
+            supportsPluginToggle: false,
+            isCloudCatalog: true
+        )
+    }
+
     // MARK: - Helpers
 
     internal static func shortModelBadge(_ protoModel: String) -> String {

@@ -1071,6 +1071,89 @@ public class SettingsAndCustomizationStore(
         }
     }
 
+    @Throws(Throwable::class)
+    public suspend fun refreshCloudCustomizations(
+        client: AntigravityKmpRpcClient?,
+        scopeKey: String = "global",
+        hostName: String = "Cloud",
+    ): CustomizationsCatalog {
+        if (client == null) {
+            setCustomizationsDisconnected(
+                scopeKey = scopeKey,
+                hostName = hostName,
+                message = PluginWords.cloudRequiresSignIn(_state.value.appearance.language),
+            )
+            return CustomizationsCatalog.empty
+        }
+        val read = CustomizationsRead(isForPage = true)
+        latestCustomizationsRead.value = read
+        val scopeOrHostChanged = _state.value.customizationsScopeKey != scopeKey ||
+            _state.value.customizationsHostName != hostName
+        _state.update { prev ->
+            prev.copy(
+                customizations = if (scopeOrHostChanged) CustomizationsCatalog.empty else prev.customizations,
+                customizationsLoadPhase = CustomizationsLoadPhase.LOADING,
+                customizationsErrorMessage = null,
+                customizationsFailure = if (scopeOrHostChanged) null else prev.customizationsFailure,
+                customizationsHostName = hostName,
+                customizationsScopeKey = scopeKey,
+                isRefreshingCustomizations = true,
+                lastCapabilityError = null,
+            )
+        }
+        return try {
+            val catalog = client.fetchCloudCustomizationsCatalog()
+            if (latestCustomizationsRead.value !== read) return catalog
+            _state.update { prev ->
+                prev.copy(
+                    customizations = catalog,
+                    customizationsLoadPhase = CustomizationsLoadPhase.LOADED,
+                    customizationsErrorMessage = null,
+                    customizationsFailure = null,
+                    customizationsHostName = hostName,
+                    customizationsScopeKey = scopeKey,
+                    isRefreshingCustomizations = false,
+                    hasLiveCustomizationsCatalog = true,
+                    lastCapabilityError = null,
+                )
+            }
+            catalog
+        } catch (c: CancellationException) {
+            if (latestCustomizationsRead.value === read) {
+                _state.update { it.copy(isRefreshingCustomizations = false) }
+            }
+            throw c
+        } catch (e: Throwable) {
+            if (latestCustomizationsRead.value !== read) return _state.value.customizations
+            val isUnimplemented = ProtocolCompatibilityEngine.isMethodUnimplementedError(e)
+            val language = _state.value.appearance.language
+            val msg = if (isUnimplemented) {
+                PluginWords.unsupported(language)
+            } else {
+                client.failureSentence(e, HostCapability.CUSTOMIZATIONS_CATALOG, language, computer = hostName)
+            }
+            _state.update { prev ->
+                prev.copy(
+                    customizations = CustomizationsCatalog.empty,
+                    customizationsLoadPhase = if (isUnimplemented) {
+                        CustomizationsLoadPhase.UNSUPPORTED
+                    } else {
+                        CustomizationsLoadPhase.ERROR
+                    },
+                    customizationsErrorMessage = msg,
+                    customizationsFailure = SheetListFailure.from(e, client.channel),
+                    customizationsHostName = hostName,
+                    customizationsScopeKey = scopeKey,
+                    isRefreshingCustomizations = false,
+                )
+            }
+            recordCapabilityError(msg)
+            CustomizationsCatalog.empty
+        } finally {
+            latestCustomizationsRead.compareAndSet(read, null)
+        }
+    }
+
     private suspend fun readCustomizations(
         client: AntigravityKmpRpcClient,
         workspaceUris: List<String>,

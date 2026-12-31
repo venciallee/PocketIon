@@ -21879,6 +21879,96 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    /**
+     * Fetches Cloud Remote Plugins directly via 1-hop Direct OnePlatform
+     * `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/ListPlugins` and
+     * `ListInstalledPlugins`, merging connection status and installed state into a Cloud catalog.
+     */
+    @Throws(Throwable::class)
+    public suspend fun fetchCloudCustomizationsCatalog(): CustomizationsCatalog {
+        if (channel != RemoteConnectionChannel.CLOUD_RELAY) {
+            throw AntigravityRpcError.HttpError(503, "Cloud plugins require Google sign-in.")
+        }
+        val listReq = DirectOnePlatformCodec.encodeListPluginsRequest()
+        val installedReq = DirectOnePlatformCodec.encodeListInstalledPluginsRequest()
+        val (remoteResult, installedResult) = coroutineScope {
+            val remoteDeferred = async {
+                try {
+                    Result.success(
+                        callDirectOnePlatformUnary(
+                            rpcMethod = "ListPlugins",
+                            requestBody = listReq,
+                            perCallTimeoutMs = 12_000L,
+                        ),
+                    )
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Throwable) {
+                    Result.failure<DirectOnePlatformUnaryResult>(e)
+                }
+            }
+            val installedDeferred = async {
+                try {
+                    Result.success(
+                        callDirectOnePlatformUnary(
+                            rpcMethod = "ListInstalledPlugins",
+                            requestBody = installedReq,
+                            perCallTimeoutMs = 12_000L,
+                        ),
+                    )
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Throwable) {
+                    Result.failure<DirectOnePlatformUnaryResult>(e)
+                }
+            }
+            remoteDeferred.await() to installedDeferred.await()
+        }
+
+        // Never swallow 401/403 auth errors into an empty or partial catalog.
+        for (err in listOfNotNull(remoteResult.exceptionOrNull(), installedResult.exceptionOrNull())) {
+            if (err is AntigravityRpcError.Unauthorized) throw err
+            if (err is AntigravityRpcError.HttpError && (err.statusCode == 401 || err.statusCode == 403)) throw err
+        }
+        for (res in listOfNotNull(remoteResult.getOrNull(), installedResult.getOrNull())) {
+            if (res is DirectOnePlatformUnaryResult.Unavailable) {
+                val r = res.reason
+                if (r.startsWith("auth-401") || r.startsWith("auth-403") || r == "no-cookie") {
+                    throw AntigravityRpcError.Unauthorized("Sign in to Google to load Cloud plugins ($r).")
+                }
+            }
+        }
+
+        val remoteOk = remoteResult.getOrNull() as? DirectOnePlatformUnaryResult.Ok
+        val installedOk = installedResult.getOrNull() as? DirectOnePlatformUnaryResult.Ok
+        if (remoteOk == null && installedOk == null) {
+            remoteResult.exceptionOrNull()?.let { throw it }
+            installedResult.exceptionOrNull()?.let { throw it }
+            val reason = (remoteResult.getOrNull() as? DirectOnePlatformUnaryResult.Unavailable)?.reason
+                ?: (installedResult.getOrNull() as? DirectOnePlatformUnaryResult.Unavailable)?.reason
+                ?: "unavailable"
+            when {
+                reason == "timeout" -> throw AntigravityRpcError.HttpError(504, "Cloud plugins request timed out.")
+                reason.startsWith("transport:") ->
+                    throw AntigravityRpcError.HttpError(503, "Cloud plugins network error (${reason.removePrefix("transport:")}).")
+                reason.startsWith("http-501") || reason == "route-404" ->
+                    throw AntigravityRpcError.HttpError(501, "Cloud plugins RPC unavailable ($reason).")
+                reason.startsWith("http-") -> {
+                    val code = reason.removePrefix("http-").substringBefore(':').toIntOrNull() ?: 503
+                    throw AntigravityRpcError.HttpError(code, "Cloud plugins request failed ($reason).")
+                }
+                else -> throw AntigravityRpcError.HttpError(503, "Cloud plugins RPC unavailable ($reason).")
+            }
+        }
+
+        val remotePlugins = remoteOk?.let { DirectOnePlatformCodec.decodeListPluginsResponse(it.payload) }.orEmpty()
+        val installedPlugins = installedOk?.let { DirectOnePlatformCodec.decodeListInstalledPluginsResponse(it.payload) }.orEmpty()
+        return DirectOnePlatformCodec.mergeCloudPluginCatalog(
+            remotePlugins = remotePlugins,
+            installedPlugins = installedPlugins,
+        )
+    }
+
     private fun requestedModelJson(modelId: String, isModelAlias: Boolean): JsonObject = buildJsonObject {
         if (isModelAlias) {
             put("alias", modelId)

@@ -500,6 +500,10 @@ public data class PluginCatalogItem(
     public val agentCount: Int = 0,
     public val mcpServerCount: Int = 0,
     public val hasHooks: Boolean = false,
+    public val authRequired: Boolean = false,
+    public val isAuthExpired: Boolean = false,
+    public val connectedAccount: String? = null,
+    public val authorizeUri: String? = null,
 )
 
 @Serializable
@@ -545,6 +549,7 @@ public data class CustomizationsCatalog(
     public val customAgents: List<String> = emptyList(),
     public val loadedTokensLabel: String = "",
     public val supportsPluginToggle: Boolean = false,
+    public val isCloudCatalog: Boolean = false,
     /** Why the skills could not be loaded; [skills] holds what was known before, or nothing. */
     @Transient
     public val skillFailure: SheetListFailure? = null,

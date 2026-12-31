@@ -1024,6 +1024,10 @@ public struct PluginCatalogItem: Codable, Sendable, Equatable, Identifiable {
     public var agentCount: Int
     public var mcpServerCount: Int
     public var hasHooks: Bool
+    public var authRequired: Bool
+    public var isAuthExpired: Bool
+    public var connectedAccount: String?
+    public var authorizeUri: String?
 
     public init(
         id: String,
@@ -1043,7 +1047,11 @@ public struct PluginCatalogItem: Codable, Sendable, Equatable, Identifiable {
         ruleCount: Int = 0,
         agentCount: Int = 0,
         mcpServerCount: Int = 0,
-        hasHooks: Bool = false
+        hasHooks: Bool = false,
+        authRequired: Bool = false,
+        isAuthExpired: Bool = false,
+        connectedAccount: String? = nil,
+        authorizeUri: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -1063,6 +1071,10 @@ public struct PluginCatalogItem: Codable, Sendable, Equatable, Identifiable {
         self.agentCount = agentCount
         self.mcpServerCount = mcpServerCount
         self.hasHooks = hasHooks
+        self.authRequired = authRequired
+        self.isAuthExpired = isAuthExpired
+        self.connectedAccount = connectedAccount
+        self.authorizeUri = authorizeUri
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1070,6 +1082,7 @@ public struct PluginCatalogItem: Codable, Sendable, Equatable, Identifiable {
         case isInstalled, isEnabled, isFeaturedPartner, accountSignedIn
         case mcpStartupError, suggestedPrompts
         case directoryName, isBuiltIn, skillCount, ruleCount, agentCount, mcpServerCount, hasHooks
+        case authRequired, isAuthExpired, connectedAccount, authorizeUri
     }
 
     public init(from decoder: Decoder) throws {
@@ -1092,6 +1105,10 @@ public struct PluginCatalogItem: Codable, Sendable, Equatable, Identifiable {
         self.agentCount = try c.decodeIfPresent(Int.self, forKey: .agentCount) ?? 0
         self.mcpServerCount = try c.decodeIfPresent(Int.self, forKey: .mcpServerCount) ?? 0
         self.hasHooks = try c.decodeIfPresent(Bool.self, forKey: .hasHooks) ?? false
+        self.authRequired = try c.decodeIfPresent(Bool.self, forKey: .authRequired) ?? false
+        self.isAuthExpired = try c.decodeIfPresent(Bool.self, forKey: .isAuthExpired) ?? false
+        self.connectedAccount = try c.decodeIfPresent(String.self, forKey: .connectedAccount)
+        self.authorizeUri = try c.decodeIfPresent(String.self, forKey: .authorizeUri)
     }
 }
 
@@ -1199,6 +1216,7 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
     public var hooks: [LifecycleHookItem]
     public var loadedTokensLabel: String
     public var supportsPluginToggle: Bool
+    public var isCloudCatalog: Bool
     /// Why the skills could not be loaded; `skills` holds what was known before, or nothing. Not saved.
     public var skillFailure: SheetListFailure?
 
@@ -1220,6 +1238,7 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         hooks: [LifecycleHookItem] = [],
         loadedTokensLabel: String = "",
         supportsPluginToggle: Bool = false,
+        isCloudCatalog: Bool = false,
         skillFailure: SheetListFailure? = nil
     ) {
         self.skills = skills
@@ -1230,11 +1249,12 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         self.hooks = hooks
         self.loadedTokensLabel = loadedTokensLabel
         self.supportsPluginToggle = supportsPluginToggle
+        self.isCloudCatalog = isCloudCatalog
         self.skillFailure = skillFailure
     }
 
     private enum CodingKeys: String, CodingKey {
-        case skills, rules, customAgents, mcpServers, plugins, hooks, loadedTokensLabel, supportsPluginToggle
+        case skills, rules, customAgents, mcpServers, plugins, hooks, loadedTokensLabel, supportsPluginToggle, isCloudCatalog
     }
 
     public init(from decoder: Decoder) throws {
@@ -1247,6 +1267,7 @@ public struct CustomizationsCatalog: Codable, Sendable, Equatable {
         self.hooks = try c.decodeIfPresent([LifecycleHookItem].self, forKey: .hooks) ?? []
         self.loadedTokensLabel = try c.decodeIfPresent(String.self, forKey: .loadedTokensLabel) ?? ""
         self.supportsPluginToggle = try c.decodeIfPresent(Bool.self, forKey: .supportsPluginToggle) ?? false
+        self.isCloudCatalog = try c.decodeIfPresent(Bool.self, forKey: .isCloudCatalog) ?? false
     }
 
     public static let empty = CustomizationsCatalog()
