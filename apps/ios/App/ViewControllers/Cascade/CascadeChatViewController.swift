@@ -255,6 +255,19 @@ public struct CascadeChatViewController: View {
         store.isOpenConversationHostOnline
     }
 
+    private var chatOfflinePresentation: ChatOfflinePresentation {
+        ChatOfflinePresentation.evaluate(
+            isVerificationMode: store.isVerificationMode || isStaticESDDFixtureView,
+            hasPairedBackend: store.hasPairedBackend,
+            isDeviceNetworkReachable: store.isDeviceNetworkReachable,
+            isCloudConversation: isActiveSessionCloud,
+            isCloudRelayChannel: store.activeHost.channel == .cloudRelay,
+            isActiveSessionHostOnline: isActiveSessionHostOnline,
+            isBackendConnecting: store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting,
+            needsGoogleSignIn: store.needsGoogleSignIn
+        )
+    }
+
     /// The page as long as nothing was sent from it: the draft, or a new conversation that only this phone knows.
     private var unsentPage: PendingDraftConversation? {
         store.openUnsentConversation
@@ -293,10 +306,9 @@ public struct CascadeChatViewController: View {
     /// What VoiceOver says after the project and the branch, the only place that says where the conversation runs.
     private var activeHostAccessibilityName: String {
         let name = PocketIonComputerWords.label(activeHostDisplayName, lang)
-        guard store.hasPairedBackend, !isActiveSessionHostOnline else { return name }
-        let isConnecting = (isActiveSessionCloud || !store.isLiveBackendConnected)
-            && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
-        return "\(isConnecting ? PocketIonWords.connecting(lang) : PocketIonWords.offline(lang)) · \(name)"
+        let presentation = chatOfflinePresentation
+        guard presentation.isOfflineShown || presentation.isConnecting else { return name }
+        return "\(presentation.isConnecting ? PocketIonWords.connecting(lang) : PocketIonWords.offline(lang)) · \(name)"
     }
 
     /// The computer as it was stored, or Cloud. Said through `PocketIonComputerWords`: it may be no name.
@@ -404,8 +416,7 @@ public struct CascadeChatViewController: View {
         guard activePendingDraft == nil, !isStaticESDDFixtureView else { return false }
         guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
         guard !store.isUnsentLocalNewConversation(store.activeCascadeId) else { return false }
-        return !store.isLiveBackendConnected
-            && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
+        return chatOfflinePresentation.isConnecting
     }
 
     private var isShowingHistoryLoadPill: Bool {
@@ -3206,7 +3217,7 @@ public struct CascadeChatViewController: View {
         let isCurrentTargetHostOnline = store.isDeviceNetworkReachable
             && isActiveSessionHostOnline
             && (isActiveSessionCloud || store.isLiveBackendConnected)
-        let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+        let isHeaderOffline = chatOfflinePresentation.isOfflineShown
         let hasReadableBodyInDisplayItems = allDisplayItems.contains(where: {
             CascadeTimelineCompleteness.displayItemHasReadableBody($0)
         })
@@ -4506,6 +4517,7 @@ public struct CascadeChatViewController: View {
     /// No message is stored and the computer or this phone is offline. Where some are stored a quiet line says it.
     private func offlineCard(isNoInternet: Bool) -> some View {
         let isWorking = reconnectingCascadeId == store.activeCascadeId
+        let failure = store.failureWithoutClient
         return Group {
             if isNoInternet {
                 PocketIonStateCard(
@@ -4520,9 +4532,10 @@ public struct CascadeChatViewController: View {
             } else {
                 LoadFailedCard(
                     store: store,
-                    content: .offline,
+                    content: failure?.isGoogleSignIn == true ? .failed : .offline,
                     computer: store.openConversationComputerName(lang),
                     what: lang.t("load the conversation", "加载对话"),
+                    failure: failure,
                     isWorking: isWorking,
                     retryIdentifier: "btn-chat-load-retry",
                     onRetry: retryOfflineConversation
@@ -4554,7 +4567,9 @@ public struct CascadeChatViewController: View {
         reconnectingCascadeId = cascadeId
         Task {
             await reconnectConversation()
-            if store.activeCascadeId == cascadeId, store.isDeviceNetworkReachable, isActiveSessionHostOnline {
+            let canFetchStepsNow = isActiveSessionHostOnline
+                || (isActiveSessionCloud && store.activeHost.channel == .cloudRelay && !store.isCloudReauthRequired)
+            if store.activeCascadeId == cascadeId, store.isDeviceNetworkReachable, canFetchStepsNow {
                 await store.refreshStepsForCascade(cascadeId)
             }
             if reconnectingCascadeId == cascadeId { reconnectingCascadeId = nil }
@@ -4565,7 +4580,7 @@ public struct CascadeChatViewController: View {
     /// `middleHeight` is the room between the bar and the composer. What is taller scrolls.
     @ViewBuilder
     private func middleWithoutMessages(isWaiting: Bool, middleHeight: CGFloat) -> some View {
-        let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
+        let isNoInternet = chatOfflinePresentation.isNoInternet
         if let draft = unsentPage {
             let status = unsentPageHostStatus
             NewConversationPage(
@@ -4687,12 +4702,11 @@ public struct CascadeChatViewController: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-empty-failed-send-card")
         } else {
-            let isOfflinePaired = (!isActiveSessionCloud && store.hasPairedBackend && !isActiveSessionHostOnline)
-            let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+            let isOfflineShown = chatOfflinePresentation.isOfflineShown
             let isBrandNewEmpty = store.isBrandNewEmptyCascade(store.activeCascadeId)
-            if (isHeaderOffline || isOfflinePaired) && !isBrandNewEmpty && store.activeSteps.isEmpty {
+            if isOfflineShown && !isBrandNewEmpty && store.activeSteps.isEmpty {
                 offlineCard(isNoInternet: isNoInternet)
-            } else if isHeaderOffline || isOfflinePaired {
+            } else if isOfflineShown {
                 ChatOfflineReconnectingLiveLine(
                     isNoInternet: isNoInternet,
                     hostDisplayName: activeHostDisplayName,
@@ -4961,7 +4975,7 @@ public struct CascadeChatViewController: View {
         }()
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
         let hasPersistedConversation = !targetCascadeId.isEmpty
-        let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+        let isHeaderOffline = chatOfflinePresentation.isOfflineShown
 
         return PocketIonPageBar(backdropFadeHeight: CascadeChatBar.fade) {
             VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {

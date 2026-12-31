@@ -1731,10 +1731,21 @@ extension AntigravitySessionStore {
                             expectedGeneration: generation
                         )
                     } else {
+                        let isAllUnreachable: Bool = {
+                            if case let AntigravityRPCError.httpError(code, body) = error,
+                               code == 503 && body.localizedCaseInsensitiveContains("no reachable") {
+                                return true
+                            }
+                            return false
+                        }()
                         markBackendOffline(
                             error: error,
                             preservePeerOnlineStates: isRelay && isLocalHostScope,
-                            preserveCloudOnline: isRelay && isLocalHostScope && isCloudOnline,
+                            preserveCloudOnline: isRelay
+                                && effectiveScope != .antigravityCloud
+                                && isCloudOnline
+                                && !isCloudReauthRequired
+                                && !isAllUnreachable,
                             operationStartedAt: syncStartedAt,
                             expectedGeneration: generation
                         )

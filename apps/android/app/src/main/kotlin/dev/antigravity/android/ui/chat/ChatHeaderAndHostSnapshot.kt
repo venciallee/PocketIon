@@ -14,6 +14,7 @@ import dev.antigravity.shared.domain.conversationComputerName
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ChatOfflinePresentation
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -23,6 +24,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.barTitle
+import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -139,6 +141,17 @@ internal fun rememberChatHeaderAndHostSnapshot(
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
     val hostNameInSentences = if (resolvedIsCloud) UeWords.cloud(lang) else cleanHostLabel
     val isCloudRelay = connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+    val offlinePresentation = ChatOfflinePresentation.evaluate(
+        isVerificationMode = coordinator.isVerificationMode,
+        hasPairedBackend = connectionState.hasPairedBackend,
+        isDeviceNetworkReachable = connectionState.isDeviceNetworkReachable,
+        isCloudConversation = resolvedIsCloud,
+        isCloudRelayChannel = isCloudRelay,
+        isActiveSessionHostOnline = isActiveSessionHostOnline,
+        isBackendConnecting = connectionState.isConnecting ||
+            connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting,
+        needsGoogleSignIn = connectionState.needsGoogleSignIn,
+    )
     val computerLabel = ComputerWords.label(hostNameInSentences, lang)
     val pairedLocalHosts = remember(connectionState.knownHosts, connectionState.activeHost) {
         coordinator.pairedLocalHosts()
@@ -178,11 +191,7 @@ internal fun rememberChatHeaderAndHostSnapshot(
         originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
         language = lang,
     )
-    val headerHostState = when {
-        coordinator.isVerificationMode || !connectionState.hasPairedBackend || isActiveSessionHostOnline -> null
-        connectionState.isConnecting -> UeWords.connecting(lang)
-        else -> UeWords.offline(lang)
-    }
+    val headerHostState = if (offlinePresentation.isOfflineShown) UeWords.offline(lang) else null
     val effectiveHeaderHostLabel = listOfNotNull(headerHostState, computerLabel).joinToString(" · ")
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
@@ -264,14 +273,10 @@ internal fun rememberChatHeaderAndHostSnapshot(
             else trimmed
         }.orEmpty()
     }
-    val isHeaderHostOffline = !coordinator.isVerificationMode &&
-        connectionState.hasPairedBackend &&
-        (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-    val isNoInternetTopLevel = connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable
-    val isOfflinePairedTopLevel = !resolvedIsCloud && connectionState.hasPairedBackend && !isActiveSessionHostOnline
-    val isOfflineReconnectingTopLevel = unsentPage == null &&
-        isHeaderHostOffline &&
-        (isNoInternetTopLevel || isOfflinePairedTopLevel)
+    val isHeaderHostOffline = offlinePresentation.isOfflineShown
+    val isNoInternetTopLevel = offlinePresentation.isNoInternet
+    val isOfflinePairedTopLevel = offlinePresentation.isOfflineShown && !offlinePresentation.isNoInternet
+    val isOfflineReconnectingTopLevel = unsentPage == null && offlinePresentation.isOfflineShown
     val activeComputerId = connectionState.activeHost?.instanceId
     val automationsComputer = remember(activeCascadeId, activeSummary, resolvedIsCloud, activeComputerId) {
         coordinator.automationsComputerOf(activeCascadeId, activeSummary)

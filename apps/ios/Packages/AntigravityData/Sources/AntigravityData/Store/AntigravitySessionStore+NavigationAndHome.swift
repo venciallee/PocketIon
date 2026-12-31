@@ -1975,7 +1975,7 @@ extension AntigravitySessionStore {
                         body: "\(activeHost.hostname) is offline"
                     ),
                     preservePeerOnlineStates: hasReachablePeers,
-                    preserveCloudOnline: probe.isCloudReachable
+                    preserveCloudOnline: probe.isCloudReachable || (!verifyEndToEnd && isCloudOnline)
                 )
                 if !wasActiveChatHostOnline && isActiveChatHostOnlineNow {
                     if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {
@@ -2023,7 +2023,20 @@ extension AntigravitySessionStore {
                             syncRelayInstancesToHosts(downgraded, latencyMs: nil)
                         }
                     }
-                    markBackendOffline(error: error)
+                    let isAllUnreachable: Bool = {
+                        if case let AntigravityRPCError.httpError(code, body) = error,
+                           code == 503 && body.localizedCaseInsensitiveContains("no reachable") {
+                            return true
+                        }
+                        return false
+                    }()
+                    markBackendOffline(
+                        error: error,
+                        preserveCloudOnline: activeHost.channel == .cloudRelay
+                            && isCloudOnline
+                            && !isCloudReauthRequired
+                            && !isAllUnreachable
+                    )
                 }
             }
             return false

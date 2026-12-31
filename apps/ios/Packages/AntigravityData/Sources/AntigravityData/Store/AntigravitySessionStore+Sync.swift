@@ -2061,9 +2061,14 @@ extension AntigravitySessionStore {
             isAutomationsAuthExpired = false
             shouldClearCookiesOnNextCloudReauth = false
         }
-        let cloudOnlineNow = (activeHost.channel == .cloudRelay)
-            ? ((probe.isCloudReachable || isOnlineNow) && !isCloudReauthRequired)
-            : isOnlineNow
+        let cloudOnlineNow: Bool
+        if !isDeviceNetworkReachable {
+            cloudOnlineNow = false
+        } else if activeHost.channel == .cloudRelay {
+            cloudOnlineNow = (probe.isCloudReachable || isOnlineNow || isCloudOnline) && !isCloudReauthRequired
+        } else {
+            cloudOnlineNow = isOnlineNow
+        }
         let isLocalHostScope: Bool = {
             if case .localHost = selectedHostScope { return true }
             return false
@@ -2338,7 +2343,7 @@ extension AntigravitySessionStore {
                         body: "\(activeHost.hostname) is offline"
                     ),
                     preservePeerOnlineStates: hasReachablePeers,
-                    preserveCloudOnline: effectiveProbe.isCloudReachable
+                    preserveCloudOnline: effectiveProbe.isCloudReachable || (!verifyTargetE2e && isCloudOnline)
                 )
                 return
             }
@@ -2449,7 +2454,20 @@ extension AntigravitySessionStore {
                     error: error
                 )
                 if consecutiveSyncFailures >= threshold {
-                    markBackendOffline(error: error)
+                    let isAllUnreachable: Bool = {
+                        if case let AntigravityRPCError.httpError(code, body) = error,
+                           code == 503 && body.localizedCaseInsensitiveContains("no reachable") {
+                            return true
+                        }
+                        return false
+                    }()
+                    markBackendOffline(
+                        error: error,
+                        preserveCloudOnline: isRelay
+                            && isCloudOnline
+                            && !isCloudReauthRequired
+                            && !isAllUnreachable
+                    )
                 }
             }
         }
@@ -2557,7 +2575,7 @@ extension AntigravitySessionStore {
             applyRelayProbeMetadata(probe, allowCrossHostFallback: allowCrossHost)
             guard probe.isSelectedHostOnline else {
                 isLiveBackendConnected = false
-                if isRelay && probe.isCloudReachable && !isCloudReauthRequired {
+                if isRelay && (probe.isCloudReachable || isCloudOnline) && !isCloudReauthRequired {
                     isCloudOnline = true
                     if allowCrossHost {
                         connectionErrorText = nil
@@ -4910,6 +4928,12 @@ extension AntigravitySessionStore {
                         let waitingForFirstVisibleStep = !hasRenderableNow && stillActive
                         self.isLoadingSteps = (keepExistingLoadFailureCard && storedNow.isEmpty) ? false : waitingForFirstVisibleStep
                         self.isSyncingLatestSteps = false
+                    }
+                    if summaryIsCloud && self.activeHost.channel == .cloudRelay && self.isDeviceNetworkReachable {
+                        self.isCloudOnline = true
+                        self.isCloudReauthRequired = false
+                        self.hostSyncHealthTracker.recordHeartbeatProbeSuccess(hostId: "cloud")
+                        self.syncHealthRevision &+= 1
                     }
                     if belongsToActiveHost {
                         self.connectionLifecyclePhase = stillActive ? .onlineStreaming : .onlineIdle

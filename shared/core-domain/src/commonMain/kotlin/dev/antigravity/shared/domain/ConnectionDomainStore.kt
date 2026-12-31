@@ -2786,6 +2786,35 @@ public class ConnectionDomainStore(
         }
     }
 
+    /**
+     * Marks Direct OnePlatform Cloud as reachable after a verified Cloud RPC (such as loading
+     * steps for a Cloud conversation), without altering local desktop host reachability.
+     */
+    public fun markCloudOnline() {
+        val snapshot = _state.value
+        if (!snapshot.isDeviceNetworkReachable) return
+        if (snapshot.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY) return
+        val confirmedAtMs = currentTimeMillis()
+        hostSyncHealthTracker.recordTransportState("cloud", HostTransportState.ONLINE)
+        hostSyncHealthTracker.recordHeartbeatProbeSuccess("cloud", nowMs = confirmedAtMs)
+        _state.update { prev ->
+            if (!prev.isDeviceNetworkReachable || prev.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY) {
+                return@update prev
+            }
+            val keepLocalOfflineCopy = !prev.isConnected && prev.selectedHostScope is AgentsHostFilterScope.LocalHost
+            prev.copy(
+                isCloudOnline = true,
+                requiresCloudSignIn = false,
+                errorText = if (!prev.isConnected && !keepLocalOfflineCopy) null else prev.errorText,
+                statusText = if (!prev.isConnected && !keepLocalOfflineCopy) {
+                    "Cloud Online · Local hosts offline"
+                } else {
+                    prev.statusText
+                },
+            )
+        }
+    }
+
     private val lastConfirmedOnlineAtMsByHostIdFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     public fun recordConfirmedHostOnline(
