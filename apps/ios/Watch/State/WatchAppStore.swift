@@ -1582,21 +1582,36 @@ public final class WatchAppStore {
         var refreshViewedCascadeIds: [String] = []
         for idx in mergedSnapshot.sessions.indices {
             let incoming = mergedSnapshot.sessions[idx]
-            guard !incoming.hasHydratedDetails,
-                  let previous = previousById[incoming.cascadeId],
-                  previous.hasHydratedDetails else {
-                continue
-            }
-            // Preserve Watch-hydrated details across lightweight background pushes so the open
-            // chat screen never flashes blank; re-fetch if step/status advanced while viewing.
-            mergedSnapshot.sessions[idx] = incoming.keepingDetails(of: previous)
-            let unchangedProgress = previous.status == incoming.status
-                && previous.currentStepIndex == incoming.currentStepIndex
-                && previous.totalSteps == incoming.totalSteps
-            if unchangedProgress {
-                mergedSnapshot.sessions[idx].hasHydratedDetails = true
-            } else if viewedChatCascadeIds.contains(incoming.cascadeId) {
-                refreshViewedCascadeIds.append(incoming.cascadeId)
+            if !incoming.hasHydratedDetails,
+               let previous = previousById[incoming.cascadeId],
+               previous.hasHydratedDetails {
+                // Preserve Watch-hydrated details across lightweight background pushes so the open
+                // chat screen never flashes blank; re-fetch if step/status advanced while viewing.
+                mergedSnapshot.sessions[idx] = incoming.keepingDetails(of: previous)
+                let unchangedProgress = previous.status == incoming.status
+                    && previous.currentStepIndex == incoming.currentStepIndex
+                    && previous.totalSteps == incoming.totalSteps
+                if unchangedProgress {
+                    mergedSnapshot.sessions[idx].hasHydratedDetails = true
+                } else if viewedChatCascadeIds.contains(incoming.cascadeId) {
+                    refreshViewedCascadeIds.append(incoming.cascadeId)
+                }
+            } else if incoming.hasHydratedDetails,
+                      viewedChatCascadeIds.contains(incoming.cascadeId),
+                      let openTranscript = transcripts[incoming.cascadeId] {
+                let openWaiting = openTranscript.messages.filter(\.isWaitingToBeSent)
+                let incomingWaiting = incoming.recentMessages.filter(\.isWaitingToBeSent)
+                let waitingChanged: Bool = {
+                    guard openWaiting.count == incomingWaiting.count else { return true }
+                    return zip(openWaiting, incomingWaiting).contains { lhs, rhs in
+                        if lhs.id != rhs.id || lhs.deliveryState != rhs.deliveryState { return true }
+                        if rhs.isTruncated { return !lhs.text.hasPrefix(rhs.text.dropLast()) }
+                        return lhs.text != rhs.text
+                    }
+                }()
+                if waitingChanged {
+                    refreshViewedCascadeIds.append(incoming.cascadeId)
+                }
             }
         }
 

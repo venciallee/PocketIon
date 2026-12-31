@@ -1023,7 +1023,13 @@ public final class AntigravitySessionStore {
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
     public var isCheckingAppUpdate: Bool = false
     public var sideQuestionThread: SideQuestionThread = SideQuestionThread()
-    public var queuedMessages: [QueuedMessageItem] = []
+    public var queuedMessages: [QueuedMessageItem] = [] {
+        didSet {
+            if oldValue != queuedMessages {
+                onWatchCompanionStateDidChange?(false)
+            }
+        }
+    }
     /// ID of the queued follow-up currently being edited in place inside the composer.
     /// While non-nil, automatic queue draining (`flushNextQueuedMessageIfIdle`) is paused so
     /// the queue waits until the user saves (`✓`) or cancels (`✕`).

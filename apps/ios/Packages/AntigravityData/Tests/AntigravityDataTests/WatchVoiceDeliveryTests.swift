@@ -201,3 +201,134 @@ struct WatchRefusalTests {
         #expect(refusal.words(.english) != refusal.words(.zhHans))
     }
 }
+
+@Suite("Watch voice bilingual locale planning")
+struct WatchVoiceLocalePlanTests {
+    private let iosSupported: Set<String> = ["en_US", "en_GB", "en_CN", "zh_CN", "zh_TW", "zh_HK", "ja_JP"]
+
+    @Test("English Watch hint inside a Chinese conversation resolves zh_CN first and keeps en_US as alternate")
+    func englishWatchInChineseConversationPrefersChinese() {
+        let locales = WatchVoiceLocalePlan.resolveLocales(
+            context: WatchVoiceLocalePlan.Context(
+                preference: .auto,
+                appLanguage: .english,
+                systemPreferredLanguages: ["en-US"],
+                installedKeyboardLanguages: ["en-US"],
+                contextTextHint: "现在输入有点卡顿 帮我检查一下输入延迟 Diagnose input lag issue",
+                lastDetectedLocaleTag: "en-US",
+                watchLocaleHint: "en-CN",
+                fallbackLocaleTag: "en_CN"
+            ),
+            supportedLocaleTags: iosSupported
+        )
+        #expect(locales == ["zh_CN", "en_US"])
+    }
+
+    @Test("English Watch on bilingual iPhone with Chinese keyboard or OS secondary language never drops zh_CN for en_GB")
+    func englishWatchOnBilingualPhoneNeverDropsChinese() {
+        let fromKeyboard = WatchVoiceLocalePlan.resolveLocales(
+            context: WatchVoiceLocalePlan.Context(
+                preference: .auto,
+                appLanguage: .english,
+                systemPreferredLanguages: ["en-US"],
+                installedKeyboardLanguages: ["en-US", "zh-Hans"],
+                watchLocaleHint: "en-CN",
+                fallbackLocaleTag: "en_CN"
+            ),
+            supportedLocaleTags: iosSupported
+        )
+        #expect(fromKeyboard == ["zh_CN", "en_US"])
+
+        let fromSystem = WatchVoiceLocalePlan.resolveLocales(
+            context: WatchVoiceLocalePlan.Context(
+                preference: .auto,
+                appLanguage: .english,
+                systemPreferredLanguages: ["zh-Hans-CN", "en-US"],
+                watchLocaleHint: "en-US",
+                fallbackLocaleTag: "en_US"
+            ),
+            supportedLocaleTags: iosSupported
+        )
+        #expect(fromSystem == ["zh_CN", "en_US"])
+    }
+
+    @Test("Explicit dictation language preference overrides Watch localeHint")
+    func explicitPreferenceWinsOverWatchHint() {
+        let zhLocked = WatchVoiceLocalePlan.resolveLocales(
+            context: WatchVoiceLocalePlan.Context(
+                preference: .zhCN,
+                appLanguage: .english,
+                systemPreferredLanguages: ["en-US"],
+                watchLocaleHint: "en-US"
+            ),
+            supportedLocaleTags: iosSupported
+        )
+        #expect(zhLocked.first == "zh_CN")
+
+        let enLocked = WatchVoiceLocalePlan.resolveLocales(
+            context: WatchVoiceLocalePlan.Context(
+                preference: .enUS,
+                appLanguage: .zhHans,
+                systemPreferredLanguages: ["zh-Hans-CN"],
+                watchLocaleHint: "zh-Hans-CN"
+            ),
+            supportedLocaleTags: iosSupported
+        )
+        #expect(enLocked.first == "en_US")
+    }
+
+    @Test("Short English phonetic gibberish like 'Thai car water' triggers zh_CN probe and Chinese wins")
+    func phoneticGibberishProbesChineseAndChineseWins() {
+        let garbled = VoiceTranscriptCandidate(
+            localeTag: "en_US",
+            text: "Thai car water",
+            averageConfidence: 0.78,
+            hasPopulatedConfidence: true
+        )
+        #expect(
+            WatchVoiceLocalePlan.shouldProbeAlternate(
+                primary: garbled,
+                alternateLocaleTag: "zh_CN",
+                preference: .auto,
+                purpose: .dictatePrompt,
+                speechDurationMs: 1100
+            )
+        )
+
+        let chinese = VoiceTranscriptCandidate(
+            localeTag: "zh_CN",
+            text: "太卡了吧",
+            averageConfidence: 0.91,
+            hasPopulatedConfidence: true
+        )
+        #expect(WatchVoiceLocalePlan.chooseWinner(primary: garbled, alternate: chinese) == chinese)
+
+        // Fluent high-confidence English sentence does not trigger an extra probe.
+        let fluentEnglish = VoiceTranscriptCandidate(
+            localeTag: "en_US",
+            text: "Please check why the watch transcription picked English instead of Chinese.",
+            averageConfidence: 0.93,
+            hasPopulatedConfidence: true
+        )
+        #expect(
+            !WatchVoiceLocalePlan.shouldProbeAlternate(
+                primary: fluentEnglish,
+                alternateLocaleTag: "zh_CN",
+                preference: .auto,
+                purpose: .dictatePrompt,
+                speechDurationMs: 2500
+            )
+        )
+    }
+
+    @Test("Remembered locale preserves regional Chinese variant and updates on English speech")
+    func rememberedLocalePreservesRegionalVariant() {
+        #expect(WatchVoiceLocalePlan.rememberedLocale(fromTranscript: "太卡了吧", activeLocale: "zh_TW") == "zh_TW")
+        #expect(
+            WatchVoiceLocalePlan.rememberedLocale(
+                fromTranscript: "Please refactor the watch voice pipeline",
+                activeLocale: "zh_CN"
+            ) == "en-US"
+        )
+    }
+}

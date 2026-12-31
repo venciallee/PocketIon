@@ -232,6 +232,16 @@ public final class WatchConnectivityBridge: NSObject {
                 statuses.append(WatchQueuedMessageStatus(commandId: entry.commandId, cascadeId: cid, state: .failed, updatedAt: now))
                 continue
             }
+            if let cid,
+               store.queuedMessages.contains(where: {
+                   $0.cascadeId == cid
+                       && ($0.clientMessageId == AntigravitySessionStore.watchMessageId(entry.commandId)
+                           || $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedText)
+               }) {
+                // iPhone took ownership and projects this follow-up directly in `recentMessages`.
+                statuses.append(WatchQueuedMessageStatus(commandId: entry.commandId, cascadeId: cid, state: .delivered, updatedAt: now))
+                continue
+            }
             let isRetrying = cid.map { store.retryingOutboxByCascadeId[$0] != nil } ?? false
             func isWaiting(_ step: CascadeStep) -> Bool { step.isQueuedInOutbox || (isRetrying && step.status == .pending) }
             let sameWords = (cid.flatMap { store.stepsByCascadeId[$0] } ?? []).filter {
@@ -910,6 +920,47 @@ public final class WatchConnectivityBridge: NSObject {
             store.activeRoute = .turnDiffReview
         }
     }
+
+    private func voiceLocaleContext(for request: WatchVoiceAudioRequest) -> WatchVoiceLocalePlan.Context {
+        let savedPreference = VoiceDictationLanguage.fromTag(
+            UserDefaults.standard.string(forKey: "antigravity.voice.dictationLanguage")
+        )
+        let lastDetected = UserDefaults.standard.string(forKey: "antigravity.voice.lastDetectedLocale")
+        let installedKeyboards: [String]
+        #if canImport(UIKit) && os(iOS)
+        installedKeyboards = UITextInputMode.activeInputModes
+            .compactMap(\.primaryLanguage)
+            .filter { lang in
+                let lower = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return !lower.isEmpty && lower != "dictation" && lower != "emoji"
+            }
+        #else
+        installedKeyboards = []
+        #endif
+        let contextTextHint = attachedStore?.watchVoiceContextTextHint(for: request.command?.cascadeId)
+        return WatchVoiceLocalePlan.Context(
+            preference: savedPreference,
+            appLanguage: language,
+            systemPreferredLanguages: Locale.preferredLanguages,
+            installedKeyboardLanguages: installedKeyboards,
+            contextTextHint: contextTextHint,
+            lastDetectedLocaleTag: lastDetected,
+            watchLocaleHint: request.localeHint,
+            fallbackLocaleTag: Locale.current.identifier
+        )
+    }
+
+    private func pushPostReplySnapshot(_ snapshot: WatchCompanionSnapshot?) {
+        guard let snapshot, let store = attachedStore else { return }
+        lastPushedLiveSnapshot = nil
+        pushSnapshotNow(
+            from: store,
+            immediate: true,
+            force: true,
+            prebuiltSnapshot: snapshot,
+            suppressLiveMessage: false
+        )
+    }
 }
 
 #if canImport(WatchConnectivity) && os(iOS)
@@ -1001,8 +1052,11 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     public nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             Task {
-                Self.sendBack(await Self.answer(audioRequest, isQueued: false) {
-                    await WatchVoiceTranscriptionService.shared.transcribe($0)
+                let context = await WatchConnectivityBridge.shared.voiceLocaleContext(for: audioRequest)
+                await Self.answer(audioRequest, isQueued: false, hear: {
+                    await WatchVoiceTranscriptionService.shared.transcribe($0, context: context)
+                }, deliver: { response in
+                    Self.sendBack(response)
                 })
             }
             return
@@ -1025,14 +1079,16 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         if let audioRequest = WatchConnectivityCodec.decodeVoiceAudioRequestPayload(message) {
             let replyBox = WatchReplyHandlerBox(replyHandler)
             Task {
-                let response = await Self.answer(audioRequest, isQueued: false) {
-                    await WatchVoiceTranscriptionService.shared.transcribe($0)
-                }
-                if let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) {
-                    replyBox.send(payload)
-                } else {
-                    replyBox.send(["ack": false])
-                }
+                let context = await WatchConnectivityBridge.shared.voiceLocaleContext(for: audioRequest)
+                await Self.answer(audioRequest, isQueued: false, hear: {
+                    await WatchVoiceTranscriptionService.shared.transcribe($0, context: context)
+                }, deliver: { response in
+                    if let payload = WatchConnectivityCodec.encodeVoiceTranscriptResponsePayload(response) {
+                        replyBox.send(payload)
+                    } else {
+                        replyBox.send(["ack": false])
+                    }
+                })
             }
             return
         }
@@ -1076,23 +1132,30 @@ extension WatchConnectivityBridge: WCSessionDelegate {
 
         Task {
             defer { try? FileManager.default.removeItem(at: stagedURL) }
-            Self.sendBack(await Self.answer(request, isQueued: true) { request in
+            let context = await WatchConnectivityBridge.shared.voiceLocaleContext(for: request)
+            await Self.answer(request, isQueued: true, hear: { request in
                 await WatchVoiceTranscriptionService.shared.transcribeAudioFile(
                     at: stagedURL,
                     sessionId: request.sessionId,
                     localeHint: request.localeHint,
-                    purpose: request.purpose
+                    purpose: request.purpose,
+                    context: context
                 )
+            }, deliver: { response in
+                Self.sendBack(response)
             })
         }
     }
 
     /// Writes a recording down and does what it is for. Both take longer than iOS gives an app it has just woken.
+    /// Delivers the transcript response before pushing the updated snapshot so Watch settles the local
+    /// transcribing bubble and receives haptics before the companion snapshot confirms it.
     private nonisolated static func answer(
         _ request: WatchVoiceAudioRequest,
         isQueued: Bool,
-        hear: @escaping WatchVoiceInbox.Hear
-    ) async -> WatchVoiceTranscriptResponse {
+        hear: @escaping WatchVoiceInbox.Hear,
+        deliver: @Sendable (WatchVoiceTranscriptResponse) -> Void
+    ) async {
         await LaunchMotion.appWorks()
         #if canImport(UIKit) && os(iOS)
         let box = BackgroundTaskBox()
@@ -1100,11 +1163,17 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         defer { box.endIfNeeded() }
         #endif
         var response = await voiceInbox.receive(request, hear: hear) { command in
-            await WatchConnectivityBridge.shared.handleIncomingCommandAsync(command, deliveredViaQueuedTransfer: isQueued)
+            await WatchConnectivityBridge.shared.handleIncomingCommandAsync(
+                command,
+                deliveredViaQueuedTransfer: isQueued,
+                replyWillDeliverSnapshot: true
+            )
         }
+        let postReplySnapshot = response.commandAck?.updatedSnapshot
         // The lists come on their own. With them the answer could be too big for one message.
         response.commandAck?.updatedSnapshot = nil
-        return response
+        deliver(response)
+        await WatchConnectivityBridge.shared.pushPostReplySnapshot(postReplySnapshot)
     }
 
     /// An answer to a recording that came as a file. The Watch gets it later when it is out of reach now.

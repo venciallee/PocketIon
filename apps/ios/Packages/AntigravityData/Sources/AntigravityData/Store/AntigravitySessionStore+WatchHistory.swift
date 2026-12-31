@@ -19,7 +19,9 @@ extension AntigravitySessionStore {
                 isRetryingOutbox: retryingOutboxByCascadeId[cascadeId] != nil,
                 queuedReason: phoneOnline
                     ? PocketIonWords.whatOffline(hostName, language)
-                    : language.t("No network", "无网络")
+                    : language.t("No network", "无网络"),
+                followUpMessages: queuedMessages.filter { $0.cascadeId == cascadeId },
+                followUpQueuedReason: language.t("after this turn", "本轮结束后")
             ),
             voice: WatchStepVoice(isChinese: language == .zhHans, workspacePath: summary.workspaceUri),
             isLastTurnOpen: phase == .running || phase == .waitingApproval,

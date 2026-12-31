@@ -583,6 +583,61 @@ struct WatchReplyTests {
         #expect(fixture.store.sendReplyFromWatch("reply", to: fixture.cascadeId, messageId: "cmd-10"))
     }
 
+    @Test("A mid-turn Watch reply queued while the conversation is open on iPhone syncs back into Watch snapshots and detail")
+    func midTurnOpenConversationQueuesAndSyncsBackToWatch() async throws {
+        let fixture = await WatchSyncFixture(
+            steps: { cascadeId in
+                WatchSyncFixture.turns(3)(cascadeId) + [
+                    CascadeStep(cascadeId: cascadeId, stepIndex: 3, type: .generic, status: .inProgress, fallbackSummary: "tool"),
+                ]
+            },
+            status: .inProgress, loadsStepsOnPhone: true, phoneInBackground: false
+        )
+        fixture.store.selectCascade(fixture.cascadeId)
+        fixture.store.appearancePreferences.queuedMessageDeliveryStrategy = .whenIdle
+
+        var watchChangeCount = 0
+        fixture.store.onWatchCompanionStateDidChange = { _ in
+            watchChangeCount += 1
+        }
+
+        #expect(fixture.store.sendReplyFromWatch("太卡了吧", to: fixture.cascadeId, messageId: "cmd-open-1"))
+        // Duplicate delivery with the same command id must not enqueue a second copy.
+        #expect(fixture.store.sendReplyFromWatch("太卡了吧", to: fixture.cascadeId, messageId: "cmd-open-1"))
+
+        let queued = fixture.store.queuedMessages.filter { $0.cascadeId == fixture.cascadeId }
+        #expect(queued.count == 1)
+        #expect(queued.first?.text == "太卡了吧")
+        #expect(queued.first?.clientMessageId == "watch-cmd-open-1")
+        #expect(watchChangeCount >= 1)
+
+        // Both the Watch companion snapshot preview and full Watch detail must include the follow-up bubble.
+        let snapshot = WatchCompanionProjector.project(from: fixture.store)
+        let session = try #require(snapshot.sessions.first(where: { $0.cascadeId == fixture.cascadeId }))
+        #expect(session.recentMessages.last?.text == "太卡了吧")
+        #expect(session.recentMessages.last?.deliveryState == .queued)
+
+        let detail = try #require(WatchCompanionProjector.projectSessionDetail(cascadeId: fixture.cascadeId, from: fixture.store))
+        #expect(detail.recentMessages.last?.text == "太卡了吧")
+        #expect(detail.recentMessages.last?.deliveryState == .queued)
+    }
+
+    @Test("Voice context hint surfaces recent Chinese user messages for Watch transcription")
+    func voiceContextHintIncludesRecentChineseMessages() async {
+        let fixture = await WatchSyncFixture(
+            steps: { cascadeId in
+                [
+                    CascadeStep(cascadeId: cascadeId, stepIndex: 0, type: .userInput, status: .done, userInput: "现在输入有点卡顿，帮我看下原因"),
+                    CascadeStep(cascadeId: cascadeId, stepIndex: 1, type: .userInput, status: .done, userInput: "帮我检查一下输入延迟"),
+                ]
+            },
+            loadsStepsOnPhone: true
+        )
+        let hint = fixture.store.watchVoiceContextTextHint(for: fixture.cascadeId)
+        #expect(hint?.contains("输入延迟") == true)
+        #expect(VoiceLocaleResolver.inferLocaleTag(fromText: hint) == "zh-CN")
+    }
+
     @Test("Nothing is accepted for a conversation the iPhone does not have")
     func rejectsUnknown() async {
         let fixture = await WatchSyncFixture(steps: WatchSyncFixture.turns(4))

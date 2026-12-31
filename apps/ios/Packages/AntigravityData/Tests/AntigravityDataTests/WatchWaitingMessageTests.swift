@@ -121,6 +121,59 @@ struct WatchWaitingMessageTests {
         #expect(nothingWaits.firstWaitingId == nil && nothingWaits.openingId == "m1")
     }
 
+    // MARK: - Follow-up queue ("Sends after this turn")
+
+    @Test("Mid-turn follow-up messages appear last in page and preview, ordered by slot, and drop once sent")
+    func followUpMessages() throws {
+        var projector = WatchTranscriptProjector()
+        projector.delivery.followUpQueuedReason = "after this turn"
+        projector.delivery.followUpMessages = [
+            QueuedMessageItem(
+                id: "q2", cascadeId: "c", text: "Second follow-up",
+                createdAt: start.addingTimeInterval(360), slotOrder: 2, clientMessageId: "watch-cmd-2"
+            ),
+            QueuedMessageItem(
+                id: "q1", cascadeId: "c", text: "First follow-up",
+                createdAt: start.addingTimeInterval(300), slotOrder: 1, clientMessageId: "watch-cmd-1"
+            ),
+        ]
+
+        let page = try #require(projector.page(in: conversation, before: nil))
+        #expect(texts(page.messages) == ["Continue", "Done.", "And the docs?", "Written.", "First follow-up", "Second follow-up"])
+        let firstQueued = page.messages[4]
+        #expect(firstQueued.id == "followup-q1")
+        #expect(firstQueued.deliveryState == .queued)
+        #expect(firstQueued.queuedReason == "after this turn")
+        #expect(firstQueued.stepIndex == nil)
+
+        #expect(texts(projector.preview(of: conversation, count: 3)) == ["Written.", "First follow-up", "Second follow-up"])
+
+        // Earlier pages never include follow-up queued messages.
+        let earlier = try #require(projector.page(in: conversation, before: 42))
+        #expect(texts(earlier.messages) == ["Continue", "Done."])
+
+        // Once the server confirms the first follow-up as a real userInput step, only the remaining queued one stays.
+        var confirmed = own(44, "First follow-up", at: 6.5)
+        confirmed.clientMessageId = "watch-cmd-1"
+        let after = try #require(projector.page(in: conversation + [confirmed], before: nil))
+        #expect(texts(after.messages) == ["Continue", "Done.", "And the docs?", "Written.", "First follow-up", "Second follow-up"])
+        #expect(after.messages[4].stepIndex == 44 && after.messages[4].deliveryState == nil)
+        #expect(after.messages[5].id == "followup-q2" && after.messages[5].deliveryState == .queued)
+    }
+
+    @Test("A follow-up bubble from iPhone replaces the Watch's temporary sent echo without duplicating")
+    func followUpReplacesEcho() {
+        let echo = WatchChatBubbleItem(id: "sent-cmd-1", isUser: true, isVoiceInput: true, text: "太卡了吧")
+        let followUp = WatchChatBubbleItem(
+            id: "followup-q1", isUser: true, text: "太卡了吧",
+            deliveryState: .queued, queuedReason: "本轮结束后"
+        )
+        let open = WatchTranscript().applyingLatest(detail([message(0, "Hi", isUser: true), message(1, "Hello")]))
+            .appendingEcho(echo, at: start)
+        let merged = open.displayMessages(preview: [followUp], now: start)
+        #expect(merged.filter { $0.text == "太卡了吧" }.map(\.id) == ["followup-q1"])
+    }
+
     // MARK: - Too late
 
     @Test("Words that are 15 minutes old are not delivered anymore", arguments: [WatchRemoteCommandKind.sendVoiceReply, .createVoiceTask])

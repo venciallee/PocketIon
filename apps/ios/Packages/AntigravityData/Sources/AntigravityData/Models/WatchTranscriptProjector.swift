@@ -30,6 +30,8 @@ struct WatchTranscriptProjector {
         var failedSendText: String?
         var isRetryingOutbox = false
         var queuedReason = "No network"
+        var followUpMessages: [QueuedMessageItem] = []
+        var followUpQueuedReason = "after this turn"
     }
 
     var delivery = Delivery()
@@ -53,7 +55,10 @@ struct WatchTranscriptProjector {
             of: run, covering: start..<end, isLatest: before == nil,
             isFollowedByReply: Self.isReplyNext(in: ordered, from: end), limit: limit
         )
-        if before == nil { page.messages += waitingMessages(waiting, limit: TextLimit.chat.user) }
+        if before == nil {
+            page.messages += waitingMessages(waiting, limit: TextLimit.chat.user)
+                + followUpBubbles(sent: ordered, limit: TextLimit.chat.user)
+        }
         return page
     }
 
@@ -99,6 +104,43 @@ struct WatchTranscriptProjector {
             message.queuedReason = isFailed ? nil : delivery.queuedReason
             message.queuedAt = step.createdAt
             return message
+        }
+    }
+
+    /// Mid-turn follow-up messages waiting on iPhone/server for the active turn to finish.
+    private func followUpBubbles(sent: [CascadeStep], limit: Int) -> [WatchChatBubbleItem] {
+        guard !delivery.followUpMessages.isEmpty else { return [] }
+        let ordered = delivery.followUpMessages.sorted { lhs, rhs in
+            if lhs.slotOrder != rhs.slotOrder { return lhs.slotOrder < rhs.slotOrder }
+            return lhs.createdAt < rhs.createdAt
+        }
+        return ordered.compactMap { item in
+            let trimmedText = Self.trimmed(item.text)
+            guard trimmedText != nil || !item.attachments.isEmpty else { return nil }
+            let clientId = Self.trimmed(item.clientMessageId)
+            let alreadyInSent = sent.contains { step in
+                guard step.type == .userInput else { return false }
+                if let clientId, Self.trimmed(step.clientMessageId) == clientId { return true }
+                if let trimmedText, step.createdAt >= item.createdAt, Self.trimmed(step.userInput) == trimmedText {
+                    return true
+                }
+                return false
+            }
+            guard !alreadyInSent else { return nil }
+            let text = trimmedText ?? FailedSendSnapshot.filesOnlyPrompt(item.attachments)
+            let isCut = text.count > limit
+            let isLong = text.count > Self.shortReply || text.contains("\n")
+            return WatchChatBubbleItem(
+                id: "followup-\(item.id)",
+                isUser: true,
+                text: isCut ? String(text.prefix(limit)) + "…" : text,
+                deliveryState: .queued,
+                queuedReason: delivery.followUpQueuedReason,
+                queuedAt: item.createdAt,
+                isTruncated: isCut,
+                wordCount: isLong ? Self.wordCount(of: text) : nil,
+                lineCount: isLong ? text.split(separator: "\n", omittingEmptySubsequences: false).count : nil
+            )
         }
     }
 
@@ -153,9 +195,11 @@ struct WatchTranscriptProjector {
     /// Short last messages for a list row, shown until the open chat has its own page.
     func preview(of steps: [CascadeStep], count: Int) -> [WatchChatBubbleItem] {
         let (sent, waiting) = separatingWaiting(steps)
-        let recent = Self.lastTurns(count, of: CascadeStep.canonicalizeSteps(sent))
+        let ordered = CascadeStep.canonicalizeSteps(sent)
+        let recent = Self.lastTurns(count, of: ordered)
         let shown = (messages(in: recent, isLatest: true, text: .preview).messages
-            + waitingMessages(waiting, limit: TextLimit.preview.user)).suffix(count)
+            + waitingMessages(waiting, limit: TextLimit.preview.user)
+            + followUpBubbles(sent: ordered, limit: TextLimit.preview.user)).suffix(count)
         return shown.enumerated().map { index, message in
             var short = message
             short.rows = nil
