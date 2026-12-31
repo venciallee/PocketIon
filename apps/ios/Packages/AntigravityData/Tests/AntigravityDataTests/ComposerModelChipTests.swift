@@ -146,4 +146,97 @@ final class ComposerModelChipTests: XCTestCase {
             ComposerModelChipParts(modelName: "Gemini 4 Ultra Preview Extended", effortLabel: "高")
         )
     }
+
+    func testInlineSizingPolicyProposalWidthGuardsNonFiniteAndZeroProbes() {
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(nil))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(0))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(1))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(-24))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(.infinity))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(-.infinity))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedProposalWidth(.nan))
+
+        XCTAssertEqual(ComposerInlineSizingPolicy.resolvedProposalWidth(268), 268)
+        XCTAssertEqual(ComposerInlineSizingPolicy.resolvedProposalWidth(338), 338)
+    }
+
+    func testInlineSizingPolicyContainerWidthSyncAndSpeculativeProbes() {
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedContainerWidth(boundsWidth: 0, horizontalInsets: 0))
+        XCTAssertNil(ComposerInlineSizingPolicy.resolvedContainerWidth(boundsWidth: 12, horizontalInsets: 12))
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolvedContainerWidth(boundsWidth: 338, horizontalInsets: 0),
+            338
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolvedContainerWidth(boundsWidth: 338, horizontalInsets: 8),
+            330
+        )
+
+        // Drifted/narrow container widths (e.g. 0, 92, or pre-expansion 268) must resync to 338.
+        XCTAssertTrue(
+            ComposerInlineSizingPolicy.needsContainerWidthSync(
+                currentContainerWidth: 0,
+                targetContainerWidth: 338
+            )
+        )
+        XCTAssertTrue(
+            ComposerInlineSizingPolicy.needsContainerWidthSync(
+                currentContainerWidth: 92,
+                targetContainerWidth: 338
+            )
+        )
+        XCTAssertTrue(
+            ComposerInlineSizingPolicy.needsContainerWidthSync(
+                currentContainerWidth: 268,
+                targetContainerWidth: 338
+            )
+        )
+        XCTAssertTrue(
+            ComposerInlineSizingPolicy.needsContainerWidthSync(
+                currentContainerWidth: .nan,
+                targetContainerWidth: 338
+            )
+        )
+        // Matching width within 0.5pt skips redundant TextKit 2 invalidation on keystrokes.
+        XCTAssertFalse(
+            ComposerInlineSizingPolicy.needsContainerWidthSync(
+                currentContainerWidth: 337.7,
+                targetContainerWidth: 338
+            )
+        )
+
+        // Before initial layout (boundsWidth == 0), concrete proposals are not speculative.
+        XCTAssertFalse(
+            ComposerInlineSizingPolicy.isSpeculativeWidthProbe(probeWidth: 268, boundsWidth: 0)
+        )
+        // Matching bounds width is not speculative.
+        XCTAssertFalse(
+            ComposerInlineSizingPolicy.isSpeculativeWidthProbe(probeWidth: 338, boundsWidth: 338)
+        )
+        // Different probe width while already laid out is speculative and must restore textContainer.
+        XCTAssertTrue(
+            ComposerInlineSizingPolicy.isSpeculativeWidthProbe(probeWidth: 92, boundsWidth: 338)
+        )
+        XCTAssertTrue(
+            ComposerInlineSizingPolicy.isSpeculativeWidthProbe(probeWidth: 338, boundsWidth: 268)
+        )
+
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolvedLiveMeasurementWidth(boundsWidth: 338, fallbackWindowWidth: 402),
+            338
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolvedLiveMeasurementWidth(boundsWidth: 0, fallbackWindowWidth: 402),
+            306
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolvedLiveMeasurementWidth(boundsWidth: 0, fallbackWindowWidth: nil),
+            224
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolvedLiveMeasurementWidth(boundsWidth: 0, fallbackWindowWidth: 200),
+            180
+        )
+    }
 }
+

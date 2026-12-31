@@ -1137,6 +1137,7 @@ public struct ChatComposerView: View {
                     .padding(.vertical, PocketIonSpacing.s4)
             }
             composerTextField
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, PocketIonSpacing.s4)
                 .background(
                     RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
