@@ -170,3 +170,104 @@ struct CommandDangerTests {
         #expect(approval.question(.english) == "Allow access to file?")
     }
 }
+
+@Suite("Marks on the Watch's Home")
+struct WatchHomeMarkTests {
+    private let now = Date(timeIntervalSince1970: 1_780_000_000)
+
+    private func session(
+        _ status: WatchSessionStatus,
+        hasUnread: Bool = false,
+        recentMessages: [WatchChatBubbleItem] = []
+    ) -> WatchSessionSnapshot {
+        WatchSessionSnapshot(
+            cascadeId: "cas-1",
+            title: "Fix flaky test",
+            status: status,
+            hasUnread: hasUnread,
+            recentMessages: recentMessages
+        )
+    }
+
+    @Test("Connected rows always use the brand ring, with only the dot and spin showing state", arguments: [
+        (.waitingApproval, false, false, .amber),
+        (.running, false, true, nil),
+        (.error, true, false, .coral),
+        (.error, false, false, nil),
+        (.done, true, false, .emerald),
+        (.done, false, false, nil),
+        (.idle, true, false, .emerald),
+        (.idle, false, false, nil),
+    ] as [(WatchSessionStatus, Bool, Bool, PocketIonConversationState.Accent?)])
+    func connectedRows(
+        status: WatchSessionStatus,
+        hasUnread: Bool,
+        isSpinning: Bool,
+        dot: PocketIonConversationState.Accent?
+    ) {
+        let mark = WatchHomeMark.of(session(status, hasUnread: hasUnread), link: .ok)
+        #expect(!mark.isGrey)
+        #expect(mark.isSpinning == isSpinning)
+        #expect(mark.dot == dot)
+    }
+
+    @Test("Disconnected rows always turn grey and stop spinning while keeping status dots", arguments: [
+        WatchLinkState.phoneUnreachable,
+        .phoneNoNetwork,
+        .hostOffline(hostName: "MacBook Pro"),
+        .signInNeeded,
+    ])
+    func disconnectedRowsKeepAlignedGreyRings(link: WatchLinkState) {
+        let cases: [(WatchSessionStatus, Bool, PocketIonConversationState.Accent?)] = [
+            (.waitingApproval, false, .amber),
+            (.running, false, nil),
+            (.error, true, .coral),
+            (.error, false, nil),
+            (.done, true, .emerald),
+            (.done, false, nil),
+            (.idle, true, .emerald),
+            (.idle, false, nil),
+        ]
+        for (status, hasUnread, dot) in cases {
+            let mark = WatchHomeMark.of(session(status, hasUnread: hasUnread), link: link)
+            #expect(mark == WatchHomeMark(isGrey: true, isSpinning: false, dot: dot))
+        }
+    }
+
+    @Test("Queued new tasks and replies match offline ring and failure dot rules")
+    func queuedAndFailedDeliveries() {
+        func outgoing(_ stage: WatchOutgoingStage, isNewTask: Bool) -> WatchLocalQueuedMessage {
+            WatchLocalQueuedMessage(
+                commandId: "cmd-1",
+                cascadeId: "cas-1",
+                isNewTask: isNewTask,
+                title: "Retry budget",
+                text: "Add jitter",
+                createdAt: now,
+                stage: stage
+            )
+        }
+
+        #expect(WatchHomeMark.of(session(.idle), waiting: outgoing(.transcribing, isNewTask: true), link: .ok)
+            == WatchHomeMark(isGrey: false, isSpinning: true, dot: nil))
+        #expect(WatchHomeMark.of(session(.idle), waiting: outgoing(.starting, isNewTask: true), link: .ok)
+            == WatchHomeMark(isGrey: false, isSpinning: true, dot: nil))
+        #expect(WatchHomeMark.of(session(.idle), waiting: outgoing(.queued, isNewTask: true), link: .phoneUnreachable)
+            == WatchHomeMark(isGrey: true, isSpinning: false, dot: nil))
+        #expect(WatchHomeMark.of(session(.idle), waiting: outgoing(.notSent, isNewTask: true), link: .phoneUnreachable)
+            == WatchHomeMark(isGrey: true, isSpinning: false, dot: .coral))
+        #expect(WatchHomeMark.of(session(.idle), waiting: outgoing(.notSent, isNewTask: true), link: .ok)
+            == WatchHomeMark(isGrey: false, isSpinning: false, dot: .coral))
+
+        let queuedBubble = WatchChatBubbleItem(isUser: true, text: "Follow up", deliveryState: .queued)
+        #expect(WatchHomeMark.of(session(.running, recentMessages: [queuedBubble]), link: .ok)
+            == WatchHomeMark(isGrey: true, isSpinning: false, dot: nil))
+
+        let failedBubble = WatchChatBubbleItem(isUser: true, text: "Follow up", deliveryState: .failed)
+        #expect(WatchHomeMark.of(session(.done, recentMessages: [failedBubble]), link: .phoneUnreachable)
+            == WatchHomeMark(isGrey: true, isSpinning: false, dot: .coral))
+        #expect(WatchHomeMark.of(session(.done, recentMessages: [failedBubble]), link: .ok)
+            == WatchHomeMark(isGrey: false, isSpinning: false, dot: .coral))
+    }
+}
+

@@ -146,3 +146,61 @@ public extension WatchPlanProgress {
         return nil
     }
 }
+
+/// The mark of a row on the Watch's Home (`W01_SESSIONS`), matching `v2-watch-home`,
+/// `v2-watch-home-no-iphone`, `v2-watch-home-no-network`, and `v2-watch-home-host-offline`:
+/// - Live link (`isGrey == false`): blue-and-gold ring, spinning while running.
+/// - Broken link or queued message (`isGrey == true`): static grey ring.
+/// - Only the gap dot (`dot`) carries semantic status color (`amber` needs you, `coral` failed / not sent,
+///   `emerald` unread), and stays visible on a grey ring when disconnected.
+public struct WatchHomeMark: Equatable, Sendable {
+    public var isGrey: Bool
+    public var isSpinning: Bool
+    public var dot: PocketIonConversationState.Accent?
+
+    public init(
+        isGrey: Bool = false,
+        isSpinning: Bool = false,
+        dot: PocketIonConversationState.Accent? = nil
+    ) {
+        self.isGrey = isGrey
+        self.isSpinning = isSpinning
+        self.dot = dot
+    }
+}
+
+public extension WatchHomeMark {
+    static func of(
+        _ session: WatchSessionSnapshot,
+        waiting: WatchLocalQueuedMessage? = nil,
+        link: WatchLinkState
+    ) -> WatchHomeMark {
+        if let waiting {
+            switch waiting.stage {
+            case .transcribing, .starting:
+                return WatchHomeMark(isGrey: false, isSpinning: true)
+            case .queued, .notUnderstood:
+                if waiting.isNewTask {
+                    return WatchHomeMark(isGrey: true)
+                }
+            case .notSent:
+                if waiting.isNewTask {
+                    return WatchHomeMark(isGrey: !link.isOk, dot: .coral)
+                }
+            }
+        }
+
+        let hasFailedDelivery = waiting?.stage == .notSent || session.latestQueuedBubble?.deliveryState == .failed
+        if hasFailedDelivery {
+            return WatchHomeMark(isGrey: !link.isOk, isSpinning: false, dot: .coral)
+        }
+
+        let state = session.conversationState(isConnected: true)
+        let hasWaiting = waiting != nil || session.latestQueuedBubble != nil
+        if !link.isOk || hasWaiting {
+            return WatchHomeMark(isGrey: true, isSpinning: false, dot: state.accent)
+        }
+        return WatchHomeMark(isGrey: false, isSpinning: state == .running, dot: state.accent)
+    }
+}
+
