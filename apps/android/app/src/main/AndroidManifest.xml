@@ -58,9 +58,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="${pocketionGoogleNotebookLmRedirectScheme}"
-                    android:pathPrefix="/oauth2redirect" />
+                <data android:scheme="${pocketionGoogleNotebookLmRedirectScheme}" />
             </intent-filter>
             <!-- Remote Control QR deep link handoff from system camera (`https://antigravity.google.com/r/<uuid>`) -->
             <intent-filter>
