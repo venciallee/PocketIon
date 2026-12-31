@@ -1,12 +1,22 @@
 import SwiftUI
 import AntigravityData
+#if canImport(UserNotifications) && os(watchOS)
+import UserNotifications
+#endif
+#if canImport(WidgetKit) && os(watchOS)
+import WidgetKit
+#endif
 
 @main
 public struct PocketIonWatchApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = WatchAppStore()
 
-    public init() {}
+    public init() {
+        #if canImport(UserNotifications) && os(watchOS)
+        WatchNotificationDelegate.shared.install()
+        #endif
+    }
 
     public var body: some Scene {
         WindowGroup {
@@ -29,6 +39,16 @@ public struct PocketIonWatchApp: App {
                 .onOpenURL { url in
                     store.handleDeepLinkURL(url)
                 }
+                #if canImport(WidgetKit) && os(watchOS)
+                .onContinueUserActivity(NSUserActivityTypeLiveActivity) { activity in
+                    if let url = activity.webpageURL,
+                       let route = WatchDeepLinkRoute.parse(url: url) {
+                        store.handleDeepLinkRoute(route)
+                    } else {
+                        store.handleLiveActivityContinuation()
+                    }
+                }
+                #endif
         }
         .backgroundTask(.watchConnectivity) {
             await store.finishBackgroundDelivery()
@@ -42,6 +62,62 @@ public struct PocketIonWatchApp: App {
         #endif
     }
 }
+
+#if canImport(UserNotifications) && os(watchOS)
+/// Routes watchOS taps on mirrored iPhone notifications directly into the corresponding conversation or approval.
+@MainActor
+private final class WatchNotificationDelegate: NSObject {
+    static let shared = WatchNotificationDelegate()
+
+    private override init() {
+        super.init()
+    }
+
+    func install() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+}
+
+extension WatchNotificationDelegate: UNUserNotificationCenterDelegate {
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let content = response.notification.request.content
+        let route = WatchDeepLinkRoute.fromNotification(
+            userInfo: content.userInfo,
+            categoryIdentifier: content.categoryIdentifier,
+            actionIdentifier: response.actionIdentifier
+        )
+        let userText = (response as? UNTextInputNotificationResponse)?.userText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let route else { return }
+        await MainActor.run {
+            if let text = userText, !text.isEmpty {
+                switch route {
+                case .voiceReply(let cascadeId):
+                    WatchLaunchRouteCoordinator.shared.enqueueReply(cascadeId: cascadeId, text: text)
+                    return
+                case .newVoiceTask:
+                    WatchLaunchRouteCoordinator.shared.enqueueReply(cascadeId: "", text: text)
+                    return
+                default:
+                    break
+                }
+            }
+            WatchLaunchRouteCoordinator.shared.enqueue(route)
+        }
+    }
+}
+#endif
 
 /// Root navigation & sheet router hosting all Apple Watch companion screens (`W01`..`W08`).
 public struct WatchRootContainerView: View {

@@ -380,6 +380,9 @@ public enum WatchDeepLinkRoute: Equatable, Hashable, Sendable {
         }
     }
 
+    public static let defaultNotificationActionIdentifier = "com.apple.UNNotificationDefaultActionIdentifier"
+    public static let dismissNotificationActionIdentifier = "com.apple.UNNotificationDismissActionIdentifier"
+
     public static func parse(url: URL) -> WatchDeepLinkRoute? {
         guard let scheme = url.scheme?.lowercased(),
               scheme == WatchConnectivityCodec.complicationDeepLinkScheme
@@ -389,26 +392,48 @@ public enum WatchDeepLinkRoute: Equatable, Hashable, Sendable {
             return nil
         }
         let host = (url.host ?? "").lowercased()
-        let pathSegments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-        let firstArg = pathSegments.first?.removingPercentEncoding
+        let trimmedPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let fullArg = trimmedPath.isEmpty ? nil : trimmedPath
 
         switch host {
         case "voice", "new-voice", "dictate":
-            if let firstArg, !firstArg.isEmpty, firstArg.lowercased() != "new" {
-                return .voiceReply(cascadeId: firstArg)
+            if let fullArg, !fullArg.isEmpty, fullArg.lowercased() != "new" {
+                return .voiceReply(cascadeId: fullArg)
             }
             return .newVoiceTask
         case "approval", "approve":
-            return .approval(cascadeId: firstArg)
-        case "session", "cascade", "chat":
-            if let firstArg, !firstArg.isEmpty {
-                return .session(cascadeId: firstArg)
+            return .approval(cascadeId: fullArg)
+        case "session", "cascade", "c", "chat":
+            if let fullArg, !fullArg.isEmpty {
+                return .session(cascadeId: fullArg)
             }
             return .home
         case "devices":
             return .devices
         case "home", "agents", "":
             return .home
+        default:
+            return nil
+        }
+    }
+
+    /// Resolves the watchOS destination when the user taps a mirrored notification or quick-reply action.
+    public static func fromNotification(
+        userInfo: [AnyHashable: Any],
+        categoryIdentifier: String,
+        actionIdentifier: String
+    ) -> WatchDeepLinkRoute? {
+        guard actionIdentifier != dismissNotificationActionIdentifier else { return nil }
+        let cascadeId = (userInfo["cascadeId"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch actionIdentifier {
+        case WatchConnectivityCodec.replyVoiceActionIdentifier:
+            return cascadeId.isEmpty ? .newVoiceTask : .voiceReply(cascadeId: cascadeId)
+        case defaultNotificationActionIdentifier:
+            if categoryIdentifier == WatchConnectivityCodec.approvalNotificationCategory {
+                return .approval(cascadeId: cascadeId.isEmpty ? nil : cascadeId)
+            }
+            return cascadeId.isEmpty ? .home : .session(cascadeId: cascadeId)
         default:
             return nil
         }
@@ -1601,6 +1626,28 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
 
     private var unreadByCascadeId: [String: Bool] {
         Dictionary(sessions.map { ($0.cascadeId, $0.hasUnread) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Fallback destination when watchOS launches `PocketIonWatch` from a Live Activity via
+    /// `NSUserActivityTypeLiveActivity` without delivering a specific `widgetURL`.
+    public func liveActivityFallbackRoute() -> WatchDeepLinkRoute {
+        if let approval = activeApproval
+            ?? sessions.first(where: { $0.pendingApproval != nil })?.pendingApproval {
+            return .approval(cascadeId: approval.cascadeId)
+        }
+        if let waiting = sessions.first(where: { $0.status == .waitingApproval }) {
+            return .session(cascadeId: waiting.cascadeId)
+        }
+        if let running = sessions.first(where: { $0.status == .running }) {
+            return .session(cascadeId: running.cascadeId)
+        }
+        if let failed = sessions.first(where: { $0.status == .error && $0.hasUnread }) {
+            return .session(cascadeId: failed.cascadeId)
+        }
+        if let unread = sessions.first(where: { $0.hasUnread }) {
+            return .session(cascadeId: unread.cascadeId)
+        }
+        return .home
     }
 
     /// Compact signature of ONLY the fields rendered by `PocketIonStatusComplication` so

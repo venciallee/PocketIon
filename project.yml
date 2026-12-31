@@ -152,10 +152,12 @@ targets:
           - CFBundleURLName: com.thousandtimes.pocketion.watch.deeplink
             CFBundleURLSchemes:
               - pocketion-watch
+              - pocketion
         ITSAppUsesNonExemptEncryption: false
         WKApplication: true
         WKCompanionAppBundleIdentifier: "$(ANTIGRAVITY_BUNDLE_PREFIX)"
         WKRunsIndependentlyOfCompanionApp: true
+        WKSupportsLiveActivityLaunchAttributeTypes: []
     settings:
       base:
         PRODUCT_NAME: PocketIonWatch
