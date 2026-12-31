@@ -305,7 +305,7 @@ extension WatchAppStore {
             return notHeard(message, .other)
         }
         let session = WCSession.default
-        let isReachable = session.activationState == .activated && session.isReachable
+        let isReachable = session.activationState == .activated && (session.isReachable || isPhoneReachable)
         guard WatchVoiceDelivery.pick(byteCount: sound.count, isReachable: isReachable) == .message else {
             return sendFile(message)
         }
@@ -324,6 +324,7 @@ extension WatchAppStore {
             replyHandler: { [weak self] reply in
                 let response = WatchConnectivityCodec.decodeVoiceTranscriptResponsePayload(reply)
                 Task { @MainActor [weak self] in
+                    self?.recordLivePhoneContact()
                     self?.receive(response ?? WatchVoiceTranscriptResponse(
                         sessionId: message.id, committedText: "", commandAck: WatchCommandAck(accepted: false), failure: .other
                     ))

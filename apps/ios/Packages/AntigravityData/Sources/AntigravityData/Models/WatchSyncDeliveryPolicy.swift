@@ -82,22 +82,60 @@ public enum WatchSyncDeliveryPolicy {
         }
     }
 
+    /// Grace window during which a recent successful live Watch<->iPhone exchange keeps effective
+    /// reachability `true` even when `WCSession.isReachable` lags `false` on watchOS.
+    public static let liveContactReachabilityGraceInterval: TimeInterval = 20.0
+    /// Minimum cooldown between automatic unreachable wake probes while the Watch app is active.
+    public static let unreachableProbeCooldownInterval: TimeInterval = 15.0
+
+    /// Resolves effective Watch<->iPhone reachability without letting stale `WCSession.isReachable == false`
+    /// ticks immediately overwrite a just-completed live exchange.
+    public static func resolveEffectivePhoneReachable(
+        sessionReachable: Bool,
+        isCompanionAppInstalled: Bool,
+        needsUnlockAfterReboot: Bool,
+        lastLiveContactAt: Date?,
+        now: Date = Date()
+    ) -> Bool {
+        if sessionReachable {
+            return true
+        }
+        guard isCompanionAppInstalled, !needsUnlockAfterReboot, let lastLiveContactAt else {
+            return false
+        }
+        let elapsed = now.timeIntervalSince(lastLiveContactAt)
+        return elapsed >= 0 && elapsed < liveContactReachabilityGraceInterval
+    }
+
+    /// Returns true when the Watch may send a rate-limited wake probe while `isReachable` is `false`.
+    public static func shouldProbeWhenUnreachable(
+        isCompanionAppInstalled: Bool,
+        needsUnlockAfterReboot: Bool,
+        lastProbeAt: Date,
+        now: Date = Date()
+    ) -> Bool {
+        guard isCompanionAppInstalled, !needsUnlockAfterReboot else { return false }
+        return remaining(of: unreachableProbeCooldownInterval, since: lastProbeAt, now: now) <= 0
+    }
+
     /// Decides whether the Watch should attempt a live `sendMessage` refresh (and whether to queue
     /// a coalesced `transferUserInfo` wake fallback if `sendMessage` fails).
     ///
     /// On watchOS, `WCSession.isReachable` can lag behind actual connectivity or stay `false` while
     /// the companion iOS app is suspended or freshly installed, whereas `sendMessage` wakes the iOS
-    /// app in the background. Explicit user taps (`Sync now`) and first-sync attempts while the
-    /// companion is installed therefore still attempt live delivery instead of failing immediately.
+    /// app in the background. Explicit user taps (`Sync now`), first-sync attempts, and rate-limited
+    /// foreground wake probes while the companion is installed therefore still attempt live delivery
+    /// instead of failing immediately.
     public static func decideWatchRefresh(
         isReachable: Bool,
         isCompanionAppInstalled: Bool,
         hasSyncedFromPhone: Bool,
-        userInitiated: Bool
+        userInitiated: Bool,
+        allowUnreachableProbe: Bool = false
     ) -> RefreshDecision {
         let shouldAttemptLive = isReachable
             || userInitiated
-            || (!hasSyncedFromPhone && isCompanionAppInstalled)
+            || (isCompanionAppInstalled && (!hasSyncedFromPhone || allowUnreachableProbe))
         let shouldQueueFallback = shouldAttemptLive && isCompanionAppInstalled
         return RefreshDecision(
             shouldAttemptLiveMessage: shouldAttemptLive,

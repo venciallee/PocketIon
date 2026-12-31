@@ -5,6 +5,7 @@ import SwiftUI
 public struct WatchDevicesView: View {
     @Environment(PageNow.self) private var pageNow: PageNow?
     @Environment(\.watchLanguage) private var language
+    @Environment(\.dismiss) private var dismiss
     public let store: WatchAppStore
     public let onBack: () -> Void
 
@@ -24,6 +25,14 @@ public struct WatchDevicesView: View {
 
     private var link: WatchLinkState { store.homeLinkState }
 
+    private func handleBack() {
+        let hadPath = !store.navigationPath.isEmpty
+        onBack()
+        if !hadPath {
+            dismiss()
+        }
+    }
+
     public var body: some View {
         WatchFrame(title: "PocketIon", controlRow: {
             HStack(spacing: 0) {
@@ -31,16 +40,17 @@ public struct WatchDevicesView: View {
                     systemName: "chevron.left",
                     accessibilityLabel: PocketIonWords.back(language),
                     accessibilityId: "watch.devices.back",
-                    action: onBack
+                    action: handleBack
                 )
+                .zIndex(1)
                 Text(PocketIonWords.computers(language))
                     .watchFont(.act, weight: .semibold)
                     .foregroundStyle(WatchTheme.ink)
                     .lineLimit(1)
                     .padding(.leading, Size.titleGap)
-                    .frame(height: WatchMetrics.control, alignment: .leading)
-                    .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
-                    .onTapGesture(perform: onBack)
+                    .frame(maxWidth: .infinity, minHeight: WatchMetrics.touchTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: handleBack)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("watch.devices.title")
             }
@@ -57,6 +67,11 @@ public struct WatchDevicesView: View {
             }
             .padding(.horizontal, WatchMetrics.shapeEdge)
         })
+        .onAppear {
+            if link.isPhoneLevelBreak {
+                store.requestRefreshFromPhone(userInitiated: false, allowUnreachableProbe: true)
+            }
+        }
     }
 
     private func ago(_ style: PocketIonTime.Style) -> String? {
@@ -67,7 +82,9 @@ public struct WatchDevicesView: View {
         let help = link.helpWords(language) ?? ""
         // How old the rows below are matters only when nothing newer can come.
         let age = link == .phoneUnreachable ? ago(.line).map { PocketIonWords.lastSynced($0, language) } : nil
-        return WatchCard {
+        return Button {
+            store.requestRefreshFromPhone(userInitiated: true)
+        } label: {
             VStack(alignment: .leading, spacing: WatchMetrics.pair) {
                 HStack(spacing: 7) {
                     if let symbol = link.topChipSymbolName {
@@ -85,9 +102,14 @@ public struct WatchDevicesView: View {
                     .watchFont(.glance)
                     .foregroundStyle(WatchTheme.soft)
                     .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
             }
+            .padding(.horizontal, WatchMetrics.padding)
+            .padding(.vertical, WatchMetrics.padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(WatchPlatterButtonStyle(cornerRadius: WatchMetrics.platterCorner))
+        .accessibilityHint(PocketIonWords.syncNow(language))
         .accessibilityIdentifier("watch.devices.diagnosticCard")
     }
 

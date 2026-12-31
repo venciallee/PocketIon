@@ -104,6 +104,7 @@ public struct WatchApprovalNotificationView: View {
                     systemName: "xmark",
                     iconSize: 13,
                     iconWeight: .semibold,
+                    expandsTouchTarget: false,
                     accessibilityLabel: PocketIonWords.close(language),
                     accessibilityId: "watch.nav.back",
                     action: onDismiss
@@ -116,7 +117,11 @@ public struct WatchApprovalNotificationView: View {
         .watchBackdrop()
         .ignoresSafeArea(.container, edges: .all)
         .navigationBarBackButtonHidden(true)
+        #if os(watchOS) || os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #else
         .toolbar(.hidden, for: .automatic)
+        #endif
     }
 
     @ViewBuilder

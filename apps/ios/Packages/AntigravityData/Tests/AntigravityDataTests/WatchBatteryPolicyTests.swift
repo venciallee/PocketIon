@@ -258,11 +258,93 @@ import Testing
     @Test("Leading-edge horizontal right swipe pops back, while scrolls, taps, and mid-screen drags do not")
     func edgeSwipeBackPolicy() {
         #expect(WatchEdgeSwipeBackPolicy.shouldPop(startX: 8, dx: 48, dy: 6, predictedDx: 64))
-        #expect(WatchEdgeSwipeBackPolicy.shouldPop(startX: 32, dx: 36, dy: -20, predictedDx: 44))
-        #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 48, dx: 80, dy: 0, predictedDx: 100), "Must start near leading edge")
+        #expect(WatchEdgeSwipeBackPolicy.shouldPop(startX: 40, dx: 36, dy: -20, predictedDx: 44))
+        #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 56, dx: 80, dy: 0, predictedDx: 100), "Must start near leading edge")
         #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: 40, dy: 45, predictedDx: 55), "Vertical scroll must not pop")
         #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: 20, dy: 0, predictedDx: 28), "Short jitter must not pop")
         #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: -50, dy: 0, predictedDx: -60), "Leftward drag must not pop")
+    }
+
+    @Test("Recent live Watch<->iPhone contact holds reachability across stale isReachable == false ticks until grace expires")
+    func liveContactGracePreventsStaleUnreachableFlip() {
+        let grace = WatchSyncDeliveryPolicy.liveContactReachabilityGraceInterval
+        #expect(WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: true,
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastLiveContactAt: nil,
+            now: now
+        ))
+        #expect(WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: false,
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastLiveContactAt: now.addingTimeInterval(-4),
+            now: now
+        ))
+        #expect(!WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: false,
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastLiveContactAt: now.addingTimeInterval(-grace),
+            now: now
+        ))
+        #expect(!WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: false,
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastLiveContactAt: now.addingTimeInterval(5),
+            now: now
+        ), "Future timestamp must not grant an infinite grace window")
+        #expect(!WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: false,
+            isCompanionAppInstalled: false,
+            needsUnlockAfterReboot: false,
+            lastLiveContactAt: now.addingTimeInterval(-2),
+            now: now
+        ))
+        #expect(!WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: false,
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: true,
+            lastLiveContactAt: now.addingTimeInterval(-2),
+            now: now
+        ))
+    }
+
+    @Test("Unreachable wake probes are rate-limited and gated on companion installation and unlock")
+    func unreachableProbeCooldownAndGating() {
+        let cooldown = WatchSyncDeliveryPolicy.unreachableProbeCooldownInterval
+        #expect(WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastProbeAt: .distantPast,
+            now: now
+        ))
+        #expect(!WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastProbeAt: now.addingTimeInterval(-(cooldown - 1)),
+            now: now
+        ))
+        #expect(WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: false,
+            lastProbeAt: now.addingTimeInterval(-cooldown),
+            now: now
+        ))
+        #expect(!WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+            isCompanionAppInstalled: false,
+            needsUnlockAfterReboot: false,
+            lastProbeAt: .distantPast,
+            now: now
+        ))
+        #expect(!WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+            isCompanionAppInstalled: true,
+            needsUnlockAfterReboot: true,
+            lastProbeAt: .distantPast,
+            now: now
+        ))
     }
 
     @Test("Sync now always attempts live sendMessage even when isReachable lags false")
@@ -286,7 +368,7 @@ import Testing
         #expect(!uninstalledUnreachable.shouldQueueUserInfoFallbackOnFailure)
     }
 
-    @Test("Automatic refresh wakes iPhone before first sync when installed, then respects reachability")
+    @Test("Automatic refresh wakes iPhone before first sync or when probing, otherwise respects reachability")
     func automaticRefreshWakesOnceBeforeFirstSyncThenRespectsReachability() {
         let firstSyncInstalled = WatchSyncDeliveryPolicy.decideWatchRefresh(
             isReachable: false,
@@ -314,6 +396,26 @@ import Testing
         )
         #expect(!syncedUnreachable.shouldAttemptLiveMessage)
         #expect(!syncedUnreachable.shouldQueueUserInfoFallbackOnFailure)
+
+        let syncedUnreachableProbe = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: true,
+            hasSyncedFromPhone: true,
+            userInitiated: false,
+            allowUnreachableProbe: true
+        )
+        #expect(syncedUnreachableProbe.shouldAttemptLiveMessage)
+        #expect(syncedUnreachableProbe.shouldQueueUserInfoFallbackOnFailure)
+
+        let syncedUninstalledProbe = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: false,
+            isCompanionAppInstalled: false,
+            hasSyncedFromPhone: true,
+            userInitiated: false,
+            allowUnreachableProbe: true
+        )
+        #expect(!syncedUninstalledProbe.shouldAttemptLiveMessage)
+        #expect(!syncedUninstalledProbe.shouldQueueUserInfoFallbackOnFailure)
 
         let syncedReachable = WatchSyncDeliveryPolicy.decideWatchRefresh(
             isReachable: true,
