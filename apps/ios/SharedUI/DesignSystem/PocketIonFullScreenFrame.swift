@@ -255,23 +255,15 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
         }
     }
 
-    /// Centered on screen whenever it fits without truncating; if trailing buttons are wider than the
-    /// leading button and a long title would truncate, centers within the actual space between buttons.
+    /// Always centered on screen using symmetric clearance matching the wider side's buttons.
     private var titles: some View {
         let leadingClearance = PocketIonSpec.Button.bar + PocketIonSpec.Distance.inline
         let trailingClearance = buttonsWidth > 0 ? buttonsWidth + PocketIonSpec.Distance.inline : 0
         let symmetricClearance = max(leadingClearance, trailingClearance)
 
-        return ViewThatFits(in: .horizontal) {
-            titleStack
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, symmetricClearance)
-            titleStack
-                .frame(maxWidth: .infinity)
-                .padding(.leading, leadingClearance)
-                .padding(.trailing, trailingClearance)
-        }
-        .accessibilityElement(children: .contain)
+        return titleStack
+            .padding(.horizontal, symmetricClearance)
+            .accessibilityElement(children: .contain)
     }
 
     private var titleStack: some View {

@@ -267,6 +267,10 @@ class PopupPartsUiTest {
         listOf(close, share).forEach { it.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp) }
         assertTrue(boundsOf("frame-close").right <= boundsOf("frame-title").left)
         assertTrue(boundsOf("frame-title").right <= boundsOf("frame-share").left)
+        val frame = boundsOf("frame")
+        val title = boundsOf("frame-title")
+        val frameCenter = (frame.left + frame.right) / 2
+        assertEquals(frameCenter.value, ((title.left + title.right) / 2).value, 0.6f)
 
         share.performClick()
         close.performClick()
@@ -274,6 +278,30 @@ class PopupPartsUiTest {
         composeRule.waitForIdle()
         assertEquals(1, shares)
         assertEquals(1, closes)
+    }
+
+    @Test
+    fun `the frame keeps a long title and subtitle centered when no trailing action is shown`() {
+        show {
+            PocketIonFullScreenFrame(
+                title = "ChatCloudOfflineStateTest.kt",
+                subtitle = "Kotlin · workstation-local-development-server",
+                onClose = { closes += 1 },
+                closeTag = "frame-close",
+                titleTag = "frame-title",
+                containerTag = "frame",
+                content = { bars -> Box(Modifier.fillMaxSize().padding(bars)) { Text("Loading") } },
+            )
+        }
+        val frame = boundsOf("frame")
+        val close = boundsOf("frame-close")
+        val title = boundsOf("frame-title")
+        val subtitle = composeRule.onNodeWithText("Kotlin · workstation-local-development-server").getUnclippedBoundsInRoot()
+        val frameCenter = (frame.left + frame.right) / 2
+        assertEquals(frameCenter.value, ((title.left + title.right) / 2).value, 0.6f)
+        assertEquals(frameCenter.value, ((subtitle.left + subtitle.right) / 2).value, 0.6f)
+        assertTrue(title.left >= close.right)
+        assertTrue(subtitle.left >= close.right)
     }
 
     @Test

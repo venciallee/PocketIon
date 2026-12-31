@@ -139,6 +139,7 @@ fun PocketIonFullScreenFrame(
                         titleOverflow = titleOverflow,
                         titleColor = if (dark) Color.White else style.colors.inkReading,
                         subtitleColor = if (dark) Color.White.copy(alpha = 0.62f) else style.colors.inkSecondary,
+                        centerTitle = true,
                         modifier = Modifier.pullDown(pull).statusBarsPadding(),
                         navigationIcon = {
                             PocketIonFrameButton(
