@@ -691,11 +691,14 @@ class RunningStatusAntigravityParityTest {
                 userInitiated = false,
             )
 
-            val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 5_000L
-            while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline) {
-                val peerSummary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cid-peer-stuck" }
-                if (peerSummary != null && !peerSummary.isBackgroundWorking) break
-                kotlinx.coroutines.delay(30L)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 5_000L
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline) {
+                    val peerSummary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cid-peer-stuck" }
+                    val verifiedAt = coordinator.hostSyncHealthTracker.snapshot(peerId).lastSummaryVerifiedAt
+                    if (peerSummary != null && !peerSummary.isBackgroundWorking && verifiedAt != null) break
+                    kotlinx.coroutines.delay(30L)
+                }
             }
 
             assertTrue(
