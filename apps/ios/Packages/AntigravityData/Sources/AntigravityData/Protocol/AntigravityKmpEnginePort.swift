@@ -657,6 +657,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> Bool
 
+    func reapOrphanedServerQueuedMessages(
+        cascadeId: String,
+        clientMessageId: String?,
+        text: String,
+        attachmentCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> Int
+
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async throws
 
     func syncSelectedHostScope(_ scope: AgentsHostFilterScope)
@@ -1953,5 +1962,16 @@ public extension AntigravityKmpEnginePort {
         instanceUuidOverride: String?
     ) async throws -> Bool {
         false
+    }
+
+    func reapOrphanedServerQueuedMessages(
+        cascadeId: String,
+        clientMessageId: String?,
+        text: String,
+        attachmentCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> Int {
+        0
     }
 }

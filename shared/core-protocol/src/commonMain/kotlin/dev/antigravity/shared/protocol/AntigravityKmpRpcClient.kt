@@ -3243,8 +3243,19 @@ public class AntigravityKmpRpcClient(
         body: JsonObject,
         instanceUuidOverride: String?,
     ): JsonObject? {
+        val isWhenIdleSend = method == "SendUserCascadeMessage" &&
+            ((body["deliveryStrategy"] as? JsonPrimitive)?.contentOrNull == MessageDeliveryStrategy.WHEN_IDLE.protoWireName ||
+                (body["delivery_strategy"] as? JsonPrimitive)?.contentOrNull == MessageDeliveryStrategy.WHEN_IDLE.protoWireName)
         val unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(errorMessage)
         if (unknownField != null) {
+            val isDeliveryStrategyKey = unknownField.equals("deliveryStrategy", ignoreCase = true) ||
+                unknownField.equals("delivery_strategy", ignoreCase = true)
+            if (isWhenIdleSend && isDeliveryStrategyKey) {
+                mutateCapabilityProfile(instanceUuidOverride) { p ->
+                    p.recordStrippedField(unknownField, forMethod = method)
+                }
+                return null
+            }
             val (updated, removed) = ProtocolCompatibilityEngine.recursivelyRemoveField(unknownField, body)
             if (removed) {
                 mutateCapabilityProfile(instanceUuidOverride) { p ->
@@ -3255,6 +3266,12 @@ public class AntigravityKmpRpcClient(
         }
         val invalidEnum = ProtocolCompatibilityEngine.extractInvalidEnumValue(errorMessage)
         if (invalidEnum != null) {
+            if (isWhenIdleSend && invalidEnum.equals(MessageDeliveryStrategy.WHEN_IDLE.protoWireName, ignoreCase = true)) {
+                mutateCapabilityProfile(instanceUuidOverride) { p ->
+                    p.recordStrippedField("deliveryStrategy", forMethod = method)
+                }
+                return null
+            }
             val replacement = ProtocolCompatibilityEngine.downgradedEnumReplacement(invalidEnum)
             if (replacement != null) {
                 val (updated, replaced) = ProtocolCompatibilityEngine.recursivelyReplaceEnumValue(
@@ -3274,6 +3291,10 @@ public class AntigravityKmpRpcClient(
                 body = body,
             )
             if (removedKeys.isNotEmpty()) {
+                val strippedDeliveryStrategy = isWhenIdleSend && removedKeys.any {
+                    it.equals("deliveryStrategy", ignoreCase = true) ||
+                        it.equals("delivery_strategy", ignoreCase = true)
+                }
                 mutateCapabilityProfile(instanceUuidOverride) { p ->
                     var next = p
                     for (key in removedKeys) {
@@ -3281,6 +3302,7 @@ public class AntigravityKmpRpcClient(
                     }
                     next
                 }
+                if (strippedDeliveryStrategy) return null
                 return strippedBody
             }
         }
@@ -17864,7 +17886,7 @@ public class AntigravityKmpRpcClient(
                             attachments = attachments,
                             modelId = null,
                             isModelAlias = false,
-                            deliveryStrategy = 0,
+                            deliveryStrategy = if (deliveryStrategy == MessageDeliveryStrategy.WHEN_IDLE) deliveryStrategy.protoInt else 0,
                             // Preserve stable clientMessageId across compatibility fallback so
                             // upstream deduplication / reconciliation keeps the same message ID.
                             clientMessageId = resolvedClientMessageId,
@@ -18032,6 +18054,15 @@ public class AntigravityKmpRpcClient(
             targetUuid: String?,
             allowCrossHostFailover: Boolean,
         ) {
+            if (deliveryStrategy == MessageDeliveryStrategy.WHEN_IDLE) {
+                val stripped = capabilityProfile(targetUuid).strippedFieldsByMethod["SendUserCascadeMessage"].orEmpty()
+                if ("deliveryStrategy" in stripped || "delivery_strategy" in stripped) {
+                    throw AntigravityRpcError.HttpError(
+                        400,
+                        "Host does not support MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE",
+                    )
+                }
+            }
             val learnedCloudField = if (isRemoteCloud) preferredLearnedCloudSendField(targetUuid) else null
             val initialBody = learnedCloudField?.jsonKey?.let { key ->
                 JsonObject(baseBody.toMutableMap().apply {

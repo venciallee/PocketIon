@@ -331,4 +331,158 @@ final class ServerSyncedSteerAndQueueTests: XCTestCase {
         XCTAssertEqual(restored.map(\.text), ["Step one", "Step two"])
         XCTAssertTrue(restored.allSatisfy(\.isCloud))
     }
+
+    func testUnsendBeforeEchoSurvivesEmptyFramesSuppressesSteerAndDeletesLateEchoWithoutClientId() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketIonUnsendRaceTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let engine = RecordingQueueEngine()
+        let sendExp = expectation(description: "WHEN_IDLE sent to server")
+        let deleteExp = expectation(description: "Late echo deleted via DeleteAgentMessage")
+        await engine.setCallbacks(
+            onSendQueued: { sendExp.fulfill() },
+            onDeleteMessage: { deleteExp.fulfill() }
+        )
+
+        let cid = "srv-ios-unsend-race-1"
+        let otherCid = "srv-ios-other-2"
+        let host = RemoteHostInstance(
+            instanceId: "lan-dev-box",
+            hostname: "DevBox",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42101")!
+        )
+        let store = AntigravitySessionStore(activeHost: host, projectionStore: projectionStore, kmpEngine: engine)
+        store.isVerificationMode = false
+        store.hasPairedBackend = false
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(cascadeId: cid, title: "Active", workspaceUri: "file:///Users/dev/demo", status: .inProgress, stepCount: 1)
+        ]
+        store.activeCascadeId = cid
+
+        store.enqueueFollowUpMessage("输入框残影是什么问题")
+        await fulfillment(of: [sendExp], timeout: 3.0)
+        guard let queuedId = store.queuedMessages.first?.id else {
+            return XCTFail("Expected queued item")
+        }
+
+        // User unsends BEFORE server echoes serverMessageId
+        store.unsendQueuedMessage(id: queuedId)
+        XCTAssertTrue(store.queuedMessages.isEmpty)
+
+        // Intervening empty frame for same cascade and frame for another cascade must NOT wipe pending deletion
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [],
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: false,
+                pendingAgentMessages: [],
+                hasPendingAgentMessagesUpdate: true
+            )
+        )
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: otherCid,
+                steps: [],
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: false,
+                pendingAgentMessages: [],
+                hasPendingAgentMessagesUpdate: true
+            )
+        )
+
+        // Late server echo arrives WITHOUT clientMessageId and classified as NEXT_INVOCATION (Steer):
+        // must be suppressed from both timeline Steer projection and queued list, and deleted on server.
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [
+                    CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "为啥 Apple Watch 还没连上"),
+                ],
+                totalLength: 1,
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: true,
+                pendingAgentMessages: [
+                    PendingAgentMessage(
+                        id: "srv-late-echo-ios-99",
+                        cascadeId: cid,
+                        text: "输入框残影是什么问题",
+                        deliveryStrategy: .nextInvocation,
+                        clientMessageId: nil
+                    ),
+                ],
+                hasPendingAgentMessagesUpdate: true
+            )
+        )
+
+        XCTAssertTrue(store.queuedMessages.isEmpty)
+        XCTAssertTrue((store.serverPendingSteersByCascadeId[cid] ?? []).isEmpty)
+        XCTAssertEqual((store.stepsByCascadeId[cid] ?? []).count, 1)
+
+        await fulfillment(of: [deleteExp], timeout: 3.0)
+        let deleted = await engine.deletedMessages
+        XCTAssertEqual(deleted.map(\.messageId), ["srv-late-echo-ios-99"])
+    }
+
+    func testDeliberateIdenticalRequeueAfterUnsendIsNotFalselyDeleted() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketIonRequeueSameTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let engine = RecordingQueueEngine()
+        let firstSendExp = expectation(description: "First WHEN_IDLE send")
+        let secondSendExp = expectation(description: "Second WHEN_IDLE send")
+        await engine.setCallbacks(onSendQueued: { firstSendExp.fulfill() }, onDeleteMessage: nil)
+
+        let cid = "srv-ios-requeue-same-1"
+        let host = RemoteHostInstance(
+            instanceId: "lan-dev-box",
+            hostname: "DevBox",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42101")!
+        )
+        let store = AntigravitySessionStore(activeHost: host, projectionStore: projectionStore, kmpEngine: engine)
+        store.isVerificationMode = false
+        store.hasPairedBackend = false
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(cascadeId: cid, title: "Active", workspaceUri: "file:///Users/dev/demo", status: .inProgress, stepCount: 1)
+        ]
+        store.activeCascadeId = cid
+
+        store.enqueueFollowUpMessage("Run lint")
+        await fulfillment(of: [firstSendExp], timeout: 3.0)
+        guard let firstId = store.queuedMessages.first?.id else { return XCTFail("Expected first queued item") }
+        store.unsendQueuedMessage(id: firstId)
+
+        // Deliberately queue identical text again
+        await engine.setCallbacks(onSendQueued: { secondSendExp.fulfill() }, onDeleteMessage: nil)
+        store.enqueueFollowUpMessage("Run lint")
+        await fulfillment(of: [secondSendExp], timeout: 3.0)
+        guard let secondId = store.queuedMessages.first?.id else { return XCTFail("Expected second queued item") }
+
+        let visible = store.reconcilePendingAgentMessages(
+            for: cid,
+            serverMessages: [
+                PendingAgentMessage(
+                    id: "srv-second-ios-1",
+                    cascadeId: cid,
+                    text: "Run lint",
+                    deliveryStrategy: .whenIdle,
+                    clientMessageId: nil
+                ),
+            ]
+        )
+        XCTAssertEqual(visible.count, 1)
+        XCTAssertEqual(store.queuedMessages.count, 1)
+        XCTAssertEqual(store.queuedMessages[0].id, secondId)
+        XCTAssertEqual(store.queuedMessages[0].serverMessageId, "srv-second-ios-1")
+        let deleted = await engine.deletedMessages
+        XCTAssertTrue(deleted.isEmpty)
+    }
 }

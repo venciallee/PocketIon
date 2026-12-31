@@ -1907,9 +1907,16 @@ extension AntigravitySessionStore {
         syncedStepsMarkerByCascadeId.removeAll()
         pendingOptimisticTurnsByCascadeId.removeAll()
         serverPendingSteersByCascadeId.removeAll()
+        for task in inFlightServerQueueTasks.values {
+            task.cancel()
+        }
+        inFlightServerQueueTasks.removeAll()
         inFlightServerQueueIds.removeAll()
-        pendingDeletedServerQueueIds.removeAll()
-        pendingDeletedClientQueueIds.removeAll()
+        for task in orphanQueueReapTasksByCascadeId.values {
+            task.cancel()
+        }
+        orphanQueueReapTasksByCascadeId.removeAll()
+        pendingDeletedQueuedByCascadeId.removeAll()
         heldForEditServerQueueIdsByCascadeId.removeAll()
         for task in queueServerMutationTaskByCascadeId.values {
             task.cancel()

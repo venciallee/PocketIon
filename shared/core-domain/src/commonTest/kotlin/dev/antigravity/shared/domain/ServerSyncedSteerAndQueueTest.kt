@@ -571,4 +571,166 @@ class ServerSyncedSteerAndQueueTest {
             coordScope.cancel()
         }
     }
+
+    @Test
+    fun unsendBeforeServerEchoSurvivesInterveningEmptyFramesAndCrossCascadeUpdatesAndDeletesLateEchoWithoutClientId() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val cid = "srv-conv-unsend-race-1"
+        val otherCid = "srv-conv-other-2"
+        val rpcMutex = Mutex()
+        val deletedIds = mutableListOf<String>()
+        val sentWhenIdle = CompletableDeferred<Unit>()
+        val deletedLateEcho = CompletableDeferred<Unit>()
+
+        val (coord, coordScope) = makeConnectedCoordinator(storage) { method, body ->
+            if (method == "SendUserCascadeMessage" && body.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")) {
+                sentWhenIdle.complete(Unit)
+            }
+            if (method == "DeleteAgentMessage") {
+                val msgId = Json.parseToJsonElement(body).jsonObject["messageId"]?.jsonPrimitive?.content.orEmpty()
+                rpcMutex.withLock { deletedIds.add(msgId) }
+                if (msgId == "srv-late-echo-99") {
+                    deletedLateEcho.complete(Unit)
+                }
+            }
+        }
+        try {
+            coord.connectDirectLan(
+                endpointUrlString = "http://127.0.0.1:42101",
+                csrfToken = "csrf-123",
+                hostName = "DevBox",
+            )
+            coord.conversationSyncStore.upsertSummary(
+                CascadeSummary(
+                    cascadeId = cid,
+                    title = "Active Run",
+                    workspaceUri = "file:///Users/dev/demo",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 2,
+                )
+            )
+            coord.chatStore.setActiveCascade(cid)
+
+            val enqueued = assertNotNull(
+                coord.enqueueFollowUpMessage(cascadeId = cid, text = "输入框残影是什么问题")
+            )
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { sentWhenIdle.await() } }
+
+            // User unsends BEFORE StreamAgentStateUpdates has echoed serverMessageId!
+            assertNotNull(coord.unsendQueuedMessage(enqueued.id))
+            assertTrue(coord.orchestrationStore.queuedMessagesFor(cid).isEmpty())
+
+            // Intervening empty frame for the same cascade + frame for another cascade MUST NOT wipe the pending delete!
+            val emptySame = coord.reconcilePendingAgentMessagesFromStream(
+                cascadeId = cid,
+                serverMessages = emptyList(),
+                isCloud = false,
+                instanceUuidOverride = null,
+            )
+            assertTrue(emptySame.visibleMessages.isEmpty())
+            val emptyOther = coord.reconcilePendingAgentMessagesFromStream(
+                cascadeId = otherCid,
+                serverMessages = emptyList(),
+                isCloud = false,
+                instanceUuidOverride = null,
+            )
+            assertTrue(emptyOther.visibleMessages.isEmpty())
+
+            // Server later echoes the item WITHOUT clientMessageId AND even classified as NEXT_INVOCATION (Steer):
+            // it MUST be suppressed from both Steer and Queue AND deleted on the server via DeleteAgentMessage!
+            val lateEcho = coord.reconcilePendingAgentMessagesFromStream(
+                cascadeId = cid,
+                serverMessages = listOf(
+                    PendingAgentMessage(
+                        id = "srv-late-echo-99",
+                        cascadeId = cid,
+                        text = "输入框残影是什么问题",
+                        deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+                        clientMessageId = null,
+                    )
+                ),
+                isCloud = false,
+                instanceUuidOverride = null,
+            )
+            assertTrue(lateEcho.visibleMessages.isEmpty(), "Unsent message must not reappear as Steer or Queue")
+            assertTrue(coord.orchestrationStore.queuedMessagesFor(cid).isEmpty())
+
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { deletedLateEcho.await() } }
+            val recordedDeletes = rpcMutex.withLock { deletedIds.toList() }
+            assertEquals(listOf("srv-late-echo-99"), recordedDeletes)
+        } finally {
+            coordScope.cancel()
+        }
+    }
+
+    @Test
+    fun deliberateIdenticalRequeueAfterUnsendIsNotFalselyDeletedByTextFallback() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val cid = "srv-conv-requeue-same-text"
+        val rpcMutex = Mutex()
+        val deletedIds = mutableListOf<String>()
+        val firstSent = CompletableDeferred<Unit>()
+        val secondSent = CompletableDeferred<Unit>()
+        var sendCount = 0
+
+        val (coord, coordScope) = makeConnectedCoordinator(storage) { method, body ->
+            if (method == "SendUserCascadeMessage" && body.contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")) {
+                sendCount += 1
+                if (sendCount == 1) firstSent.complete(Unit) else secondSent.complete(Unit)
+            }
+            if (method == "DeleteAgentMessage") {
+                val msgId = Json.parseToJsonElement(body).jsonObject["messageId"]?.jsonPrimitive?.content.orEmpty()
+                rpcMutex.withLock { deletedIds.add(msgId) }
+            }
+        }
+        try {
+            coord.connectDirectLan(
+                endpointUrlString = "http://127.0.0.1:42101",
+                csrfToken = "csrf-123",
+                hostName = "DevBox",
+            )
+            coord.conversationSyncStore.upsertSummary(
+                CascadeSummary(
+                    cascadeId = cid,
+                    title = "Active Run",
+                    workspaceUri = "file:///Users/dev/demo",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 2,
+                )
+            )
+            coord.chatStore.setActiveCascade(cid)
+
+            val first = assertNotNull(coord.enqueueFollowUpMessage(cascadeId = cid, text = "Run lint"))
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { firstSent.await() } }
+            assertNotNull(coord.unsendQueuedMessage(first.id))
+
+            // User deliberately queues the exact same text again -> must disarm text-fallback on first!
+            val second = assertNotNull(coord.enqueueFollowUpMessage(cascadeId = cid, text = "Run lint"))
+            withContext(Dispatchers.Default) { withTimeout(5_000L) { secondSent.await() } }
+
+            // Server echoes the second item without clientMessageId: it must survive and bind to `second`.
+            val outcome = coord.reconcilePendingAgentMessagesFromStream(
+                cascadeId = cid,
+                serverMessages = listOf(
+                    PendingAgentMessage(
+                        id = "srv-second-1",
+                        cascadeId = cid,
+                        text = "Run lint",
+                        deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE,
+                        clientMessageId = null,
+                    )
+                ),
+                isCloud = false,
+                instanceUuidOverride = null,
+            )
+            assertEquals(1, outcome.visibleMessages.size)
+            val queuedNow = coord.orchestrationStore.queuedMessagesFor(cid)
+            assertEquals(1, queuedNow.size)
+            assertEquals(second.id, queuedNow[0].id)
+            assertEquals("srv-second-1", queuedNow[0].serverMessageId)
+            assertTrue(rpcMutex.withLock { deletedIds.isEmpty() })
+        } finally {
+            coordScope.cancel()
+        }
+    }
 }

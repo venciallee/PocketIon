@@ -2273,7 +2273,19 @@ public actor AntigravityRPCClient {
         body: inout [String: JSONValue],
         instanceUuidOverride: String?
     ) -> Bool {
+        let isWhenIdleSend = method == "SendUserCascadeMessage" && (
+            body["deliveryStrategy"]?.stringValue == MessageDeliveryStrategy.whenIdle.protoWireName
+                || body["delivery_strategy"]?.stringValue == MessageDeliveryStrategy.whenIdle.protoWireName
+        )
         if let unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(from: errorMessage) {
+            let isDeliveryStrategyKey = unknownField.caseInsensitiveCompare("deliveryStrategy") == .orderedSame
+                || unknownField.caseInsensitiveCompare("delivery_strategy") == .orderedSame
+            if isWhenIdleSend && isDeliveryStrategyKey {
+                mutateCapabilityProfile(for: instanceUuidOverride) { profile in
+                    profile.recordStrippedField(unknownField, forMethod: method)
+                }
+                return false
+            }
             let (updated, removed) = ProtocolCompatibilityEngine.recursivelyRemoveField(unknownField, from: body)
             if removed {
                 body = updated
@@ -2284,6 +2296,12 @@ public actor AntigravityRPCClient {
             }
         }
         if let invalidEnum = ProtocolCompatibilityEngine.extractInvalidEnumValue(from: errorMessage) {
+            if isWhenIdleSend && invalidEnum.caseInsensitiveCompare(MessageDeliveryStrategy.whenIdle.protoWireName) == .orderedSame {
+                mutateCapabilityProfile(for: instanceUuidOverride) { profile in
+                    profile.recordStrippedField("deliveryStrategy", forMethod: method)
+                }
+                return false
+            }
             if let replacement = ProtocolCompatibilityEngine.downgradedEnumReplacement(for: invalidEnum) {
                 let (updated, replaced) = ProtocolCompatibilityEngine.recursivelyReplaceEnumValue(
                     invalidEnum,
@@ -2305,12 +2323,17 @@ public actor AntigravityRPCClient {
                 from: body
             )
             if !removedKeys.isEmpty {
-                body = strippedBody
+                let strippedDeliveryStrategy = isWhenIdleSend && removedKeys.contains {
+                    $0.caseInsensitiveCompare("deliveryStrategy") == .orderedSame
+                        || $0.caseInsensitiveCompare("delivery_strategy") == .orderedSame
+                }
                 mutateCapabilityProfile(for: instanceUuidOverride) { profile in
                     for key in removedKeys {
                         profile.recordStrippedField(key, forMethod: method)
                     }
                 }
+                if strippedDeliveryStrategy { return false }
+                body = strippedBody
                 return true
             }
         }

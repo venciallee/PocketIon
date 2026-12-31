@@ -5472,6 +5472,9 @@ extension AntigravitySessionStore {
             clientMessageId: "msg-queued-\(itemId)",
             draftParts: draftParts
         )
+        if !item.cascadeId.isEmpty {
+            disarmTextFallbackPendingDeletes(for: item.cascadeId, normalizedText: trimmed)
+        }
         queuedMessages.append(item)
         notifyUserTaskDispatched()
         persistQueuedMessagesAsync()
@@ -5543,6 +5546,7 @@ extension AntigravitySessionStore {
             unsendQueuedMessage(id: id)
         } else if let idx = queuedMessages.firstIndex(where: { $0.id == id }) {
             let previous = queuedMessages[idx]
+            let wasInFlight = inFlightServerQueueIds.contains(id)
             heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
             queuedMessages[idx].text = resolvedText
             queuedMessages[idx].attachments = resolvedAttachments
@@ -5550,9 +5554,11 @@ extension AntigravitySessionStore {
             persistQueuedMessagesAsync()
             let shouldSync = (heldForCascade.contains(id)
                 || !heldForCascade.isEmpty
-                || shouldSyncQueuedMessageMutationToServer(previous))
+                || previous.isServerBacked
+                || wasInFlight)
                 && shouldSyncQueuedMessageToServer(for: targetCid)
             if shouldSync {
+                disarmTextFallbackPendingDeletes(for: targetCid, normalizedText: resolvedText)
                 var include = heldForCascade
                 include.insert(id)
                 syncServerQueueSuffixAsync(
@@ -5607,14 +5613,17 @@ extension AntigravitySessionStore {
             return
         }
         let previous = queuedMessages[idx]
+        let wasInFlight = inFlightServerQueueIds.contains(id)
         heldForEditServerQueueIdsByCascadeId.removeValue(forKey: targetCid)
         queuedMessages[idx].text = newText
         persistQueuedMessagesAsync()
         let shouldSync = (heldForCascade.contains(id)
             || !heldForCascade.isEmpty
-            || shouldSyncQueuedMessageMutationToServer(previous))
+            || previous.isServerBacked
+            || wasInFlight)
             && shouldSyncQueuedMessageToServer(for: targetCid)
         if shouldSync {
+            disarmTextFallbackPendingDeletes(for: targetCid, normalizedText: trimmed)
             var include = heldForCascade
             include.insert(id)
             syncServerQueueSuffixAsync(
@@ -5637,8 +5646,10 @@ extension AntigravitySessionStore {
         let cascadeId = queuedMessages[initialIdx].cascadeId
         let targetCid = cascadeId.isEmpty ? activeCascadeId : cascadeId
         let wasEditing = editingQueuedMessageId == id
+        let wasInFlight = inFlightServerQueueIds.contains(id)
         let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
         let wasHeld = heldForCascade.contains(id)
+        cancelInFlightServerQueueSend(localId: id)
         if wasEditing {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
@@ -5648,8 +5659,8 @@ extension AntigravitySessionStore {
         let slotIndex = slotsBefore.firstIndex(where: { $0.itemId == id }) ?? idx
         let item = queuedMessages.remove(at: idx)
         persistQueuedMessagesAsync()
-        if !wasHeld && shouldSyncQueuedMessageMutationToServer(item) {
-            suppressAndDeleteServerQueuedItem(item)
+        if !wasHeld && !targetCid.isEmpty && (item.isServerBacked || wasInFlight) {
+            suppressAndDeleteServerQueuedItem(item, cascadeId: targetCid)
         }
         if wasEditing || wasHeld {
             var remainingHeld = heldForCascade
@@ -5836,15 +5847,17 @@ extension AntigravitySessionStore {
         let existing = queuedMessages.first(where: { $0.id == id })
         let targetCid = existing.map { $0.cascadeId.isEmpty ? activeCascadeId : $0.cascadeId } ?? activeCascadeId
         let wasEditing = editingQueuedMessageId == id
+        let wasInFlight = inFlightServerQueueIds.contains(id)
         let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
         let wasHeld = heldForCascade.contains(id)
+        cancelInFlightServerQueueSend(localId: id)
         if wasEditing {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
         queuedMessages.removeAll { $0.id == id }
         persistQueuedMessagesAsync()
-        if let existing, !wasHeld && shouldSyncQueuedMessageMutationToServer(existing) {
-            suppressAndDeleteServerQueuedItem(existing)
+        if let existing, !wasHeld && !targetCid.isEmpty && (existing.isServerBacked || wasInFlight) {
+            suppressAndDeleteServerQueuedItem(existing, cascadeId: targetCid)
         }
         if wasEditing || wasHeld {
             var remainingHeld = heldForCascade
@@ -5862,15 +5875,17 @@ extension AntigravitySessionStore {
         guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         let targetCid = queuedMessages[idx].cascadeId.isEmpty ? activeCascadeId : queuedMessages[idx].cascadeId
         let wasEditing = editingQueuedMessageId == id
+        let wasInFlight = inFlightServerQueueIds.contains(id)
         let heldForCascade = heldForEditServerQueueIdsByCascadeId[targetCid] ?? []
         let wasHeld = heldForCascade.contains(id)
+        cancelInFlightServerQueueSend(localId: id)
         if wasEditing {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
         let item = queuedMessages.remove(at: idx)
         persistQueuedMessagesAsync()
-        if !wasHeld && shouldSyncQueuedMessageMutationToServer(item) {
-            suppressAndDeleteServerQueuedItem(item)
+        if !wasHeld && !targetCid.isEmpty && (item.isServerBacked || wasInFlight) {
+            suppressAndDeleteServerQueuedItem(item, cascadeId: targetCid)
         }
         if wasEditing || wasHeld {
             var remainingHeld = heldForCascade
@@ -5897,6 +5912,8 @@ extension AntigravitySessionStore {
     /// Preserves any in-progress draft currently typed in the composer.
     public func steerOrSendQueuedMessage(id: String) {
         guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        let wasInFlight = inFlightServerQueueIds.contains(id)
+        cancelInFlightServerQueueSend(localId: id)
         if editingQueuedMessageId == id {
             finishEditingQueuedMessageState(restoreComposer: true)
         }
@@ -5907,14 +5924,25 @@ extension AntigravitySessionStore {
         let preservedDraft = composerDraft
         let preservedAttachments = composerAttachments
         let strategy: MessageDeliveryStrategy = isCascadeStreaming ? .nextInvocation : .unspecified
-        let oldServerId = next.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let oldClientId = next.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let oldServerId, !oldServerId.isEmpty {
-            pendingDeletedServerQueueIds.insert(oldServerId)
+        let oldServerId = next.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let oldClientId = next.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hadServerRepresentation = !oldServerId.isEmpty || next.isServerBacked || wasInFlight
+        let steerPendingKey = "steer-\(next.id)"
+        if !targetCid.isEmpty && hadServerRepresentation {
+            recordPendingDeletedQueuedEntry(
+                cascadeId: targetCid,
+                localId: steerPendingKey,
+                serverMessageId: oldServerId.isEmpty ? nil : oldServerId,
+                clientMessageId: oldClientId.isEmpty ? nil : oldClientId,
+                normalizedText: next.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                attachmentCount: next.attachments.count,
+                allowTextFallback: false,
+                markDeleteInFlight: !oldServerId.isEmpty
+            )
         }
-        if let oldClientId, !oldClientId.isEmpty, next.isServerBacked {
-            pendingDeletedClientQueueIds.insert(oldClientId)
-        }
+        let steerClientId: String = hadServerRepresentation
+            ? "msg-steer-\(next.id)-\(Int(Date().timeIntervalSince1970 * 1000))"
+            : (next.clientMessageId ?? "msg-queued-\(next.id)")
         withSuppressedDraftPersistence {
             composerDraft = next.resolvedDraft(known: knownCommands)
             composerAttachments = next.attachments.filter(\.isAboveTextAttachment)
@@ -5922,19 +5950,25 @@ extension AntigravitySessionStore {
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
                 deliveryStrategyOverride: strategy,
-                clientMessageIdOverride: next.clientMessageId ?? "msg-queued-\(next.id)"
+                clientMessageIdOverride: steerClientId
             )
             composerDraft = preservedDraft
             composerAttachments = preservedAttachments
         }
         let stepsCountAfter = (stepsByCascadeId[targetCid] ?? []).count
         if stepsCountAfter <= stepsCountBefore && !queuedMessages.contains(where: { $0.id == next.id }) {
-            if let oldServerId { pendingDeletedServerQueueIds.remove(oldServerId) }
-            if let oldClientId { pendingDeletedClientQueueIds.remove(oldClientId) }
+            if !targetCid.isEmpty && hadServerRepresentation {
+                removePendingDeletedQueuedEntry(
+                    cascadeId: targetCid,
+                    localId: steerPendingKey,
+                    serverMessageId: oldServerId.isEmpty ? nil : oldServerId,
+                    clientMessageId: oldClientId.isEmpty ? nil : oldClientId
+                )
+            }
             queuedMessages.insert(next, at: min(idx, queuedMessages.count))
             persistQueuedMessagesAsync()
-        } else if let oldServerId, !oldServerId.isEmpty {
-            deleteServerQueuedMessageAsync(cascadeId: targetCid, serverMessageId: oldServerId)
+        } else if !oldServerId.isEmpty {
+            deleteServerQueuedMessageWithRetryAsync(cascadeId: targetCid, serverMessageId: oldServerId)
         }
     }
 
@@ -6041,9 +6075,110 @@ extension AntigravitySessionStore {
         return true
     }
 
-    private func shouldSyncQueuedMessageMutationToServer(_ item: QueuedMessageItem) -> Bool {
-        (item.isServerBacked || inFlightServerQueueIds.contains(item.id))
-            && shouldSyncQueuedMessageToServer(for: item.cascadeId)
+    private func cancelInFlightServerQueueSend(localId: String) {
+        if let task = inFlightServerQueueTasks.removeValue(forKey: localId) {
+            task.cancel()
+        }
+    }
+
+    private func disarmTextFallbackPendingDeletes(for cascadeId: String, normalizedText: String) {
+        guard !cascadeId.isEmpty, var list = pendingDeletedQueuedByCascadeId[cascadeId] else { return }
+        var changed = false
+        for idx in list.indices {
+            if list[idx].allowTextFallback && (normalizedText.isEmpty || list[idx].normalizedText == normalizedText) {
+                list[idx].allowTextFallback = false
+                changed = true
+            }
+        }
+        if changed {
+            pendingDeletedQueuedByCascadeId[cascadeId] = list
+        }
+    }
+
+    private func recordPendingDeletedQueuedEntry(
+        cascadeId: String,
+        localId: String,
+        serverMessageId: String?,
+        clientMessageId: String?,
+        normalizedText: String,
+        attachmentCount: Int,
+        allowTextFallback: Bool,
+        markDeleteInFlight: Bool = false
+    ) {
+        guard !cascadeId.isEmpty else { return }
+        let srvId = serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSrvId = (srvId?.isEmpty == false) ? srvId : nil
+        let cliId = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCliId = (cliId?.isEmpty == false) ? cliId : nil
+        guard cleanSrvId != nil || cleanCliId != nil || allowTextFallback else { return }
+
+        let now = Date()
+        var list = pendingDeletedQueuedByCascadeId[cascadeId] ?? []
+        let inFlightSet: Set<String> = (markDeleteInFlight && cleanSrvId != nil) ? [cleanSrvId!] : []
+        if let matchIdx = list.firstIndex(where: { entry in
+            (cleanSrvId != nil && entry.serverMessageId == cleanSrvId)
+                || (cleanCliId != nil && entry.clientMessageId == cleanCliId)
+                || (!localId.isEmpty && entry.localId == localId)
+        }) {
+            var cur = list[matchIdx]
+            cur.serverMessageId = cleanSrvId ?? cur.serverMessageId
+            cur.clientMessageId = cleanCliId ?? cur.clientMessageId
+            if !normalizedText.isEmpty { cur.normalizedText = normalizedText }
+            cur.attachmentCount = max(cur.attachmentCount, attachmentCount)
+            cur.createdAt = now
+            cur.seenOnServer = cur.seenOnServer || cleanSrvId != nil
+            cur.deleteInFlightServerIds.formUnion(inFlightSet)
+            cur.allowTextFallback = (cur.allowTextFallback || allowTextFallback) && cur.serverMessageId == nil
+            list[matchIdx] = cur
+        } else {
+            list.append(
+                PendingDeletedQueuedEntry(
+                    localId: localId,
+                    serverMessageId: cleanSrvId,
+                    clientMessageId: cleanCliId,
+                    normalizedText: normalizedText,
+                    attachmentCount: attachmentCount,
+                    createdAt: now,
+                    seenOnServer: cleanSrvId != nil,
+                    deleteInFlightServerIds: inFlightSet,
+                    allowTextFallback: allowTextFallback && cleanSrvId == nil
+                )
+            )
+        }
+        pendingDeletedQueuedByCascadeId[cascadeId] = list
+    }
+
+    private func removePendingDeletedQueuedEntry(
+        cascadeId: String,
+        localId: String,
+        serverMessageId: String?,
+        clientMessageId: String?
+    ) {
+        guard !cascadeId.isEmpty, var list = pendingDeletedQueuedByCascadeId[cascadeId] else { return }
+        let cleanSrvId = serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCliId = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        list.removeAll { entry in
+            (!localId.isEmpty && entry.localId == localId)
+                || (cleanSrvId?.isEmpty == false && entry.serverMessageId == cleanSrvId)
+                || (cleanCliId?.isEmpty == false && entry.clientMessageId == cleanCliId)
+        }
+        if list.isEmpty {
+            pendingDeletedQueuedByCascadeId.removeValue(forKey: cascadeId)
+        } else {
+            pendingDeletedQueuedByCascadeId[cascadeId] = list
+        }
+    }
+
+    private func clearDeleteInFlightServerId(cascadeId: String, serverMessageId: String) {
+        guard var list = pendingDeletedQueuedByCascadeId[cascadeId] else { return }
+        var changed = false
+        for idx in list.indices where list[idx].deleteInFlightServerIds.contains(serverMessageId) {
+            list[idx].deleteInFlightServerIds.remove(serverMessageId)
+            changed = true
+        }
+        if changed {
+            pendingDeletedQueuedByCascadeId[cascadeId] = list
+        }
     }
 
     private func dispatchServerQueuedMessageAsync(_ item: QueuedMessageItem) {
@@ -6062,9 +6197,13 @@ extension AntigravitySessionStore {
         let cloudProjectId = summary?.cloudProjectId
         let permissionPreset = effectivePermissionPreset(for: cascadeId, isRemoteOverride: isCloud)
         let instanceUuid = summary?.originInstanceUuid
-        Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.inFlightServerQueueIds.remove(item.id) }
+            defer {
+                self.inFlightServerQueueIds.remove(item.id)
+                self.inFlightServerQueueTasks.removeValue(forKey: item.id)
+            }
+            if Task.isCancelled { return }
             do {
                 let ok = try await engine.sendQueuedFollowUpToServer(
                     cascadeId: cascadeId,
@@ -6085,45 +6224,143 @@ extension AntigravitySessionStore {
                     if let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
                         self.queuedMessages[idx].dispatchedToServer = true
                         self.persistQueuedMessagesAsync()
-                    } else if let cliId = item.clientMessageId, !cliId.isEmpty {
-                        self.pendingDeletedClientQueueIds.insert(cliId)
+                    } else {
+                        self.recordPendingDeletedQueuedEntry(
+                            cascadeId: cascadeId,
+                            localId: item.id,
+                            serverMessageId: item.serverMessageId,
+                            clientMessageId: item.clientMessageId,
+                            normalizedText: item.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                            attachmentCount: item.attachments.count,
+                            allowTextFallback: true
+                        )
+                        if self.activeCascadeId != cascadeId || self.kmpLiveChatStreamTask == nil {
+                            self.reapOrphanedServerQueuedMessagesAsync(
+                                cascadeId: cascadeId,
+                                clientMessageId: item.clientMessageId,
+                                normalizedText: item.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                attachmentCount: item.attachments.count,
+                                isCloud: isCloud,
+                                instanceUuidOverride: instanceUuid
+                            )
+                        }
                     }
+                } else if let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
+                    self.queuedMessages[idx].dispatchedToServer = false
+                    self.queuedMessages[idx].serverMessageId = nil
+                    self.persistQueuedMessagesAsync()
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                if let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
+                if !Task.isCancelled, let idx = self.queuedMessages.firstIndex(where: { $0.id == item.id }) {
                     self.queuedMessages[idx].dispatchedToServer = false
                     self.queuedMessages[idx].serverMessageId = nil
                     self.persistQueuedMessagesAsync()
                 }
             }
         }
+        inFlightServerQueueTasks[item.id] = task
     }
 
-    private func suppressAndDeleteServerQueuedItem(_ item: QueuedMessageItem) {
+    private func suppressAndDeleteServerQueuedItem(_ item: QueuedMessageItem, cascadeId overrideCascadeId: String? = nil) {
+        let targetCid = (overrideCascadeId?.isEmpty == false) ? overrideCascadeId! : item.cascadeId
+        guard !targetCid.isEmpty else { return }
         let srvId = item.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cliId = item.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !srvId.isEmpty { pendingDeletedServerQueueIds.insert(srvId) }
-        if !cliId.isEmpty { pendingDeletedClientQueueIds.insert(cliId) }
-        if !srvId.isEmpty {
-            deleteServerQueuedMessageAsync(cascadeId: item.cascadeId, serverMessageId: srvId)
+        let canSyncNow = shouldSyncQueuedMessageToServer(for: targetCid)
+        recordPendingDeletedQueuedEntry(
+            cascadeId: targetCid,
+            localId: item.id,
+            serverMessageId: srvId.isEmpty ? nil : srvId,
+            clientMessageId: cliId.isEmpty ? nil : cliId,
+            normalizedText: item.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            attachmentCount: item.attachments.count,
+            allowTextFallback: srvId.isEmpty,
+            markDeleteInFlight: !srvId.isEmpty && canSyncNow
+        )
+        if !srvId.isEmpty && canSyncNow {
+            deleteServerQueuedMessageWithRetryAsync(cascadeId: targetCid, serverMessageId: srvId)
+        } else if srvId.isEmpty && item.dispatchedToServer && canSyncNow && (activeCascadeId != targetCid || kmpLiveChatStreamTask == nil) {
+            let summary = summaries.first(where: {
+                $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
+            })
+            reapOrphanedServerQueuedMessagesAsync(
+                cascadeId: targetCid,
+                clientMessageId: cliId.isEmpty ? nil : cliId,
+                normalizedText: item.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                attachmentCount: item.attachments.count,
+                isCloud: resolveEffectiveCloudRuntime(for: targetCid, summary: summary),
+                instanceUuidOverride: summary?.originInstanceUuid
+            )
         }
     }
 
-    private func deleteServerQueuedMessageAsync(cascadeId: String, serverMessageId: String) {
+    private func deleteServerQueuedMessageWithRetryAsync(cascadeId: String, serverMessageId: String) {
         guard let engine = kmpEngine, !cascadeId.isEmpty, !serverMessageId.isEmpty else { return }
         let summary = summaries.first(where: {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
         })
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
         let instanceUuid = summary?.originInstanceUuid
-        Task {
-            _ = try? await engine.deleteServerAgentMessage(
+        Task { @MainActor [weak self] in
+            let delaysNs: [UInt64] = [0, 400_000_000, 1_200_000_000]
+            var succeeded = false
+            for delayNs in delaysNs {
+                if delayNs > 0 {
+                    try? await Task.sleep(nanoseconds: delayNs)
+                }
+                if Task.isCancelled { break }
+                do {
+                    let ok = try await engine.deleteServerAgentMessage(
+                        cascadeId: cascadeId,
+                        messageId: serverMessageId,
+                        isCloud: isCloud,
+                        instanceUuidOverride: instanceUuid
+                    )
+                    if ok {
+                        succeeded = true
+                        break
+                    }
+                } catch is CancellationError {
+                    break
+                } catch let AntigravityRPCError.httpError(statusCode: code, body: _) where code == 404 || code == 501 {
+                    if code == 404 { succeeded = true }
+                    break
+                } catch {
+                    continue
+                }
+            }
+            if !succeeded {
+                self?.clearDeleteInFlightServerId(cascadeId: cascadeId, serverMessageId: serverMessageId)
+            }
+        }
+    }
+
+    private func reapOrphanedServerQueuedMessagesAsync(
+        cascadeId: String,
+        clientMessageId: String?,
+        normalizedText: String,
+        attachmentCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) {
+        guard !isVerificationMode, let engine = kmpEngine, !cascadeId.isEmpty else { return }
+        orphanQueueReapTasksByCascadeId.removeValue(forKey: cascadeId)?.cancel()
+        let task = Task { @MainActor [weak self] in
+            defer {
+                self?.orphanQueueReapTasksByCascadeId.removeValue(forKey: cascadeId)
+            }
+            _ = try? await engine.reapOrphanedServerQueuedMessages(
                 cascadeId: cascadeId,
-                messageId: serverMessageId,
+                clientMessageId: clientMessageId,
+                text: normalizedText,
+                attachmentCount: attachmentCount,
                 isCloud: isCloud,
-                instanceUuidOverride: instanceUuid
+                instanceUuidOverride: instanceUuidOverride
             )
         }
+        orphanQueueReapTasksByCascadeId[cascadeId] = task
     }
 
     /// Immediately withdraws `startingAtLocalId` and any trailing server-backed queued items from
@@ -6144,16 +6381,23 @@ extension AntigravitySessionStore {
         var held = heldForEditServerQueueIdsByCascadeId[cascadeId] ?? []
         var serverIdsToDelete: [String] = []
         for entry in serverBackedSuffix {
+            cancelInFlightServerQueueSend(localId: entry.id)
             held.insert(entry.id)
             let srvId = entry.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let cliId = entry.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !srvId.isEmpty {
-                pendingDeletedServerQueueIds.insert(srvId)
                 serverIdsToDelete.append(srvId)
             }
-            if !cliId.isEmpty {
-                pendingDeletedClientQueueIds.insert(cliId)
-            }
+            recordPendingDeletedQueuedEntry(
+                cascadeId: cascadeId,
+                localId: entry.id,
+                serverMessageId: srvId.isEmpty ? nil : srvId,
+                clientMessageId: cliId.isEmpty ? nil : cliId,
+                normalizedText: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                attachmentCount: entry.attachments.count,
+                allowTextFallback: srvId.isEmpty,
+                markDeleteInFlight: !srvId.isEmpty
+            )
             if let idx = queuedMessages.firstIndex(where: { $0.id == entry.id }) {
                 queuedMessages[idx].serverMessageId = nil
                 queuedMessages[idx].dispatchedToServer = false
@@ -6169,17 +6413,20 @@ extension AntigravitySessionStore {
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
         let instanceUuid = summary?.originInstanceUuid
         let previousTask = queueServerMutationTaskByCascadeId[cascadeId]
-        let task = Task { @MainActor in
+        let task = Task { @MainActor [weak self] in
             if let previousTask {
                 await previousTask.value
             }
             for srvId in serverIdsToDelete {
-                _ = try? await engine.deleteServerAgentMessage(
+                let ok = (try? await engine.deleteServerAgentMessage(
                     cascadeId: cascadeId,
                     messageId: srvId,
                     isCloud: isCloud,
                     instanceUuidOverride: instanceUuid
-                )
+                )) ?? false
+                if !ok {
+                    self?.clearDeleteInFlightServerId(cascadeId: cascadeId, serverMessageId: srvId)
+                }
             }
         }
         queueServerMutationTaskByCascadeId[cascadeId] = task
@@ -6191,6 +6438,12 @@ extension AntigravitySessionStore {
     ) {
         guard !heldIds.isEmpty else { return }
         let itemsForCascade = queuedMessages.filter { $0.cascadeId == cascadeId }
+        for item in itemsForCascade where heldIds.contains(item.id) {
+            disarmTextFallbackPendingDeletes(
+                for: cascadeId,
+                normalizedText: item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
         guard let firstHeldIdx = itemsForCascade.firstIndex(where: { heldIds.contains($0.id) }) else { return }
         syncServerQueueSuffixAsync(
             cascadeId: cascadeId,
@@ -6239,15 +6492,22 @@ extension AntigravitySessionStore {
 
             var oldServerIdsToDelete: [String] = []
             for entry in suffix {
+                self.cancelInFlightServerQueueSend(localId: entry.id)
                 let oldServerId = entry.serverMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let oldClientId = entry.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let newClientId = "msg-queued-\(entry.id)-r\(Int(Date().timeIntervalSince1970 * 1000))"
                 self.inFlightServerQueueIds.insert(entry.id)
-                if !oldServerId.isEmpty {
-                    self.pendingDeletedServerQueueIds.insert(oldServerId)
-                }
-                if !oldClientId.isEmpty {
-                    self.pendingDeletedClientQueueIds.insert(oldClientId)
+                if !oldServerId.isEmpty || !oldClientId.isEmpty {
+                    self.recordPendingDeletedQueuedEntry(
+                        cascadeId: cascadeId,
+                        localId: "replaced-\(entry.id)-\(oldServerId.isEmpty ? oldClientId : oldServerId)",
+                        serverMessageId: oldServerId.isEmpty ? nil : oldServerId,
+                        clientMessageId: oldClientId.isEmpty ? nil : oldClientId,
+                        normalizedText: entry.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                        attachmentCount: entry.attachments.count,
+                        allowTextFallback: false,
+                        markDeleteInFlight: !oldServerId.isEmpty
+                    )
                 }
                 // Update local clientMessageId BEFORE awaiting the RPC so any live stream echo
                 // arriving before the unary response reconciles in place without duplicates.
@@ -6284,15 +6544,109 @@ extension AntigravitySessionStore {
             }
             self.persistQueuedMessagesAsync()
             for oldServerId in oldServerIdsToDelete {
-                _ = try? await engine.deleteServerAgentMessage(
+                let ok = (try? await engine.deleteServerAgentMessage(
                     cascadeId: cascadeId,
                     messageId: oldServerId,
                     isCloud: isCloud,
                     instanceUuidOverride: instanceUuid
-                )
+                )) ?? false
+                if !ok {
+                    self.clearDeleteInFlightServerId(cascadeId: cascadeId, serverMessageId: oldServerId)
+                }
             }
         }
         queueServerMutationTaskByCascadeId[cascadeId] = task
+    }
+
+    internal func reconcilePendingAgentMessages(
+        for cascadeId: String,
+        serverMessages: [PendingAgentMessage]
+    ) -> [PendingAgentMessage] {
+        guard !cascadeId.isEmpty else { return serverMessages }
+        let now = Date()
+        var updatedEntries = pendingDeletedQueuedByCascadeId[cascadeId] ?? []
+        let activeLocalClientIds = Set(
+            queuedMessages
+                .filter { $0.cascadeId == cascadeId }
+                .compactMap { $0.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        var matchedEntryIndices: Set<Int> = []
+        var visibleMessages: [PendingAgentMessage] = []
+        visibleMessages.reserveCapacity(serverMessages.count)
+        var serverIdsToDelete: [String] = []
+        var seenDeleteIds: Set<String> = []
+
+        for srv in serverMessages {
+            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cliId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let normText = srv.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var matchedIdx: Int? = nil
+            if !srvId.isEmpty {
+                matchedIdx = updatedEntries.firstIndex(where: { $0.serverMessageId == srvId })
+            }
+            if matchedIdx == nil && !cliId.isEmpty {
+                matchedIdx = updatedEntries.firstIndex(where: { $0.clientMessageId == cliId })
+            }
+            if matchedIdx == nil && cliId.isEmpty && !activeLocalClientIds.contains(srvId) {
+                matchedIdx = updatedEntries.firstIndex(where: { entry in
+                    entry.allowTextFallback
+                        && entry.serverMessageId == nil
+                        && entry.normalizedText == normText
+                        && (!entry.normalizedText.isEmpty || entry.attachmentCount == srv.attachments.count)
+                })
+            }
+
+            if let idx = matchedIdx {
+                var cur = updatedEntries[idx]
+                matchedEntryIndices.insert(idx)
+                let needsDelete = !srvId.isEmpty && !cur.deleteInFlightServerIds.contains(srvId)
+                if needsDelete && seenDeleteIds.insert(srvId).inserted {
+                    serverIdsToDelete.append(srvId)
+                }
+                if !srvId.isEmpty {
+                    cur.serverMessageId = srvId
+                    if needsDelete {
+                        cur.deleteInFlightServerIds.insert(srvId)
+                    }
+                }
+                cur.seenOnServer = true
+                cur.allowTextFallback = false
+                updatedEntries[idx] = cur
+            } else {
+                visibleMessages.append(srv)
+            }
+        }
+
+        // Only prune a pending deletion once the server echoed it and subsequently removed it,
+        // or once its TTL expires with no in-flight send still running.
+        let retainedEntries = updatedEntries.enumerated().compactMap { idx, entry -> PendingDeletedQueuedEntry? in
+            if matchedEntryIndices.contains(idx) {
+                return entry
+            }
+            if entry.seenOnServer {
+                return nil
+            }
+            if inFlightServerQueueIds.contains(entry.localId)
+                || now.timeIntervalSince(entry.createdAt) < pendingDeletedQueuedTtlSeconds {
+                return entry
+            }
+            return nil
+        }
+        if retainedEntries.isEmpty {
+            pendingDeletedQueuedByCascadeId.removeValue(forKey: cascadeId)
+        } else {
+            pendingDeletedQueuedByCascadeId[cascadeId] = retainedEntries
+        }
+
+        for srvId in serverIdsToDelete {
+            deleteServerQueuedMessageWithRetryAsync(cascadeId: cascadeId, serverMessageId: srvId)
+        }
+
+        let visibleQueued = visibleMessages.filter(\.isQueuedWhenIdle)
+        reconcileServerPendingQueuedMessages(for: cascadeId, serverQueued: visibleQueued)
+        return visibleMessages
     }
 
     internal func reconcileServerPendingQueuedMessages(
@@ -6300,29 +6654,6 @@ extension AntigravitySessionStore {
         serverQueued: [PendingAgentMessage]
     ) {
         guard !cascadeId.isEmpty else { return }
-        let currentServerIds = Set(serverQueued.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        let currentClientIds = Set(serverQueued.compactMap { $0.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-
-        // Clean up any server message that was deleted locally while its initial WHEN_IDLE send was in-flight.
-        for srv in serverQueued {
-            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cliId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !srvId.isEmpty && !cliId.isEmpty && pendingDeletedClientQueueIds.contains(cliId) && !pendingDeletedServerQueueIds.contains(srvId) {
-                pendingDeletedServerQueueIds.insert(srvId)
-                deleteServerQueuedMessageAsync(cascadeId: cascadeId, serverMessageId: srvId)
-            }
-        }
-
-        pendingDeletedServerQueueIds = pendingDeletedServerQueueIds.intersection(currentServerIds)
-        pendingDeletedClientQueueIds = pendingDeletedClientQueueIds.intersection(currentClientIds)
-
-        let filteredServer = serverQueued.filter { srv in
-            let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cliId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (srvId.isEmpty || !pendingDeletedServerQueueIds.contains(srvId))
-                && (cliId.isEmpty || !pendingDeletedClientQueueIds.contains(cliId))
-        }
-
         let otherCascadeItems = queuedMessages.filter { $0.cascadeId != cascadeId }
         var availableLocal = queuedMessages.filter { $0.cascadeId == cascadeId }
         let editingId = editingQueuedMessageId
@@ -6348,7 +6679,7 @@ extension AntigravitySessionStore {
             return nil
         }
 
-        for srv in filteredServer {
+        for srv in serverQueued {
             let srvId = srv.id.trimmingCharacters(in: .whitespacesAndNewlines)
             let srvClientId = srv.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
             if var matched = takeMatchingLocal(for: srv) {
