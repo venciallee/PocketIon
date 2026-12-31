@@ -434,8 +434,8 @@ internal struct EmbedFullScreenModalView: View {
                     }
                 } label: {
                     Label(
-                        PocketIonWords.syncTo(PocketIonWords.notebookApp(lang), lang),
-                        systemImage: "book.closed"
+                        PocketIonWords.notebookApp(lang),
+                        systemImage: "arrow.triangle.2.circlepath"
                     )
                 }
                 .accessibilityIdentifier("embed-sync-notebooklm")

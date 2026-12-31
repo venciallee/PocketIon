@@ -94,6 +94,7 @@ public final class NotebookLmService {
     private static let keychainExpiryKey = "oauth_expires_at"
     private static let emailDefaultsKey = "pocketion.notebooklm.email.v1"
     private static let prefsDefaultsKey = "pocketion.notebooklm.prefs.v1"
+    private static let customClientIdDefaultsKey = "pocketion.notebooklm.custom_client_id.v1"
     private static let savedNotePrefix = "pocketion.notebooklm.saved_note.v1."
 
     public private(set) var connectedEmail: String? = nil
@@ -114,11 +115,30 @@ public final class NotebookLmService {
         return readKeychain(Self.keychainAccessToken) != nil || readKeychain(Self.keychainRefreshToken) != nil
     }
 
-    public var configuredClientId: String {
+    public var buildConfiguredClientId: String {
         let raw = (Bundle.main.infoDictionary?["POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if raw.isEmpty || raw.hasPrefix("$(") { return "" }
         return raw
+    }
+
+    public var customClientId: String {
+        UserDefaults.standard.string(forKey: Self.customClientIdDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    public func setCustomClientId(_ raw: String) {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.customClientIdDefaultsKey)
+        } else {
+            UserDefaults.standard.set(clean, forKey: Self.customClientIdDefaultsKey)
+        }
+    }
+
+    public var configuredClientId: String {
+        let builtIn = buildConfiguredClientId
+        return builtIn.isEmpty ? customClientId : builtIn
     }
 
     private init() {
@@ -222,8 +242,11 @@ public final class NotebookLmService {
         let verifier = randomBase64Url(byteCount: 32)
         let challenge = sha256Base64Url(verifier)
         let state = randomBase64Url(byteCount: 16)
+        let redirectUri = NotebookLmOAuthProtocol.redirectUri(forClientId: clientId)
+        let callbackScheme = NotebookLmOAuthProtocol.redirectScheme(forClientId: clientId)
         guard let authUrl = NotebookLmOAuthProtocol.buildAuthorizeUrl(
             clientId: clientId,
+            redirectUri: redirectUri,
             codeChallenge: challenge,
             state: state,
             forceSelectAccount: forceSelectAccount
@@ -234,7 +257,7 @@ public final class NotebookLmService {
         let callbackResult: Result<URL, Error> = await withCheckedContinuation { continuation in
             let session = ASWebAuthenticationSession(
                 url: authUrl,
-                callbackURLScheme: "pocketion"
+                callbackURLScheme: callbackScheme
             ) { url, error in
                 if let url {
                     continuation.resume(returning: .success(url))
@@ -258,7 +281,12 @@ public final class NotebookLmService {
                 return .failure(.nothingSynced(detail: parsed.error ?? "OAuth cancelled"))
             }
             do {
-                let bundle = try await exchangeCodeForTokens(clientId: clientId, code: code, verifier: verifier)
+                let bundle = try await exchangeCodeForTokens(
+                    clientId: clientId,
+                    code: code,
+                    verifier: verifier,
+                    redirectUri: redirectUri
+                )
                 let email = (try? await fetchUserEmail(accessToken: bundle.accessToken)) ?? "Google Account"
                 saveTokens(accessToken: bundle.accessToken, refreshToken: bundle.refreshToken, expiresIn: bundle.expiresIn, email: email)
                 return .success(email)
@@ -1044,13 +1072,13 @@ public final class NotebookLmService {
         }
     }
 
-    private func exchangeCodeForTokens(clientId: String, code: String, verifier: String) async throws -> (accessToken: String, refreshToken: String?, expiresIn: Int) {
+    private func exchangeCodeForTokens(clientId: String, code: String, verifier: String, redirectUri: String) async throws -> (accessToken: String, refreshToken: String?, expiresIn: Int) {
         try await postTokenForm([
             "grant_type": "authorization_code",
             "client_id": clientId,
             "code": code,
             "code_verifier": verifier,
-            "redirect_uri": NotebookLmOAuthProtocol.redirectUri,
+            "redirect_uri": redirectUri,
         ])
     }
 

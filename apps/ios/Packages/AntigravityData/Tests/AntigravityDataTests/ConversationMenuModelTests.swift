@@ -42,8 +42,9 @@ final class ConversationMenuModelTests: XCTestCase {
         XCTAssertEqual(groups[0].items[0].subtitle, "+128 \u{2212}14")
         XCTAssertEqual(groups[0].items[1].labelEn, "Background tasks")
         XCTAssertEqual(groups[0].items[1].labelZh, "后台任务")
-        XCTAssertEqual(groups[0].items[2].labelEn, "Sync to NotebookLM")
-        XCTAssertEqual(groups[0].items[2].labelZh, "同步到 NotebookLM")
+        XCTAssertEqual(groups[0].items[2].labelEn, "NotebookLM")
+        XCTAssertEqual(groups[0].items[2].labelZh, "NotebookLM")
+        XCTAssertEqual(groups[0].items[2].iconKey.sfSymbolName, "arrow.triangle.2.circlepath")
 
         XCTAssertEqual(groups[1].items.map(\.id), [.pinToggle, .rename, .fork, .copyID])
         XCTAssertEqual(groups[1].items[0].labelEn, "Pin")

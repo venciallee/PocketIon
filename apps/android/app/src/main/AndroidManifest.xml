@@ -53,6 +53,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pocketion" />
             </intent-filter>
+            <!-- Google OAuth 2.0 PKCE redirect for NotebookLM (reversed client ID scheme) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${pocketionGoogleNotebookLmRedirectScheme}"
+                    android:pathPrefix="/oauth2redirect" />
+            </intent-filter>
             <!-- Remote Control QR deep link handoff from system camera (`https://antigravity.google.com/r/<uuid>`) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

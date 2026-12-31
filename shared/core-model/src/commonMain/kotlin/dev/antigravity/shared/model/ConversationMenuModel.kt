@@ -239,12 +239,11 @@ public object ConversationMenuModel {
                 )
             }
             if (isChat && isPersisted) {
-                val app = UeWords.notebookApp(AppLanguage.ENGLISH)
                 add(
                     ConversationMenuItem(
                         id = ConversationMenuItemId.SYNC_TO_NOTEBOOK_LM,
-                        labelEn = UeWords.syncTo(app, AppLanguage.ENGLISH),
-                        labelZh = UeWords.syncTo(app, AppLanguage.ZH_HANS),
+                        labelEn = UeWords.notebookApp(AppLanguage.ENGLISH),
+                        labelZh = UeWords.notebookApp(AppLanguage.ZH_HANS),
                         iconKey = ConversationMenuIconKey.NOTEBOOK,
                         subtitle = conversation.notebookSyncSubtitle?.takeIf { it.isNotBlank() },
                     ),

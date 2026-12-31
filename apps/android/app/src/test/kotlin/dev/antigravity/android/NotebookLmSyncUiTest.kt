@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -554,6 +555,52 @@ class NotebookLmSyncUiTest {
         composeRule.onNodeWithText("每次都先预览").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-settings-notebooklm-disconnect").performClick()
         assertFalse(NotebookLmAuthClient.isConnected(context))
+    }
+
+    @Test
+    fun clientNotConfiguredShowsHonestSetupCardWithClientIdField() {
+        var savedAndConnected = false
+        composeRule.setContent {
+            var clientId by remember { mutableStateOf("") }
+            AntigravityTheme(darkTheme = false, language = AppLanguage.ENGLISH) {
+                PocketIonModalSheet(
+                    kind = SheetKind.Short,
+                    header = SheetHeader.Title(UeWords.syncTo(UeWords.notebookApp(AppLanguage.ENGLISH), AppLanguage.ENGLISH)),
+                    onDismiss = {},
+                    pinned = {
+                        NotebookLmErrorFooter(
+                            language = AppLanguage.ENGLISH,
+                            error = NotebookLmError.ClientNotConfigured,
+                            canConnectWithCustomClientId = clientId.trim().isNotEmpty(),
+                            onSaveClientIdAndConnect = { savedAndConnected = true },
+                            onUseAnotherAccount = {},
+                            onConnectAgain = {},
+                            onOpenNotebookLmExternal = {},
+                            onChooseAnotherNotebook = {},
+                            onRetry = {},
+                            onSharePdfInstead = {},
+                        )
+                    },
+                ) {
+                    notebookLmErrorBody(
+                        language = AppLanguage.ENGLISH,
+                        error = NotebookLmError.ClientNotConfigured,
+                        customClientIdInput = clientId,
+                        onCustomClientIdChange = { clientId = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Google OAuth client needed").assertIsDisplayed()
+        composeRule.onNodeWithTag("field-notebooklm-client-id").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-notebooklm-error-primary").assertIsNotEnabled()
+        composeRule.onNodeWithTag("field-notebooklm-client-id")
+            .performTextInput("123456-abc.apps.googleusercontent.com")
+        composeRule.onNodeWithTag("btn-notebooklm-error-primary")
+            .assertIsEnabled()
+            .performClick()
+        assertTrue(savedAndConnected)
     }
 
     @Test

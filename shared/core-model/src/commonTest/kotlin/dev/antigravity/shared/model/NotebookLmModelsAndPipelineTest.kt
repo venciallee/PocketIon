@@ -181,18 +181,30 @@ class NotebookLmModelsAndPipelineTest {
         assertTrue(md.contains("print(42)"))
         assertTrue(md.contains("42"))
 
+        assertEquals(
+            "com.googleusercontent.apps.123456-abc",
+            NotebookLmOAuthProtocol.redirectScheme("123456-abc.apps.googleusercontent.com"),
+        )
+        assertEquals(
+            "com.googleusercontent.apps.123456-abc:/oauth2redirect",
+            NotebookLmOAuthProtocol.redirectUri("123456-abc.apps.googleusercontent.com"),
+        )
+        assertEquals("pocketion", NotebookLmOAuthProtocol.redirectScheme("client-123"))
+        assertEquals("pocketion://oauth/notebooklm", NotebookLmOAuthProtocol.redirectUri("client-123"))
+
         val url = NotebookLmOAuthProtocol.buildAuthorizeUrl(
-            clientId = "client-123",
-            redirectUri = "pocketion://oauth/notebooklm",
+            clientId = "123456-abc.apps.googleusercontent.com",
+            redirectUri = NotebookLmOAuthProtocol.redirectUri("123456-abc.apps.googleusercontent.com"),
             codeChallenge = "challenge-xyz",
             state = "st-99",
             forceSelectAccount = true,
         )
         assertTrue(url.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fnotebook"))
+        assertTrue(url.contains("redirect_uri=com.googleusercontent.apps.123456-abc%3A%2Foauth2redirect"))
         assertTrue(url.contains("select_account"))
 
         val (code, err) = NotebookLmOAuthProtocol.parseRedirectCallback(
-            "pocketion://oauth/notebooklm?code=abc123&state=st-99",
+            "com.googleusercontent.apps.123456-abc:/oauth2redirect?code=abc123&state=st-99",
             expectedState = "st-99",
         )
         assertEquals("abc123", code)
