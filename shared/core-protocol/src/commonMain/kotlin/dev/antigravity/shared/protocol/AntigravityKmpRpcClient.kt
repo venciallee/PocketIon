@@ -11202,6 +11202,7 @@ public class AntigravityKmpRpcClient(
                         requestBody = reqBytes,
                         perCallTimeoutMs = timeoutMs,
                         allowNotFoundOn400 = true,
+                        maxRetries = 0,
                     )
                 ) {
                     is DirectOnePlatformUnaryResult.Ok -> CandidateProbeResult.Matched(candidate)
@@ -11344,6 +11345,11 @@ public class AntigravityKmpRpcClient(
             }
         }
 
+        suspend fun executeAndReadOnce(apiKey: String?): Pair<HttpResponse, ByteArray> {
+            val resp = executeOnce(apiKey)
+            return resp to resp.bodyAsBytes()
+        }
+
         val isMutatingWrite = rpcMethod in ReadRequestPolicy.EXPLICIT_WRITE_METHODS ||
             rpcMethod.startsWith("Send") ||
             rpcMethod.startsWith("Start") ||
@@ -11366,17 +11372,17 @@ public class AntigravityKmpRpcClient(
                 return DirectOnePlatformUnaryResult.Unavailable("timeout")
             }
             val attemptTimeoutMs = opCtx?.clampTimeoutMs(perCallTimeoutMs, clockMsProvider()) ?: perCallTimeoutMs
-            var response: HttpResponse? = null
+            var responsePair: Pair<HttpResponse, ByteArray>? = null
             var transportError: Throwable? = null
             try {
-                response = withSafeTimeoutOrNull(attemptTimeoutMs) { executeOnce(activeApiKey) }
+                responsePair = withSafeTimeoutOrNull(attemptTimeoutMs) { executeAndReadOnce(activeApiKey) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 transportError = e
             }
 
-            if (response == null) {
+            if (responsePair == null) {
                 val err = transportError
                 lastResult = if (err == null || isTransportTimeoutError(err)) {
                     DirectOnePlatformUnaryResult.Unavailable("timeout")
@@ -11396,27 +11402,10 @@ public class AntigravityKmpRpcClient(
                 return lastResult
             }
 
+            var response = responsePair.first
+            var data = responsePair.second
             recordResponseSetCookies(aicodeOrigin, response)
             var statusCode = response.status.value
-            var data = try {
-                response.bodyAsBytes()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                lastResult = if (isTransportTimeoutError(e)) {
-                    DirectOnePlatformUnaryResult.Unavailable("timeout")
-                } else {
-                    DirectOnePlatformUnaryResult.Unavailable(
-                        "transport:${(e.message ?: e::class.simpleName ?: "error").take(64)}"
-                    )
-                }
-                if (attempt < effectiveMaxRetries) {
-                    // Never reset the shared Relay unary pool on a Direct Cloud body read retry.
-                    delayDirectCloudRetryBackoff(attempt + 1)
-                    continue
-                }
-                return lastResult
-            }
 
             if (statusCode == 400 || statusCode == 403) {
                 val initialHeaders = response.flattenHeaders()
@@ -11436,18 +11425,19 @@ public class AntigravityKmpRpcClient(
                     val refreshedKey = ensureRelayWebApiKey(forceRefresh = true, rejectedKey = activeApiKey)
                     if (!refreshedKey.isNullOrEmpty() && refreshedKey != activeApiKey) {
                         activeApiKey = refreshedKey
-                        val retryResp = try {
-                            withSafeTimeoutOrNull(perCallTimeoutMs) { executeOnce(activeApiKey) }
+                        val retryTimeoutMs = opCtx?.clampTimeoutMs(perCallTimeoutMs, clockMsProvider()) ?: perCallTimeoutMs
+                        val retryPair = try {
+                            withSafeTimeoutOrNull(retryTimeoutMs) { executeAndReadOnce(activeApiKey) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
                             null
                         }
-                        if (retryResp != null) {
-                            recordResponseSetCookies(aicodeOrigin, retryResp)
-                            response = retryResp
-                            statusCode = retryResp.status.value
-                            data = retryResp.bodyAsBytes()
+                        if (retryPair != null) {
+                            recordResponseSetCookies(aicodeOrigin, retryPair.first)
+                            response = retryPair.first
+                            statusCode = retryPair.first.status.value
+                            data = retryPair.second
                         }
                     }
                 }
@@ -11460,18 +11450,19 @@ public class AntigravityKmpRpcClient(
             ) {
                 attemptedSilentRenewal = true
                 activeApiKey = stateMutex.withLock { currentRelayApiKey } ?: activeApiKey
-                val renewedResp = try {
-                    withSafeTimeoutOrNull(perCallTimeoutMs) { executeOnce(activeApiKey) }
+                val renewTimeoutMs = opCtx?.clampTimeoutMs(perCallTimeoutMs, clockMsProvider()) ?: perCallTimeoutMs
+                val renewedPair = try {
+                    withSafeTimeoutOrNull(renewTimeoutMs) { executeAndReadOnce(activeApiKey) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     null
                 }
-                if (renewedResp != null) {
-                    recordResponseSetCookies(aicodeOrigin, renewedResp)
-                    response = renewedResp
-                    statusCode = renewedResp.status.value
-                    data = renewedResp.bodyAsBytes()
+                if (renewedPair != null) {
+                    recordResponseSetCookies(aicodeOrigin, renewedPair.first)
+                    response = renewedPair.first
+                    statusCode = renewedPair.first.status.value
+                    data = renewedPair.second
                 }
             }
 
@@ -12079,14 +12070,18 @@ public class AntigravityKmpRpcClient(
                 vmId = currentVmId,
                 cascadeId = trimmedCid,
             )
-            val remainingBeforeCallMs = maxOf(1_500L, deadlineMs - currentTimeMillis())
+            val remainingBeforeCallMs = deadlineMs - currentTimeMillis()
+            if (remainingBeforeCallMs <= 0L) {
+                lastErrorReason = "timeout"
+                break
+            }
             val res = try {
                 callDirectOnePlatformUnary(
                     rpcMethod = "EnsureEnvironment",
                     requestBody = reqBytes,
-                    perCallTimeoutMs = minOf(10_000L, remainingBeforeCallMs),
+                    perCallTimeoutMs = minOf(10_000L, maxOf(1_500L, remainingBeforeCallMs)),
                     allowNotFoundOn400 = true,
-                    maxRetries = 1,
+                    maxRetries = 0,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -17913,7 +17908,7 @@ public class AntigravityKmpRpcClient(
                                 // wake via EnsureEnvironment(cascadeId) until CONNECTED and retry once.
                                 val wakeOutcome = ensureThreePVmDirect(
                                     cascadeId = candidate,
-                                    maxWaitMs = directCloudEnsureEnvMaxWaitMs,
+                                    maxWaitMs = minOf(directCloudEnsureEnvMaxWaitMs, 45_000L),
                                 )
                                 if (wakeOutcome.isConnected) {
                                     res = callDirectOnePlatformUnary(

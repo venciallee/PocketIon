@@ -1927,6 +1927,14 @@ extension AntigravitySessionStore {
         inFlightClientMessageIds.removeAll()
         stepMergeRevisionByCascadeId.removeAll()
         inFlightSwiftOutboxIds.removeAll()
+        for entries in inFlightSendEntriesByChainKey.values {
+            for entry in entries {
+                userStoppedSendTokens.insert(entry.token)
+                entry.task.cancel()
+            }
+        }
+        inFlightSendEntriesByChainKey.removeAll()
+        userStoppedSendTokens.removeAll()
         inFlightSendTailByChainKey.removeAll()
         sendChainAliasByCascadeId.removeAll()
         inFlightSendCountByChainKey.removeAll()

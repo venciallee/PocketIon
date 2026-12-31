@@ -824,7 +824,8 @@ extension AntigravityRPCClient {
                     rpcMethod: "GetConversation",
                     requestBody: req,
                     timeoutInterval: timeoutInterval,
-                    allowNotFoundOn400: true
+                    allowNotFoundOn400: true,
+                    maxRetries: 0
                 )
                 switch res {
                 case .ok:
@@ -1283,15 +1284,19 @@ extension AntigravityRPCClient {
                 vmId: currentVmId,
                 cascadeId: trimmedCid
             )
-            let remainingBeforeSec = max(1.5, deadlineDate.timeIntervalSinceNow)
+            let remainingBeforeSec = deadlineDate.timeIntervalSinceNow
+            if remainingBeforeSec <= 0 {
+                lastErrorReason = "timeout"
+                break
+            }
             let res: DirectOnePlatformUnaryResult
             do {
                 res = try await callDirectOnePlatformUnary(
                     rpcMethod: "EnsureEnvironment",
                     requestBody: body,
-                    timeoutInterval: min(10.0, remainingBeforeSec),
+                    timeoutInterval: min(10.0, max(1.5, remainingBeforeSec)),
                     allowNotFoundOn400: true,
-                    maxRetries: 1
+                    maxRetries: 0
                 )
             } catch is CancellationError {
                 if let orphan = currentVmId, trimmedCid == nil {
@@ -7277,7 +7282,7 @@ extension AntigravityRPCClient {
                             if let reason = initialReason, Self.isDirectOnePlatformPreconditionReason(reason) {
                                 let wakeOutcome = try await ensureThreePVmDirect(
                                     cascadeId: candidate,
-                                    maxWaitMs: directCloudEnsureEnvMaxWaitMs
+                                    maxWaitMs: min(directCloudEnsureEnvMaxWaitMs, 45_000)
                                 )
                                 if wakeOutcome.isConnected {
                                     res = try await callDirectOnePlatformUnary(
