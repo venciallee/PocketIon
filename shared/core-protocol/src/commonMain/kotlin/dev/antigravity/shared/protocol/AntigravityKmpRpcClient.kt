@@ -646,6 +646,8 @@ public class AntigravityKmpRpcClient(
         public const val DEFAULT_LIGHTWEIGHT_PROBE_BUDGET_MS: Long = 5_000L
         public const val DEFAULT_EXPLICIT_PROBE_BUDGET_MS: Long = 8_000L
         internal const val MIN_PROBE_RETRY_BUDGET_MS: Long = 600L
+        internal const val MIN_TRANSIENT_PROBE_RETRY_BUDGET_MS: Long = 2_500L
+        internal const val MIN_MEANINGFUL_FIRST_PROBE_BUDGET_MS: Long = 2_000L
         internal const val DEFAULT_PROBE_PEER_FAST_JOIN_CAP_MS: Long = 250L
         public const val DEFAULT_BOUNDED_PAGE_TOTAL_BUDGET_MS: Long = 10_000L
         public const val DEFAULT_BOUNDED_PAGE_SINGLE_ATTEMPT_MS: Long = 6_000L
@@ -5718,9 +5720,14 @@ public class AntigravityKmpRpcClient(
             val currentActiveUuid = explicitTargetUuid ?: currentResolvedInstanceUuid()
                 ?.takeIf { it.isNotBlank() && !isWildcardRelayIdentifier(it) }
             val resolveStartMs = currentTimeMillis()
+            val listStageCapMs = if (verifyEndToEnd) {
+                minOf(5_000L, (effectiveTotalBudgetMs * 55L) / 100L)
+            } else {
+                2_500L
+            }
             val listStageTimeoutMs = minOf(
                 remainingProbeBudgetMs(),
-                if (verifyEndToEnd) 5_000L else 2_500L,
+                listStageCapMs,
             ).coerceAtLeast(250L)
             val resolution = try {
                 withSafeTimeoutOrNull(listStageTimeoutMs) {
@@ -5844,6 +5851,15 @@ public class AntigravityKmpRpcClient(
                 val activeInst = toProbe.firstOrNull { it.uuid == selectedInst.uuid }
                 val peerInsts = toProbe.filter { it.uuid != selectedInst.uuid }
                 val perAttemptStageCapMs = if (verifyEndToEnd || isWeakNetworkLink(selectedInst.uuid)) 5_000L else 2_500L
+                val isProductionProbeBudget = effectiveTotalBudgetMs >= DEFAULT_LIGHTWEIGHT_PROBE_BUDGET_MS
+                val minTransientRetryBudgetMs = if (isProductionProbeBudget) {
+                    maxOf(
+                        MIN_TRANSIENT_PROBE_RETRY_BUDGET_MS,
+                        minOf(perAttemptStageCapMs, controlRttMs.toLong() + 1_000L),
+                    )
+                } else {
+                    MIN_PROBE_RETRY_BUDGET_MS
+                }
 
                 val provisionalMutex = Mutex()
                 val provisionalPeerOutcomes = mutableMapOf<String, Pair<RelayLivenessOutcome, Int>>()
@@ -5873,6 +5889,18 @@ public class AntigravityKmpRpcClient(
                             invalidateVerificationOnOffline = invalidateOnOffline,
                         )
                     } ?: RelayLivenessOutcome.TRANSIENT_FAILURE
+                    if (outcome == RelayLivenessOutcome.TRANSIENT_FAILURE &&
+                        isProductionProbeBudget &&
+                        firstBudgetMs < MIN_MEANINGFUL_FIRST_PROBE_BUDGET_MS
+                    ) {
+                        // ListInstances consumed almost the whole probe window on a slow link; a starved
+                        // sub-2s timeout proves nothing about the Desktop host.
+                        return Triple(
+                            inst.uuid,
+                            RelayLivenessOutcome.PHONE_PATH_SILENT,
+                            max(1L, monotonicClockMs() - instStartMonoMs).toInt(),
+                        )
+                    }
                     if (recordProvisional) {
                         provisionalMutex.withLock {
                             provisionalPeerOutcomes[inst.uuid] = outcome to max(1L, monotonicClockMs() - instStartMonoMs).toInt()
@@ -5904,10 +5932,10 @@ public class AntigravityKmpRpcClient(
                         }
                     } else if (outcome == RelayLivenessOutcome.TRANSIENT_FAILURE && verifyEndToEnd) {
                         val remBeforeDelay = remainingProbeBudgetMs()
-                        if (remBeforeDelay > EXPLICIT_VERIFY_RETRY_DELAY_MS + MIN_PROBE_RETRY_BUDGET_MS) {
+                        if (remBeforeDelay > EXPLICIT_VERIFY_RETRY_DELAY_MS + minTransientRetryBudgetMs) {
                             delay(EXPLICIT_VERIFY_RETRY_DELAY_MS)
                             val retryTimeoutMs = minOf(remainingProbeBudgetMs(), perAttemptStageCapMs)
-                            if (retryTimeoutMs >= MIN_PROBE_RETRY_BUDGET_MS) {
+                            if (retryTimeoutMs >= minTransientRetryBudgetMs) {
                                 outcome = withSafeTimeoutOrNull(retryTimeoutMs) {
                                     probeRelayInstanceLiveness(
                                         instanceUuid = inst.uuid,
@@ -6111,10 +6139,21 @@ public class AntigravityKmpRpcClient(
                     val downgradedAllFailed = updatedInstances.map { inst ->
                         if (inst.uuid in failedUuids) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
                     }
-                    // If zero reachable hosts remain ONLY because previously-online ListInstances candidates hit
-                    // transient ProxyCommand timeouts (not DEFINITELY_OFFLINE), persist any confirmed-dead zombies
-                    // without poisoning the transiently-failed hosts to DISCONNECTED, and surface a transient 504.
-                    if (downgradedAllFailed.none { it.status.isReachable } && transientFailedOnlineCandidates.isNotEmpty()) {
+                    // If zero selectable reachable hosts remain ONLY because previously-online ListInstances
+                    // candidates hit transient ProxyCommand timeouts (not DEFINITELY_OFFLINE) — including when
+                    // cross-host fallback is disabled and an unprobed peer remains CONNECTED in ListInstances —
+                    // persist any confirmed-dead zombies without poisoning transiently-failed hosts to
+                    // DISCONNECTED, and surface a transient 504.
+                    val anyPeerVerifiedAlive = probeOutcomes.any { (uuid, outcome, _) ->
+                        uuid != selectedInst.uuid && outcome == RelayLivenessOutcome.ALIVE
+                    } || recentlyVerifiedIds.any { it != selectedInst.uuid }
+                    val selectedFailedTransientlyWithoutFallback = !allowCrossHostFallback &&
+                        !anyPeerVerifiedAlive &&
+                        selectedInst.uuid in transientFailedOnlineCandidates &&
+                        selectedInst.uuid !in definitelyFailedUuids
+                    if ((downgradedAllFailed.none { it.status.isReachable } || selectedFailedTransientlyWithoutFallback) &&
+                        transientFailedOnlineCandidates.isNotEmpty()
+                    ) {
                         if (definitelyFailedUuids.isNotEmpty() && !preserveLiveCacheOnOffline) {
                             val prunedConfirmedDead = updatedInstances.map { inst ->
                                 if (inst.uuid in definitelyFailedUuids) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst

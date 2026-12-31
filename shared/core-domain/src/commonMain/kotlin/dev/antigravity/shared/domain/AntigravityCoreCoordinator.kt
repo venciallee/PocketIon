@@ -495,6 +495,7 @@ public class AntigravityCoreCoordinator(
     public val approvalSyncCoordinator: ApprovalSyncCoordinator = ApprovalSyncCoordinator()
 
     private var boundedApprovalCatchUpJob: Job? = null
+    private var networkPathReconnectJob: Job? = null
     // Multiple triggers (foreground, stream and periodic sync) share the same admission limit.
     private val catchUpConcurrency = Semaphore(1)
     @kotlin.concurrent.Volatile
@@ -5031,10 +5032,12 @@ public class AntigravityCoreCoordinator(
             conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             conn.isConnected &&
             conn.activeHost.isOnline
-        connectionStore.activeClient()?.resetTransportConnectionPool(
-            reason = if (userInitiated) "reconnectNow" else "network_handoff",
-            force = userInitiated,
-        )
+        if (userInitiated || !isOnlineRelayHandoff) {
+            connectionStore.activeClient()?.resetTransportConnectionPool(
+                reason = if (userInitiated) "reconnectNow" else "network_handoff",
+                force = userInitiated,
+            )
+        }
         val allowCrossHost = conn.selectedHostScope !is AgentsHostFilterScope.LocalHost
         var probe = try {
             probeHostReachabilityInternal(
@@ -18563,9 +18566,11 @@ public class AntigravityCoreCoordinator(
     private fun handleNetworkRecovered() {
         if (isVerificationMode || !enableForegroundHeartbeatLoop) return
         if (connectionStore.state.value.isConnecting) return
+        val recoveredFromNoNetwork = connectionStore.lastNetworkRecoveryWasFromNoNetwork
         // The old connections usually died with the old network, so find out before the first request does.
         scope.launch { connectionStore.activeClient()?.warmTransport() }
-        scope.launch {
+        networkPathReconnectJob?.cancel()
+        networkPathReconnectJob = scope.launch {
             try {
                 if (networkHandoffSettleMs > 0L) {
                     delay(networkHandoffSettleMs)
@@ -18579,6 +18584,19 @@ public class AntigravityCoreCoordinator(
                 ) {
                     return@launch
                 }
+                val currentFp = connectionStore.currentNetworkFingerprint()
+                if (!recoveredFromNoNetwork &&
+                    networkHandoffSettleMs > 0L &&
+                    currentFp != null &&
+                    currentFp == connectionStore.lastSettledNetworkFingerprint
+                ) {
+                    connectionStore.recordDiagnosticEvent(
+                        code = "network-handoff-absorbed",
+                        detail = "Transient interface bounce settled back to $currentFp",
+                    )
+                    return@launch
+                }
+                connectionStore.lastSettledNetworkFingerprint = currentFp
                 reconnectNowInternal(userInitiated = false)
             } catch (e: CancellationException) {
                 throw e
@@ -18589,6 +18607,8 @@ public class AntigravityCoreCoordinator(
     }
 
     private fun stopForegroundConnectivityLoop() {
+        networkPathReconnectJob?.cancel()
+        networkPathReconnectJob = null
         streamErrorProbeJob?.cancel()
         streamErrorProbeJob = null
         proactiveCookieRenewalJob?.cancel()
@@ -18955,13 +18975,18 @@ public class AntigravityCoreCoordinator(
 
                         val verifyTargetE2e = decision.shouldProbeTargetLiveness &&
                             decision.kind == HeartbeatDecisionKind.PROBE_TARGET_E2E
+                        val probeBudgetMs = if (verifyTargetE2e) {
+                            AntigravityKmpRpcClient.DEFAULT_EXPLICIT_PROBE_BUDGET_MS
+                        } else {
+                            OperationBudgetPolicy.LIGHTWEIGHT_PROBE_DEADLINE_MS
+                        }
                         try {
                             val probeCtx = NetworkOperationContext(
                                 logicalOpId = (connectionStore.activeClient()?.operationTrace ?: dev.antigravity.shared.protocol.OperationDiagnosticTrace.shared).nextOperationId(),
                                 intent = SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC,
                                 originalTargetHostId = activeHost.instanceId,
                                 actualTargetHostId = activeHost.instanceId,
-                                monotonicDeadlineMs = currentTimeMillis() + OperationBudgetPolicy.LIGHTWEIGHT_PROBE_DEADLINE_MS,
+                                monotonicDeadlineMs = currentTimeMillis() + probeBudgetMs,
                                 maxAttempts = OperationBudgetPolicy.LIGHTWEIGHT_PROBE_MAX_ATTEMPTS,
                                 probeSource = WorkspaceProbeSource.HEARTBEAT,
                             )
@@ -18985,7 +19010,7 @@ public class AntigravityCoreCoordinator(
                                     break
                                 }
                                 val recheckCtx = probeCtx.copy(
-                                    monotonicDeadlineMs = currentTimeMillis() + OperationBudgetPolicy.LIGHTWEIGHT_PROBE_DEADLINE_MS,
+                                    monotonicDeadlineMs = currentTimeMillis() + probeBudgetMs,
                                     probeSource = WorkspaceProbeSource.OFFLINE_RECHECK,
                                 )
                                 probe = withNetworkOperationContext(recheckCtx) {

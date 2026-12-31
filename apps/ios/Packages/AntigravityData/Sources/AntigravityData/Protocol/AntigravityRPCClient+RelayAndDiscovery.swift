@@ -1613,7 +1613,9 @@ extension AntigravityRPCClient {
             )
             let prevActiveUuid = resolvedInstanceUuid
 
-            let listStageTimeout = max(0.25, min(remainingProbeBudgetSeconds(), verifyEndToEnd ? 3.5 : 2.5))
+            let listStageStartMonoMs = monotonicClockMs()
+            let listStageCap = verifyEndToEnd ? min(3.5, totalBudgetSeconds * 0.55) : 2.5
+            let listStageTimeout = max(0.25, min(remainingProbeBudgetSeconds(), listStageCap))
             guard var instances = try await withProbeTimeoutOrNil(seconds: listStageTimeout, operation: {
                 try await self.listRelayInstances(timeoutInterval: listStageTimeout)
             }) else {
@@ -1622,6 +1624,7 @@ extension AntigravityRPCClient {
                     body: "ListInstances client timeout after \(Int(listStageTimeout * 1000))ms (probe budget \(totalBudgetSeconds)s)"
                 )
             }
+            let controlRttSeconds = TimeInterval(max(1, monotonicClockMs() - listStageStartMonoMs)) / 1000.0
             let reachableNowIds = Set(instances.filter(\.status.isReachable).map(\.uuid))
             let retainedLiveIds = preserveLiveCacheOnOffline ? reachableNowIds.union(prevReachableIds) : reachableNowIds
             for key in Array(lastEndToEndVerifiedAtByUuid.keys) where !retainedLiveIds.contains(key) {
@@ -1652,6 +1655,16 @@ extension AntigravityRPCClient {
                     prevDisconnectedIds.contains(inst.uuid) || !recentlyVerifiedIds.contains(inst.uuid)
                 }
             }()
+            let selectedHostUuid: String? = {
+                if let prevActiveUuid, instances.contains(where: { $0.uuid == prevActiveUuid }) {
+                    return prevActiveUuid
+                }
+                if !Self.isWildcardRelayIdentifier(targetInstanceIdentifier),
+                   let matched = instances.first(where: { $0.matches(identifier: targetInstanceIdentifier) }) {
+                    return matched.uuid
+                }
+                return instances.first?.uuid
+            }()
             var definitelyFailedUuids = Set<String>()
             var transientFailedOnlineCandidates = Set<String>()
             var liveVerifiedUuids = Set<String>()
@@ -1671,6 +1684,10 @@ extension AntigravityRPCClient {
                 let peerInsts = instancesToVerify.filter { $0.uuid != activeInst?.uuid }
                 let perAttemptCap: TimeInterval = verifyEndToEnd ? 3.5 : 2.5
                 let minRetryBudget: TimeInterval = 0.6
+                let isProductionProbeBudget = totalBudgetSeconds >= lightweightProbeBudgetSeconds
+                let minTransientRetryBudget: TimeInterval = isProductionProbeBudget
+                    ? max(2.5, min(perAttemptCap, controlRttSeconds + 1.0))
+                    : minRetryBudget
                 let fastJoinCap = probePeerFastJoinCapSeconds
 
                 final class PeerOutcomesCollectorBox: @unchecked Sendable {
@@ -1852,13 +1869,13 @@ extension AntigravityRPCClient {
                     } else if outcome == .transientFailure && verifyEndToEnd {
                         let delaySec = TimeInterval(Self.explicitVerifyRetryDelayNanoseconds) / 1_000_000_000.0
                         let remBefore = TimeInterval(max(0, probeDeadlineMonoMs - (await self.monotonicClockMs()))) / 1000.0
-                        if remBefore > delaySec + minRetryBudget {
+                        if remBefore > delaySec + minTransientRetryBudget {
                             try await Task.sleep(nanoseconds: Self.explicitVerifyRetryDelayNanoseconds)
                             let retryTimeout = min(
                                 TimeInterval(max(0, probeDeadlineMonoMs - (await self.monotonicClockMs()))) / 1000.0,
                                 perAttemptCap
                             )
-                            if retryTimeout >= minRetryBudget {
+                            if retryTimeout >= minTransientRetryBudget {
                                 outcome = try await self.withProbeTimeoutOrNil(seconds: retryTimeout) {
                                     try await self.probeRelayInstanceLiveness(
                                         instanceUuid: inst.uuid,
@@ -1990,10 +2007,18 @@ extension AntigravityRPCClient {
                     let downgradedAllFailed = instances.map { inst in
                         failedUuids.contains(inst.uuid) ? inst.withStatus(.disconnected) : inst
                     }
-                    // If zero reachable hosts remain ONLY because previously-online ListInstances candidates hit
-                    // transient ProxyCommand timeouts (not definitelyOffline), persist any confirmed-dead zombies
-                    // without poisoning transiently-failed hosts to .disconnected, and surface a transient 504.
-                    if !downgradedAllFailed.contains(where: \.status.isReachable) && !transientFailedOnlineCandidates.isEmpty {
+                    // If zero selectable reachable hosts remain ONLY because previously-online ListInstances
+                    // candidates hit transient ProxyCommand timeouts (not definitelyOffline) — including when
+                    // cross-host fallback is disabled and an unprobed peer remains CONNECTED in ListInstances —
+                    // persist any confirmed-dead zombies without poisoning transiently-failed hosts to
+                    // .disconnected, and surface a transient 504.
+                    let anyPeerVerifiedAlive = liveVerifiedUuids.contains { $0 != selectedHostUuid }
+                        || recentlyVerifiedIds.contains { $0 != selectedHostUuid }
+                    let selectedFailedTransientlyWithoutFallback = !allowCrossHostFallback
+                        && !anyPeerVerifiedAlive
+                        && selectedHostUuid.map { transientFailedOnlineCandidates.contains($0) && !definitelyFailedUuids.contains($0) } == true
+                    if (!downgradedAllFailed.contains(where: \.status.isReachable) || selectedFailedTransientlyWithoutFallback)
+                        && !transientFailedOnlineCandidates.isEmpty {
                         if !definitelyFailedUuids.isEmpty && !preserveLiveCacheOnOffline {
                             let prunedConfirmedDead = instances.map { inst in
                                 definitelyFailedUuids.contains(inst.uuid) ? inst.withStatus(.disconnected) : inst
