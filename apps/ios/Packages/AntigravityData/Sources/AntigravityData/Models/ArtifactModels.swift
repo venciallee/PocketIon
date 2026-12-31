@@ -1,5 +1,123 @@
 import Foundation
 
+/// Parsed payload of an Antigravity URL artifact (`.url.json` or `urlArtifactPayload`).
+/// 1:1 parity with KMP `UrlArtifactBookmark` in `ArtifactModels.kt`.
+public struct UrlArtifactBookmark: Codable, Sendable, Equatable, Hashable {
+    public let url: String
+    public let title: String
+    public let description: String?
+
+    public init(url: String, title: String, description: String? = nil) {
+        self.url = url
+        self.title = title
+        self.description = description
+    }
+
+    public var host: String {
+        Self.displayHost(for: url)
+    }
+
+    /// Strips `file://` and any trailing query/fragment after `.url.json`, while preserving `#`
+    /// characters that are part of the filename itself (e.g. `PR #916.url.json`).
+    public static func canonicalPath(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("file://") {
+            s = String(s.dropFirst("file://".count))
+        }
+        if let decoded = s.removingPercentEncoding {
+            s = decoded
+        }
+        let marker = ".url.json"
+        if let range = s.range(of: marker, options: .caseInsensitive) {
+            return String(s[..<range.upperBound])
+        }
+        return ResolvedEmbedResource.normalizePath(raw)
+    }
+
+    public static func isUrlArtifactPath(_ path: String) -> Bool {
+        let canonical = canonicalPath(path).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return canonical.hasSuffix(".url.json") && !ArtifactSnapshot.isInternalOrUploadedPath(canonical)
+    }
+
+    public static func fallbackTitle(from artifactPath: String) -> String {
+        let normalized = canonicalPath(artifactPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = (normalized as NSString).lastPathComponent
+        let suffix = ".url.json"
+        let stripped: String
+        if base.lowercased().hasSuffix(suffix) {
+            stripped = String(base.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            stripped = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !stripped.isEmpty { return stripped }
+        return base.isEmpty ? artifactPath : base
+    }
+
+    public static func isValidHttpUrl(_ raw: String?) -> Bool {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
+              let parsed = URL(string: trimmed),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = parsed.host, !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    public static func displayHost(for url: String) -> String {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = URL(string: trimmed), let host = parsed.host, !host.isEmpty {
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        return trimmed
+    }
+
+    /// Parses either a raw `.url.json` JSON object (`{"url", "title", "description"}`) or a direct
+    /// `http(s)://` URL string (as returned by `GetArtifactSnapshots.urlArtifactPayload.url`).
+    public static func parse(
+        content: String?,
+        artifactPath: String,
+        fallbackTitleOverride: String? = nil
+    ) -> UrlArtifactBookmark? {
+        guard let trimmed = content?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        let defaultTitle: String = {
+            if let override = fallbackTitleOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !override.isEmpty {
+                return override
+            }
+            return fallbackTitle(from: artifactPath)
+        }()
+        if isValidHttpUrl(trimmed) {
+            return UrlArtifactBookmark(url: trimmed, title: defaultTitle, description: nil)
+        }
+        guard trimmed.hasPrefix("{"),
+              let data = trimmed.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        func stringField(_ keys: [String]) -> String? {
+            for key in keys {
+                if let raw = obj[key] as? String {
+                    let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty { return clean }
+                }
+            }
+            return nil
+        }
+        guard let url = stringField(["url", "Url", "href"]), isValidHttpUrl(url) else {
+            return nil
+        }
+        let title = stringField(["title", "Title"]) ?? defaultTitle
+        let description = stringField(["description", "Description", "summary"])
+        return UrlArtifactBookmark(url: url, title: title, description: description)
+    }
+}
+
 public enum ArtifactKind: String, ResilientStringEnum {
     case implementationPlan
     case walkthrough
@@ -150,18 +268,29 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
             guard let ca = step.codeAction, ca.isArtifactFile, ca.hasResolvedFilePath else { continue }
             let path = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty, !isInternalOrUploadedPath(path) else { continue }
-            let key = ResolvedEmbedResource.normalizePath(path).lowercased()
-            guard !key.isEmpty else { continue }
             let inferred = inferKind(rawKindStr: nil, path: path)
+            let key = (inferred.kind == .urlBookmark ? UrlArtifactBookmark.canonicalPath(path) : ResolvedEmbedResource.normalizePath(path)).lowercased()
+            guard !key.isEmpty else { continue }
             let base = (ResolvedEmbedResource.normalizePath(path) as NSString).lastPathComponent
-            let title = base.isEmpty ? path : base
             let existing = byKey[key]
-            let nextContent = (ca.fileContent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? ca.fileContent : nil)
+            let rawNextContent = (ca.fileContent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? ca.fileContent : nil)
                 ?? existing?.content
                 ?? ""
-            let nextSummary = (!ca.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ca.description : nil)
+            let rawNextSummary = (!ca.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ca.description : nil)
                 ?? existing?.summary
                 ?? ""
+            let parsedBookmark = inferred.kind == .urlBookmark
+                ? UrlArtifactBookmark.parse(content: rawNextContent, artifactPath: path)
+                : nil
+            let title: String = parsedBookmark?.title
+                ?? (inferred.kind == .urlBookmark
+                    ? UrlArtifactBookmark.fallbackTitle(from: path)
+                    : (base.isEmpty ? path : base))
+            let nextContent = parsedBookmark?.url ?? rawNextContent
+            let nextSummary = parsedBookmark?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? (parsedBookmark?.description ?? rawNextSummary)
+                : rawNextSummary
+            let userFacing = ca.isUserFacingArtifact ?? existing?.userFacing ?? true
             if existing == nil {
                 orderedKeys.append(key)
             }
@@ -172,7 +301,7 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
                 kind: inferred.kind,
                 content: nextContent,
                 requestFeedback: existing?.requestFeedback ?? false,
-                userFacing: true,
+                userFacing: userFacing,
                 version: (existing?.version ?? 0) + 1,
                 updatedAt: max(existing?.updatedAt ?? Date(timeIntervalSince1970: 0), step.createdAt),
                 rawKindName: inferred.rawKindName
@@ -191,7 +320,7 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
         var byKey: [String: ArtifactSnapshot] = [:]
         func upsert(_ item: ArtifactSnapshot) {
             guard item.isUserVisibleArtifact else { return }
-            let key = ResolvedEmbedResource.normalizePath(item.artifactPath).lowercased()
+            let key = (item.kind == .urlBookmark ? UrlArtifactBookmark.canonicalPath(item.artifactPath) : ResolvedEmbedResource.normalizePath(item.artifactPath)).lowercased()
             guard !key.isEmpty else { return }
             if var existing = byKey[key] {
                 if !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

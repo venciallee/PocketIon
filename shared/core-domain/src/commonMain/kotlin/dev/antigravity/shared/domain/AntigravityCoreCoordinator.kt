@@ -13,7 +13,10 @@ import dev.antigravity.shared.model.AgentsQuickFilter
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppNotes
+import dev.antigravity.shared.model.ArtifactKind
+import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.UrlArtifactBookmark
 import dev.antigravity.shared.model.AutomationListResult
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
@@ -16508,11 +16511,15 @@ public class AntigravityCoreCoordinator(
             reviewStore.state.value.logLoadFailures()
             // The user has opened another conversation meanwhile: this is about the one before.
             if (!reviewStore.state.value.belongsTo(cascadeId)) return orchestrationStore.state.value.overview
+            val allExtractedPrs = collectUniquePullRequests(
+                extractedFromSteps,
+                extractPullRequestsFromArtifacts(artifacts),
+            )
             val snapshot = ConversationOverviewSnapshot(
                 goals = emptyList(),
                 activeSubagents = emptyList(),
                 backgroundTasks = emptyList(),
-                linkedPullRequests = extractedFromSteps,
+                linkedPullRequests = allExtractedPrs,
                 changedFilesCount = diffs.size,
                 totalAdditions = diffs.sumOf { it.additions.coerceAtLeast(0) },
                 totalDeletions = diffs.sumOf { it.deletions.coerceAtLeast(0) },
@@ -16523,7 +16530,7 @@ public class AntigravityCoreCoordinator(
             orchestrationStore.updateLiveOverview(snapshot)
             val allPrs = collectUniquePullRequests(
                 orchestrationStore.state.value.overview.linkedPullRequests,
-                extractedFromSteps,
+                allExtractedPrs,
             )
             if (allPrs.isNotEmpty()) {
                 resolveGitHubPullRequests(allPrs, forceRefresh = forceRefreshPullRequests)
@@ -16904,6 +16911,7 @@ public class AntigravityCoreCoordinator(
             orchestrationStore.state.value.resolvedPullRequests.values.toList(),
             orchestrationStore.state.value.overview.linkedPullRequests,
             extractPullRequestsFromSteps(activeSteps),
+            extractPullRequestsFromArtifacts(reviewStore.state.value.artifacts),
         )
         if (tracked.isEmpty()) return
         val candidates = if (forceRefresh) {
@@ -16922,12 +16930,44 @@ public class AntigravityCoreCoordinator(
         if (steps.isEmpty()) return emptyList()
         val seen = linkedSetOf<String>()
         val results = mutableListOf<GitHubPullRequestInfo>()
+        fun addPr(pr: GitHubPullRequestInfo) {
+            if (seen.add(pr.canonicalKey)) {
+                results.add(pr)
+            }
+        }
         for (step in steps) {
             val prose = step.plannerResponse?.response.orEmpty()
-            if (prose.isBlank()) continue
-            for (pr in AntigravityMarkdownParser.extractGitHubPRLinks(prose)) {
+            if (prose.isNotBlank()) {
+                for (pr in AntigravityMarkdownParser.extractGitHubPRLinks(prose)) {
+                    addPr(pr)
+                }
+            }
+            val bookmark = step.codeAction?.parsedUrlArtifact
+            if (bookmark != null) {
+                for (pr in AntigravityMarkdownParser.extractGitHubPRLinks(bookmark.url)) {
+                    val seededTitle = bookmark.title.trim().takeIf { it.isNotEmpty() && !UrlArtifactBookmark.isValidHttpUrl(it) }
+                    addPr(if (seededTitle != null) pr.copy(title = seededTitle) else pr)
+                }
+            }
+        }
+        return results
+    }
+
+    private fun extractPullRequestsFromArtifacts(artifacts: List<ArtifactSnapshot>): List<GitHubPullRequestInfo> {
+        if (artifacts.isEmpty()) return emptyList()
+        val seen = linkedSetOf<String>()
+        val results = mutableListOf<GitHubPullRequestInfo>()
+        for (artifact in artifacts) {
+            if (artifact.kind != ArtifactKind.URL_BOOKMARK || !artifact.isUserVisibleArtifact) continue
+            val bookmark = UrlArtifactBookmark.parse(
+                content = artifact.content,
+                artifactPath = artifact.artifactPath,
+                fallbackTitleOverride = artifact.title,
+            ) ?: continue
+            for (pr in AntigravityMarkdownParser.extractGitHubPRLinks(bookmark.url)) {
                 if (seen.add(pr.canonicalKey)) {
-                    results.add(pr)
+                    val seededTitle = bookmark.title.trim().takeIf { it.isNotEmpty() && !UrlArtifactBookmark.isValidHttpUrl(it) }
+                    results.add(if (seededTitle != null) pr.copy(title = seededTitle) else pr)
                 }
             }
         }

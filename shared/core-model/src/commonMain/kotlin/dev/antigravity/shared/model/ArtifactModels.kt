@@ -1,6 +1,124 @@
 package dev.antigravity.shared.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * Parsed payload of an Antigravity URL artifact (`.url.json` or `urlArtifactPayload`).
+ * Mirrors Swift `UrlArtifactBookmark` in `ArtifactModels.swift`.
+ */
+@Serializable
+public data class UrlArtifactBookmark(
+    public val url: String,
+    public val title: String,
+    public val description: String? = null,
+) {
+    public val host: String
+        get() = displayHost(url)
+
+    public companion object {
+        private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        /**
+         * Strips `file://` and any trailing query/fragment after `.url.json`, while preserving `#`
+         * characters that are part of the filename itself (e.g. `PR #916.url.json`).
+         */
+        public fun canonicalPath(raw: String): String {
+            var s = raw.trim()
+            if (s.startsWith("file://", ignoreCase = true)) {
+                s = s.drop("file://".length)
+            }
+            if (s.contains('%')) {
+                s = s.replace("%20", " ").replace("%23", "#")
+            }
+            val marker = ".url.json"
+            val idx = s.lowercase().indexOf(marker)
+            return if (idx >= 0) {
+                s.substring(0, idx + marker.length)
+            } else {
+                ResolvedEmbedResource.normalizePath(raw)
+            }
+        }
+
+        public fun isUrlArtifactPath(path: String): Boolean {
+            val canonical = canonicalPath(path).trim().lowercase()
+            return canonical.endsWith(".url.json") && !ArtifactSnapshot.isInternalOrUploadedPath(canonical)
+        }
+
+        public fun fallbackTitle(artifactPath: String): String {
+            val normalized = canonicalPath(artifactPath).trim().trimEnd('/')
+            val base = normalized.substringAfterLast('/')
+            val stripped = when {
+                base.endsWith(".url.json", ignoreCase = true) -> base.dropLast(".url.json".length)
+                else -> base
+            }.trim()
+            return stripped.ifEmpty { base.ifEmpty { artifactPath } }
+        }
+
+        public fun isValidHttpUrl(raw: String?): Boolean {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            val lower = trimmed.lowercase()
+            val afterScheme = when {
+                lower.startsWith("https://") -> trimmed.substring(8)
+                lower.startsWith("http://") -> trimmed.substring(7)
+                else -> return false
+            }
+            if (afterScheme.isEmpty() || afterScheme.any { it.isWhitespace() }) return false
+            val hostPart = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':')
+            return hostPart.isNotEmpty()
+        }
+
+        public fun displayHost(url: String): String {
+            val trimmed = url.trim()
+            val afterScheme = trimmed.substringAfter("://", missingDelimiterValue = trimmed)
+            val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            val host = authority.substringAfter('@').substringBefore(':')
+            return host.removePrefix("www.").ifBlank { authority.ifBlank { trimmed } }
+        }
+
+        /**
+         * Parses either a raw `.url.json` JSON object (`{"url", "title", "description"}`) or a direct
+         * `http(s)://` URL string (as returned by `GetArtifactSnapshots.urlArtifactPayload.url`).
+         */
+        public fun parse(
+            content: String?,
+            artifactPath: String,
+            fallbackTitleOverride: String? = null,
+        ): UrlArtifactBookmark? {
+            val trimmed = content?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val defaultTitle = fallbackTitleOverride?.trim()?.takeIf { it.isNotEmpty() }
+                ?: fallbackTitle(artifactPath)
+            if (isValidHttpUrl(trimmed)) {
+                return UrlArtifactBookmark(
+                    url = trimmed,
+                    title = defaultTitle,
+                    description = null,
+                )
+            }
+            if (!trimmed.startsWith("{")) return null
+            val obj = runCatching { lenientJson.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+                ?: return null
+            fun stringField(vararg keys: String): String? =
+                keys.firstNotNullOfOrNull { key ->
+                    (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            val url = stringField("url", "Url", "href") ?: return null
+            if (!isValidHttpUrl(url)) return null
+            val title = stringField("title", "Title") ?: defaultTitle
+            val description = stringField("description", "Description", "summary")
+            return UrlArtifactBookmark(
+                url = url,
+                title = title,
+                description = description,
+            )
+        }
+    }
+}
 
 @Serializable(with = ArtifactKindSerializer::class)
 public enum class ArtifactKind {
@@ -76,7 +194,7 @@ public data class ArtifactSnapshot(
         }
 
         /**
-         * Infers [ArtifactKind] from a path without misclassifying arbitrary extensionless files
+         * Infers [ArtifactKind] from a file path without misclassifying arbitrary extensionless files
          * (such as `uploaded_media_0_*`) as [ArtifactKind.IMPLEMENTATION_PLAN].
          */
         public fun inferKindFromPath(path: String): Pair<ArtifactKind, String?> {
@@ -116,14 +234,23 @@ public data class ArtifactSnapshot(
                 if (!ca.isArtifactFile || !ca.hasResolvedFilePath) continue
                 val path = ca.targetFileUri.trim()
                 if (path.isEmpty() || isInternalOrUploadedPath(path)) continue
-                val key = ResolvedEmbedResource.normalizePath(path).lowercase()
-                if (key.isEmpty()) continue
                 val (kind, rawKindName) = inferKindFromPath(path)
+                val key = (if (kind == ArtifactKind.URL_BOOKMARK) UrlArtifactBookmark.canonicalPath(path) else ResolvedEmbedResource.normalizePath(path)).lowercase()
+                if (key.isEmpty()) continue
                 val base = ResolvedEmbedResource.normalizePath(path).trimEnd('/').substringAfterLast('/')
-                val title = base.ifBlank { path }
                 val existing = byKey[key]
-                val nextContent = ca.fileContent?.takeIf { it.isNotBlank() } ?: existing?.content.orEmpty()
-                val nextSummary = ca.description.takeIf { it.isNotBlank() } ?: existing?.summary.orEmpty()
+                val rawNextContent = ca.fileContent?.takeIf { it.isNotBlank() } ?: existing?.content.orEmpty()
+                val rawNextSummary = ca.description.takeIf { it.isNotBlank() } ?: existing?.summary.orEmpty()
+                val parsedBookmark = if (kind == ArtifactKind.URL_BOOKMARK) {
+                    UrlArtifactBookmark.parse(content = rawNextContent, artifactPath = path)
+                } else {
+                    null
+                }
+                val title = parsedBookmark?.title
+                    ?: if (kind == ArtifactKind.URL_BOOKMARK) UrlArtifactBookmark.fallbackTitle(path) else base.ifBlank { path }
+                val nextContent = parsedBookmark?.url ?: rawNextContent
+                val nextSummary = parsedBookmark?.description?.takeIf { it.isNotBlank() } ?: rawNextSummary
+                val userFacing = ca.isUserFacingArtifact ?: existing?.userFacing ?: true
                 if (existing == null) {
                     orderedKeys.add(key)
                 }
@@ -134,7 +261,7 @@ public data class ArtifactSnapshot(
                     kind = kind,
                     content = nextContent,
                     requestFeedback = existing?.requestFeedback ?: false,
-                    userFacing = true,
+                    userFacing = userFacing,
                     version = (existing?.version ?: 0) + 1,
                     updatedAtEpochMs = maxOf(existing?.updatedAtEpochMs ?: 0L, step.createdAtEpochMs),
                     rawKindName = rawKindName,
@@ -155,7 +282,7 @@ public data class ArtifactSnapshot(
             val byKey = LinkedHashMap<String, ArtifactSnapshot>()
             fun upsert(item: ArtifactSnapshot) {
                 if (!item.isUserVisibleArtifact) return
-                val key = ResolvedEmbedResource.normalizePath(item.artifactPath).lowercase()
+                val key = (if (item.kind == ArtifactKind.URL_BOOKMARK) UrlArtifactBookmark.canonicalPath(item.artifactPath) else ResolvedEmbedResource.normalizePath(item.artifactPath)).lowercase()
                 if (key.isEmpty()) return
                 val existing = byKey[key]
                 if (existing == null) {

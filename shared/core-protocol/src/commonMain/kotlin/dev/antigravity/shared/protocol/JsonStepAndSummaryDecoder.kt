@@ -1839,13 +1839,20 @@ public object JsonStepAndSummaryDecoder {
 
             if (uri != null) {
                 val lowerUri = uri.lowercase()
-                val isArtifact = (ca["artifactMetadata"] != null) ||
+                val artifactMetaObj = ca.obj("artifactMetadata") ?: ca.obj("ArtifactMetadata")
+                val isUserFacingArtifact: Boolean? = ca.bool("userFacing")
+                    ?: ca.bool("UserFacing")
+                    ?: artifactMetaObj?.bool("userFacing")
+                    ?: artifactMetaObj?.bool("UserFacing")
+                val isArtifact = (artifactMetaObj != null) ||
                     (ca.bool("isArtifactFile") == true) ||
+                    lowerUri.endsWith(".url.json") ||
                     lowerUri.contains("/.gemini/") ||
                     lowerUri.contains("/brain/")
                 val maxContentBytes = if (isArtifact || ResolvedEmbedResource.isEmbeddableTextArtifactPath(uri)) 524_288 else 262_144
                 var capturedContent = listOf(
                     ca.str("codeContent"),
+                    ca.str("CodeContent"),
                     ca.str("content"),
                     ca.str("fileContent"),
                     createFileSpec?.str("codeContent"),
@@ -1909,6 +1916,7 @@ public object JsonStepAndSummaryDecoder {
                     endLine = endLine,
                     diffPreviewLines = diffPreviewLines,
                     fileContent = capturedContent,
+                    isUserFacingArtifact = isUserFacingArtifact,
                 )
                 if (stepType == CortexStepType.UNSPECIFIED) stepType = CortexStepType.CODE_ACTION
             }

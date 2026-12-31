@@ -754,17 +754,15 @@ public enum TurnDeliverableResolver {
     }
 
     private static func parseUrlBookmark(_ snap: ArtifactSnapshot) -> UrlBookmarkData {
-        let raw = snap.content.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTitle = snap.title.hasSuffix(".url.json")
             ? String(snap.title.dropLast(".url.json".count)).trimmingCharacters(in: .whitespacesAndNewlines)
             : snap.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.hasPrefix("{"),
-           let data = raw.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let url = (obj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !url.isEmpty {
-            let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return UrlBookmarkData(url: url, title: title.isEmpty ? cleanTitle : title)
+        if let parsed = UrlArtifactBookmark.parse(
+            content: snap.content,
+            artifactPath: snap.artifactPath,
+            fallbackTitleOverride: cleanTitle
+        ) {
+            return UrlBookmarkData(url: parsed.url, title: parsed.title.isEmpty ? cleanTitle : parsed.title)
         }
         let summaryTrimmed = snap.summary.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbackUrl = (summaryTrimmed.hasPrefix("http://") || summaryTrimmed.hasPrefix("https://")) ? summaryTrimmed : ""

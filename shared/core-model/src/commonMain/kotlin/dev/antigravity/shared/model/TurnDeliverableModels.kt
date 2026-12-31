@@ -756,19 +756,16 @@ public object TurnDeliverableResolver {
     private data class UrlBookmarkData(val url: String, val title: String)
 
     private fun parseUrlBookmark(snap: ArtifactSnapshot): UrlBookmarkData {
-        val raw = snap.content.trim()
-        if (raw.startsWith("{")) {
-            val parsed = runCatching { jsonParser.parseToJsonElement(raw) as? JsonObject }.getOrNull()
-            if (parsed != null) {
-                val url = parsed["url"]?.jsonPrimitive?.content?.trim().orEmpty()
-                val title = parsed["title"]?.jsonPrimitive?.content?.trim().orEmpty()
-                if (url.isNotBlank()) {
-                    return UrlBookmarkData(url = url, title = title.ifBlank { snap.title.removeSuffix(".url.json").trim() })
-                }
-            }
+        val cleanTitle = snap.title.removeSuffix(".url.json").trim()
+        val parsed = UrlArtifactBookmark.parse(
+            content = snap.content,
+            artifactPath = snap.artifactPath,
+            fallbackTitleOverride = cleanTitle,
+        )
+        if (parsed != null) {
+            return UrlBookmarkData(url = parsed.url, title = parsed.title.ifBlank { cleanTitle })
         }
         val fallbackUrl = snap.summary.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }.orEmpty()
-        val cleanTitle = snap.title.removeSuffix(".url.json").trim()
         return UrlBookmarkData(url = fallbackUrl, title = cleanTitle)
     }
 

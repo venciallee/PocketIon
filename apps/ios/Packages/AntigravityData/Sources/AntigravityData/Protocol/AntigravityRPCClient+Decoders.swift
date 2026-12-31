@@ -945,14 +945,21 @@ extension AntigravityRPCClient {
             }
             if let uri {
                 let lowerUri = uri.lowercased()
-                let isArtifact = (ca["artifactMetadata"] != nil)
+                let artifactMetaObj = ca["artifactMetadata"]?.objectValue ?? ca["ArtifactMetadata"]?.objectValue
+                let isUserFacingArtifact: Bool? = ca["userFacing"]?.boolValue
+                    ?? ca["UserFacing"]?.boolValue
+                    ?? artifactMetaObj?["userFacing"]?.boolValue
+                    ?? artifactMetaObj?["UserFacing"]?.boolValue
+                let isArtifact = (artifactMetaObj != nil)
                     || (ca["isArtifactFile"]?.boolValue == true)
+                    || lowerUri.hasSuffix(".url.json")
                     || lowerUri.contains("/.gemini/")
                     || lowerUri.contains("/brain/")
                 let maxContentBytes = (isArtifact || ResolvedEmbedResource.isEmbeddableTextArtifactPath(uri)) ? 524_288 : 262_144
                 var capturedContent: String? = nil
                 let directCandidates: [String?] = [
                     ca["codeContent"]?.stringValue,
+                    ca["CodeContent"]?.stringValue,
                     ca["content"]?.stringValue,
                     ca["fileContent"]?.stringValue,
                     createFileSpec?["codeContent"]?.stringValue,
@@ -1022,7 +1029,8 @@ extension AntigravityRPCClient {
                     startLine: startLine,
                     endLine: endLine,
                     diffPreviewLines: diffPreviewLines,
-                    fileContent: capturedContent
+                    fileContent: capturedContent,
+                    isUserFacingArtifact: isUserFacingArtifact
                 )
                 if stepType == .unspecified { stepType = .codeAction }
             }

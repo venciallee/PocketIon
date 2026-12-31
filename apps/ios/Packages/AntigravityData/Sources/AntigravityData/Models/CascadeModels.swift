@@ -477,6 +477,7 @@ public struct CodeActionPayload: Codable, Sendable, Equatable {
     public var endLine: Int?
     public var diffPreviewLines: [String]
     public var fileContent: String?
+    public var isUserFacingArtifact: Bool?
 
     public init(
         targetFileUri: String,
@@ -487,7 +488,8 @@ public struct CodeActionPayload: Codable, Sendable, Equatable {
         startLine: Int? = nil,
         endLine: Int? = nil,
         diffPreviewLines: [String] = [],
-        fileContent: String? = nil
+        fileContent: String? = nil,
+        isUserFacingArtifact: Bool? = nil
     ) {
         self.targetFileUri = targetFileUri
         self.description = description
@@ -498,6 +500,7 @@ public struct CodeActionPayload: Codable, Sendable, Equatable {
         self.endLine = endLine
         self.diffPreviewLines = diffPreviewLines
         self.fileContent = fileContent
+        self.isUserFacingArtifact = isUserFacingArtifact
     }
 
     public static func isPlaceholderUri(_ uri: String?) -> Bool {
@@ -525,6 +528,15 @@ public struct CodeActionPayload: Codable, Sendable, Equatable {
     public var fileName: String {
         guard hasResolvedFilePath else { return "" }
         return URL(string: targetFileUri)?.lastPathComponent ?? (targetFileUri as NSString).lastPathComponent
+    }
+
+    public var isUrlArtifact: Bool {
+        hasResolvedFilePath && UrlArtifactBookmark.isUrlArtifactPath(targetFileUri)
+    }
+
+    public var parsedUrlArtifact: UrlArtifactBookmark? {
+        guard isUrlArtifact else { return nil }
+        return UrlArtifactBookmark.parse(content: fileContent, artifactPath: targetFileUri)
     }
 }
 
@@ -1688,6 +1700,18 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
             let hasResponse = !(plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             return hasResponse
         }
+    }
+
+    /// `true` when this step writes an actionable `.url.json` URL artifact (for example a GitHub PR
+    /// or shared document bookmark) that should surface as a standalone link card in the chat
+    /// timeline rather than folding into `Worked for … · 1 edit`.
+    public var isStandaloneUrlArtifactCard: Bool {
+        guard let ca = codeAction else { return false }
+        return type == .codeAction
+            && !showsStepError
+            && status != .cancelled
+            && ca.isUrlArtifact
+            && ca.isUserFacingArtifact != false
     }
 
     public func resolveErrorPresentation() -> ErrorMessagePresentation {
@@ -2855,7 +2879,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         var uniqueKeys = Set<String>()
         var anonymousCount = 0
         for step in steps {
-            guard let ca = step.codeAction else { continue }
+            guard let ca = step.codeAction, !ca.isUrlArtifact else { continue }
             let uri = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = ca.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = !uri.isEmpty ? uri : name
@@ -3142,6 +3166,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         var bufferStepPlan: StepPlanPayload? = nil
         var bufferHasActiveWork = false
         var latestPlanGroupResultIdxInTurn: Int? = nil
+        var urlCardResultIdxByPathInTurn: [String: Int] = [:]
 
         func recordMeta(_ step: CascadeStep, markActiveWork: Bool = true) {
             if bufferFirstIdx == nil { bufferFirstIdx = step.stepIndex }
@@ -3295,6 +3320,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             if step.type == .userInput {
                 flushBuffer()
                 latestPlanGroupResultIdxInTurn = nil
+                urlCardResultIdxByPathInTurn.removeAll()
                 result.append(.single(step))
             } else if isThinkingOnlyPlannerStep(step) {
                 let hasThinkingContent = !(step.plannerResponse?.thinking ?? "")
@@ -3317,7 +3343,8 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 bufferSteps.append(step)
             } else if (step.type.isGroupableEvidenceStep || step.isGenericToolStep || step.isUnrecognizedForwardStep)
                 && !step.isWaitingForUser
-                && step.requestedInteraction == nil {
+                && step.requestedInteraction == nil
+                && !step.isStandaloneUrlArtifactCard {
                 recordMeta(step)
                 bufferSteps.append(step)
             } else {
@@ -3327,7 +3354,17 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                     if thinkSec > 0 { bufferAbsorbedThinkingSec += thinkSec }
                 }
                 flushBuffer(followingStandaloneStep: step)
-                result.append(.single(step))
+                if step.isStandaloneUrlArtifactCard {
+                    let key = UrlArtifactBookmark.canonicalPath(step.codeAction?.targetFileUri ?? "").lowercased()
+                    if !key.isEmpty, let prevIdx = urlCardResultIdxByPathInTurn[key], prevIdx < result.count {
+                        result[prevIdx] = .single(step)
+                    } else {
+                        if !key.isEmpty { urlCardResultIdxByPathInTurn[key] = result.count }
+                        result.append(.single(step))
+                    }
+                } else {
+                    result.append(.single(step))
+                }
             }
         }
         flushBuffer()
@@ -4128,6 +4165,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                                     var summary = ToolGroupSummary()
                                     for member in visibleSteps[idx..<end] {
                                         if member.runCommand != nil || member.type == .runCommand { summary.commands += 1 }
+                                        else if member.codeAction?.isUrlArtifact == true { summary.other = true }
                                         else if member.codeAction != nil || member.type == .codeAction { summary.edits += 1 }
                                         else if member.type == .subagentInvocation || member.subagent != nil { summary.subagents += 1 }
                                         else if member.type == .search { summary.searches += 1 }

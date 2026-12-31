@@ -1328,3 +1328,60 @@ internal fun PocketIonMarkdownCredentialCard(
         }
     }
 }
+
+/**
+ * Conversation link card for an actionable `.url.json` URL artifact (for example a GitHub PR
+ * or shared document bookmark), rendered on the unified reply surface (`ReplySurface` + `ReplyRow`).
+ */
+@Composable
+fun PocketIonUrlBookmarkCard(
+    title: String,
+    subtitle: String,
+    url: String?,
+    leadingIcon: ImageVector,
+    leadingTint: Color,
+    trailingIcon: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val clipboard = LocalClipboardManager.current
+    val copyLabel = tr("Copy link", "复制链接")
+    val rowContent: @Composable () -> Unit = {
+        ReplyRow(
+            name = title,
+            detail = subtitle,
+            onClick = onClick,
+            trailing = trailingIcon?.let { icon ->
+                {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colors.inkMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            },
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = leadingTint,
+                modifier = Modifier.size(ReplyContentMetrics.RowIcon),
+            )
+        }
+    }
+    ReplySurface(modifier = modifier) {
+        if (!url.isNullOrBlank()) {
+            ReplyHoldMenu(
+                actions = listOf(ReplyHoldAction(copyLabel) { clipboard.setText(AnnotatedString(url)) }),
+            ) {
+                rowContent()
+            }
+        } else {
+            rowContent()
+        }
+    }
+}
+
