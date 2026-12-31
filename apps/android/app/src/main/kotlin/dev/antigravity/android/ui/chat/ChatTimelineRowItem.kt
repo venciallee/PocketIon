@@ -813,3 +813,17 @@ internal fun ChatLiveRunningTurnItem(
         modifier = Modifier.testTag("row-live-running-turn"),
     )
 }
+
+@Composable
+internal fun ChatStoppedTurnLine(
+    modifier: Modifier = Modifier,
+) {
+    val lang = LocalAppLanguage.current
+    WorkLine(
+        title = UeWords.stopped(lang),
+        isFailed = false,
+        isOpen = false,
+        onClick = null,
+        modifier = modifier.testTag("row-stopped-turn"),
+    )
+}

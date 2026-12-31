@@ -3489,6 +3489,40 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         return nil
     }
 
+    /// Returns `true` when the trailing turn ended in `.stopped` (cancelled by the user) and no
+    /// trailing `.evidenceGroup` or error step is already displaying a `"Stopped …"` status line.
+    public static func shouldShowStandaloneStoppedLine(
+        in items: [CascadeDisplayItem],
+        trailingTurnOutcome: CascadeEvidenceGroupOutcome,
+        isSending: Bool,
+        isCascadeStreaming: Bool,
+        hasPendingWaitingStep: Bool = false,
+        hasFailedSend: Bool = false,
+        hasTrailingLiveStatus: Bool = false
+    ) -> Bool {
+        guard trailingTurnOutcome == .stopped,
+              !isSending,
+              !isCascadeStreaming,
+              !hasPendingWaitingStep,
+              !hasFailedSend,
+              !hasTrailingLiveStatus,
+              !items.isEmpty else {
+            return false
+        }
+        guard let lastNonQueued = items.last(where: { item in
+            if case .single(let step) = item { return !step.isQueuedInOutbox }
+            return true
+        }) else {
+            return false
+        }
+        switch lastNonQueued {
+        case .evidenceGroup:
+            return false
+        case .single(let step):
+            return !step.isErrorMessageStep && !step.showsStepError
+        }
+    }
+
     /// Active step plan (`update_steps`) for the trailing turn (scanning all groups after the last user input).
     public static func activeTurnStepPlan(in items: [CascadeDisplayItem]) -> StepPlanPayload? {
         for item in items.reversed() {

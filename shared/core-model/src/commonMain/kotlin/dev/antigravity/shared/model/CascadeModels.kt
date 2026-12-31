@@ -3723,6 +3723,38 @@ public sealed interface CascadeDisplayItem {
         }
 
         /**
+         * Returns `true` when the trailing turn ended in [EvidenceGroupOutcome.STOPPED] (user-cancelled)
+         * and no trailing [EvidenceGroup] or error step is already displaying a `"Stopped …"` line.
+         */
+        public fun shouldShowStandaloneStoppedLine(
+            items: List<CascadeDisplayItem>,
+            trailingTurnOutcome: EvidenceGroupOutcome,
+            isSending: Boolean,
+            isCascadeStreaming: Boolean,
+            hasPendingWaitingStep: Boolean = false,
+            hasFailedSend: Boolean = false,
+            hasTrailingLiveStatus: Boolean = false,
+        ): Boolean {
+            if (trailingTurnOutcome != EvidenceGroupOutcome.STOPPED ||
+                isSending ||
+                isCascadeStreaming ||
+                hasPendingWaitingStep ||
+                hasFailedSend ||
+                hasTrailingLiveStatus ||
+                items.isEmpty()
+            ) {
+                return false
+            }
+            val lastNonQueued = items.lastOrNull { item ->
+                if (item is Single) !item.step.isQueuedInOutbox else true
+            } ?: return false
+            return when (lastNonQueued) {
+                is EvidenceGroup -> false
+                is Single -> !lastNonQueued.step.isErrorMessageStep && !lastNonQueued.step.showsStepError
+            }
+        }
+
+        /**
          * Active step plan (`update_steps`) for the trailing turn (scanning all groups after the last confirmed `USER_INPUT`).
          */
         public fun activeTurnStepPlan(items: List<CascadeDisplayItem>): StepPlanPayload? {

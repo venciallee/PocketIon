@@ -1878,6 +1878,31 @@ public struct StepsRailStandaloneLiveRowView: View, Equatable {
     }
 }
 
+/// A quiet `"Stopped"` / `"已停止"` line under a turn that ended before producing a work group.
+public struct StepsRailStandaloneStoppedRowView: View, Equatable {
+    public let lang: AppLanguage
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    nonisolated public static func == (lhs: StepsRailStandaloneStoppedRowView, rhs: StepsRailStandaloneStoppedRowView) -> Bool {
+        lhs.lang == rhs.lang
+    }
+
+    public init(lang: AppLanguage) {
+        self.lang = lang
+    }
+
+    public var body: some View {
+        let type = MarkdownTextStyle.cell.metrics(at: textSize)
+        Text(PocketIonWords.stopped(lang))
+            .font(.system(size: type.pointSize))
+            .foregroundStyle(AntigravityTheme.inkMuted)
+            .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+            .truncationMode(.tail)
+            .multilineTextAlignment(.leading)
+            .stepsLineFrame(scale: type.scale)
+    }
+}
+
 /// `◌ 1 task running ›`: tasks that go on after the turn. The live line's quiet twin, always last. Opens Tasks.
 public struct ChatBackgroundTasksLineView: View, Equatable {
     public let count: Int

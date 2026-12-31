@@ -2026,6 +2026,41 @@ class CoreProtocolParityTest {
     }
 
     @Test
+    fun userCanceledTerminationReasonDecodesIdleSummaryAsCancelled() {
+        fun decode(extraJson: String) = assertNotNull(
+            JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+                cascadeId = "cas-user-canceled",
+                value = kotlinx.serialization.json.Json.parseToJsonElement(
+                    """{"summary":"Quick review","stepCount":2$extraJson}""",
+                ),
+                nowEpochMs = 1_773_135_000_000L,
+            ),
+        )
+
+        val canceledIdle = decode(
+            ""","status":"CASCADE_RUN_STATUS_IDLE","latestExecutorTerminationReason":"EXECUTOR_TERMINATION_REASON_USER_CANCELED"""",
+        )
+        assertEquals(CortexStepStatus.CANCELLED, canceledIdle.status)
+        assertEquals("Stopped · 2 steps", canceledIdle.statusSubtitle)
+
+        val normalIdle = decode(
+            ""","status":"CASCADE_RUN_STATUS_IDLE","latestExecutorTerminationReason":"EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL"""",
+        )
+        assertEquals(CortexStepStatus.UNSPECIFIED, normalIdle.status)
+
+        val activeRunning = decode(
+            ""","status":"CASCADE_RUN_STATUS_RUNNING","latestExecutorTerminationReason":"EXECUTOR_TERMINATION_REASON_USER_CANCELED"""",
+        )
+        assertEquals(CortexStepStatus.IN_PROGRESS, activeRunning.status)
+
+        val backgroundWorking = decode(
+            ""","status":"CASCADE_RUN_STATUS_IDLE","notFullyIdle":true,"latestExecutorTerminationReason":"EXECUTOR_TERMINATION_REASON_USER_CANCELED"""",
+        )
+        assertEquals(CortexStepStatus.UNSPECIFIED, backgroundWorking.status)
+        assertTrue(backgroundWorking.isBackgroundWorking)
+    }
+
+    @Test
     fun testFetchRemoteArtifactResourcePaginatesByOffsetWithUtf8BoundaryAlignment() = runTest {
         val fullText = "line1-你好世界\nline2-结束"
         val fullBytes = fullText.encodeToByteArray()

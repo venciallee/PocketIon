@@ -454,6 +454,7 @@ public struct CascadeChatViewController: View {
             return .init(title: PocketIonWords.gettingEarlier(lang), accessibilityId: "chat-loading-steps")
         }
         if CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps)
+            && store.activeSummary?.status != .cancelled
             && !store.isCascadeStreaming
             && !store.isSendingActiveMessage
             && store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
@@ -1663,6 +1664,17 @@ public struct CascadeChatViewController: View {
         if let trailingLiveEntry {
             entries.append(trailingLiveEntry)
             spacing.passLine()
+        } else if CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+            in: store.displayItems,
+            trailingTurnOutcome: isTurnStopped ? .stopped : store.activeTurnTerminalOutcome,
+            isSending: store.isSendingActiveMessage,
+            isCascadeStreaming: store.isCascadeStreamingForDisplay,
+            hasPendingWaitingStep: !isTurnStopped && store.pendingWaitingStep != nil,
+            hasFailedSend: store.activeFailedSend != nil,
+            hasTrailingLiveStatus: false
+        ) {
+            entries.append(.trailingStoppedLine)
+            spacing.passLine()
         }
         if !queuedInlineSlots.isEmpty {
             let captionState: QueuedInlineCaptionState = {
@@ -1983,6 +1995,7 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.activeTurnLatestFocus)
         hasher.combine(store.activeFailedSend != nil)
         hasher.combine(isTurnStopped)
+        hasher.combine(store.activeTurnTerminalOutcome)
         hasher.combine(isCurrentTargetHostOnline)
         hasher.combine(isHeaderOffline)
         hasher.combine(store.isDeviceNetworkReachable)
@@ -2788,6 +2801,10 @@ public struct CascadeChatViewController: View {
             )
             .equatable()
             .accessibilityIdentifier("chat-trailing-live-running-line")
+        case .trailingStoppedLine:
+            StepsRailStandaloneStoppedRowView(lang: lang)
+                .equatable()
+                .accessibilityIdentifier("chat-trailing-stopped-line")
         case .offlineReconnecting(
             let isNoInternet,
             let hostName,
@@ -6084,6 +6101,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     case subagentWaiting(CascadeStep)
     case backgroundSummary(Int, topSpacing: CGFloat)
     case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
+    case trailingStoppedLine
     case offlineReconnecting(
         isNoInternet: Bool,
         hostName: String,
@@ -6142,6 +6160,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         case .backgroundSummary: return "chat-background-tasks"
         case .trailingLiveRunning:
             return "chat-trailing-live-running-line"
+        case .trailingStoppedLine:
+            return "chat-trailing-stopped-line"
         case .offlineReconnecting:
             return "chat-offline-reconnecting-line"
         case .queuedInlineSection:
@@ -6209,7 +6229,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceStepRow
         case .evidenceShowMoreRow:
             return .evidenceShowMoreRow
-        case .toolGroup, .evidenceWorkRow, .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning:
+        case .toolGroup, .evidenceWorkRow, .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning, .trailingStoppedLine:
             return .evidenceRailChrome
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial

@@ -3079,6 +3079,10 @@ public class ConversationSyncStore(
                 terminalTurnStatus == CortexStepStatus.ERROR -> CortexStepStatus.ERROR
                 terminalTurnStatus == CortexStepStatus.CANCELLED -> CortexStepStatus.CANCELLED
                 effectiveWaitingList.isNotEmpty() -> CortexStepStatus.WAITING
+                current.status == CortexStepStatus.CANCELLED &&
+                    (resolvedStatus == CortexStepStatus.DONE || resolvedStatus == CortexStepStatus.UNSPECIFIED) &&
+                    terminalTurnStatus != CortexStepStatus.DONE &&
+                    !withinOptimisticSendWindow -> CortexStepStatus.CANCELLED
                 resolvedStatus != null -> resolvedStatus
                 hasActiveTrailingStep -> {
                     if (!currentIsSettledIdle || withinOptimisticSendWindow || hasFreshActiveTrailingStep) {

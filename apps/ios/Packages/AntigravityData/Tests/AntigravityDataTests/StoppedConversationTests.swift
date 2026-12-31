@@ -107,6 +107,112 @@ struct StoppedConversationTests {
         #expect(store.summaries.first?.isPinned == true)
     }
 
+    @Test("A summary with USER_CANCELED termination reason decodes as cancelled and stays cancelled on IDLE step sync")
+    func userCanceledTerminationReasonAndStandaloneStoppedLine() throws {
+        func decode(_ obj: [String: JSONValue]) -> CascadeSummary? {
+            AntigravityRPCClient.decodeTrajectorySummaryEntry(
+                cascadeId: Self.cid,
+                value: .object(obj)
+            )
+        }
+
+        let canceled = try #require(decode([
+            "summary": .string("Quick review"),
+            "stepCount": .int(2),
+            "status": .string("CASCADE_RUN_STATUS_IDLE"),
+            "latestExecutorTerminationReason": .string("EXECUTOR_TERMINATION_REASON_USER_CANCELED")
+        ]))
+        #expect(canceled.status == .cancelled)
+        #expect(canceled.statusSubtitle == "Stopped · 2 steps")
+
+        let normalIdle = try #require(decode([
+            "summary": .string("Quick review"),
+            "stepCount": .int(2),
+            "status": .string("CASCADE_RUN_STATUS_IDLE"),
+            "latestExecutorTerminationReason": .string("EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL")
+        ]))
+        #expect(normalIdle.status == .unspecified)
+
+        let running = try #require(decode([
+            "summary": .string("Quick review"),
+            "stepCount": .int(2),
+            "status": .string("CASCADE_RUN_STATUS_RUNNING"),
+            "latestExecutorTerminationReason": .string("EXECUTOR_TERMINATION_REASON_USER_CANCELED")
+        ]))
+        #expect(running.status == .inProgress)
+
+        let bgWorking = try #require(decode([
+            "summary": .string("Quick review"),
+            "stepCount": .int(2),
+            "status": .string("CASCADE_RUN_STATUS_IDLE"),
+            "notFullyIdle": .bool(true),
+            "latestExecutorTerminationReason": .string("EXECUTOR_TERMINATION_REASON_USER_CANCELED")
+        ]))
+        #expect(bgWorking.status == .unspecified)
+        #expect(bgWorking.isBackgroundWorking)
+
+        // Step reconciliation preserves `.cancelled` when `CASCADE_RUN_STATUS_IDLE` arrives for an unanswered turn.
+        let userAndSystem = [
+            asked("Review this patch?", 0),
+            CascadeStep(
+                cascadeId: Self.cid,
+                stepIndex: 1,
+                type: .ephemeralMessage,
+                status: .done,
+                rawTypeName: "CORTEX_STEP_TYPE_SYSTEM_MESSAGE"
+            )
+        ]
+        let preserved = AntigravitySessionStore.reconcileSummaryStreamingStatus(
+            currentStatus: .cancelled,
+            remoteSteps: userAndSystem,
+            withinOptimisticSendWindow: false,
+            explicitServerRunStatus: .done
+        )
+        #expect(preserved.status == .cancelled)
+        #expect(!preserved.stillActive)
+
+        // Once a completed assistant reply arrives, `.done` takes over cleanly.
+        let answered = userAndSystem + [
+            CascadeStep(
+                cascadeId: Self.cid,
+                stepIndex: 2,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Looks good.")
+            )
+        ]
+        let settled = AntigravitySessionStore.reconcileSummaryStreamingStatus(
+            currentStatus: .cancelled,
+            remoteSteps: answered,
+            withinOptimisticSendWindow: false,
+            explicitServerRunStatus: .done
+        )
+        #expect(settled.status == .done)
+        #expect(!settled.stillActive)
+
+        // Standalone "Stopped" line renders when no trailing work group or error step owns the outcome.
+        let userOnlyItems = CascadeDisplayItem.buildDisplayItems(from: userAndSystem)
+        #expect(CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+            in: userOnlyItems,
+            trailingTurnOutcome: .stopped,
+            isSending: false,
+            isCascadeStreaming: false
+        ))
+        #expect(!CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+            in: userOnlyItems,
+            trailingTurnOutcome: .completed,
+            isSending: false,
+            isCascadeStreaming: false
+        ))
+        let withWorkGroup = CascadeDisplayItem.buildDisplayItems(from: [asked("Run checks", 0), request(1, .cancelled)])
+        #expect(!CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+            in: withWorkGroup,
+            trailingTurnOutcome: .stopped,
+            isSending: false,
+            isCascadeStreaming: false
+        ))
+    }
+
     // MARK: - Helpers
 
     /// Until the computer has answered. The Stop of the chat goes on by itself.

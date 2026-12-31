@@ -2138,4 +2138,113 @@ class CoreModelParityTest {
         assertFalse(CustomizationsLoadPhase.LOADING.showsCenteredLoadingCard(isCatalogEmpty = true, isVerificationMode = true))
         assertFalse(CustomizationsLoadPhase.LOADED.showsTopRefreshButton(isCatalogEmpty = false, isVerificationMode = true))
     }
+
+    @Test
+    fun standaloneStoppedLineOnlyShowsWhenStoppedTurnHasNoWorkGroupOrError() {
+        val userOnly = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                CascadeStep(
+                    cascadeId = "cas-stop-line",
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Check this patch?",
+                ),
+                CascadeStep(
+                    cascadeId = "cas-stop-line",
+                    stepIndex = 1,
+                    type = CortexStepType.EPHEMERAL_MESSAGE,
+                    status = CortexStepStatus.DONE,
+                    rawTypeName = "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
+                ),
+            ),
+        )
+        assertTrue(
+            CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+                items = userOnly,
+                trailingTurnOutcome = CascadeDisplayItem.EvidenceGroupOutcome.STOPPED,
+                isSending = false,
+                isCascadeStreaming = false,
+            ),
+        )
+        assertFalse(
+            CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+                items = userOnly,
+                trailingTurnOutcome = CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED,
+                isSending = false,
+                isCascadeStreaming = false,
+            ),
+        )
+        assertFalse(
+            CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+                items = userOnly,
+                trailingTurnOutcome = CascadeDisplayItem.EvidenceGroupOutcome.STOPPED,
+                isSending = false,
+                isCascadeStreaming = true,
+            ),
+        )
+        assertFalse(
+            CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+                items = userOnly,
+                trailingTurnOutcome = CascadeDisplayItem.EvidenceGroupOutcome.STOPPED,
+                isSending = false,
+                isCascadeStreaming = false,
+                hasTrailingLiveStatus = true,
+            ),
+        )
+
+        val withWorkGroup = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                CascadeStep(
+                    cascadeId = "cas-stop-line",
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Run checks",
+                ),
+                CascadeStep(
+                    cascadeId = "cas-stop-line",
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.CANCELLED,
+                    runCommand = RunCommandPayload(commandId = "c1", commandLine = "make test", cwd = "/demo"),
+                ),
+            ),
+        )
+        assertFalse(
+            CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+                items = withWorkGroup,
+                trailingTurnOutcome = CascadeDisplayItem.EvidenceGroupOutcome.STOPPED,
+                isSending = false,
+                isCascadeStreaming = false,
+            ),
+        )
+
+        val withError = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                CascadeStep(
+                    cascadeId = "cas-stop-line",
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Run checks",
+                ),
+                CascadeStep(
+                    cascadeId = "cas-stop-line",
+                    stepIndex = 1,
+                    type = CortexStepType.ERROR_MESSAGE,
+                    status = CortexStepStatus.ERROR,
+                    errorMessage = ErrorMessagePayload(message = "Quota exhausted"),
+                ),
+            ),
+        )
+        assertFalse(
+            CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+                items = withError,
+                trailingTurnOutcome = CascadeDisplayItem.EvidenceGroupOutcome.STOPPED,
+                isSending = false,
+                isCascadeStreaming = false,
+            ),
+        )
+    }
 }

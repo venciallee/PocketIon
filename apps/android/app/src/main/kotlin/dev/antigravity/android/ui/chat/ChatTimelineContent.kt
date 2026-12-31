@@ -438,9 +438,29 @@ internal fun ChatTimelineListContent(
             },
         )
     }
+    val showStandaloneStoppedLine = remember(
+        displayItems,
+        trailingTurnTerminalOutcome,
+        isSendingActiveMessage,
+        isCascadeStreamingForDisplay,
+        pendingWaitingStep,
+        chatState.lastFailedSendByCascadeId[activeCascadeId],
+        trailingLiveStatus,
+    ) {
+        CascadeDisplayItem.shouldShowStandaloneStoppedLine(
+            items = displayItems,
+            trailingTurnOutcome = trailingTurnTerminalOutcome,
+            isSending = isSendingActiveMessage,
+            isCascadeStreaming = isCascadeStreamingForDisplay,
+            hasPendingWaitingStep = pendingWaitingStep != null,
+            hasFailedSend = chatState.lastFailedSendByCascadeId.containsKey(activeCascadeId),
+            hasTrailingLiveStatus = trailingLiveStatus != null,
+        )
+    }
     val isActionsRowAtTail = turnFoldSession.didTrailingTurnRunHere &&
         !coordinator.isVerificationMode &&
         trailingLiveStatus == null &&
+        !showStandaloneStoppedLine &&
         !hasTrailingQueuedBubbles &&
         !isOfflineReconnecting &&
         subagentWaitingItemCount == 0 &&
@@ -930,6 +950,13 @@ internal fun ChatTimelineListContent(
                             activeTurnStartedAtEpochMs = activeTurnStartedAtEpochMs,
                             animated = !coordinator.isPictureMode,
                         )
+                    }
+                } else if (showStandaloneStoppedLine) {
+                    item(
+                        key = "chat-stopped-turn-line",
+                        contentType = "stopped_turn_line",
+                    ) {
+                        ChatStoppedTurnLine()
                     }
                 }
 
