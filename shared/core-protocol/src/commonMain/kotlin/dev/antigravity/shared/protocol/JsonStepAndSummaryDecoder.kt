@@ -418,14 +418,6 @@ public object JsonStepAndSummaryDecoder {
         } else {
             (obj.int("backgroundTaskCount") ?: obj.int("background_task_count") ?: 0).coerceAtLeast(0)
         }
-        val hasExplicitActivityField = obj.containsKey("notFullyIdle") ||
-            obj.containsKey("not_fully_idle") ||
-            obj.containsKey("hasActivity") ||
-            obj.containsKey("has_activity") ||
-            obj.containsKey("hasRunningSubagents") ||
-            obj.containsKey("has_running_subagents") ||
-            obj.containsKey("backgroundTaskCount") ||
-            obj.containsKey("background_task_count")
         val isBackgroundWorking = (status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED) &&
             !hasRunningSubagents &&
             (notFullyIdle || backgroundTaskCount > 0)
@@ -714,7 +706,12 @@ public object JsonStepAndSummaryDecoder {
             backgroundTaskCount = backgroundTaskCount,
             hasAuthoritativeAnnotations = hasAuthoritativeAnnotations,
             hasExplicitStatus = hasRawStatusField || status != CortexStepStatus.UNSPECIFIED,
-            hasAuthoritativeActivityState = authoritativeActivityState || hasExplicitActivityField,
+            // Only Jetbox (authoritativeActivityState=true) is authoritative for proto3 omitted
+            // default activity fields (notFullyIdle=false, backgroundTaskCount=0). Setting this
+            // from `hasExplicitActivityField` on GetAllCascadeTrajectories creates a one-way ratchet:
+            // true/positive values lock hasAuthoritativeActivityState=true, while subsequent
+            // GetAllCascadeTrajectories responses omit false/0 and can never clear them.
+            hasAuthoritativeActivityState = authoritativeActivityState,
         )
         if (!forceCloud) return decoded
         // Ignore echoed local `file://` workspaces from servers that do not filter by `backend`,

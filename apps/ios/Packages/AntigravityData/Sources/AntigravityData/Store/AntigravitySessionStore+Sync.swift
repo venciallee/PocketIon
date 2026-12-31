@@ -913,7 +913,7 @@ extension AntigravitySessionStore {
                                   self.isDeviceNetworkReachable,
                                   self.isLiveBackendConnected else { return nil }
                             let running = self.summaries.contains { s in
-                                s.status == .inProgress && (targetUuid == nil || s.originInstanceUuid == targetUuid)
+                                s.isActivelyWorking && (targetUuid == nil || s.originInstanceUuid == targetUuid)
                             }
                             return (
                                 active: true,
@@ -951,7 +951,7 @@ extension AntigravitySessionStore {
                         let stillRunning = await MainActor.run { () -> Bool in
                             guard let self else { return false }
                             return self.summaries.contains { s in
-                                s.status == .inProgress && (targetUuid == nil || s.originInstanceUuid == targetUuid)
+                                s.isActivelyWorking && (targetUuid == nil || s.originInstanceUuid == targetUuid)
                             }
                         }
                         if stillRunning {

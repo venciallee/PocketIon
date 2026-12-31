@@ -5095,12 +5095,13 @@ public final class AntigravitySessionStore {
                         let isShowingFailedEmptyLoad = existingLoadedSteps.isEmpty
                             && self.stepLoadErrorText != nil
                             && self.lastFailedSendByCascadeId[preferredCid] == nil
+                        let isEffectivelyActiveOrWaiting = isActivelyRunningOrWaiting || merged.isEffectivelyRunning
                         let needsTimestampRead = timestampAdvanced && isActivelyRunningOrWaiting
                             && !self.hasFreshRunningTail(preferredCid, summary: merged)
                         let activeChatSummaryProgressed = stepCountAdvanced || meaningfulStatusChanged || needsTimestampRead
                         if isViewingThisChat && (isShowingFailedEmptyLoad ? activeChatSummaryProgressed : (hasUnfetchedSteps || meaningfulStatusChanged || needsTimestampRead)) {
                             shouldSyncActiveChat = true
-                        } else if !isViewingThisChat && !merged.isCloud && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
+                        } else if !isViewingThisChat && !merged.isCloud && ((isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps)) || (isEffectivelyActiveOrWaiting && stepCountAdvanced)) {
                             self.scheduleBoundedRunningApprovalCatchUp(
                                 reason: .runningStepDelta,
                                 targetHostId: merged.originInstanceUuid

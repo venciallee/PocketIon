@@ -707,6 +707,7 @@ public struct ConversationSyncRecord: Sendable, Equatable {
     public var nextRetryAt: Date?
     public var consecutiveFailures: Int
     public var homePresentation: String
+    public var isBackgroundWorking: Bool
 
     public init(
         cascadeId: String,
@@ -723,7 +724,8 @@ public struct ConversationSyncRecord: Sendable, Equatable {
         lastFailure: String? = nil,
         nextRetryAt: Date? = nil,
         consecutiveFailures: Int = 0,
-        homePresentation: String = "idle"
+        homePresentation: String = "idle",
+        isBackgroundWorking: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.hostId = hostId
@@ -740,6 +742,7 @@ public struct ConversationSyncRecord: Sendable, Equatable {
         self.nextRetryAt = nextRetryAt
         self.consecutiveFailures = consecutiveFailures
         self.homePresentation = homePresentation
+        self.isBackgroundWorking = isBackgroundWorking
     }
 }
 
@@ -1015,6 +1018,8 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                 presentation = "stale-running"
             } else if isRunning {
                 presentation = "running"
+            } else if summary.isBackgroundWorking {
+                presentation = "background-running"
             } else {
                 presentation = "idle"
             }
@@ -1031,6 +1036,7 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                 conv.consecutiveFailures = 0
             }
             conv.homePresentation = presentation
+            conv.isBackgroundWorking = summary.isBackgroundWorking
             conversationsByKey[convKey] = conv
         }
 
@@ -1822,7 +1828,8 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
         } ?? "none"
 
         lock.lock()
-        let hostConvs = conversationsByKey.values.filter { $0.hostId == targetHost }
+        let allConvs = Array(conversationsByKey.values)
+        let hostConvs = allConvs.filter { $0.hostId == targetHost }
         let allActive = recordsByKey.values.filter { $0.state.isActiveOnUi }
         let hostActive = allActive.filter { $0.identity.hostId == targetHost }
         let recentEvents = Array(events.suffix(16))
@@ -1836,6 +1843,7 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
         lock.unlock()
 
         let runningCount = hostConvs.filter { $0.summaryStatus == .inProgress || $0.summaryStatus == .pending }.count
+        let bgRunningCount = hostConvs.filter(\.isBackgroundWorking).count
         let staleRunningCount = hostConvs.filter { conv in
             let isRunning = conv.summaryStatus == .inProgress || conv.summaryStatus == .pending
             let age = conv.lastStepVerifiedAt.map { max(0, ts.timeIntervalSince($0)) } ?? .infinity
@@ -1854,9 +1862,30 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                 + "lastApprovalVerified=\(formatAge(health.lastApprovalVerifiedAt, now: ts))"
         )
         lines.append(
-            "  running=\(runningCount) waiting=\(hostActive.count) staleRunning=\(staleRunningCount) "
+            "  running=\(runningCount) bg=\(bgRunningCount) waiting=\(hostActive.count) staleRunning=\(staleRunningCount) "
                 + "pendingCatchUp=\(pendingCatchUpCount) failures=\(health.consecutiveSyncFailures) authInvalid=\(health.authInvalidated)"
         )
+        if selectedHostId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            let peerHostIds = Array(
+                Set(hostHealthTracker.allSnapshots().keys)
+                    .union(allConvs.map(\.hostId))
+                    .filter { !$0.isEmpty && $0 != targetHost && $0 != "cloud" && $0 != "default-host" }
+            ).sorted().prefix(3)
+            for peerHostId in peerHostIds {
+                let peerHealth = hostHealthTracker.snapshot(hostId: peerHostId)
+                let peerTag = anonymizeTag(prefix: "h", raw: peerHostId)
+                let peerConvs = allConvs.filter { $0.hostId == peerHostId }
+                let peerRunning = peerConvs.filter { $0.summaryStatus == .inProgress || $0.summaryStatus == .pending }.count
+                let peerBg = peerConvs.filter(\.isBackgroundWorking).count
+                let peerWaiting = allActive.filter { $0.identity.hostId == peerHostId }.count
+                lines.append(
+                    "  [peer] host=\(peerTag) transport=\(peerHealth.transportState.rawValue) sync=\(peerHealth.syncState.rawValue) "
+                        + "streamHealthy=\(peerHealth.streamHealthy) lastStreamFrame=\(formatAge(peerHealth.lastStreamFrameAt, now: ts)) "
+                        + "lastSummaryVerified=\(formatAge(peerHealth.lastSummaryVerifiedAt, now: ts)) "
+                        + "running=\(peerRunning) bg=\(peerBg) waiting=\(peerWaiting)"
+                )
+            }
+        }
 
         let staleApprovals = allActive.filter(\.isStaleUnverified).count
         let oldestUnverified = allActive.map(\.lastVerifiedAt).min()

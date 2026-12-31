@@ -384,4 +384,196 @@ class StreamSilenceWatchdogTest {
             }
         }
     }
+
+    @Test
+    fun passiveBackgroundWorkingUsesIdleProbeInsteadOfActiveSilencePoolReset() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-bg-watchdog-v1"
+            val validKey = "AI" + "zaSyBGWATCHDOG000000000000000000000"
+            val listPayload = """[[["$hostUuid",["demo-mac","2.42.0",true],1,[1740000000,0]]],5]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val bgJson = """{"updates":{"cas-bg-1":{"summary":"Background Server","status":"CASCADE_RUN_STATUS_IDLE","notFullyIdle":true,"backgroundTaskCount":1,"stepCount":12,"lastModifiedTime":"2026-04-01T10:00:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+            val bgFrame = ConnectEnvelope.encode(bgJson.encodeToByteArray())
+            val bgBoqPrefix = """[["${ByteString.of(*bgFrame).base64()}",[["content-type","application/connect+json"]]],""".encodeToByteArray()
+
+            val lock = Mutex()
+            var streamOpens = 0
+            var wsProbes = 0
+            val openChannels = mutableListOf<ByteChannel>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = listPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        lock.withLock { wsProbes += 1 }
+                        respond(
+                            content = wsResp,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/StreamProxyCommand") -> {
+                        val ch = ByteChannel(autoFlush = true)
+                        ch.writeFully(bgBoqPrefix)
+                        lock.withLock {
+                            streamOpens += 1
+                            openChannels.add(ch)
+                        }
+                        respond(
+                            content = ch,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo-mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                isOnline = true,
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val store = ConversationSyncStore(
+                scope = scope,
+                projectionStorage = InMemoryProjectionStorage(),
+            ).apply {
+                activeStreamSilenceWatchdogMs = 60L
+                idleStreamSilenceProbeMs = 120L
+            }
+            try {
+                store.startSummarySubscriptionStream(
+                    client = client,
+                    host = host,
+                    relayTargets = listOf(hostUuid to "demo-mac"),
+                )
+                val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 3_000L
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline &&
+                    lock.withLock { wsProbes } < 1
+                ) {
+                    delay(30L)
+                }
+                assertTrue(
+                    store.state.value.summaries.any { it.cascadeId == "cas-bg-1" && it.isBackgroundWorking },
+                    "Background-working summary must be present on the host",
+                )
+                assertTrue(
+                    lock.withLock { wsProbes } >= 1,
+                    "Passive background-working silence must use lightweight idle liveness probe",
+                )
+                assertEquals(
+                    0,
+                    store.summaryStreamSilenceRecycleCount,
+                    "Passive background-working host must NOT trigger active silence pool reset",
+                )
+                assertEquals(0, client.streamingPoolResetCount)
+                assertEquals(1, lock.withLock { streamOpens })
+            } finally {
+                store.stopSummarySubscriptionStream()
+                scope.cancel()
+                lock.withLock { openChannels.forEach { it.cancel(null) } }
+                client.close()
+            }
+        }
+    }
+
+    @Test
+    fun perTargetStreamHealthDoesNotBorrowPrimaryHostHealth() = runTest {
+        withContext(Dispatchers.Default) {
+            val primaryUuid = "demo-mac-primary-health"
+            val peerUuid = "demo-mac-peer-silent"
+            val validKey = "AI" + "zaSyPERTARGETHEALTH0000000000000000"
+            val listPayload =
+                """[[["$primaryUuid",["primary-mac","2.42.0",true],1,[1740000000,0]],["$peerUuid",["peer-mac","2.42.0",true],1,[1740000000,0]]],5]"""
+            val emptyFrame = ConnectEnvelope.encode("{}".encodeToByteArray())
+            val primaryPrefix = """[["${ByteString.of(*emptyFrame).base64()}",[["content-type","application/connect+json"]]],""".encodeToByteArray()
+
+            val lock = Mutex()
+            val openChannels = mutableListOf<ByteChannel>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val body = (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = listPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> {
+                        val ch = ByteChannel(autoFlush = true)
+                        if (body.contains(primaryUuid)) {
+                            ch.writeFully(primaryPrefix)
+                        }
+                        lock.withLock { openChannels.add(ch) }
+                        respond(
+                            content = ch,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = primaryUuid,
+                hostname = "primary-mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$primaryUuid",
+                isOnline = true,
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = primaryUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val store = ConversationSyncStore(
+                scope = scope,
+                projectionStorage = InMemoryProjectionStorage(),
+            ).apply {
+                activeStreamSilenceWatchdogMs = 0L
+                idleStreamSilenceProbeMs = 0L
+                streamFirstFrameTimeoutMs = 0L
+            }
+            try {
+                store.startSummarySubscriptionStream(
+                    client = client,
+                    host = host,
+                    relayTargets = listOf(primaryUuid to "primary-mac", peerUuid to "peer-mac"),
+                )
+                withTimeout(5_000L) { store.state.first { it.isStreamHealthy } }
+                assertTrue(
+                    store.hasHealthySummaryStreamForTarget(primaryUuid),
+                    "Primary target that received its first frame must report healthy",
+                )
+                assertFalse(
+                    store.hasHealthySummaryStreamForTarget(peerUuid),
+                    "Peer target that has not delivered a frame must NOT borrow primary host health",
+                )
+            } finally {
+                store.stopSummarySubscriptionStream()
+                scope.cancel()
+                lock.withLock { openChannels.forEach { it.cancel(null) } }
+                client.close()
+            }
+        }
+    }
 }
