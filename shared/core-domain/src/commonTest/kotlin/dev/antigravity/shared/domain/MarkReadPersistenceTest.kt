@@ -596,4 +596,106 @@ class MarkReadPersistenceTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun cloudConversationSettlingInBackgroundWithoutLastUserViewTimeBecomesUnread() = runTest {
+        val coordinator = makeCoordinator()
+        try {
+            val runningCloud = makeUnreadSummary(
+                id = "v1/default/jetski_remote_agents_3p/bg-cloud-1",
+                updatedAtMs = baseNowMs - 10_000L,
+                stepCount = 4,
+                isUnread = false,
+                hasAuthoritativeAnnotations = true,
+            ).copy(
+                status = CortexStepStatus.IN_PROGRESS,
+                isCloud = true,
+                originInstanceUuid = null,
+                lastUserViewTimeEpochMs = null,
+            )
+
+            // 1. Running -> Done with stepCount advancing and no lastUserViewTime becomes unread
+            val settledWithSteps = runningCloud.copy(
+                status = CortexStepStatus.DONE,
+                stepCount = 7,
+                updatedAtEpochMs = baseNowMs,
+                isUnread = false,
+                lastUserViewTimeEpochMs = null,
+                hasAuthoritativeAnnotations = true,
+            )
+            val mergedWithSteps = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = runningCloud,
+                incoming = settledWithSteps,
+            )
+            assertTrue(
+                mergedWithSteps.isUnread,
+                "Brand-new Cloud conversation finishing in background without lastUserViewTime must become unread",
+            )
+
+            // 2. Running -> Done with identical stepCount/updatedAt (status flip only) also becomes unread
+            val settledStatusOnly = runningCloud.copy(
+                status = CortexStepStatus.DONE,
+                stepCount = 4,
+                updatedAtEpochMs = baseNowMs - 10_000L,
+                isUnread = false,
+                lastUserViewTimeEpochMs = null,
+                hasAuthoritativeAnnotations = true,
+            )
+            val mergedStatusOnly = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = runningCloud,
+                incoming = settledStatusOnly,
+            )
+            assertTrue(
+                mergedStatusOnly.isUnread,
+                "Running Cloud conversation settling with unchanged stepCount/updatedAt must become unread",
+            )
+
+            // 3. Running -> Done when already viewed on another device (lastUserViewTime >= updatedAt) stays read
+            val settledViewedElsewhere = settledWithSteps.copy(
+                lastUserViewTimeEpochMs = baseNowMs + 2_000L,
+                isUnread = false,
+            )
+            val mergedViewedElsewhere = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = runningCloud,
+                incoming = settledViewedElsewhere,
+            )
+            assertFalse(
+                mergedViewedElsewhere.isUnread,
+                "Cloud conversation already viewed elsewhere (lastUserViewTime >= updatedAt) must stay read",
+            )
+
+            // 4. Running -> Cancelled stays read
+            val cancelledCloud = runningCloud.copy(
+                status = CortexStepStatus.CANCELLED,
+                stepCount = 5,
+                updatedAtEpochMs = baseNowMs,
+                isUnread = false,
+            )
+            val mergedCancelled = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = runningCloud,
+                incoming = cancelledCloud,
+            )
+            assertFalse(mergedCancelled.isUnread, "Cancelled Cloud conversation must stay read")
+
+            // 5. Already-read metadata refresh (updatedAt advanced, same stepCount, lastUserViewTime >= updatedAt) stays read
+            val alreadyRead = settledViewedElsewhere.copy(
+                updatedAtEpochMs = baseNowMs,
+                lastUserViewTimeEpochMs = baseNowMs + 2_000L,
+                isUnread = false,
+            )
+            val metadataRefresh = alreadyRead.copy(
+                updatedAtEpochMs = baseNowMs + 10_000L,
+                lastUserViewTimeEpochMs = baseNowMs + 12_000L,
+                isUnread = false,
+            )
+            val mergedMetadata = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = alreadyRead,
+                incoming = metadataRefresh,
+            )
+            assertFalse(mergedMetadata.isUnread, "Metadata refresh with lastUserViewTime >= updatedAt must stay read")
+        } finally {
+            coordinator.close()
+        }
+    }
 }
+

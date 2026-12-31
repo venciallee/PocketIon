@@ -2438,10 +2438,19 @@ public class ConversationSyncStore(
             resolvedBackgroundTaskCount > 0
         val resolvedIsWaiting = resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED
         val viewedInForeground = isForegroundViewed(incoming.cascadeId) && !resolvedIsEffectivelyRunning && !resolvedIsWaiting
+        val settledFromRunning = existing.isEffectivelyRunning &&
+            !resolvedIsEffectivelyRunning &&
+            resolvedStatus != CortexStepStatus.CANCELLED
+        val hasStepProgress = incoming.stepCount > existing.stepCount &&
+            resolvedStatus != CortexStepStatus.CANCELLED
+        val coveredByViewTime = latestViewed != null &&
+            incomingUpdatedAtMs > 0L &&
+            (incomingUpdatedAtMs - latestViewed) <= 500L
         val computedUnread = when {
             resolvedIsEffectivelyRunning -> false
             resolvedIsWaiting -> true
             viewedInForeground -> false
+            settledFromRunning || hasStepProgress -> if (coveredByViewTime) incoming.isUnread else true
             hasNewActivity -> incoming.isUnread
             latestViewed != null && incomingUpdatedAtMs in 1L..latestViewed -> false
             else -> incoming.isUnread

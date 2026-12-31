@@ -795,6 +795,7 @@ public actor AntigravityRPCClient {
     internal var directCloudMissingCascadeIds: Set<String> = []
     internal var knownCloudHintIds: Set<String> = []
     internal var pendingCloudNextPageToken: String? = nil
+    internal var knownViewTimeTrackedBuckets: Set<String> = []
     internal var lastCloudListHadMorePages: Bool = false
     internal var lastTrajectorySucceededInstanceUuids: Set<String> = []
     internal var cachedDirectCloudTriggerIds: Set<String> = []

@@ -1057,4 +1057,147 @@ struct LiveQueueAndMarkReadParityTests {
         await store.applyKmpSummaryUpdatesBatch([metadataRefresh], generation: store.summaryStreamGeneration)
         #expect(store.summaries.first(where: { $0.cascadeId == cloudSummary.cascadeId })?.isUnread == false)
     }
+
+    @Test("Brand-new Cloud conversation settling in background without lastUserViewTime becomes unread")
+    @MainActor
+    func cloudConversationSettlingInBackgroundWithoutLastUserViewTimeBecomesUnread() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cloud-bg-unread-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let host = RemoteHostInstance(
+            instanceId: "host-cloud-bg",
+            hostname: "Antigravity",
+            endpointURL: URL(string: "https://relay.example.invalid")!,
+            channel: .cloudRelay
+        )
+        let kmp = MockMarkReadKmpEngine()
+        let baseDate = Date().addingTimeInterval(-30)
+
+        var runningWithSteps = makeSummary(
+            id: "v1/default/jetski_remote_agents_3p/bg-steps",
+            status: .inProgress,
+            isUnread: false,
+            updatedAtOffset: -30
+        )
+        runningWithSteps.isCloud = true
+        runningWithSteps.originInstanceUuid = nil
+        runningWithSteps.updatedAt = baseDate
+        runningWithSteps.stepCount = 4
+        runningWithSteps.lastUserViewTime = nil
+        runningWithSteps.hasAuthoritativeAnnotations = true
+
+        var runningStatusOnly = runningWithSteps
+        runningStatusOnly.cascadeId = "v1/default/jetski_remote_agents_3p/bg-status-only"
+
+        var runningViewedElsewhere = runningWithSteps
+        runningViewedElsewhere.cascadeId = "v1/default/jetski_remote_agents_3p/bg-viewed"
+
+        var runningCancelled = runningWithSteps
+        runningCancelled.cascadeId = "v1/default/jetski_remote_agents_3p/bg-cancelled"
+
+        var runningReconnect = runningWithSteps
+        runningReconnect.cascadeId = "v1/default/jetski_remote_agents_3p/bg-reconnect"
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [runningWithSteps, runningStatusOnly, runningViewedElsewhere, runningCancelled, runningReconnect],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: kmp,
+            createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+        store.activeRoute = .tabRoot
+
+        var doneWithSteps = runningWithSteps
+        doneWithSteps.status = .done
+        doneWithSteps.stepCount = 7
+        doneWithSteps.updatedAt = baseDate.addingTimeInterval(20)
+        doneWithSteps.isUnread = false
+        doneWithSteps.lastUserViewTime = nil
+        doneWithSteps.hasAuthoritativeAnnotations = true
+
+        var doneStatusOnly = runningStatusOnly
+        doneStatusOnly.status = .done
+        doneStatusOnly.isUnread = false
+        doneStatusOnly.lastUserViewTime = nil
+        doneStatusOnly.hasAuthoritativeAnnotations = true
+
+        var doneViewedElsewhere = runningViewedElsewhere
+        doneViewedElsewhere.status = .done
+        doneViewedElsewhere.stepCount = 7
+        doneViewedElsewhere.updatedAt = baseDate.addingTimeInterval(20)
+        doneViewedElsewhere.lastUserViewTime = baseDate.addingTimeInterval(22)
+        doneViewedElsewhere.isUnread = false
+        doneViewedElsewhere.hasAuthoritativeAnnotations = true
+
+        var cancelled = runningCancelled
+        cancelled.status = .cancelled
+        cancelled.stepCount = 5
+        cancelled.updatedAt = baseDate.addingTimeInterval(15)
+        cancelled.isUnread = false
+        cancelled.lastUserViewTime = nil
+        cancelled.hasAuthoritativeAnnotations = true
+
+        await store.applyKmpSummaryUpdatesBatch(
+            [doneWithSteps, doneStatusOnly, doneViewedElsewhere, cancelled],
+            generation: store.summaryStreamGeneration
+        )
+
+        #expect(store.summaries.first(where: { $0.cascadeId == doneWithSteps.cascadeId })?.isUnread == true)
+        #expect(store.summaries.first(where: { $0.cascadeId == doneStatusOnly.cascadeId })?.isUnread == true)
+        #expect(store.summaries.first(where: { $0.cascadeId == doneViewedElsewhere.cascadeId })?.isUnread == false)
+        #expect(store.summaries.first(where: { $0.cascadeId == cancelled.cascadeId })?.isUnread == false)
+
+        // Handshake reconnect settling a previously running Cloud conversation without lastUserViewTime marks it unread
+        var doneReconnect = runningReconnect
+        doneReconnect.status = .done
+        doneReconnect.stepCount = 6
+        doneReconnect.updatedAt = baseDate.addingTimeInterval(25)
+        doneReconnect.isUnread = false
+        doneReconnect.lastUserViewTime = nil
+        doneReconnect.hasAuthoritativeAnnotations = true
+
+        let handshakeClient = AntigravityRPCClient(host: host, csrfToken: "test-csrf")
+        let handshake = BackendHandshakeResult(
+            latencyMs: 10,
+            workspaces: [],
+            summaries: [doneReconnect],
+            cloudProjects: [],
+            serverVersion: "2.4.0",
+            isSelectedHostOnline: true,
+            isCloudReachable: true
+        )
+        store.applyVerifiedLiveConnection(host: host, client: handshakeClient, handshake: handshake)
+        #expect(store.summaries.first(where: { $0.cascadeId == doneReconnect.cascadeId })?.isUnread == true)
+
+        // Known tracked Cloud bucket persists across paginated Cloud batches with no viewed siblings
+        let now = Date()
+        var page2Unviewed = doneWithSteps
+        page2Unviewed.cascadeId = "v1/default/jetski_remote_agents_3p/page2-unviewed"
+        page2Unviewed.updatedAt = now.addingTimeInterval(-120)
+        page2Unviewed.isUnread = false
+        page2Unviewed.lastUserViewTime = nil
+        var unknownTime = page2Unviewed
+        unknownTime.cascadeId = "v1/default/jetski_remote_agents_3p/page2-no-time"
+        unknownTime.updatedAt = Date(timeIntervalSince1970: 0)
+        var pageMap: [String: CascadeSummary] = [
+            page2Unviewed.cascadeId: page2Unviewed,
+            unknownTime.cascadeId: unknownTime
+        ]
+        let tracked = AntigravityRPCClient.reconcileBatchUnreadStates(
+            &pageMap,
+            now: now,
+            knownTrackedBuckets: ["__cloud__"]
+        )
+        #expect(tracked.contains("__cloud__"))
+        #expect(pageMap[page2Unviewed.cascadeId]?.isUnread == true)
+        #expect(pageMap[unknownTime.cascadeId]?.isUnread == false)
+    }
 }
+
