@@ -124,6 +124,7 @@ public struct WatchGlassCircleButton: View {
                 .foregroundStyle(foreground)
                 .frame(width: WatchMetrics.control, height: WatchMetrics.control)
                 .background(WatchGlassCapsuleBackground())
+                .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
         }
         .buttonStyle(WatchTactileButtonStyle())
         .accessibilityLabel(accessibilityLabelText ?? systemName)
@@ -1374,5 +1375,34 @@ public extension EnvironmentValues {
     var watchOpenOnPhone: (@MainActor @Sendable () -> Void)? {
         get { self[WatchOpenOnPhoneActionKey.self] }
         set { self[WatchOpenOnPhoneActionKey.self] = newValue }
+    }
+}
+
+// MARK: - Leading-Edge Swipe-Back (Restores Interactive Pop When Nav Bar Back Button Is Hidden)
+
+private struct WatchEdgeSwipeBackModifier: ViewModifier {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                .onEnded { value in
+                    guard isEnabled else { return }
+                    guard WatchEdgeSwipeBackPolicy.shouldPop(
+                        startX: Double(value.startLocation.x),
+                        dx: Double(value.translation.width),
+                        dy: Double(value.translation.height),
+                        predictedDx: Double(value.predictedEndTranslation.width)
+                    ) else { return }
+                    action()
+                }
+        )
+    }
+}
+
+public extension View {
+    func watchEdgeSwipeBack(isEnabled: Bool = true, action: @escaping () -> Void) -> some View {
+        modifier(WatchEdgeSwipeBackModifier(isEnabled: isEnabled, action: action))
     }
 }

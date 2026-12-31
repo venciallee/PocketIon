@@ -147,7 +147,7 @@ private struct WatchArtifactSummaryContentView: View {
                         enableDoubleTap: false,
                         accessibilityId: "watch.artifact.seeChanges"
                     ) {
-                        store.navigationPath.append(.changes(cascadeId: cascadeId))
+                        store.pushDestination(.changes(cascadeId: cascadeId))
                     }
                     .watchPrimaryDoubleTap()
                 }

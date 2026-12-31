@@ -233,6 +233,26 @@ import Testing
         #expect(WatchForegroundPolling(openChatStatus: .done, hasActiveWork: true) == .active)
     }
 
+    @Test("Before the first snapshot arrives, Watch polls at the active cadence instead of waiting 30s")
+    func pollsActivelyBeforeFirstSync() {
+        let waiting = WatchForegroundPolling(openChatStatus: nil, hasActiveWork: false, hasSyncedFromPhone: false)
+        #expect(waiting == .active)
+        #expect(waiting.interval == 8.0)
+        #expect(waiting.isDue(lastRequestAt: now.addingTimeInterval(-8), lastSnapshotAt: .distantPast, now: now))
+    }
+
+    // MARK: - Leading-edge swipe-back
+
+    @Test("Leading-edge horizontal right swipe pops back, while scrolls, taps, and mid-screen drags do not")
+    func edgeSwipeBackPolicy() {
+        #expect(WatchEdgeSwipeBackPolicy.shouldPop(startX: 8, dx: 48, dy: 6, predictedDx: 64))
+        #expect(WatchEdgeSwipeBackPolicy.shouldPop(startX: 32, dx: 36, dy: -20, predictedDx: 44))
+        #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 48, dx: 80, dy: 0, predictedDx: 100), "Must start near leading edge")
+        #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: 40, dy: 45, predictedDx: 55), "Vertical scroll must not pop")
+        #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: 20, dy: 0, predictedDx: 28), "Short jitter must not pop")
+        #expect(!WatchEdgeSwipeBackPolicy.shouldPop(startX: 10, dx: -50, dy: 0, predictedDx: -60), "Leftward drag must not pop")
+    }
+
     // MARK: - Voice recording
 
     @Test("Muted time counts neither as silence nor towards the longest recording")

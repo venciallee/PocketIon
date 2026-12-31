@@ -38,6 +38,9 @@ public struct WatchDevicesView: View {
                     .foregroundStyle(WatchTheme.ink)
                     .lineLimit(1)
                     .padding(.leading, Size.titleGap)
+                    .frame(height: WatchMetrics.control, alignment: .leading)
+                    .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+                    .onTapGesture(perform: onBack)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("watch.devices.title")
             }

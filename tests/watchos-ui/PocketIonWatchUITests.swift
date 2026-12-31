@@ -256,6 +256,37 @@ final class PocketIonWatchUITests: PocketIonWatchTestCase {
         XCTAssertTrue(app.buttons["watch.home.session.cas-dark-mode-settings"].waitForExistence(timeout: 4))
     }
 
+    func testComputersBackWorksByButtonTitleAndEdgeSwipe() {
+        let app = launchWatchApp(
+            verifyScene: "W01_SESSIONS",
+            extraArguments: ["--watch-scene", "home-first-sync"]
+        )
+        let notSynced = app.buttons["watch.home.devicesButton"]
+        XCTAssertTrue(notSynced.waitForExistence(timeout: 8))
+
+        // 1. Return via the back circle button.
+        notSynced.tap()
+        let back = app.buttons["watch.devices.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 6))
+        back.tap()
+        XCTAssertTrue(notSynced.waitForExistence(timeout: 6), "Back button must return from Computers to Home")
+
+        // 2. Return by tapping the Computers title next to the back circle.
+        notSynced.tap()
+        let title = app.staticTexts["watch.devices.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        title.tap()
+        XCTAssertTrue(notSynced.waitForExistence(timeout: 6), "Tapping Computers title must return to Home")
+
+        // 3. Return by swiping right from the leading edge.
+        notSynced.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.55))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.55))
+        start.press(forDuration: 0.02, thenDragTo: end)
+        XCTAssertTrue(notSynced.waitForExistence(timeout: 6), "Leading-edge swipe must return to Home")
+    }
+
     // MARK: - The mark in the list: the ring keeps its colours, the dot in its gap says the state
 
     func testHomeMarkHasADotOnlyWhereSomethingIsLeftToDo() throws {
