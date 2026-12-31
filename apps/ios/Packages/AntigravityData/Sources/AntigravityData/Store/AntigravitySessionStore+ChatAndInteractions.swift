@@ -768,15 +768,30 @@ extension AntigravitySessionStore {
         let sendTask = Task { [weak self] in
             defer {
                 if let self {
+                    let wasUserStopped = self.userStoppedSendTokens.remove(sendTaskToken) != nil
                     if shouldSendLive {
                         self.inFlightClientMessageIds.remove(clientMessageId)
                     }
                     if !sendChainKey.isEmpty {
-                        let nextCount = max(0, (self.inFlightSendCountByChainKey[sendChainKey] ?? 1) - 1)
-                        if nextCount == 0 {
-                            self.inFlightSendCountByChainKey.removeValue(forKey: sendChainKey)
-                        } else {
-                            self.inFlightSendCountByChainKey[sendChainKey] = nextCount
+                        var stillTracked = false
+                        if var entries = self.inFlightSendEntriesByChainKey[sendChainKey] {
+                            let before = entries.count
+                            entries.removeAll { $0.token == sendTaskToken }
+                            stillTracked = entries.count != before
+                            if entries.isEmpty {
+                                self.inFlightSendEntriesByChainKey.removeValue(forKey: sendChainKey)
+                            } else {
+                                self.inFlightSendEntriesByChainKey[sendChainKey] = entries
+                            }
+                        }
+                        if stillTracked || !wasUserStopped {
+                            let remaining = self.inFlightSendEntriesByChainKey[sendChainKey]?.count
+                                ?? max(0, (self.inFlightSendCountByChainKey[sendChainKey] ?? 1) - 1)
+                            if remaining == 0 {
+                                self.inFlightSendCountByChainKey.removeValue(forKey: sendChainKey)
+                            } else {
+                                self.inFlightSendCountByChainKey[sendChainKey] = remaining
+                            }
                         }
                         if self.inFlightSendTailByChainKey[sendChainKey]?.token == sendTaskToken {
                             self.inFlightSendTailByChainKey.removeValue(forKey: sendChainKey)
@@ -789,6 +804,9 @@ extension AntigravitySessionStore {
             // Wait strictly for any earlier in-flight send on this conversation (including across
             // optimistic draft -> real server UUID migration) before persisting outbox or hitting the wire.
             await previousSendTask?.value
+            if Task.isCancelled || self?.userStoppedSendTokens.contains(sendTaskToken) == true {
+                return
+            }
 
             var targetCascadeId = cid
             if let self,
@@ -1397,6 +1415,20 @@ extension AntigravitySessionStore {
                 }
             } catch {
                 await preSendPersistTask.value
+                let wasStoppedByUser = self?.userStoppedSendTokens.contains(sendTaskToken) == true
+                if wasStoppedByUser || (error is CancellationError && Task.isCancelled) {
+                    if usesSwiftOutboxForInFlightSend {
+                        await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                    }
+                    if let self {
+                        let swiftCount = await storeRef.loadPendingOutbox().count
+                        self.pendingOutboxCount = max(swiftCount, self.kmpPendingOutboxCount)
+                        if !hasMissingHistoricalPrefix, !targetCascadeId.isEmpty {
+                            await storeRef.saveProjectedSteps(self.stepsByCascadeId[targetCascadeId] ?? [], for: targetCascadeId)
+                        }
+                    }
+                    return
+                }
                 if let self {
                     let confirmedMatchingUser = (!didCallStartCascade || didAllocateServerCascade)
                         && !targetCascadeId.isEmpty
@@ -1552,6 +1584,17 @@ extension AntigravitySessionStore {
         }
         if !sendChainKey.isEmpty {
             inFlightSendTailByChainKey[sendChainKey] = (token: sendTaskToken, task: sendTask)
+            inFlightSendEntriesByChainKey[sendChainKey, default: []].append(
+                InFlightSendEntry(
+                    token: sendTaskToken,
+                    task: sendTask,
+                    initialCascadeId: cid,
+                    clientMessageId: clientMessageId,
+                    message: wireMessageText,
+                    attachments: attachmentsSnapshot,
+                    draftParts: draftPartsSnapshot
+                )
+            )
         }
         return true
     }
@@ -3126,6 +3169,7 @@ extension AntigravitySessionStore {
     /// and the sidebar conversation context menu).
     public func stopCascadeStreaming(_ cascadeId: String) {
         guard !cascadeId.isEmpty else { return }
+        let cancelledInFlightSend = cancelInFlightSends(for: cascadeId)
         optimisticActiveUntilByCascadeId.removeValue(forKey: cascadeId)
         syncedStepsMarkerByCascadeId.removeValue(forKey: cascadeId)
         rememberManualStop(of: cascadeId)
@@ -3158,6 +3202,9 @@ extension AntigravitySessionStore {
         let isVerify = isVerificationMode
         Task { [weak self] in
             guard !isVerify else { return }
+            if cancelledInFlightSend && Self.isOptimisticLocalDraftId(cid) && engineRef == nil {
+                return
+            }
             do {
                 if let engineRef {
                     try await engineRef.cancelActiveTurn(cascadeId: cid, instanceUuidOverride: originUuid)
@@ -3167,11 +3214,14 @@ extension AntigravitySessionStore {
                     return
                 }
                 await self?.refreshHostCapabilitiesFromClient()
-                if let self, self.activeCascadeId == cid {
+                if !cancelledInFlightSend, let self, self.activeCascadeId == cid {
                     self.flushNextQueuedMessageIfIdle()
                 }
             } catch {
                 guard let self, isLive else { return }
+                if cancelledInFlightSend {
+                    return
+                }
                 self.undo(stop)
                 await self.handleLiveCapabilityWriteError(
                     error,
@@ -3189,9 +3239,10 @@ extension AntigravitySessionStore {
     public func cancelCascadeStreamingFromLiveActivity(_ cascadeId: String) async -> Bool {
         let cid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cid.isEmpty else { return false }
+        let cancelledInFlightSend = cancelInFlightSends(for: cid)
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         if isLive && kmpEngine == nil && rpcClient == nil {
-            return false
+            return cancelledInFlightSend
         }
         beginInteractivePriorityRequest()
         defer { endInteractivePriorityRequest() }
@@ -3223,17 +3274,23 @@ extension AntigravitySessionStore {
             summaryBefore: summaryBefore
         )
         guard !isVerificationMode else { return true }
+        if cancelledInFlightSend && Self.isOptimisticLocalDraftId(cid) && kmpEngine == nil {
+            return true
+        }
         do {
             if let engineRef = kmpEngine {
                 try await engineRef.cancelActiveTurn(cascadeId: cid, instanceUuidOverride: originUuid)
             } else if let clientRef = rpcClient {
                 try await clientRef.cancelCascadeInvocation(cascadeId: cid, instanceUuidOverride: originUuid)
             } else {
-                return false
+                return cancelledInFlightSend
             }
             await refreshHostCapabilitiesFromClient()
             return true
         } catch {
+            if cancelledInFlightSend {
+                return true
+            }
             undo(stop)
             return false
         }
@@ -6076,6 +6133,7 @@ extension AntigravitySessionStore {
               !cascadeId.isEmpty,
               !cascadeId.hasPrefix("cas-"),
               !cascadeId.hasPrefix("cascade-new-"),
+              !hasInFlightSend(for: cascadeId),
               kmpEngine != nil,
               isDeviceNetworkReachable,
               !isNetworkingSuspended else {

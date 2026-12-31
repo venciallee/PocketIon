@@ -10149,6 +10149,7 @@ public class AntigravityCoreCoordinator(
 
     private fun shouldSyncQueuedMessageToServer(cascadeId: String): Boolean {
         if (isVerificationMode || cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)) return false
+        if (chatStore.hasInFlightSend(cascadeId)) return false
         val conn = connectionStore.state.value
         if (!conn.isDeviceNetworkReachable) return false
         if (!conn.isConnected && !conn.hasPairedBackend) return false
@@ -13357,6 +13358,19 @@ public class AntigravityCoreCoordinator(
         cascadeId: String,
         instanceUuidOverride: String? = null,
     ) {
+        val cancelledSend = if (cascadeId.isNotBlank()) {
+            chatStore.cancelInFlightSends(cascadeId)
+        } else {
+            CascadeChatDomainStore.CancelledInFlightSendsResult(0)
+        }
+        cancelledSend.restoredDraft?.let { stopped ->
+            refusedInComposer.putBackStoppedDraft(
+                cascadeId = stopped.cascadeId,
+                message = stopped.message,
+                attachments = stopped.attachments,
+                draftParts = stopped.draftParts,
+            )
+        }
         if (cascadeId.isNotBlank()) {
             clearStreamingIdleGrace(cascadeId)
             // One the computer hasn't confirmed can still get another number: it would look like a newer message.
@@ -13370,6 +13384,10 @@ public class AntigravityCoreCoordinator(
         if (cascadeId.isNotBlank()) {
             clearUnsentQueuedTombstones(cascadeId)
         }
+        if (cancelledSend.cancelledAny && isOptimisticLocalDraftId(cascadeId)) {
+            if (isVerificationMode) settleInList(cascadeId, CortexStepStatus.CANCELLED, STOPPED_SUBTITLE)
+            return
+        }
         val isRelayCancel = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
         val resolvedCancelOrigin = if (!isRelayCancel) {
             instanceUuidOverride
@@ -13380,12 +13398,22 @@ public class AntigravityCoreCoordinator(
                 }?.originInstanceUuid?.takeIf { it.isNotBlank() }
                 ?: (connectionStore.state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
         }
-        withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
-            chatStore.cancelActiveTurn(
-                client = connectionStore.activeClient(),
-                cascadeId = cascadeId,
-                instanceUuidOverride = resolvedCancelOrigin,
-            )
+        try {
+            withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
+                chatStore.cancelActiveTurn(
+                    client = connectionStore.activeClient(),
+                    cascadeId = cascadeId,
+                    instanceUuidOverride = resolvedCancelOrigin,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // If we already cancelled a local in-flight send that had not yet confirmed on the host,
+            // do not roll back the local cancellation when the impaired network/host rejects Cancel.
+            if (!cancelledSend.cancelledAny) {
+                throw e
+            }
         }
         // Otherwise the computer says that the turn has ended.
         if (isVerificationMode) settleInList(cascadeId, CortexStepStatus.CANCELLED, STOPPED_SUBTITLE)

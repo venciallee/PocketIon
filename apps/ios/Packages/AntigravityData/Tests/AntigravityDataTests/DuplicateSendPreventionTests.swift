@@ -71,7 +71,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     private var gateFirstSendMessage: String? = nil
     private var firstSendEnteredContinuation: CheckedContinuation<Void, Never>? = nil
     private var firstSendDidEnter: Bool = false
-    private var firstSendReleaseContinuation: CheckedContinuation<Void, Never>? = nil
+    private var firstSendReleaseContinuation: CheckedContinuation<Void, Error>? = nil
     private var firstSendDidRelease: Bool = false
 
     init(
@@ -223,6 +223,14 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
         )
     }
 
+    private var cancelShouldFail = false
+    private(set) var cancelCalls = 0
+    private(set) var serverQueueSendCalls = 0
+
+    func setCancelShouldFail(_ fail: Bool) {
+        cancelShouldFail = fail
+    }
+
     func sendMessage(
         cascadeId: String,
         message: String,
@@ -250,8 +258,18 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
                 enteredCont.resume()
             }
             if !firstSendDidRelease {
-                await withCheckedContinuation { cont in
-                    firstSendReleaseContinuation = cont
+                try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                        if Task.isCancelled {
+                            cont.resume(throwing: CancellationError())
+                        } else if firstSendDidRelease {
+                            cont.resume()
+                        } else {
+                            firstSendReleaseContinuation = cont
+                        }
+                    }
+                } onCancel: {
+                    Task { await self.cancelGatedSend() }
                 }
             }
         }
@@ -261,11 +279,41 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
         return KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
     }
 
+    func cancelGatedSend() {
+        if let cont = firstSendReleaseContinuation {
+            firstSendReleaseContinuation = nil
+            cont.resume(throwing: CancellationError())
+        }
+    }
+
+    func sendQueuedFollowUpToServer(
+        cascadeId: String,
+        text: String,
+        attachments: [ComposerAttachmentChip],
+        clientMessageId: String?,
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        serverQueueSendCalls += 1
+        return true
+    }
+
     func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload {
         throw AntigravityRPCError.interactionRejected
     }
 
-    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {
+        cancelCalls += 1
+        if cancelShouldFail {
+            throw AntigravityRPCError.httpError(statusCode: 503, body: "Service Unavailable")
+        }
+    }
     func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
     nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
@@ -1208,5 +1256,126 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(callsAfterTick2.count, 0, "Recovered probe seeing committed turn must retire outbox without sending duplicate")
         let remainingAfterTick2 = await projection.loadPendingOutbox()
         XCTAssertTrue(remainingAfterTick2.isEmpty)
+    }
+
+    @MainActor
+    func testStopCancelsStuckInFlightSendClearsSendingRestoresDraftAndDoesNotUndoOnCancelError() async throws {
+        let cid = "srv-ios-stop-stuck-1"
+        let engine = DedupeTestKmpEngineDouble(
+            supportsNativeDurableOutbox: true,
+            gateSendContaining: "stuck with photo"
+        )
+        await engine.setCancelShouldFail(true)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("stop-stuck-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+
+        store.summaries.insert(
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Stuck Send Chat",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 1,
+                currentStepIndex: 1,
+                totalSteps: 1,
+                updatedAt: Date(),
+                statusSubtitle: "Done",
+                isPinned: false,
+                isArchived: false,
+                isUnread: false,
+                modelLabel: "Gemini",
+                lastMessagePreview: "prev"
+            ),
+            at: 0
+        )
+        store.stepsByCascadeId[cid] = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 0,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(),
+                plannerResponse: PlannerResponsePayload(response: "Earlier reply")
+            )
+        ]
+        store.activeCascadeId = cid
+        store.activeRoute = .cascadeChat(cid)
+
+        let screenshot = ComposerAttachmentChip(
+            id: "img-stop-1",
+            kind: .imageScreenshot,
+            label: "photo-1.jpg",
+            targetUri: "attachment://photo/1/photo-1.jpg",
+            mimeType: "image/jpeg",
+            byteSize: 2048,
+            inlineBase64Data: "dGVzdA=="
+        )
+        store.composerDraftText = "stuck with photo"
+        store.composerAttachments = [screenshot]
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+
+        await engine.waitForGatedSendEntry()
+        XCTAssertTrue(store.isSendingActiveMessage)
+        XCTAssertTrue(store.hasInFlightSend(for: cid))
+        XCTAssertTrue(store.inFlightSendCascadeIds.contains(cid))
+
+        // Queuing a follow-up while send #1 is still in flight must NOT bypass FIFO with WHEN_IDLE.
+        store.enqueueFollowUpMessage("queued while stuck")
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let queueCalls = await engine.serverQueueSendCalls
+        XCTAssertEqual(queueCalls, 0, "WHEN_IDLE server sync must not overtake an in-flight send")
+
+        // Tap Stop while remote cancel returns 503: local Sending… must clear IMMEDIATELY and stay cleared.
+        store.stopCascadeStreaming(cid)
+        XCTAssertFalse(store.isSendingActiveMessage, "Stop must synchronously clear isSendingActiveMessage")
+        XCTAssertFalse(store.hasInFlightSend(for: cid))
+        XCTAssertFalse(store.inFlightSendCascadeIds.contains(cid))
+        XCTAssertEqual(store.composerDraftText, "stuck with photo")
+        XCTAssertEqual(store.composerAttachments.map(\.label), ["photo-1.jpg"])
+
+        for _ in 0..<Self.waitSteps {
+            if await engine.cancelCalls >= 1 { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        // Remote 503 must NOT undo the local stop or resurrect Sending… / error banner.
+        XCTAssertFalse(store.isSendingActiveMessage)
+        XCTAssertNil(store.lastFailedSendByCascadeId[cid])
+        XCTAssertNil(store.stepLoadErrorText)
+        XCTAssertEqual(store.summaries.first(where: { $0.cascadeId == cid })?.status, .cancelled)
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.count, 1, "Unconfirmed optimistic bubble must be removed on Stop")
+
+        // Subsequent send must go through immediately without blocking behind the cancelled send.
+        store.composerDraftText = "fresh message after stop"
+        store.composerAttachments = []
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        for _ in 0..<Self.waitSteps {
+            let calls = await engine.sendCalls
+            if calls.count >= 2 && !store.hasInFlightSend(for: cid) { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let finalCalls = await engine.sendCalls
+        XCTAssertEqual(finalCalls.map(\.message), ["stuck with photo", "fresh message after stop"])
+        XCTAssertFalse(store.hasInFlightSend(for: cid))
     }
 }

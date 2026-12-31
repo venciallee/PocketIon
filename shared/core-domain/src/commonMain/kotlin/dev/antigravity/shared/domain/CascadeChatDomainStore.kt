@@ -69,11 +69,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
@@ -677,25 +679,140 @@ public class CascadeChatDomainStore(
         syncObservedInFlightSendCascadeIds(updatedSnap)
     }
 
-    private fun releaseSendChainTurn(chainKey: String, turn: CompletableDeferred<Unit>) {
+    private fun releaseSendChainTurn(
+        chainKey: String,
+        turn: CompletableDeferred<Unit>,
+        flight: SendFlightEntry? = null,
+    ) {
         if (chainKey.isNotEmpty()) {
             val updatedSnap = sendChainState.updateAndGet { prev ->
-                val nextCount = ((prev.activeCountByKey[chainKey] ?: 1) - 1).coerceAtLeast(0)
+                val existingFlights = prev.activeFlightsByKey[chainKey].orEmpty()
+                if (flight != null && existingFlights.none { it === flight }) {
+                    // Already released synchronously by `cancelInFlightSends(cascadeId)`.
+                    return@updateAndGet prev
+                }
+                val remainingFlights = if (flight != null) {
+                    existingFlights.filterNot { it === flight }
+                } else {
+                    existingFlights
+                }
+                val nextFlightsByKey = if (remainingFlights.isEmpty()) {
+                    prev.activeFlightsByKey - chainKey
+                } else {
+                    prev.activeFlightsByKey + (chainKey to remainingFlights)
+                }
+                val nextCount = if (flight != null) {
+                    remainingFlights.size
+                } else {
+                    ((prev.activeCountByKey[chainKey] ?: 1) - 1).coerceAtLeast(0)
+                }
                 val nextCounts = if (nextCount == 0) {
                     prev.activeCountByKey - chainKey
                 } else {
                     prev.activeCountByKey + (chainKey to nextCount)
                 }
-                val nextTails = if (prev.tailByKey[chainKey] === turn) {
+                val nextTails = if (prev.tailByKey[chainKey] === turn || remainingFlights.isEmpty() && flight != null) {
                     prev.tailByKey - chainKey
                 } else {
                     prev.tailByKey
                 }
-                prev.copy(tailByKey = nextTails, activeCountByKey = nextCounts)
+                prev.copy(
+                    tailByKey = nextTails,
+                    activeCountByKey = nextCounts,
+                    activeFlightsByKey = nextFlightsByKey,
+                )
             }
             syncObservedInFlightSendCascadeIds(updatedSnap)
         }
         turn.complete(Unit)
+    }
+
+    /**
+     * Immediately cancels all in-flight sends belonging to [cascadeId]'s send chain, clears
+     * `inFlightSendCascadeIds` synchronously so `"Sending…"` disappears with 0ms lag, removes
+     * unconfirmed optimistic local steps, and returns the first cancelled send's draft so the
+     * caller can restore it into an empty composer.
+     */
+    internal fun cancelInFlightSends(cascadeId: String): CancelledInFlightSendsResult {
+        if (cascadeId.isBlank()) return CancelledInFlightSendsResult(0)
+        val cancelledFlights = mutableListOf<SendFlightEntry>()
+        val updatedSnap = sendChainState.updateAndGet { prev ->
+            val resolvedTarget = resolveSendChainKey(prev.aliasByCascadeId, cascadeId)
+            val matchingKeys = prev.activeFlightsByKey.keys.filter { key ->
+                key == resolvedTarget ||
+                    key == cascadeId ||
+                    AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId) ||
+                    prev.aliasByCascadeId.any { (alias, mapped) ->
+                        resolveSendChainKey(prev.aliasByCascadeId, mapped) == key &&
+                            (alias == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(alias, cascadeId))
+                    }
+            }.toSet()
+            if (matchingKeys.isEmpty()) {
+                return@updateAndGet prev
+            }
+            cancelledFlights.clear()
+            for (key in matchingKeys) {
+                cancelledFlights.addAll(prev.activeFlightsByKey[key].orEmpty())
+            }
+            prev.copy(
+                tailByKey = prev.tailByKey - matchingKeys,
+                activeCountByKey = prev.activeCountByKey - matchingKeys,
+                activeFlightsByKey = prev.activeFlightsByKey - matchingKeys,
+            )
+        }
+        if (cancelledFlights.isEmpty()) {
+            return CancelledInFlightSendsResult(0)
+        }
+        syncObservedInFlightSendCascadeIds(updatedSnap)
+        var restoredDraft: CancelledInFlightSendDraft? = null
+        val cancelledClientIds = cancelledFlights.map { it.clientMessageId }.toSet()
+        val affectedCascadeIds = buildSet {
+            add(cascadeId)
+            cancelledFlights.forEach { flight ->
+                if (flight.initialCascadeId.isNotBlank()) add(flight.initialCascadeId)
+            }
+        }
+        for (flight in cancelledFlights) {
+            flight.cancelledByUser = true
+            flight.turn.complete(Unit)
+            releaseInFlightClientMessageId(flight.clientMessageId)
+            val confirmedOnServer = affectedCascadeIds.any { cid ->
+                isClientMessageConfirmed(flight.clientMessageId, cid)
+            }
+            if (!confirmedOnServer && restoredDraft == null) {
+                restoredDraft = CancelledInFlightSendDraft(
+                    cascadeId = cascadeId,
+                    message = flight.message,
+                    attachments = flight.attachments,
+                    draftParts = flight.draftParts,
+                )
+            }
+        }
+        for (cid in affectedCascadeIds) {
+            val unconfirmedIds = cancelledClientIds.filterNot { isClientMessageConfirmed(it, cid) }.toSet()
+            if (unconfirmedIds.isEmpty()) continue
+            pendingOptimisticTurnsByCascadeId.update { prev ->
+                val list = prev[cid] ?: return@update prev
+                val remaining = list.filterNot { it.clientMessageId in unconfirmedIds }
+                if (remaining.size == list.size) prev
+                else if (remaining.isEmpty()) prev - cid
+                else prev + (cid to remaining)
+            }
+            val currentSteps = _state.value.stepsByCascadeId[cid].orEmpty()
+            val remainingSteps = currentSteps.filterNot { step ->
+                step.isOptimisticLocal && step.clientMessageId != null && step.clientMessageId in unconfirmedIds
+            }
+            if (remainingSteps.size != currentSteps.size) {
+                putSteps(cid, remainingSteps)
+            }
+        }
+        for (flight in cancelledFlights) {
+            flight.job?.cancel(UserCancelledInFlightSendException())
+        }
+        return CancelledInFlightSendsResult(
+            cancelledCount = cancelledFlights.size,
+            restoredDraft = restoredDraft,
+        )
     }
 
     private fun matchesSendChain(
@@ -852,10 +969,40 @@ public class CascadeChatDomainStore(
     private val retriesInProgress = MutableStateFlow<Set<String>>(emptySet())
     private val failedSendsPendingDiskCleanup = MutableStateFlow<Set<String>>(emptySet())
     private val cacheRevalidationWatermarkEpochMs = MutableStateFlow(0L)
+    private class UserCancelledInFlightSendException :
+        CancellationException("In-flight send cancelled by user")
+
+    internal data class CancelledInFlightSendDraft(
+        val cascadeId: String,
+        val message: String,
+        val attachments: List<ComposerAttachmentChip>,
+        val draftParts: List<ComposerDraftPart>,
+    )
+
+    internal data class CancelledInFlightSendsResult(
+        val cancelledCount: Int,
+        val restoredDraft: CancelledInFlightSendDraft? = null,
+    ) {
+        val cancelledAny: Boolean get() = cancelledCount > 0
+    }
+
+    private class SendFlightEntry(
+        val turn: CompletableDeferred<Unit>,
+        val job: Job?,
+        val initialCascadeId: String,
+        val clientMessageId: String,
+        val stepIndex: Int,
+        val message: String,
+        val attachments: List<ComposerAttachmentChip>,
+        val draftParts: List<ComposerDraftPart>,
+        @kotlin.concurrent.Volatile var cancelledByUser: Boolean = false,
+    )
+
     private data class SendChainState(
         val tailByKey: Map<String, CompletableDeferred<Unit>> = emptyMap(),
         val aliasByCascadeId: Map<String, String> = emptyMap(),
         val activeCountByKey: Map<String, Int> = emptyMap(),
+        val activeFlightsByKey: Map<String, List<SendFlightEntry>> = emptyMap(),
     )
 
     /**
@@ -5343,14 +5490,30 @@ public class CascadeChatDomainStore(
         var previousSendTurn: CompletableDeferred<Unit>? = null
         var sendChainKey = ""
         val mySendTurn = CompletableDeferred<Unit>()
-        if (initialCascadeId.isNotEmpty()) {
+        val myFlight = if (initialCascadeId.isNotEmpty()) {
+            SendFlightEntry(
+                turn = mySendTurn,
+                job = currentCoroutineContext()[Job],
+                initialCascadeId = initialCascadeId,
+                clientMessageId = resolvedClientMessageId,
+                stepIndex = nextStepIndex,
+                message = wireMessageText,
+                attachments = attachments,
+                draftParts = draftParts,
+            )
+        } else {
+            null
+        }
+        if (initialCascadeId.isNotEmpty() && myFlight != null) {
             val updatedSnap = sendChainState.updateAndGet { prev ->
                 val resolvedKey = resolveSendChainKey(prev.aliasByCascadeId, initialCascadeId)
                 sendChainKey = resolvedKey
                 previousSendTurn = prev.tailByKey[resolvedKey]
+                val nextFlights = prev.activeFlightsByKey[resolvedKey].orEmpty() + myFlight
                 prev.copy(
                     tailByKey = prev.tailByKey + (resolvedKey to mySendTurn),
-                    activeCountByKey = prev.activeCountByKey + (resolvedKey to ((prev.activeCountByKey[resolvedKey] ?: 0) + 1)),
+                    activeCountByKey = prev.activeCountByKey + (resolvedKey to nextFlights.size),
+                    activeFlightsByKey = prev.activeFlightsByKey + (resolvedKey to nextFlights),
                 )
             }
             syncObservedInFlightSendCascadeIds(updatedSnap)
@@ -5710,7 +5873,7 @@ public class CascadeChatDomainStore(
                 } else {
                     null
                 }
-                try {
+                val sendJob = launch {
                     resolvedClient.sendUserCascadeMessage(
                         cascadeId = cid,
                         message = wireMessageText,
@@ -5728,8 +5891,33 @@ public class CascadeChatDomainStore(
                         knownSlashCommands = knownSlashCommands,
                         draftParts = draftParts,
                     )
+                }
+                val confirmedByEcho = CompletableDeferred<Unit>()
+                val confirmWatchJob = if (isLiveOptimistic && cid.isNotEmpty() && !isOptimisticLocalDraftId(cid)) {
+                    launch {
+                        if (isClientMessageConfirmed(resolvedClientMessageId, cid)) {
+                            confirmedByEcho.complete(Unit)
+                            sendJob.cancel()
+                            return@launch
+                        }
+                        merge(
+                            confirmedMappingsByCascadeId,
+                            confirmedServerStepsByCascadeId,
+                        ).first { isClientMessageConfirmed(resolvedClientMessageId, cid) }
+                        confirmedByEcho.complete(Unit)
+                        sendJob.cancel()
+                    }
+                } else {
+                    null
+                }
+                try {
+                    sendJob.join()
+                    if (!confirmedByEcho.isCompleted && sendJob.isCancelled) {
+                        currentCoroutineContext().ensureActive()
+                    }
                 } finally {
                     delayedStreamJob?.cancel()
+                    confirmWatchJob?.cancel()
                 }
             }
 
@@ -5836,6 +6024,18 @@ public class CascadeChatDomainStore(
                 didSyncDraftPermissionBeforeSend = didSyncDraftPermissionBeforeSend,
             )
         } catch (e: CancellationException) {
+            if (myFlight?.cancelledByUser == true || e is UserCancelledInFlightSendException) {
+                withContext(NonCancellable) {
+                    preSendPersistJob.cancel()
+                    runCatching { preSendPersistJob.join() }
+                    projectionStorage.removeOutbox(currentOutboxEntry.id)
+                    refreshOutboxCount()
+                    if (!hasMissingHistoricalPrefix && targetCascadeId.isNotEmpty()) {
+                        val remaining = _state.value.stepsByCascadeId[targetCascadeId].orEmpty()
+                        projectionStorage.saveSteps(targetCascadeId, remaining)
+                    }
+                }
+            }
             throw e
         } catch (e: Throwable) {
             preSendPersistJob.join()
@@ -6020,7 +6220,7 @@ public class CascadeChatDomainStore(
             if (isLiveOptimistic) {
                 releaseInFlightClientMessageId(resolvedClientMessageId)
             }
-            releaseSendChainTurn(sendChainKey, mySendTurn)
+            releaseSendChainTurn(sendChainKey, mySendTurn, myFlight)
         }
     }
 
@@ -7346,7 +7546,14 @@ public class CascadeChatDomainStore(
         invalidatedCascadeIds.value = emptySet()
         hostScopeByCascadeId.value = emptyMap()
         migratedDraftCascadeIds.clear()
-        sendChainState.value = SendChainState()
+        val priorSendChain = sendChainState.getAndUpdate { SendChainState() }
+        for (flights in priorSendChain.activeFlightsByKey.values) {
+            for (flight in flights) {
+                flight.cancelledByUser = true
+                flight.turn.complete(Unit)
+                flight.job?.cancel(UserCancelledInFlightSendException())
+            }
+        }
         if (clearPersistedDrafts) {
             draftPersistJob?.cancel()
             draftPersistJob = null

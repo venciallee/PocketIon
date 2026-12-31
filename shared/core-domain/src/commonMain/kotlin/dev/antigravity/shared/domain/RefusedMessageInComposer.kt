@@ -41,6 +41,29 @@ internal class RefusedMessageInComposer(
         if (isOpen) workspaceStore.setComposerChips(above)
     }
 
+    fun putBackStoppedDraft(
+        cascadeId: String,
+        message: String,
+        attachments: List<ComposerAttachmentChip>,
+        draftParts: List<dev.antigravity.shared.model.ComposerDraftPart>,
+    ) {
+        if (message.isBlank() && attachments.isEmpty() && draftParts.isEmpty()) return
+        val isOpen = chatStore.isDraftOpen(cascadeId)
+        val (restored, above) = if (draftParts.isNotEmpty()) {
+            ComposerDraft.of(draftParts) to attachments.filter { it.isAboveTextAttachment }
+        } else {
+            ComposerDraft.EMPTY.restoring(
+                message = message,
+                attachments = attachments,
+                known = knownCommands(),
+            )
+        }
+        if (!isOpen && above.isNotEmpty()) return
+        if (!isEmpty(cascadeId, isOpen)) return
+        chatStore.setDraft(cascadeId, restored)
+        if (isOpen) workspaceStore.setComposerChips(above)
+    }
+
     private fun restoredFrom(refused: FailedSendRequest): Pair<ComposerDraft, List<ComposerAttachmentChip>> {
         val aboveOnly = refused.attachments.filter { it.isAboveTextAttachment }
         if (refused.draftParts.isNotEmpty()) {

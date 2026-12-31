@@ -2772,8 +2772,20 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var nextSendSequence: Int64 = 0
     @ObservationIgnored internal var stepMergeRevisionByCascadeId: [String: Int64] = [:]
     @ObservationIgnored internal var messageDeliveryDiagnostics: MessageDeliveryDiagnostics = .shared
+    internal struct InFlightSendEntry {
+        let token: UUID
+        let task: Task<Void, Never>
+        let initialCascadeId: String
+        let clientMessageId: String
+        let message: String
+        let attachments: [ComposerAttachmentChip]
+        let draftParts: [ComposerDraftPart]
+    }
+
     @ObservationIgnored internal var inFlightSwiftOutboxIds: Set<UUID> = []
     @ObservationIgnored internal var inFlightSendTailByChainKey: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored internal var inFlightSendEntriesByChainKey: [String: [InFlightSendEntry]] = [:]
+    @ObservationIgnored internal var userStoppedSendTokens: Set<UUID> = []
     @ObservationIgnored internal var sendChainAliasByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightSendCountByChainKey: [String: Int] = [:]
     /// Observed set of cascade IDs (including draft->server aliases) with an active in-flight send RPC,
@@ -2828,6 +2840,108 @@ public final class AntigravitySessionStore {
         guard !cascadeId.isEmpty else { return false }
         let key = resolveSendChainKey(for: cascadeId)
         return (inFlightSendCountByChainKey[key] ?? 0) > 0
+    }
+
+    /// Immediately cancels all in-flight sends for `cascadeId`'s send chain, clears
+    /// `inFlightSendCascadeIds` synchronously so `"Sending…"` disappears with 0ms lag, removes
+    /// unconfirmed optimistic local steps, and restores the first stopped message into an empty composer.
+    @discardableResult
+    internal func cancelInFlightSends(for cascadeId: String) -> Bool {
+        guard !cascadeId.isEmpty else { return false }
+        let resolvedTarget = resolveSendChainKey(for: cascadeId)
+        let candidateKeys = Set(inFlightSendEntriesByChainKey.keys)
+            .union(inFlightSendCountByChainKey.keys)
+            .union(inFlightSendTailByChainKey.keys)
+        let matchingKeys = candidateKeys.filter { key in
+            if key == resolvedTarget || key == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId) {
+                return true
+            }
+            return sendChainAliasByCascadeId.contains { alias, mapped in
+                resolveSendChainKey(for: mapped) == key
+                    && (alias == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(alias, cascadeId))
+            }
+        }
+        guard !matchingKeys.isEmpty else { return false }
+
+        var cancelledEntries: [InFlightSendEntry] = []
+        var cancelledTailTasks: [Task<Void, Never>] = []
+        var hadAnyCount = false
+        for key in matchingKeys {
+            if (inFlightSendCountByChainKey.removeValue(forKey: key) ?? 0) > 0 {
+                hadAnyCount = true
+            }
+            if let tail = inFlightSendTailByChainKey.removeValue(forKey: key) {
+                hadAnyCount = true
+                cancelledTailTasks.append(tail.task)
+            }
+            if let entries = inFlightSendEntriesByChainKey.removeValue(forKey: key) {
+                cancelledEntries.append(contentsOf: entries)
+            }
+        }
+        syncObservedInFlightSendCascadeIds()
+        guard hadAnyCount || !cancelledEntries.isEmpty else { return false }
+
+        var affectedCascadeIds = Set([cascadeId])
+        var unconfirmedClientIds = Set<String>()
+        var firstRestorable: InFlightSendEntry? = nil
+        for entry in cancelledEntries {
+            userStoppedSendTokens.insert(entry.token)
+            inFlightClientMessageIds.remove(entry.clientMessageId)
+            if !entry.initialCascadeId.isEmpty {
+                affectedCascadeIds.insert(entry.initialCascadeId)
+            }
+            let confirmed = affectedCascadeIds.contains { cid in
+                isClientMessageConfirmed(entry.clientMessageId, for: cid)
+            }
+            if !confirmed {
+                unconfirmedClientIds.insert(entry.clientMessageId)
+                if firstRestorable == nil {
+                    firstRestorable = entry
+                }
+            }
+            entry.task.cancel()
+        }
+        for task in cancelledTailTasks {
+            task.cancel()
+        }
+
+        if !unconfirmedClientIds.isEmpty {
+            for cid in affectedCascadeIds {
+                if var pending = pendingOptimisticTurnsByCascadeId[cid] {
+                    let before = pending.count
+                    pending.removeAll { unconfirmedClientIds.contains($0.clientMessageId) }
+                    if pending.count != before {
+                        if pending.isEmpty {
+                            pendingOptimisticTurnsByCascadeId.removeValue(forKey: cid)
+                        } else {
+                            pendingOptimisticTurnsByCascadeId[cid] = pending
+                        }
+                    }
+                }
+                if var steps = stepsByCascadeId[cid] {
+                    let before = steps.count
+                    steps.removeAll { step in
+                        step.isOptimisticLocal
+                            && step.clientMessageId.map { unconfirmedClientIds.contains($0) } == true
+                    }
+                    if steps.count != before {
+                        stepsByCascadeId[cid] = steps
+                        displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                        stepsStreamingDigestCacheByCascadeId.removeValue(forKey: cid)
+                    }
+                }
+            }
+        }
+
+        if let stopped = firstRestorable {
+            putBackStoppedSendInComposer(
+                message: stopped.message,
+                attachments: stopped.attachments,
+                draftParts: stopped.draftParts,
+                for: cascadeId
+            )
+        }
+        return true
     }
 
     internal func matchesSendChain(

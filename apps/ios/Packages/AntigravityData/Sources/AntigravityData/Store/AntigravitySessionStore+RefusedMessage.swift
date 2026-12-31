@@ -28,6 +28,39 @@ extension AntigravitySessionStore {
         composerAttachments = above
     }
 
+    internal func putBackStoppedSendInComposer(
+        message: String,
+        attachments: [ComposerAttachmentChip],
+        draftParts: [ComposerDraftPart],
+        for cascadeId: String
+    ) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty || !draftParts.isEmpty else { return }
+        let restored: ComposerDraft
+        let above: [ComposerAttachmentChip]
+        if !draftParts.isEmpty {
+            restored = ComposerDraft(parts: draftParts)
+            above = attachments.filter(\.isAboveTextAttachment)
+        } else {
+            let result = ComposerDraft.empty.restoring(
+                message: trimmed,
+                attachments: attachments,
+                known: knownCommands
+            )
+            restored = result.draft
+            above = result.aboveTextAttachments
+        }
+        guard isComposerOpen(for: cascadeId) else {
+            if above.isEmpty, savedDraftObject(forCascadeId: cascadeId).isBlank {
+                saveDraftObject(restored, forCascadeId: cascadeId)
+            }
+            return
+        }
+        guard composerDraft.isBlank, composerAttachments.isEmpty, !isEditingQueuedMessage else { return }
+        composerDraft = restored
+        composerAttachments = above
+    }
+
     private func restoredFrom(_ refused: FailedSendSnapshot) -> (draft: ComposerDraft, aboveTextAttachments: [ComposerAttachmentChip]) {
         let aboveOnly = refused.attachments.filter(\.isAboveTextAttachment)
         if !refused.draftParts.isEmpty {

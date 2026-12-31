@@ -8859,4 +8859,65 @@ class AdaptiveTrajectorySyncTest {
             assertEquals(listOf(3439), mutex.withLock { requestedOffsets.toList() })
         }
     }
+
+    @Test
+    fun testDirectCloudMediaSendCandidateProbeDoesNotAmplifyRetries() = runTest {
+        withContext(Dispatchers.Default) {
+            val mutex = Mutex()
+            var getConversationCalls = 0
+            val engine = MockEngine { request ->
+                val url = request.url.toString()
+                when {
+                    url.contains("/GetConversation") -> {
+                        mutex.withLock { getConversationCalls += 1 }
+                        respond(
+                            content = "Service Unavailable",
+                            status = HttpStatusCode.ServiceUnavailable,
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                        )
+                    }
+                    else -> respond(
+                        content = "not found",
+                        status = HttpStatusCode.NotFound,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                }
+            }
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = "demo-cloud",
+                    hostname = "Antigravity Cloud",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/demo-cloud",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.allowCloudDesktopRelayFallback = false
+            val photo = ComposerAttachmentChip(
+                id = "photo-1",
+                kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                label = "photo-1.jpg",
+                targetUri = "attachment://photo/1/photo-1.jpg",
+                mimeType = "image/jpeg",
+                inlinePayload = "dGVzdA==",
+            )
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                client.sendUserCascadeMessage(
+                    cascadeId = "11111111-2222-3333-4444-555555555555",
+                    message = "with screenshot",
+                    attachments = listOf(photo),
+                    isCloud = true,
+                )
+            }
+            assertEquals(
+                1,
+                mutex.withLock { getConversationCalls },
+                "Unmapped bare UUID media probe must fail fast after 1 attempt instead of amplifying 4x retries",
+            )
+            client.close()
+        }
+    }
 }

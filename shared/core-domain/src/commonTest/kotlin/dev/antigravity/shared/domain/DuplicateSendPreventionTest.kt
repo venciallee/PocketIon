@@ -20,10 +20,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1033,6 +1036,239 @@ class DuplicateSendPreventionTest {
             val replay2 = chatStore.replayPendingOutbox(client = client)
             assertEquals(1, replay2)
             assertEquals(0, sendCalls, "Recovered probe seeing committed turn must retire outbox without sending duplicate")
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+            client.close()
+        }
+    }
+
+    @Test
+    fun testStopCancelsStuckInFlightSendClearsSendingRestoresDraftAndSkipsOutboxReplay() = runTest {
+        withContext(Dispatchers.Default) {
+            val uuid = "11111111-2222-3333-4444-555555555555"
+            val apiKey = "AI" + "zaSyDemoStopCancelKey00000000000000000"
+            val cid = "srv-stop-cancel-1"
+            val sendEntered = CompletableDeferred<Unit>()
+            val sendHold = CompletableDeferred<Unit>()
+            val mutex = Mutex()
+            var whenIdleSendCalls = 0
+            var normalSendCalls = 0
+            var cancelCalls = 0
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val unique = request.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$uuid",["demo-mac-main","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        val inner = extractInnerProxyJson(request.body.toByteArray())
+                        val strategy = (inner["deliveryStrategy"] as? JsonPrimitive)?.contentOrNull
+                        if (strategy == "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE") {
+                            mutex.withLock { whenIdleSendCalls += 1 }
+                            respond(
+                                content = okProxyCommandResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            val callNum = mutex.withLock {
+                                normalSendCalls += 1
+                                normalSendCalls
+                            }
+                            if (callNum == 1) {
+                                sendEntered.complete(Unit)
+                                sendHold.await()
+                            }
+                            respond(
+                                content = okProxyCommandResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/ProxyCommand") && unique == "CancelCascadeInvocation" -> {
+                        mutex.withLock { cancelCalls += 1 }
+                        respond(
+                            content = "Service Unavailable",
+                            status = HttpStatusCode.ServiceUnavailable,
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                        )
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse("{}"),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+
+            val storage = InMemoryProjectionStorage()
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = storage,
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            coordinator.connectCloudRelay(
+                relayUrlString = "https://antigravity.google.com/r/$uuid",
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                hostName = "demo-mac-main",
+                relayApiKey = apiKey,
+                resolvedInstanceUuid = uuid,
+                startSummaryStream = false,
+            )
+            coordinator.chatStore.setActiveCascade(cid)
+            val screenshot = ComposerAttachmentChip(
+                id = "img-stop-1",
+                kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                label = "photo-1.jpg",
+                targetUri = "attachment://photo/1/photo-1.jpg",
+                mimeType = "image/jpeg",
+                inlinePayload = "dGVzdA==",
+            )
+
+            val sendJob = launch(Dispatchers.Default) {
+                runCatching {
+                    coordinator.sendMessage(
+                        cascadeId = cid,
+                        message = "stuck message with photo",
+                        attachments = listOf(screenshot),
+                        instanceUuidOverride = uuid,
+                    )
+                }
+            }
+
+            withTimeout(5_000L) { sendEntered.await() }
+            assertTrue(coordinator.chatStore.hasInFlightSend(cid))
+            assertTrue(cid in coordinator.chatStore.state.value.inFlightSendCascadeIds)
+
+            // Queuing a follow-up while send #1 is still in flight must NOT bypass FIFO with WHEN_IDLE.
+            coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "queued follow-up")
+            delay(50L)
+            assertEquals(0, mutex.withLock { whenIdleSendCalls }, "WHEN_IDLE must not overtake an in-flight send")
+
+            // Tapping Stop while network/cancel RPC fails (503) must STILL cancel the stuck send immediately!
+            coordinator.stopConversation(cascadeId = cid, instanceUuidOverride = uuid)
+            withTimeout(5_000L) { sendJob.join() }
+
+            assertFalse(coordinator.chatStore.hasInFlightSend(cid), "Stop must immediately clear hasInFlightSend")
+            assertFalse(cid in coordinator.chatStore.state.value.inFlightSendCascadeIds)
+            assertTrue(mutex.withLock { cancelCalls } >= 1)
+            assertNull(coordinator.chatStore.state.value.lastFailedSendByCascadeId[cid])
+            assertTrue(storage.loadPendingOutbox().isEmpty(), "Cancelled send must not remain in Durable Outbox")
+            assertEquals("stuck message with photo", coordinator.chatStore.draftOf(cid).plainText)
+            assertEquals(listOf("photo-1.jpg"), coordinator.workspaceStore.state.value.attachedComposerChips.map { it.label })
+
+            // Subsequent send after Stop succeeds immediately without hanging behind send #1.
+            val nextOutcome = withTimeout(5_000L) {
+                coordinator.sendMessage(
+                    cascadeId = cid,
+                    message = "fresh retry message",
+                    instanceUuidOverride = uuid,
+                )
+            }
+            assertTrue(nextOutcome.dispatchedLive)
+            assertFalse(coordinator.chatStore.hasInFlightSend(cid))
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun testHungUnarySendSettlesImmediatelyWhenServerConfirmsClientMessageId() = runTest {
+        withContext(Dispatchers.Default) {
+            val uuid = "11111111-2222-3333-4444-555555555555"
+            val apiKey = "AI" + "zaSyDemoHungEchoKey0000000000000000000"
+            val cid = "srv-hung-echo-1"
+            val clientMsgId = "msg-hung-echo-1"
+            val sendEntered = CompletableDeferred<Unit>()
+            val neverReturns = CompletableDeferred<Unit>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val unique = request.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        sendEntered.complete(Unit)
+                        neverReturns.await()
+                        respond(
+                            content = okProxyCommandResponse("{}"),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse("{}"),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+
+            val storage = InMemoryProjectionStorage()
+            val chatStore = CascadeChatDomainStore(
+                projectionStorage = storage,
+                workDispatcher = Dispatchers.Default,
+            )
+            val host = RemoteHostInstance(
+                instanceId = uuid,
+                hostname = "demo-mac-main",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$uuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                relayApiKey = apiKey,
+                httpClientOverride = HttpClient(engine),
+            )
+
+            chatStore.setActiveCascade(cid)
+            val sendDeferred = async(Dispatchers.Default) {
+                chatStore.sendMessage(
+                    client = client,
+                    cascadeId = cid,
+                    message = "echo settles hung response",
+                    clientMessageId = clientMsgId,
+                    instanceUuidOverride = uuid,
+                )
+            }
+
+            withTimeout(5_000L) { sendEntered.await() }
+            assertTrue(chatStore.hasInFlightSend(cid))
+
+            // Server confirms our exact clientMessageId via live stream / reopened-chat fetch while HTTP hangs.
+            chatStore.applyLiveSteps(
+                cascadeId = cid,
+                steps = listOf(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "echo settles hung response",
+                        clientMessageId = clientMsgId,
+                    ),
+                ),
+            )
+
+            val outcome = withTimeout(5_000L) { sendDeferred.await() }
+            assertTrue(outcome.dispatchedLive, "Hung unary send must settle as dispatchedLive once server echoes clientMessageId")
+            assertFalse(chatStore.hasInFlightSend(cid))
             assertTrue(storage.loadPendingOutbox().isEmpty())
             client.close()
         }
