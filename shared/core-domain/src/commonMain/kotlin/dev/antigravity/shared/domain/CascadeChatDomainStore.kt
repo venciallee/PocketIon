@@ -4734,6 +4734,7 @@ public class CascadeChatDomainStore(
                         deadlineBudget = deadlineBudget,
                         requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
                         forceFreshRead = forceFreshRead || forceRefresh || bypassIdleCache,
+                        bypassDirectCloudMissingCache = forceRefresh || showLatestSyncIndicator,
                         deferNonCriticalWireRepair = deferNonCriticalWireRepair,
                         onDeferredRepairCandidates = { candidates ->
                             onDeferredRepairCandidates?.invoke(candidates, generation)

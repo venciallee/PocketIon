@@ -4502,6 +4502,7 @@ extension AntigravitySessionStore {
                             existingSteps: (useForceOnThisAttempt && !showLatestSyncIndicator) ? [] : confirmedStepsSnapshot,
                             preferTailOnly: true,
                             forceRefresh: useForceOnThisAttempt && !showLatestSyncIndicator,
+                            bypassDirectCloudMissingCache: forceRefresh || showLatestSyncIndicator,
                             onPartialSteps: { [weak self] partial in
                                 await MainActor.run {
                                     guard let self, self.stepSyncGeneration == generation else { return }

@@ -810,6 +810,7 @@ fun CascadeChatScreen(
             },
         ) {
             val topBarHeight = remember { mutableIntStateOf(0) }
+            val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
             Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
@@ -848,6 +849,7 @@ fun CascadeChatScreen(
                         coordinator = coordinator,
                         connectionState = connectionState,
                         chatState = chatState,
+                        chatLoadRetry = chatLoadRetry,
                         activeCascadeId = activeCascadeId,
                         activePendingDraft = activePendingDraft,
                         unsentPage = unsentPage,
@@ -929,6 +931,7 @@ fun CascadeChatScreen(
                 ChatScreenBodyCanvas(
                     innerPadding = innerPadding,
                     coordinator = coordinator,
+                    chatLoadRetry = chatLoadRetry,
                     connectionState = connectionState,
                     chatState = chatState,
                     settingsState = settingsState,
@@ -1251,6 +1254,7 @@ private fun ChatSessionEffects(
 private fun ChatScreenBodyCanvas(
     innerPadding: PaddingValues,
     coordinator: AntigravityCoreCoordinator,
+    chatLoadRetry: ChatLoadRetry,
     connectionState: ConnectionState,
     chatState: CascadeChatState,
     settingsState: SettingsState,
@@ -1382,7 +1386,6 @@ private fun ChatScreenBodyCanvas(
         isReadDelayed = delayedRead && timeoutSince != null && activeCascadeId !in chatState.lastFailedSendByCascadeId,
         isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
     )
-    val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
     val chatLoadProblem = chatLoadRetry.retried ?: chatState.stepLoadErrorText
         ?.takeIf { it.isNotBlank() }
         ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }

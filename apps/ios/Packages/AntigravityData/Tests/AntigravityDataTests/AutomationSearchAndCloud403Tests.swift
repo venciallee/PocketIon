@@ -1849,6 +1849,144 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertEqual(afterRun.getSidecars - beforeRun.getSidecars, 0, "Targeted Run Now poll must not trigger full GetSidecars refresh")
         XCTAssertEqual(afterRun.listTriggers - beforeRun.listTriggers, 0, "Targeted Run Now poll must not trigger full ListTriggers refresh")
     }
+
+    func testExplicitRetryBypassesDirectCloudMissingCacheWhilePreloadHonorsIt() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var getConvCalls = 0
+            func inc() -> Int { lock.lock(); defer { lock.unlock() }; getConvCalls += 1; return getConvCalls }
+            func get() -> Int { lock.lock(); defer { lock.unlock() }; return getConvCalls }
+        }
+        let counter = Counter()
+        let bareCloudUuid = "11111111-2222-3333-4444-555555555555"
+        let pb404Status = Data([0x08, 0x05, 0x12, 0x09]) + Data("not found".utf8)
+
+        Auto403MockURLProtocol.storage.setHandler { req in
+            let url = req.url!
+            if url.host == "aicode.clients6.google.com", url.path.hasSuffix("/GetConversation") {
+                _ = counter.inc()
+                return (
+                    HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: ["Content-Type": "application/x-protobuf"])!,
+                    pb404Status
+                )
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        defer { Auto403MockURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Auto403MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: "mac-dev-01",
+            hostname: "dev-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-dev-01")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            relayApiKey: "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            urlSession: session
+        )
+        await client.setDirectCloudRetryBaseDelayMs(0)
+
+        // 1. Initial fetch gets 404 and records bareCloudUuid in directCloudMissingCascadeIds
+        do {
+            _ = try await client.fetchAllTrajectorySteps(cascadeId: bareCloudUuid, isCloud: true)
+            XCTFail("Expected 404 error")
+        } catch let AntigravityRPCError.httpError(code, _) {
+            XCTAssertEqual(code, 404)
+        }
+        let callsAfterFirst = counter.get()
+        XCTAssertGreaterThanOrEqual(callsAfterFirst, 1)
+
+        // 2. Passive preload must stay short-circuited (0 extra GetConversation probes)
+        do {
+            _ = try await client.fetchAllTrajectorySteps(
+                cascadeId: bareCloudUuid,
+                isCloud: true,
+                isBackgroundPreload: true
+            )
+            XCTFail("Expected 404 error")
+        } catch let AntigravityRPCError.httpError(code, _) {
+            XCTAssertEqual(code, 404)
+        }
+        XCTAssertEqual(counter.get(), callsAfterFirst, "Background preload must honor directCloudMissingCascadeIds")
+
+        // 3. Explicit Retry (`bypassDirectCloudMissingCache: true`) must clear missing cache and re-probe
+        do {
+            _ = try await client.fetchAllTrajectorySteps(
+                cascadeId: bareCloudUuid,
+                isCloud: true,
+                bypassDirectCloudMissingCache: true
+            )
+            XCTFail("Expected 404 error")
+        } catch let AntigravityRPCError.httpError(code, _) {
+            XCTAssertEqual(code, 404)
+        }
+        XCTAssertGreaterThan(
+            counter.get(),
+            callsAfterFirst,
+            "Explicit Retry must clear directCloudMissingCascadeIds and probe GetConversation again"
+        )
+    }
+
+    @MainActor
+    func testLocalFileSummaryStaysLocalEvenWhenKnownCloudIdsContainsItOrSameNameCloudProjectExists() {
+        let relayHost = RemoteHostInstance(
+            instanceId: "mac-dev-01",
+            hostname: "dev-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-dev-01")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: relayHost, createInitialRPCClient: false)
+        let cloudProj = ProjectWorkspace(
+            id: "cloud:sample-repo",
+            name: "SampleRepo",
+            pathDisplay: "Antigravity Cloud",
+            workspaceUri: "cloud://sample-repo",
+            runtime: .cloud,
+            hostName: "Antigravity Cloud",
+            cloudProjectId: "projects/demo/locations/global/projects/sample-repo"
+        )
+        let localProj = ProjectWorkspace(
+            id: "local:sample-repo",
+            name: "SampleRepo",
+            pathDisplay: "~/code/SampleRepo",
+            workspaceUri: "file:///Users/dev/code/SampleRepo",
+            runtime: .macBookPro,
+            hostName: "dev-mac",
+            originInstanceUuid: "mac-dev-01"
+        )
+        store.projects = [cloudProj, localProj]
+
+        let localCid = "22222222-3333-4444-5555-666666666666"
+        store.knownCloudCascadeIds.insert(localCid)
+        let localSummary = CascadeSummary(
+            cascadeId: localCid,
+            title: "Network Troubleshooting",
+            projectSlug: "SampleRepo",
+            workspaceUri: "file:///Users/dev/code/SampleRepo",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 4,
+            isCloud: false,
+            originInstanceUuid: "mac-dev-01",
+            originHostName: "dev-mac"
+        )
+
+        XCTAssertFalse(
+            store.isSummaryCloudRuntime(localSummary),
+            "Concrete local file:// summary must never be hijacked by stale knownCloudCascadeIds or a same-name Cloud project"
+        )
+        XCTAssertFalse(
+            store.makeSummaryCloudLookupIndex().isSummaryCloudRuntime(localSummary),
+            "SummaryCloudLookupIndex must match isSummaryCloudRuntime for concrete local file:// summaries"
+        )
+    }
 }
 
 private final class Auto403MockURLProtocol: URLProtocol {

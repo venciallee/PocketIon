@@ -3376,8 +3376,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("doesn’t have this conversation any more", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("chat-inline-error-retry").performClick()
-        composeRule.waitForIdle()
         assertEquals(1, retryCount)
+        assertEquals(null, coordinator.chatState.value.stepLoadErrorText)
+        // Banner stays mounted in place while retrying so the chat list never jumps vertically.
+        composeRule.onNodeWithTag("chat-step-load-error-banner").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(UeSpec.Wait.SAY + 100L)
+        composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-banner").fetchSemanticsNodes().size)
     }
 
