@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,11 +18,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -45,7 +42,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.SolidGlyphs
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.TopBarPolicy
@@ -117,11 +113,6 @@ internal fun ConversationBarTitle(
 private fun PlaceLine(place: ConversationBarPlace, isUnderBar: Boolean, isSheetOpen: Boolean, onClick: () -> Unit) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (isSheetOpen) 180f else 0f,
-        animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
-        label = "chat-subtitle-chevron",
-    )
     val openHighlight = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
     Row(
         modifier = Modifier
@@ -163,9 +154,7 @@ private fun PlaceLine(place: ConversationBarPlace, isUnderBar: Boolean, isSheetO
             imageVector = ChatGlyphs.ChevronDown,
             contentDescription = tr("Where it runs", "运行位置"),
             tint = colors.inkSecondary,
-            modifier = Modifier
-                .size(14.dp)
-                .rotate(chevronRotation),
+            modifier = Modifier.size(14.dp),
         )
     }
 }

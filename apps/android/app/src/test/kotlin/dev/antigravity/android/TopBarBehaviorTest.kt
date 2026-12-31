@@ -498,6 +498,8 @@ class TopBarBehaviorTest {
         val triggerClosed = bounds("btn-chat-header-host-info")
         val projectClosed = textBounds("PocketIon")
         val branchClosed = textBounds("main")
+        val chevron = composeRule.onNodeWithContentDescription("Where it runs", useUnmergedTree = true)
+        val chevronClosed = chevron.getUnclippedBoundsInRoot()
 
         composeRule.runOnIdle { isSheetOpen = true }
         composeRule.waitForIdle()
@@ -506,6 +508,14 @@ class TopBarBehaviorTest {
         assertEquals(triggerClosed, bounds("btn-chat-header-host-info"))
         assertEquals(projectClosed, textBounds("PocketIon"))
         assertEquals(branchClosed, textBounds("main"))
+        assertEquals(chevronClosed, chevron.getUnclippedBoundsInRoot())
+        assertTrue(
+            "Where it runs chevron stays pointing downward when the sheet opens",
+            chevron.fetchSemanticsNode().layoutInfo.getModifierInfo().none { info ->
+                val name = info.modifier.toString()
+                "rotationZ" in name || "Rotate" in name
+            },
+        )
     }
 
     private fun showConversation(place: ConversationBarPlace) = show {
