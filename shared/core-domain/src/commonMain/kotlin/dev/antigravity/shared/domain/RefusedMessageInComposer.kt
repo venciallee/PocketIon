@@ -49,9 +49,8 @@ internal class RefusedMessageInComposer(
     ) {
         if (message.isBlank() && attachments.isEmpty() && draftParts.isEmpty()) return
         val isOpen = chatStore.isDraftOpen(cascadeId)
-        val above = attachments.filter { it.isAboveTextAttachment }
-        val restored = if (draftParts.isNotEmpty()) {
-            ComposerDraft.of(draftParts)
+        val (restored, above) = if (draftParts.isNotEmpty()) {
+            ComposerDraft.of(draftParts) to attachments.filter { it.isAboveTextAttachment }
         } else {
             ComposerDraft.EMPTY.restoring(
                 message = message,

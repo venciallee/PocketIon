@@ -1139,7 +1139,6 @@ class DuplicateSendPreventionTest {
                 label = "photo-1.jpg",
                 targetUri = "attachment://photo/1/photo-1.jpg",
                 mimeType = "image/jpeg",
-                byteSize = 2048,
                 inlinePayload = "dGVzdA==",
             )
 

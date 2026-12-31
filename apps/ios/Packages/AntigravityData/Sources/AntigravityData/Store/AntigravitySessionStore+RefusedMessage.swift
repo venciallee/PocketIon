@@ -36,9 +36,8 @@ extension AntigravitySessionStore {
     ) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty || !draftParts.isEmpty else { return }
-        let above = attachments.filter(\.isAboveTextAttachment)
-        let restored: ComposerDraft = !draftParts.isEmpty
-            ? ComposerDraft(parts: draftParts)
+        let (restored, above): (ComposerDraft, [ComposerAttachmentChip]) = !draftParts.isEmpty
+            ? (ComposerDraft(parts: draftParts), attachments.filter(\.isAboveTextAttachment))
             : ComposerDraft.empty.restoring(
                 message: trimmed,
                 attachments: attachments,
