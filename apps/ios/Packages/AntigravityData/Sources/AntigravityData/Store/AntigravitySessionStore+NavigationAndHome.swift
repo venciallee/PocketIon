@@ -3035,7 +3035,9 @@ extension AntigravitySessionStore {
                     : (AntigravityCloudDetector.nonSentinelCloudProjectId(remote.cloudProjectId)
                         ?? AntigravityCloudDetector.nonSentinelCloudProjectId(existing.cloudProjectId))
                 copy.localProjectId = copy.isCloud ? nil : (remote.localProjectId ?? existing.localProjectId)
-                copy.lastUserViewTime = [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
+                copy.lastUserViewTime = remote.hasAuthoritativeAnnotations
+                    ? remote.lastUserViewTime
+                    : [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
                 if copy.originInstanceUuid == nil {
                     copy.originInstanceUuid = existing.originInstanceUuid
                     copy.originHostName = copy.originHostName ?? existing.originHostName
@@ -3072,11 +3074,34 @@ extension AntigravitySessionStore {
                     || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(copy.cascadeId, activeCascadeId))
                 if isForegroundViewing && !copy.isEffectivelyRunning && copy.status != .waiting && copy.status != .blocked {
                     copy.isUnread = false
-                    if hasNewActivity || remote.isUnread || existing.isEffectivelyRunning {
+                    if hasNewActivity || remote.isUnread || existing.isEffectivelyRunning || isServerViewBehind(remote) {
                         let viewedStamp = max(now, copy.updatedAt)
-                        copy.lastUserViewTime = max(copy.lastUserViewTime ?? .distantPast, viewedStamp)
                         locallyViewedAtByCascadeId[copy.cascadeId] = viewedStamp
                         foregroundViewedToSync.append(copy)
+                    }
+                } else if copy.isArchived {
+                    copy.isUnread = false
+                } else if copy.isEffectivelyRunning {
+                    copy.isUnread = false
+                } else if copy.status == .waiting || copy.status == .blocked {
+                    copy.isUnread = true
+                } else if remote.hasAuthoritativeAnnotations {
+                    if remote.isUnread {
+                        copy.isUnread = true
+                        locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
+                    } else if hasNewActivity || settledFromRunning {
+                        let nextUnread = resolveUnreadForNewSummaryActivity(
+                            existing: existing,
+                            merged: copy,
+                            incoming: remote,
+                            stepCountAdvanced: stepCountAdvanced
+                        )
+                        copy.isUnread = nextUnread
+                        if nextUnread {
+                            locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
+                        }
+                    } else {
+                        copy.isUnread = false
                     }
                 } else if hasNewActivity || settledFromRunning {
                     let nextUnread = resolveUnreadForNewSummaryActivity(
@@ -3089,8 +3114,6 @@ extension AntigravitySessionStore {
                     if nextUnread {
                         locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
                     }
-                } else if copy.isEffectivelyRunning {
-                    copy.isUnread = false
                 } else if remote.lastUserViewTime == nil && existing.isUnread {
                     copy.isUnread = true
                 }
@@ -3105,9 +3128,12 @@ extension AntigravitySessionStore {
             } else if copy.cascadeId == activeCascadeId {
                 shouldResyncActiveCascade = true
             }
-            if let viewedAt = locallyViewedAtByCascadeId[copy.cascadeId],
+            if !remote.hasAuthoritativeAnnotations,
+               let viewedAt = locallyViewedAtByCascadeId[copy.cascadeId],
                copy.updatedAt <= viewedAt {
                 copy.isUnread = false
+            } else if remote.hasAuthoritativeAnnotations && remote.isUnread {
+                locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
             }
             copy.isUnread = resolveMergedUnreadState(
                 cascadeId: copy.cascadeId,
@@ -4120,10 +4146,7 @@ extension AntigravitySessionStore {
             let isActiveOrWaiting = summaries[idx].isEffectivelyRunning
                 || summaries[idx].status == .waiting
                 || summaries[idx].status == .blocked
-            let serverViewBehind: Bool = {
-                guard let serverViewed = summaries[idx].lastUserViewTime else { return true }
-                return summaries[idx].hasKnownTime && summaries[idx].updatedAt.timeIntervalSince(serverViewed) > 0.5
-            }()
+            let serverViewBehind = isServerViewBehind(summaries[idx])
             shouldSyncViewedAnnotation = !isActiveOrWaiting && (wasUnread || serverViewBehind)
             forceSyncViewedAnnotation = wasUnread
             if !isActiveOrWaiting {
@@ -4131,7 +4154,6 @@ extension AntigravitySessionStore {
                 locallyViewedAtByCascadeId[canonicalCascadeIdForViewSync] = viewedNow
                 if wasUnread {
                     summaries[idx].isUnread = false
-                    summaries[idx].lastUserViewTime = max(viewedNow, summaries[idx].updatedAt)
                     if hasPairedBackend || isLiveBackendConnected {
                         summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                             status: summaries[idx].status,
@@ -4390,12 +4412,16 @@ extension AntigravitySessionStore {
                         instanceUuidOverride: existing.originInstanceUuid
                     )
                 } else if let activeClient = self?.rpcClient ?? clientRef {
-                    try await activeClient.setCascadeUnread(
+                    let confirmedViewed = try await activeClient.setCascadeUnread(
                         cascadeId: cascadeId,
                         isUnread: isUnread,
                         updatedAt: existing.updatedAt,
-                        instanceUuidOverride: existing.originInstanceUuid
+                        instanceUuidOverride: existing.originInstanceUuid,
+                        isCloud: existing.isCloud
                     )
+                    if !isUnread, let confirmedViewed {
+                        self?.confirmServerViewedTime(cascadeId: existing.cascadeId, viewedAt: confirmedViewed)
+                    }
                     await self?.refreshHostCapabilitiesFromClient()
                 } else {
                     throw Self.hostOfflineError

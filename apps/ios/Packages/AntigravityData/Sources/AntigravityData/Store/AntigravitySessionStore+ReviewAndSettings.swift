@@ -350,22 +350,16 @@ extension AntigravitySessionStore {
                 ? targetIds.contains(AntigravityCloudDetector.bareCascadeIdentifier(cid))
                 : bareTargetIds.contains(cid))
             guard isTarget else { continue }
-            let viewedAt: Date
             if isUnread {
-                let base = summaries[idx].updatedAt.timeIntervalSince1970 > 946_745_000
-                    ? summaries[idx].updatedAt.timeIntervalSince1970
-                    : now.timeIntervalSince1970
-                viewedAt = Date(timeIntervalSince1970: max(946_685_000, base - 60.0))
                 locallyViewedAtByCascadeId.removeValue(forKey: cid)
             } else {
-                viewedAt = max(now, summaries[idx].updatedAt)
+                let viewedAt = max(now, summaries[idx].updatedAt)
                 locallyViewedAtByCascadeId[cid] = viewedAt
                 if clearedNotificationIds.insert(cid).inserted {
                     onMarkReadNotificationClear?(cid)
                 }
             }
             summaries[idx].isUnread = isUnread
-            summaries[idx].lastUserViewTime = viewedAt
             summaries[idx].hasAuthoritativeAnnotations = true
             if hasPairedBackend || isLiveBackendConnected {
                 summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
@@ -433,6 +427,7 @@ extension AntigravitySessionStore {
                 let ids = items.map(\.cascadeId)
                 let updatedAtMap = Dictionary(uniqueKeysWithValues: items.map { ($0.cascadeId, $0.updatedAt) })
                 let hostUuid = (groupKey == "__cloud__" || groupKey.isEmpty) ? nil : groupKey
+                let cloudIds: Set<String> = groupKey == "__cloud__" ? Set(ids) : []
                 do {
                     if let engineRef, engineRef.supportsNativePinSync {
                         try await engineRef.setConversationsUnreadBatch(
@@ -441,12 +436,16 @@ extension AntigravitySessionStore {
                             instanceUuidOverride: hostUuid
                         )
                     } else if let activeClient = self?.rpcClient ?? clientRef {
-                        try await activeClient.setCascadesUnreadBatch(
+                        let confirmedById = try await activeClient.setCascadesUnreadBatch(
                             cascadeIds: ids,
                             isUnread: isUnread,
                             updatedAtByCascadeId: updatedAtMap,
-                            instanceUuidOverride: hostUuid
+                            instanceUuidOverride: hostUuid,
+                            cloudCascadeIds: cloudIds
                         )
+                        if !isUnread, !confirmedById.isEmpty {
+                            self?.confirmServerViewedTimes(confirmedById)
+                        }
                     }
                     if !isUnread, let self {
                         for cid in ids {

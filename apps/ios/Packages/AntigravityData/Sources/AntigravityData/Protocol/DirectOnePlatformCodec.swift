@@ -599,8 +599,17 @@ public enum DirectOnePlatformCodec: Sendable {
             && (notFullyIdle || backgroundTaskCount > 0)
         let isProactiveExcluded = annotTags.contains("proactive_chat")
             || (annotTags.contains("proactive") && !annotTags.contains("proactive_acted"))
+        // Exact 1:1 parity with live `boq-jetski` `_.rBc` + `serverUnread` index:
+        // - archived, offline cache, proactive, and actively running conversations are never unread
+        // - `marked_as_unread == true` (or waiting) is always unread
+        // - otherwise compare `lastModifiedTime.seconds > (lastUserViewTime ? OC(lastUserViewTime)/1000 : 0)`
+        let lastModifiedWholeSec: Double? = {
+            guard let lm = lastModified else { return nil }
+            let sec = floor(lm.timeIntervalSince1970)
+            return sec > 0 ? sec : nil
+        }()
         let isUnread: Bool = {
-            if offlineRemoteControlCache || isProactiveExcluded {
+            if isArchived || offlineRemoteControlCache || isProactiveExcluded {
                 return false
             }
             if status == .inProgress
@@ -611,7 +620,10 @@ public enum DirectOnePlatformCodec: Sendable {
                 return false
             }
             if markedAsUnread || status == .waiting { return true }
-            if let lastUserViewTime { return updatedAt.timeIntervalSince(lastUserViewTime) > 0.5 }
+            if let lastModifiedWholeSec {
+                let viewedSec = lastUserViewTime?.timeIntervalSince1970 ?? 0
+                return lastModifiedWholeSec > viewedSec
+            }
             return false
         }()
 
@@ -1999,6 +2011,29 @@ public enum DirectOnePlatformCodec: Sendable {
         req.writeMessageField(1, cfg.data)
         req.writeMessageField(2, mask.data)
         return req.data
+    }
+
+    /// Decodes server-stamped `config.last_user_view_time` (field 1 `_.Hy` -> field 6 `Timestamp`)
+    /// from `UpsertConversationConfigResponse` (`_.Olb`), matching live `boq-jetski` `Bch`.
+    public static func decodeUpsertConversationConfigResponse(_ data: Data) -> Date? {
+        var r = Reader(data: data)
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            if field == 1 && wire == 2, let cfgBytes = r.readLengthDelimited() {
+                var cr = Reader(data: cfgBytes)
+                while cr.hasRemaining {
+                    guard let (cf, cw) = cr.readTag() else { break }
+                    if cf == 6 && cw == 2, let tsBytes = cr.readLengthDelimited() {
+                        return decodeTimestampDate(tsBytes)
+                    } else {
+                        cr.skipField(wireType: cw)
+                    }
+                }
+            } else {
+                r.skipField(wireType: wire)
+            }
+        }
+        return nil
     }
 
     public static func encodeDeleteConversationRequest(conversationId: String) -> Data {

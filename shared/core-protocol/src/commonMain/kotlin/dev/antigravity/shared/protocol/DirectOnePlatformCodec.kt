@@ -610,15 +610,22 @@ public object DirectOnePlatformCodec {
             (notFullyIdle || backgroundTaskCount > 0)
         val isProactiveExcluded = "proactive_chat" in annotTags ||
             ("proactive" in annotTags && "proactive_acted" !in annotTags)
+        // Exact 1:1 parity with live `boq-jetski` `_.rBc` + `serverUnread` index:
+        // - archived, offline cache, proactive, and actively running conversations are never unread
+        // - `marked_as_unread == true` (or waiting) is always unread
+        // - otherwise compare `lastModifiedTime.seconds > (lastUserViewTime ? OC(lastUserViewTime)/1000 : 0)`
+        //   so never-viewed Cloud conversations (`lastUserViewTime == null`) with `lastModifiedTime > 0`
+        //   immediately decode as unread, matching Antigravity Desktop and official iOS.
+        val lastModifiedWholeSecMs = lastModifiedMs?.takeIf { it > 0L }?.let { (it / 1000L) * 1000L }
         val isUnread = when {
-            offlineRemoteControlCache || isProactiveExcluded -> false
+            isArchived || offlineRemoteControlCache || isProactiveExcluded -> false
             status == CortexStepStatus.IN_PROGRESS ||
                 status == CortexStepStatus.PENDING ||
                 notFullyIdle ||
                 hasRunningSubagents ||
                 backgroundTaskCount > 0 -> false
             markedAsUnread || status == CortexStepStatus.WAITING -> true
-            lastUserViewTimeMs != null -> (updatedMs - lastUserViewTimeMs) > 500L
+            lastModifiedWholeSecMs != null -> lastModifiedWholeSecMs > (lastUserViewTimeMs ?: 0L)
             else -> false
         }
 
@@ -1974,6 +1981,33 @@ public object DirectOnePlatformCodec {
             writeMessageField(1, cfgBytes)
             writeMessageField(2, maskBytes)
         }.toByteArray()
+    }
+
+    /**
+     * Decodes server-stamped `config.last_user_view_time` (field 1 `_.Hy` -> field 6 `Timestamp`)
+     * from `UpsertConversationConfigResponse` (`_.Olb`), matching live `boq-jetski` `Bch`.
+     */
+    public fun decodeUpsertConversationConfigResponse(data: ByteArray): Long? {
+        val r = Reader(data)
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            if (field == 1 && wire == 2) {
+                val cfgBytes = r.readLengthDelimited() ?: break
+                val cr = Reader(cfgBytes)
+                while (cr.hasRemaining) {
+                    val (cf, cw) = cr.readTag() ?: break
+                    if (cf == 6 && cw == 2) {
+                        val tsBytes = cr.readLengthDelimited() ?: break
+                        return decodeTimestampEpochMs(tsBytes)
+                    } else {
+                        cr.skipField(cw)
+                    }
+                }
+            } else {
+                r.skipField(wire)
+            }
+        }
+        return null
     }
 
     public fun encodeDeleteConversationRequest(conversationId: String): ByteArray =

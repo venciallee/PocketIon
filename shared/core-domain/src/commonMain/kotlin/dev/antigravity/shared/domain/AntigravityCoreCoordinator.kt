@@ -15363,7 +15363,7 @@ public class AntigravityCoreCoordinator(
                 !prevSummary.isEffectivelyRunning &&
                 prevSummary.status != CortexStepStatus.WAITING &&
                 prevSummary.status != CortexStepStatus.BLOCKED &&
-                (prevSummary.isUnread || wasOpenedRunning)
+                (prevSummary.isUnread || wasOpenedRunning || conversationSyncStore.isServerViewBehind(prevSummary))
             ) {
                 markConversationViewedInternal(cascadeId = canonicalPrev, forceRemoteSync = true)
             }
@@ -15394,9 +15394,7 @@ public class AntigravityCoreCoordinator(
         val isActiveOrWaiting = existing.isEffectivelyRunning ||
             existing.status == CortexStepStatus.WAITING ||
             existing.status == CortexStepStatus.BLOCKED
-        val serverViewedMs = existing.lastUserViewTimeEpochMs
-        val serverViewBehind = serverViewedMs == null ||
-            (existing.updatedAtEpochMs > 0L && (existing.updatedAtEpochMs - serverViewedMs) > 500L)
+        val serverViewBehind = conversationSyncStore.isServerViewBehind(existing)
         val needsServerViewSync = !isActiveOrWaiting && (existing.isUnread || serverViewBehind)
         if (!forceRemoteSync && !needsServerViewSync) return
 
@@ -15504,20 +15502,27 @@ public class AntigravityCoreCoordinator(
         markerStepCount: Int,
     ): MarkReadOutcome {
         val conn = connectionStore.state.value
-        val hostOnline = existing?.let(::isHostOnlineForSummary) ?: (conn.isConnected || conn.isCloudOnline)
+        val isCloudTarget = existing?.isCloud == true ||
+            AntigravityCloudDetector.isCloudWorkspaceUri("", canonicalId) ||
+            conversationSyncStore.isKnownCloudCascadeId(canonicalId)
+        val hostOnline = existing?.let(::isHostOnlineForSummary) ?: (conn.isConnected || (isCloudTarget && conn.isCloudOnline))
         val canReach = conn.isDeviceNetworkReachable &&
             !conn.isNetworkingSuspended &&
             hostOnline &&
-            (conn.isConnected || ((existing?.isCloud == true || AntigravityCloudDetector.isCloudWorkspaceUri("", canonicalId)) && conn.isCloudOnline))
+            (conn.isConnected || (isCloudTarget && conn.isCloudOnline))
         if (!canReach) return MarkReadOutcome.QUEUED_PENDING
         return try {
             val client = awaitActiveClientIfConnecting() ?: return MarkReadOutcome.QUEUED_PENDING
-            client.setCascadeUnread(
+            val confirmedViewedMs = client.setCascadeUnread(
                 cascadeId = canonicalId,
                 isUnread = false,
                 updatedAtEpochMs = maxOf(existing?.updatedAtEpochMs ?: 0L, record.baselineUpdatedAtEpochMs).takeIf { it > 0L },
                 instanceUuidOverride = record.instanceUuidOverride ?: existing?.originInstanceUuid,
+                isCloud = isCloudTarget,
             )
+            if (confirmedViewedMs != null) {
+                conversationSyncStore.confirmServerViewedTime(canonicalId, confirmedViewedMs)
+            }
             conversationSyncStore.clearPendingMarkRead(canonicalId)
             lastSyncedViewedMarkerByCascadeId.update { prev ->
                 prev + (canonicalId to (maxOf(markerUpdatedAt, record.baselineUpdatedAtEpochMs) to maxOf(markerStepCount, record.baselineStepCount)))
@@ -15625,6 +15630,11 @@ public class AntigravityCoreCoordinator(
                 matchedById[cid]?.updatedAtEpochMs?.let { put(cid, it) }
             }
         }
+        val cloudIds = cleanIds.filterTo(LinkedHashSet()) { cid ->
+            matchedById[cid]?.isCloud == true ||
+                AntigravityCloudDetector.isCloudWorkspaceUri("", cid) ||
+                conversationSyncStore.isKnownCloudCascadeId(cid)
+        }
         conversationSyncStore.setUnreadBatch(cascadeIds = cleanIds, isUnread = isUnread, recordOverride = true)
         if (!isUnread) {
             if (!isVerificationMode) {
@@ -15644,13 +15654,17 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode) return
         val client = awaitActiveClientIfConnecting() ?: return
         try {
-            client.setCascadesUnreadBatch(
+            val confirmedById = client.setCascadesUnreadBatch(
                 cascadeIds = cleanIds,
                 isUnread = isUnread,
                 updatedAtByCascadeId = updatedAtById,
                 instanceUuidOverride = instanceUuidOverride,
+                cloudCascadeIds = cloudIds,
             )
             if (!isUnread) {
+                if (confirmedById.isNotEmpty()) {
+                    conversationSyncStore.confirmServerViewedTimes(confirmedById)
+                }
                 for (cid in cleanIds) {
                     conversationSyncStore.clearPendingMarkRead(cid)
                 }
@@ -15690,14 +15704,19 @@ public class AntigravityCoreCoordinator(
                     if (ids.isEmpty()) continue
                     val updatedAtMap = items.associate { it.cascadeId to it.updatedAtEpochMs }
                     val hostUuid = if (groupKey == "__cloud__" || groupKey.isBlank()) null else groupKey
+                    val cloudIds = if (groupKey == "__cloud__") ids.toSet() else emptySet()
                     try {
-                        client.setCascadesUnreadBatch(
+                        val confirmedById = client.setCascadesUnreadBatch(
                             cascadeIds = ids,
                             isUnread = isUnread,
                             updatedAtByCascadeId = updatedAtMap,
                             instanceUuidOverride = hostUuid,
+                            cloudCascadeIds = cloudIds,
                         )
                         if (!isUnread) {
+                            if (confirmedById.isNotEmpty()) {
+                                conversationSyncStore.confirmServerViewedTimes(confirmedById)
+                            }
                             for (id in ids) {
                                 conversationSyncStore.clearPendingMarkRead(id)
                             }
@@ -16051,19 +16070,26 @@ public class AntigravityCoreCoordinator(
         val existing = conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == record.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, record.cascadeId)
         }
+        val isCloudTarget = existing?.isCloud == true ||
+            AntigravityCloudDetector.isCloudWorkspaceUri("", record.cascadeId) ||
+            conversationSyncStore.isKnownCloudCascadeId(record.cascadeId)
         val canReachBackend = conn.isDeviceNetworkReachable &&
             !conn.isNetworkingSuspended &&
-            (conn.isConnected || (existing?.isCloud == true && conn.isCloudOnline))
+            (conn.isConnected || (isCloudTarget && conn.isCloudOnline))
         if (!canReachBackend) return MarkReadOutcome.QUEUED_PENDING
 
         val client = connectionStore.activeClient() ?: return MarkReadOutcome.QUEUED_PENDING
         return try {
-            client.setCascadeUnread(
+            val confirmedViewedMs = client.setCascadeUnread(
                 cascadeId = record.cascadeId,
                 isUnread = false,
                 updatedAtEpochMs = record.baselineUpdatedAtEpochMs.takeIf { it > 0L },
                 instanceUuidOverride = record.instanceUuidOverride,
+                isCloud = isCloudTarget,
             )
+            if (confirmedViewedMs != null) {
+                conversationSyncStore.confirmServerViewedTime(record.cascadeId, confirmedViewedMs)
+            }
             conversationSyncStore.clearPendingMarkRead(record.cascadeId)
             MarkReadOutcome.CONFIRMED
         } catch (e: CancellationException) {
@@ -16105,15 +16131,22 @@ public class AntigravityCoreCoordinator(
                 conversationSyncStore.clearPendingMarkRead(record.cascadeId)
                 continue
             }
-            val canReachForRecord = conn.isConnected || (existing?.isCloud == true && conn.isCloudOnline)
+            val isCloudTarget = existing?.isCloud == true ||
+                AntigravityCloudDetector.isCloudWorkspaceUri("", record.cascadeId) ||
+                conversationSyncStore.isKnownCloudCascadeId(record.cascadeId)
+            val canReachForRecord = conn.isConnected || (isCloudTarget && conn.isCloudOnline)
             if (!canReachForRecord) continue
             try {
-                client.setCascadeUnread(
+                val confirmedViewedMs = client.setCascadeUnread(
                     cascadeId = record.cascadeId,
                     isUnread = false,
                     updatedAtEpochMs = record.baselineUpdatedAtEpochMs.takeIf { it > 0L },
                     instanceUuidOverride = record.instanceUuidOverride ?: existing?.originInstanceUuid,
+                    isCloud = isCloudTarget,
                 )
+                if (confirmedViewedMs != null) {
+                    conversationSyncStore.confirmServerViewedTime(record.cascadeId, confirmedViewedMs)
+                }
                 conversationSyncStore.clearPendingMarkRead(record.cascadeId)
                 flushedCount += 1
             } catch (e: CancellationException) {
@@ -16140,6 +16173,9 @@ public class AntigravityCoreCoordinator(
         }
         val previousUnread = existing?.isUnread ?: !isUnread
         val resolvedUuid = instanceUuidOverride ?: existing?.originInstanceUuid
+        val isCloudTarget = existing?.isCloud == true ||
+            AntigravityCloudDetector.isCloudWorkspaceUri("", cascadeId) ||
+            conversationSyncStore.isKnownCloudCascadeId(cascadeId)
         conversationSyncStore.setUnread(cascadeId = cascadeId, isUnread = isUnread, recordOverride = true)
         if (!isUnread) {
             clearDeliveredNotificationsForRead(listOf(existing?.cascadeId ?: cascadeId))
@@ -16147,12 +16183,16 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode) return
         val client = awaitActiveClientIfConnecting() ?: return
         try {
-            client.setCascadeUnread(
+            val confirmedViewedMs = client.setCascadeUnread(
                 cascadeId = cascadeId,
                 isUnread = isUnread,
                 updatedAtEpochMs = existing?.updatedAtEpochMs,
                 instanceUuidOverride = resolvedUuid,
+                isCloud = isCloudTarget,
             )
+            if (!isUnread && confirmedViewedMs != null) {
+                conversationSyncStore.confirmServerViewedTime(existing?.cascadeId ?: cascadeId, confirmedViewedMs)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -16188,7 +16228,10 @@ public class AntigravityCoreCoordinator(
             )
         }
         val conn = connectionStore.state.value
-        val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
+        val isCloudTarget = existing?.isCloud == true ||
+            AntigravityCloudDetector.isCloudWorkspaceUri("", cascadeId) ||
+            conversationSyncStore.isKnownCloudCascadeId(cascadeId)
+        val canDispatch = conn.isConnected || conn.hasPairedBackend || (isCloudTarget && conn.isCloudOnline)
         if (isVerificationMode || existing == null || !canDispatch) return
         fun putBack(error: Throwable?) {
             conversationSyncStore.clearPendingUnreadOverride(cascadeId)
@@ -16207,12 +16250,16 @@ public class AntigravityCoreCoordinator(
         scope.launch {
             try {
                 val client = awaitActiveClientIfConnecting() ?: return@launch putBack(error = null)
-                client.setCascadeUnread(
+                val confirmedViewedMs = client.setCascadeUnread(
                     cascadeId = cascadeId,
                     isUnread = nextUnread,
                     updatedAtEpochMs = existing.updatedAtEpochMs,
                     instanceUuidOverride = existing.originInstanceUuid,
+                    isCloud = isCloudTarget,
                 )
+                if (!nextUnread && confirmedViewedMs != null) {
+                    conversationSyncStore.confirmServerViewedTime(existing.cascadeId, confirmedViewedMs)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

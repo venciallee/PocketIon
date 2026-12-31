@@ -3489,7 +3489,21 @@ extension AntigravityRPCClient {
         }
         merged.hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || resolved.hasAuthoritativeAnnotations
         merged.hasExplicitStatus = existing.hasExplicitStatus || resolved.hasExplicitStatus
-        let latestViewed = [existing.lastUserViewTime, resolved.lastUserViewTime].compactMap { $0 }.max()
+        let preferResolvedAnnotations: Bool = {
+            if resolved.hasAuthoritativeAnnotations && !existing.hasAuthoritativeAnnotations {
+                return true
+            }
+            if !resolved.hasAuthoritativeAnnotations && existing.hasAuthoritativeAnnotations {
+                return false
+            }
+            if resolved.hasAuthoritativeAnnotations && existing.hasAuthoritativeAnnotations {
+                return resolved.stepCount >= existing.stepCount && incomingAt >= existingAt
+            }
+            return incomingAt >= existingAt
+        }()
+        let latestViewed: Date? = (resolved.hasAuthoritativeAnnotations || existing.hasAuthoritativeAnnotations)
+            ? (preferResolvedAnnotations ? resolved.lastUserViewTime : existing.lastUserViewTime)
+            : [existing.lastUserViewTime, resolved.lastUserViewTime].compactMap { $0 }.max()
         merged.lastUserViewTime = latestViewed
 
         let chosenIsTerminalErrorOrCancel = merged.status == .error || merged.status == .cancelled
@@ -3521,20 +3535,22 @@ extension AntigravityRPCClient {
             merged.backgroundTaskCount = existing.backgroundTaskCount
         }
 
-        if merged.status == .inProgress
+        if merged.isArchived {
+            merged.isUnread = false
+        } else if merged.status == .inProgress
             || merged.status == .pending
             || merged.notFullyIdle
             || merged.hasRunningSubagents
             || merged.backgroundTaskCount > 0 {
             merged.isUnread = false
+        } else if merged.status == .waiting || merged.status == .blocked {
+            merged.isUnread = true
+        } else if resolved.hasAuthoritativeAnnotations || existing.hasAuthoritativeAnnotations {
+            merged.isUnread = preferResolvedAnnotations ? resolved.isUnread : existing.isUnread
         } else if let latestViewed, merged.hasKnownTime {
             merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
-                || merged.status == .waiting
-                || merged.status == .blocked
         } else {
             merged.isUnread = existing.isUnread || resolved.isUnread
-                || merged.status == .waiting
-                || merged.status == .blocked
         }
 
         merged.statusSubtitle = Self.buildLiveStatusSubtitle(

@@ -2838,7 +2838,9 @@ extension AntigravitySessionStore {
                         merged.status = .inProgress
                     }
 
-                    let latestViewed = [existing.lastUserViewTime, decoded.lastUserViewTime].compactMap { $0 }.max()
+                    let latestViewed: Date? = decoded.hasAuthoritativeAnnotations
+                        ? decoded.lastUserViewTime
+                        : [existing.lastUserViewTime, decoded.lastUserViewTime].compactMap { $0 }.max()
                     merged.lastUserViewTime = latestViewed
 
                     let rawLeftActiveRun = (existing.status == .inProgress || existing.status == .pending)
@@ -2860,11 +2862,34 @@ extension AntigravitySessionStore {
                         || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(cid, activeCascadeId))
                     if isForegroundViewing && !merged.isEffectivelyRunning && merged.status != .waiting && merged.status != .blocked {
                         merged.isUnread = false
-                        if hasNewActivity || decoded.isUnread || existing.isEffectivelyRunning {
+                        if hasNewActivity || decoded.isUnread || existing.isEffectivelyRunning || isServerViewBehind(decoded) {
                             let viewedStamp = max(now, merged.updatedAt)
-                            merged.lastUserViewTime = max(latestViewed ?? .distantPast, viewedStamp)
                             locallyViewedAtByCascadeId[cid] = viewedStamp
                             foregroundViewedToSync.append(merged)
+                        }
+                    } else if merged.isArchived {
+                        merged.isUnread = false
+                    } else if merged.isEffectivelyRunning {
+                        merged.isUnread = false
+                    } else if merged.status == .waiting || merged.status == .blocked {
+                        merged.isUnread = true
+                    } else if decoded.hasAuthoritativeAnnotations {
+                        if decoded.isUnread {
+                            merged.isUnread = true
+                            locallyViewedAtByCascadeId.removeValue(forKey: cid)
+                        } else if hasNewActivity || settledFromRunning {
+                            let nextUnread = resolveUnreadForNewSummaryActivity(
+                                existing: existing,
+                                merged: merged,
+                                incoming: decoded,
+                                stepCountAdvanced: stepCountAdvanced
+                            )
+                            merged.isUnread = nextUnread
+                            if nextUnread {
+                                locallyViewedAtByCascadeId.removeValue(forKey: cid)
+                            }
+                        } else {
+                            merged.isUnread = false
                         }
                     } else if hasNewActivity || settledFromRunning {
                         let nextUnread = resolveUnreadForNewSummaryActivity(
@@ -2877,17 +2902,15 @@ extension AntigravitySessionStore {
                         if nextUnread {
                             locallyViewedAtByCascadeId.removeValue(forKey: cid)
                         }
-                    } else if merged.isEffectivelyRunning {
-                        merged.isUnread = false
                     } else if let latestViewed, merged.hasKnownTime {
                         merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
-                            || merged.status == .waiting
-                            || merged.status == .blocked
                     } else {
                         merged.isUnread = decoded.isUnread || existing.isUnread
                     }
 
-                    if let localViewed = locallyViewedAtByCascadeId[cid], merged.updatedAt <= localViewed {
+                    if !decoded.hasAuthoritativeAnnotations,
+                       let localViewed = locallyViewedAtByCascadeId[cid],
+                       merged.updatedAt <= localViewed {
                         merged.isUnread = false
                     }
                     merged.isUnread = resolveMergedUnreadState(
@@ -2947,20 +2970,38 @@ extension AntigravitySessionStore {
                     }
                 } else {
                     var fresh = decoded
-                    if let localViewed = locallyViewedAtByCascadeId[cid], fresh.updatedAt <= localViewed {
+                    let isFreshForegroundViewing = activeRoute == .cascadeChat(cid)
+                        || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(cid, activeCascadeId))
+                    if isFreshForegroundViewing && !fresh.isEffectivelyRunning && fresh.status != .waiting && fresh.status != .blocked {
                         fresh.isUnread = false
+                        if decoded.isUnread || isServerViewBehind(decoded) {
+                            foregroundViewedToSync.append(fresh)
+                        }
+                    } else {
+                        if !fresh.hasAuthoritativeAnnotations,
+                           let localViewed = locallyViewedAtByCascadeId[cid],
+                           fresh.updatedAt <= localViewed {
+                            fresh.isUnread = false
+                        } else if fresh.hasAuthoritativeAnnotations && fresh.isUnread {
+                            locallyViewedAtByCascadeId.removeValue(forKey: cid)
+                        }
+                        fresh.isUnread = resolveMergedUnreadState(
+                            cascadeId: cid,
+                            fallbackUnread: fresh.isUnread,
+                            incoming: decoded,
+                            now: now
+                        )
+                    }
+                    if fresh.isUnread != decoded.isUnread {
                         fresh.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                             status: fresh.status,
                             stepCount: fresh.stepCount,
-                            isUnread: false
+                            isUnread: fresh.isUnread,
+                            isBackgroundWorking: fresh.isBackgroundWorking,
+                            backgroundTaskCount: fresh.backgroundTaskCount,
+                            hasRunningSubagents: fresh.hasRunningSubagents
                         )
                     }
-                    fresh.isUnread = resolveMergedUnreadState(
-                        cascadeId: cid,
-                        fallbackUnread: fresh.isUnread,
-                        incoming: decoded,
-                        now: now
-                    )
                     newlyInserted.append(fresh)
                     indexById[cid] = -1
                     didMutateSummaries = true
@@ -2987,7 +3028,8 @@ extension AntigravitySessionStore {
                 AntigravityRPCClient.reconcileBatchUnreadStates(&byIdMap, now: now)
                 for idx in workingSummaries.indices {
                     if let reconciled = byIdMap[workingSummaries[idx].cascadeId] {
-                        if let localViewed = locallyViewedAtByCascadeId[reconciled.cascadeId],
+                        if !reconciled.hasAuthoritativeAnnotations,
+                           let localViewed = locallyViewedAtByCascadeId[reconciled.cascadeId],
                            reconciled.updatedAt <= localViewed {
                             continue
                         }

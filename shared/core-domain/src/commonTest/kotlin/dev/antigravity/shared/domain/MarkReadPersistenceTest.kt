@@ -754,5 +754,134 @@ class MarkReadPersistenceTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun authoritativeCloudSummaryOverridesStaleLocalViewTimeAndPreservesMarkedAsUnread() = runTest {
+        val coordinator = makeCoordinator()
+        try {
+            val staleCached = makeUnreadSummary(
+                id = "v1/default/jetski_remote_agents_3p/cloud-stale",
+                updatedAtMs = baseNowMs - 60_000L,
+                stepCount = 6,
+                isUnread = false,
+                hasAuthoritativeAnnotations = true,
+            ).copy(
+                isCloud = true,
+                originInstanceUuid = null,
+                // Simulates legacy/stale cached local timestamp ahead of updatedAt
+                lastUserViewTimeEpochMs = baseNowMs + 30_000L,
+            )
+
+            // 1. Server returns authoritative unread with null lastUserViewTime (never viewed on server)
+            val serverNeverViewed = staleCached.copy(
+                isUnread = true,
+                lastUserViewTimeEpochMs = null,
+                hasAuthoritativeAnnotations = true,
+            )
+            val mergedNeverViewed = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = staleCached,
+                incoming = serverNeverViewed,
+            )
+            assertTrue(mergedNeverViewed.isUnread, "Authoritative server unread must recover even if local cache had a newer view time")
+            assertNull(mergedNeverViewed.lastUserViewTimeEpochMs, "Authoritative null server view time must not be replaced by stale local view time")
+
+            // 2. Server returns explicit markedAsUnread=true even though lastUserViewTime >= updatedAt
+            val serverMarkedUnread = staleCached.copy(
+                isUnread = true,
+                lastUserViewTimeEpochMs = baseNowMs - 10_000L,
+                hasAuthoritativeAnnotations = true,
+            )
+            val mergedMarkedUnread = coordinator.conversationSyncStore.mergeIncomingSummary(
+                existing = staleCached,
+                incoming = serverMarkedUnread,
+            )
+            assertTrue(mergedMarkedUnread.isUnread, "Authoritative markedAsUnread from server must remain unread")
+            assertEquals(baseNowMs - 10_000L, mergedMarkedUnread.lastUserViewTimeEpochMs)
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun localMarkReadDoesNotFabricateUnconfirmedLastUserViewTimeUntilServerConfirms() = runTest {
+        val prefs = InMemoryPreferencesStore()
+        val coordinator = makeCoordinator(preferencesStore = prefs)
+        try {
+            val cloudUnread = makeUnreadSummary(
+                id = "v1/default/jetski_remote_agents_3p/cloud-unconfirmed",
+                updatedAtMs = baseNowMs - 15_000L,
+                stepCount = 5,
+                isUnread = true,
+                hasAuthoritativeAnnotations = true,
+            ).copy(
+                isCloud = true,
+                originInstanceUuid = null,
+                lastUserViewTimeEpochMs = null,
+            )
+            coordinator.conversationSyncStore.upsertSummary(cloudUnread)
+
+            // Offline markRead marks locally read & queues PendingMarkReadRecord without fabricating lastUserViewTime
+            assertEquals(MarkReadOutcome.QUEUED_PENDING, coordinator.markRead(cloudUnread.cascadeId, nowEpochMs = baseNowMs))
+            val afterOfflineMark = coordinator.syncState.value.summaries.first { it.cascadeId == cloudUnread.cascadeId }
+            assertFalse(afterOfflineMark.isUnread)
+            assertNull(afterOfflineMark.lastUserViewTimeEpochMs, "Unconfirmed local markRead must not fabricate lastUserViewTimeEpochMs")
+
+            // Confirming server view time commits the server-stamped timestamp
+            val serverStampedMs = baseNowMs + 1_234L
+            coordinator.conversationSyncStore.confirmServerViewedTime(cloudUnread.cascadeId, serverStampedMs)
+            val afterConfirm = coordinator.syncState.value.summaries.first { it.cascadeId == cloudUnread.cascadeId }
+            assertEquals(serverStampedMs, afterConfirm.lastUserViewTimeEpochMs)
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun leavingIdleChatWithMissingServerViewTimeSyncsViewedStateToHost() = runTest {
+        val syncedPaths = mutableListOf<String>()
+        val syncedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val coordinator = makeCoordinator(
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) {
+                    syncedPaths += path
+                    if (!syncedSignal.isCompleted) syncedSignal.complete(Unit)
+                }
+                HttpStatusCode.OK to "{}"
+            },
+        )
+        try {
+            coordinator.connectDirectLan(
+                endpointUrlString = localTestEndpoint,
+                csrfToken = "test-csrf",
+                hostName = "studio-box",
+                startSummaryStream = false,
+            )
+            val hostId = coordinator.connectionState.value.activeHost?.instanceId ?: "host-1"
+            val idleBehindServer = makeUnreadSummary(
+                id = "cid-leave-behind",
+                updatedAtMs = baseNowMs,
+                stepCount = 4,
+                isUnread = false,
+                hasAuthoritativeAnnotations = true,
+            ).copy(
+                originInstanceUuid = hostId,
+                lastUserViewTimeEpochMs = baseNowMs - 5_000L,
+            )
+            coordinator.conversationSyncStore.upsertSummary(idleBehindServer)
+
+            coordinator.setForegroundViewedCascadeId("cid-leave-behind")
+            assertTrue(syncedPaths.isEmpty())
+
+            // Leaving the chat while server lastUserViewTime < updatedAt must sync viewed time
+            coordinator.setForegroundViewedCascadeId(null)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000L) { syncedSignal.await() }
+            }
+            assertEquals(1, syncedPaths.size)
+        } finally {
+            coordinator.close()
+        }
+    }
 }
+
 

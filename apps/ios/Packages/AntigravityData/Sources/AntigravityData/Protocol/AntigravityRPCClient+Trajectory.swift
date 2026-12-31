@@ -1770,6 +1770,11 @@ extension AntigravityRPCClient {
         return false
     }
 
+    internal enum DirectCloudConfigUpsertResult: Sendable {
+        case ok(serverLastUserViewTime: Date?)
+        case fallbackToDesktop
+    }
+
     internal func tryUpsertConversationConfigDirectCloud(
         cascadeId: String,
         title: String? = nil,
@@ -1777,25 +1782,51 @@ extension AntigravityRPCClient {
         isPinned: Bool? = nil,
         markedAsUnread: Bool? = nil,
         lastUserViewTime: Date? = nil,
-        updateLastUserViewTime: Bool = false
+        updateLastUserViewTime: Bool = false,
+        isCloud: Bool = false
     ) async throws -> Bool {
+        if case .ok = try await tryUpsertConversationConfigDirectCloudWithResult(
+            cascadeId: cascadeId,
+            title: title,
+            isArchived: isArchived,
+            isPinned: isPinned,
+            markedAsUnread: markedAsUnread,
+            lastUserViewTime: lastUserViewTime,
+            updateLastUserViewTime: updateLastUserViewTime,
+            isCloud: isCloud
+        ) {
+            return true
+        }
+        return false
+    }
+
+    internal func tryUpsertConversationConfigDirectCloudWithResult(
+        cascadeId: String,
+        title: String? = nil,
+        isArchived: Bool? = nil,
+        isPinned: Bool? = nil,
+        markedAsUnread: Bool? = nil,
+        lastUserViewTime: Date? = nil,
+        updateLastUserViewTime: Bool = false,
+        isCloud: Bool = false
+    ) async throws -> DirectCloudConfigUpsertResult {
         guard channel == .cloudRelay,
-              isKnownCloudCascade(cascadeId) else {
-            return false
+              isKnownCloudCascade(cascadeId, isCloudHint: isCloud) else {
+            return .fallbackToDesktop
         }
         let allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
         if directOnePlatformCloudUnsupported || unsupportedDirectOnePlatformMethods.contains("UpsertConversationConfig") {
             if !allowDesktopFallback {
                 throw makeDirectCloudRPCError(operation: "update conversation", reason: "disabled")
             }
-            return false
+            return .fallbackToDesktop
         }
         let candidates = buildDirectCloudConversationCandidates(for: cascadeId)
         guard !candidates.isEmpty else {
             if !allowDesktopFallback {
                 throw makeDirectCloudRPCError(operation: "update conversation", reason: "http-404:conversation-not-found")
             }
-            return false
+            return .fallbackToDesktop
         }
         let startTs = Date()
         var lastReason = "not-found"
@@ -1818,11 +1849,12 @@ extension AntigravityRPCClient {
                     allowNotFoundOn400: true
                 )
                 switch res {
-                case .ok:
+                case .ok(let payload):
                     recordDirectCloudConversationMatch(bareOrRawId: cascadeId, matchedId: candidate)
+                    let serverViewedAt = DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(payload)
                     let ms = Int(Date().timeIntervalSince(startTs) * 1000)
                     Self.logStepSyncDiagnostic("CloudConfig(directCloud) OK cid=\(String(cascadeId.prefix(28))) t=\(ms)ms")
-                    return true
+                    return .ok(serverLastUserViewTime: serverViewedAt)
                 case .notFound(let detail):
                     lastReason = detail
                     continue
@@ -1850,7 +1882,7 @@ extension AntigravityRPCClient {
         if !allowDesktopFallback {
             throw makeDirectCloudRPCError(operation: "update conversation", reason: lastReason, timedOut: lastReason == "timeout")
         }
-        return false
+        return .fallbackToDesktop
     }
 
     internal func tryDeleteConversationDirectCloud(cascadeId: String) async throws -> Bool {
@@ -7931,13 +7963,15 @@ extension AntigravityRPCClient {
     /// Synchronizes conversation read/unread state to Direct OnePlatform Cloud
     /// (`UpsertConversationConfig.last_user_view_time`) or Desktop / Cloud Relay
     /// (`UpdateConversationAnnotations` with `markedAsUnread` + `lastUserViewTime` fallback).
+    @discardableResult
     public func setCascadeUnread(
         cascadeId: String,
         isUnread: Bool,
         updatedAt: Date? = nil,
-        instanceUuidOverride: String? = nil
-    ) async throws {
-        guard !cascadeId.isEmpty else { return }
+        instanceUuidOverride: String? = nil,
+        isCloud: Bool = false
+    ) async throws -> Date? {
+        guard !cascadeId.isEmpty else { return nil }
         let now = Date()
         let minValidSeconds: TimeInterval = 946_685_000.0 // 2000-01-01T00:03:20Z (> 946_684_800 decoder floor)
         let targetViewDate: Date
@@ -7949,12 +7983,13 @@ extension AntigravityRPCClient {
             let latest = max(now.timeIntervalSince1970, (updatedAt?.timeIntervalSince1970 ?? 0) + 1.0)
             targetViewDate = Date(timeIntervalSince1970: latest)
         }
-        if try await tryUpsertConversationConfigDirectCloud(
+        if case .ok(let serverViewedAt) = try await tryUpsertConversationConfigDirectCloudWithResult(
             cascadeId: cascadeId,
             markedAsUnread: isUnread,
-            updateLastUserViewTime: !isUnread
+            updateLastUserViewTime: !isUnread,
+            isCloud: isCloud
         ) {
-            return
+            return isUnread ? nil : (serverViewedAt ?? targetViewDate)
         }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -7973,6 +8008,7 @@ extension AntigravityRPCClient {
                 instanceUuidOverride: instanceUuidOverride,
                 timeoutInterval: 8.0
             )
+            return isUnread ? nil : targetViewDate
         } catch let err as AntigravityRPCError {
             if case .httpError(let code, _) = err, code == 400 {
                 _ = try await callUnaryJSON(
@@ -7985,6 +8021,7 @@ extension AntigravityRPCClient {
                     instanceUuidOverride: instanceUuidOverride,
                     timeoutInterval: 8.0
                 )
+                return isUnread ? nil : targetViewDate
             } else {
                 throw err
             }
@@ -7994,18 +8031,21 @@ extension AntigravityRPCClient {
     /// Updates `annotations.lastUserViewTime` on Antigravity Desktop (`UpdateConversationAnnotations`)
     /// or 1-hop Direct OnePlatform (`UpsertConversationConfig`) for Cloud conversations
     /// so opening or marking a conversation as read on iOS clears the unread indicator everywhere.
+    @discardableResult
     public func markCascadeViewed(
         cascadeId: String,
         viewedAt: Date = Date(),
-        instanceUuidOverride: String? = nil
-    ) async throws {
-        guard !cascadeId.isEmpty else { return }
-        if try await tryUpsertConversationConfigDirectCloud(
+        instanceUuidOverride: String? = nil,
+        isCloud: Bool = false
+    ) async throws -> Date? {
+        guard !cascadeId.isEmpty else { return nil }
+        if case .ok(let serverViewedAt) = try await tryUpsertConversationConfigDirectCloudWithResult(
             cascadeId: cascadeId,
             markedAsUnread: false,
-            updateLastUserViewTime: true
+            updateLastUserViewTime: true,
+            isCloud: isCloud
         ) {
-            return
+            return serverViewedAt ?? viewedAt
         }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -8020,58 +8060,70 @@ extension AntigravityRPCClient {
             instanceUuidOverride: instanceUuidOverride,
             timeoutInterval: 6.0
         )
+        return viewedAt
     }
 
     /// Batches read/unread synchronization across multiple conversations with minimal network overhead:
     /// - Desktop / Cloud Relay: sends a single `UpdateConversationAnnotations` RPC per host using `cascadeIds: [...]`,
     ///   falling back to singular `cascadeId` only if an older host rejects `cascadeIds` (HTTP 400).
     /// - Direct Cloud: bounded low-concurrency `UpsertConversationConfig` writes (<= 2 concurrent).
+    @discardableResult
     public func setCascadesUnreadBatch(
         cascadeIds: [String],
         isUnread: Bool,
         updatedAtByCascadeId: [String: Date] = [:],
-        instanceUuidOverride: String? = nil
-    ) async throws {
+        instanceUuidOverride: String? = nil,
+        cloudCascadeIds: Set<String> = []
+    ) async throws -> [String: Date] {
         var seen = Set<String>()
         let cleanIds = cascadeIds
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
-        guard !cleanIds.isEmpty else { return }
+        guard !cleanIds.isEmpty else { return [:] }
         if cleanIds.count == 1, let single = cleanIds.first {
-            try await setCascadeUnread(
+            let confirmed = try await setCascadeUnread(
                 cascadeId: single,
                 isUnread: isUnread,
                 updatedAt: updatedAtByCascadeId[single],
-                instanceUuidOverride: instanceUuidOverride
+                instanceUuidOverride: instanceUuidOverride,
+                isCloud: cloudCascadeIds.contains(single)
             )
-            return
+            return confirmed.map { [single: $0] } ?? [:]
         }
 
-        let cloudIds = cleanIds.filter { AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: $0) }
-        let localIds = cleanIds.filter { !AntigravityCloudDetector.isCloudWorkspaceURI("", cascadeId: $0) }
+        let cloudIds = cleanIds.filter { cloudCascadeIds.contains($0) || isKnownCloudCascade($0) }
+        let cloudSet = Set(cloudIds)
+        let localIds = cleanIds.filter { !cloudSet.contains($0) }
+        var confirmedById: [String: Date] = [:]
 
         if !cloudIds.isEmpty {
             // Bounded small-payload writes (<= 2 concurrent) to avoid flooding Direct Cloud.
             for chunkStart in stride(from: 0, to: cloudIds.count, by: 2) {
                 let chunk = Array(cloudIds[chunkStart..<min(chunkStart + 2, cloudIds.count)])
-                try await withThrowingTaskGroup(of: Void.self) { group in
+                try await withThrowingTaskGroup(of: (String, Date?).self) { group in
                     for cid in chunk {
                         let updatedAt = updatedAtByCascadeId[cid]
                         group.addTask {
-                            try await self.setCascadeUnread(
+                            let confirmed = try await self.setCascadeUnread(
                                 cascadeId: cid,
                                 isUnread: isUnread,
                                 updatedAt: updatedAt,
-                                instanceUuidOverride: instanceUuidOverride
+                                instanceUuidOverride: instanceUuidOverride,
+                                isCloud: true
                             )
+                            return (cid, confirmed)
                         }
                     }
-                    try await group.waitForAll()
+                    for try await (cid, confirmed) in group {
+                        if let confirmed {
+                            confirmedById[cid] = confirmed
+                        }
+                    }
                 }
             }
         }
 
-        guard !localIds.isEmpty else { return }
+        guard !localIds.isEmpty else { return confirmedById }
 
         let now = Date()
         let targetViewDate: Date
@@ -8104,28 +8156,40 @@ extension AntigravityRPCClient {
                 instanceUuidOverride: instanceUuidOverride,
                 timeoutInterval: 10.0
             )
-            return
+            if !isUnread {
+                for cid in localIds {
+                    confirmedById[cid] = targetViewDate
+                }
+            }
+            return confirmedById
         } catch let err as AntigravityRPCError {
             guard case .httpError(let code, _) = err, code == 400 else {
                 throw err
             }
             for chunkStart in stride(from: 0, to: localIds.count, by: 2) {
                 let chunk = Array(localIds[chunkStart..<min(chunkStart + 2, localIds.count)])
-                try await withThrowingTaskGroup(of: Void.self) { group in
+                try await withThrowingTaskGroup(of: (String, Date?).self) { group in
                     for cid in chunk {
                         let updatedAt = updatedAtByCascadeId[cid]
                         group.addTask {
-                            try await self.setCascadeUnread(
+                            let confirmed = try await self.setCascadeUnread(
                                 cascadeId: cid,
                                 isUnread: isUnread,
                                 updatedAt: updatedAt,
-                                instanceUuidOverride: instanceUuidOverride
+                                instanceUuidOverride: instanceUuidOverride,
+                                isCloud: false
                             )
+                            return (cid, confirmed)
                         }
                     }
-                    try await group.waitForAll()
+                    for try await (cid, confirmed) in group {
+                        if let confirmed {
+                            confirmedById[cid] = confirmed
+                        }
+                    }
                 }
             }
+            return confirmedById
         }
     }
 

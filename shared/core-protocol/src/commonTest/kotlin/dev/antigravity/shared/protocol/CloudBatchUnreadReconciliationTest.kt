@@ -25,21 +25,31 @@ class CloudBatchUnreadReconciliationTest {
         id: String,
         title: String,
         updatedEpochSec: Long,
+        updatedNanos: Long = 0L,
         lastUserViewSec: Long? = null,
+        lastUserViewNanos: Long = 0L,
+        markedAsUnread: Boolean = false,
         runStatus: Long = 1L,
         notFullyIdle: Boolean = false,
         archived: Boolean = false,
         stepCount: Long = 6L,
     ): ByteArray {
+        var modTs = pbVarint(1, updatedEpochSec)
+        if (updatedNanos > 0L) modTs += pbVarint(2, updatedNanos)
         var conv = pbStr(1, title) +
             pbVarint(2, stepCount) +
-            pbLen(3, pbVarint(1, updatedEpochSec)) +
+            pbLen(3, modTs) +
             pbStr(4, id) +
             pbVarint(5, runStatus)
-        if (lastUserViewSec != null || archived) {
+        if (lastUserViewSec != null || archived || markedAsUnread) {
             var annot = ByteArray(0)
             if (archived) annot += pbVarint(4, 1L)
-            if (lastUserViewSec != null) annot += pbLen(7, pbVarint(1, lastUserViewSec))
+            if (lastUserViewSec != null) {
+                var viewTs = pbVarint(1, lastUserViewSec)
+                if (lastUserViewNanos > 0L) viewTs += pbVarint(2, lastUserViewNanos)
+                annot += pbLen(7, viewTs)
+            }
+            if (markedAsUnread) annot += pbVarint(8, 1L)
             conv += pbLen(15, annot)
         }
         if (notFullyIdle) {
@@ -102,18 +112,24 @@ class CloudBatchUnreadReconciliationTest {
         val page = DirectOnePlatformCodec.decodeListConversationsResponse(listResp)
         val byId = page.summaries.associateBy { it.cascadeId }.toMutableMap()
 
-        // Raw decode lacks sibling context so never-viewed entry starts read.
-        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-fresh").isUnread)
+        // Matches live boq-jetski _.rBc directly during decode: any idle, non-archived Cloud
+        // conversation without lastUserViewTime has lastModifiedTime.seconds > 0 -> unread.
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-viewed").isUnread)
+        assertTrue(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-fresh").isUnread)
+        assertTrue(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-old").isUnread)
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-running").isUnread)
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-bg").isUnread)
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-archived").isUnread)
 
         val trackedBuckets = AntigravityKmpRpcClient.reconcileBatchUnreadStates(byId, nowMs = nowMs)
 
         assertTrue("__cloud__" in trackedBuckets)
         assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-viewed").isUnread)
         assertTrue(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-fresh").isUnread)
+        assertTrue(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-old").isUnread)
         assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-running").isUnread)
         assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-bg").isUnread)
         assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-archived").isUnread)
-        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-old").isUnread)
     }
 
     @Test
@@ -323,4 +339,151 @@ class CloudBatchUnreadReconciliationTest {
         assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-offline-cache").isUnread)
         assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-proactive").isUnread)
     }
+
+    @Test
+    fun directCloudWholeSecondBoundaryAndMarkedAsUnreadMatchBoqJetski() {
+        val baseSec = nowMs / 1000L
+        // Same second: lastModified = T.800s, lastUserView = T.100s -> floor(T.800) = T > T.100 is false (read)
+        val sameSecondRead = buildCloudEntry(
+            id = "v1/default/jetski_remote_agents_3p/same-sec",
+            title = "Same Second Viewed",
+            updatedEpochSec = baseSec,
+            updatedNanos = 800_000_000L,
+            lastUserViewSec = baseSec,
+            lastUserViewNanos = 100_000_000L,
+        )
+        // Next second: lastModified = (T+1).000s, lastUserView = T.800s -> (T+1) > T.800 is true (unread)
+        val nextSecondUnread = buildCloudEntry(
+            id = "v1/default/jetski_remote_agents_3p/next-sec",
+            title = "Next Second Reply",
+            updatedEpochSec = baseSec + 1L,
+            updatedNanos = 0L,
+            lastUserViewSec = baseSec,
+            lastUserViewNanos = 800_000_000L,
+        )
+        // Explicit markedAsUnread=true overrides newer lastUserViewTime
+        val explicitUnread = buildCloudEntry(
+            id = "v1/default/jetski_remote_agents_3p/marked-unread",
+            title = "Explicitly Marked Unread",
+            updatedEpochSec = baseSec - 600L,
+            lastUserViewSec = baseSec - 10L,
+            markedAsUnread = true,
+        )
+        // Archived overrides explicit markedAsUnread=true
+        val archivedMarkedUnread = buildCloudEntry(
+            id = "v1/default/jetski_remote_agents_3p/archived-marked-unread",
+            title = "Archived Marked Unread",
+            updatedEpochSec = baseSec - 600L,
+            markedAsUnread = true,
+            archived = true,
+        )
+
+        val page = DirectOnePlatformCodec.decodeListConversationsResponse(
+            pbLen(1, sameSecondRead) +
+                pbLen(1, nextSecondUnread) +
+                pbLen(1, explicitUnread) +
+                pbLen(1, archivedMarkedUnread),
+        )
+        val byId = page.summaries.associateBy { it.cascadeId }
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/same-sec").isUnread)
+        assertTrue(byId.getValue("v1/default/jetski_remote_agents_3p/next-sec").isUnread)
+        assertTrue(byId.getValue("v1/default/jetski_remote_agents_3p/marked-unread").isUnread)
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/archived-marked-unread").isUnread)
+    }
+
+    @Test
+    fun decodeUpsertConversationConfigResponseExtractsServerStampedViewTime() {
+        val sec = 1_780_000_123L
+        val nanos = 250_000_000L
+        val cfg = pbStr(1, "v1/default/jetski_remote_agents_3p/cid-1") +
+            pbVarint(5, 0L) +
+            pbLen(6, pbVarint(1, sec) + pbVarint(2, nanos))
+        val resp = pbLen(1, cfg)
+
+        assertEquals(sec * 1000L + 250L, DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(resp))
+
+        val noTimeResp = pbLen(1, pbStr(1, "v1/default/jetski_remote_agents_3p/cid-1") + pbVarint(5, 1L))
+        assertEquals(null, DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(noTimeResp))
+    }
+
+    @Test
+    fun jsonDecoderExcludesArchivedFromUnreadAndAppliesCloudWholeSecondComparison() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val archivedObj = json.parseToJsonElement(
+            """
+            {
+              "summary": "Archived Cloud Chat",
+              "stepCount": 4,
+              "status": "CASCADE_RUN_STATUS_IDLE",
+              "lastModifiedTime": "2026-12-31T06:10:00Z",
+              "annotations": {
+                "archived": true,
+                "markedAsUnread": true
+              }
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+        val decodedArchived = JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+            "v1/default/jetski_remote_agents_3p/archived-json",
+            archivedObj,
+        )
+        assertFalse(decodedArchived?.isUnread == true, "Archived JSON summary must never decode as unread")
+
+        val sameSecondCloud = json.parseToJsonElement(
+            """
+            {
+              "summary": "Same Second Cloud JSON",
+              "stepCount": 4,
+              "status": "CASCADE_RUN_STATUS_IDLE",
+              "lastModifiedTime": "2026-12-31T06:10:00.800Z",
+              "annotations": {
+                "lastUserViewTime": "2026-12-31T06:10:00.200Z"
+              }
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+        val decodedSameSecond = JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry(
+            "v1/default/jetski_remote_agents_3p/same-sec-json",
+            sameSecondCloud,
+        )
+        assertFalse(decodedSameSecond?.isUnread == true, "Cloud whole-second comparison must match _.rBc")
+    }
+
+    @Test
+    fun mergeSummaryIntoPreservesAuthoritativeCloudUnreadAndNullViewTime() {
+        val client = AntigravityKmpRpcClient(
+            host = dev.antigravity.shared.model.RemoteHostInstance(
+                instanceId = "test-host",
+                hostname = "Test Host",
+                endpointUrl = "https://localhost:42100",
+            ),
+            csrfToken = "test-csrf",
+            tlsConfig = TlsEngineConfig(),
+        )
+        val cid = "v1/default/jetski_remote_agents_3p/cloud-merge"
+        val existing = CascadeSummary(
+            cascadeId = cid,
+            title = "Cloud Merge",
+            projectSlug = "sample-repo",
+            workspaceUri = "cloud://owner/sample-repo",
+            status = CortexStepStatus.DONE,
+            stepCount = 6,
+            updatedAtEpochMs = nowMs - 60_000L,
+            isUnread = false,
+            isCloud = true,
+            lastUserViewTimeEpochMs = nowMs + 10_000L,
+            hasAuthoritativeAnnotations = true,
+        )
+        val authoritativeUnread = existing.copy(
+            isUnread = true,
+            lastUserViewTimeEpochMs = null,
+            hasAuthoritativeAnnotations = true,
+        )
+        val map = linkedMapOf(cid to existing)
+        client.mergeSummaryInto(incoming = authoritativeUnread, map = map)
+        val merged = map.getValue(cid)
+        assertTrue(merged.isUnread, "Authoritative server unread must survive mergeSummaryInto")
+        assertEquals(null, merged.lastUserViewTimeEpochMs, "Authoritative null server view time must replace stale local timestamp")
+    }
 }
+
