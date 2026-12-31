@@ -37,8 +37,16 @@ public struct CascadeChatViewController: View {
         var isSettlingAutoScroll: Bool = false
         var isForceSettlingAutoScroll: Bool = false
         #if canImport(UIKit)
+        struct CachedTimelineBuild {
+            let preKey: Int
+            let cascadeId: String
+            let entries: [ChatTimelineEntry]
+            let assistantReplyContextsByStepId: [String: AssistantReplyMenuContext]
+            let renderFingerprint: Int
+        }
         weak var attachedScrollView: UIScrollView?
         weak var timelineController: ChatTimelineViewController?
+        var cachedTimelineBuild: CachedTimelineBuild?
         #endif
         var isUserScrolling: Bool = false
         var isScrollPhaseIdle: Bool = true
@@ -1949,6 +1957,129 @@ public struct CascadeChatViewController: View {
         return !isActive
     }
 
+    private static func unorderedSetHash(_ set: Set<String>) -> Int {
+        var xor = 0
+        for value in set {
+            var h = Hasher()
+            h.combine(value)
+            xor ^= h.finalize()
+        }
+        return xor
+    }
+
+    private func computeTimelinePreBuildKey(
+        allDisplayItemsCount: Int,
+        renderedItemsFirstId: String?,
+        renderedItemsLastId: String?,
+        hiddenPrefixCount: Int,
+        bufferedCachedSteps: Int,
+        effectiveHiddenSuffixCount: Int,
+        showExplicitLoadEarlierPill: Bool,
+        resolvedTopPaginationState: HistoryPaginationTopState,
+        isCurrentTargetHostOnline: Bool,
+        isHeaderOffline: Bool,
+        activePendingWaitingKey: String?,
+        bottomDockedApprovalKey: String?,
+        isTurnWaitingForApproval: Bool
+    ) -> Int {
+        var hasher = Hasher()
+        hasher.combine(store.activeCascadeId)
+        hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
+        hasher.combine(store.timelineFoldGeneration)
+        hasher.combine(store.timelineInteractionRevision)
+        hasher.combine(streamingFollowSignature)
+        hasher.combine(allDisplayItemsCount)
+        hasher.combine(renderedItemsFirstId)
+        hasher.combine(renderedItemsLastId)
+        hasher.combine(store.activeSteps.first?.stepIndex)
+        hasher.combine(store.activeSteps.last?.stepIndex)
+        hasher.combine(hiddenPrefixCount)
+        hasher.combine(bufferedCachedSteps)
+        hasher.combine(effectiveHiddenSuffixCount)
+        hasher.combine(hasUnloadedServerHistoryPrefix)
+        hasher.combine(showExplicitLoadEarlierPill)
+        hasher.combine(resolvedTopPaginationState)
+        hasher.combine(isTimelineContentScrollable)
+        hasher.combine(activeEarlierHistoryFailure?.message)
+        hasher.combine(store.isCascadeStreamingForDisplay)
+        hasher.combine(store.isSendingActiveMessage)
+        hasher.combine(store.activeTurnLatestFocus)
+        hasher.combine(store.activeFailedSend?.stepIndex)
+        hasher.combine(store.activeFailedSend?.errorMessage)
+        hasher.combine(isTurnStopped)
+        hasher.combine(store.activeTurnTerminalOutcome)
+        hasher.combine(isCurrentTargetHostOnline)
+        hasher.combine(isHeaderOffline)
+        hasher.combine(store.isDeviceNetworkReachable)
+        hasher.combine(activeHostDisplayName)
+        hasher.combine(store.openConversationComputerName(lang))
+        hasher.combine(store.pendingOutboxCount)
+        hasher.combine(resolvedOfflineLastUpdatedAt.map { Int($0.timeIntervalSince1970 / 60) })
+        hasher.combine(isActiveSessionCloud)
+        hasher.combine(activeWorkspaceHasUri)
+        hasher.combine(store.isForkingConversation)
+        hasher.combine(activePendingWaitingKey)
+        hasher.combine(bottomDockedApprovalKey)
+        hasher.combine(isTurnWaitingForApproval)
+        hasher.combine(store.activeSubagentWaitingSteps.count)
+        for sub in store.activeSubagentWaitingSteps {
+            hasher.combine(sub.waitingInteractionKey)
+            hasher.combine(sub.status.rawValue)
+        }
+        hasher.combine(store.expandedEvidenceGroupIds.count)
+        hasher.combine(Self.unorderedSetHash(store.expandedEvidenceGroupIds))
+        hasher.combine(store.collapsedLiveEvidenceGroupIds.count)
+        hasher.combine(Self.unorderedSetHash(store.collapsedLiveEvidenceGroupIds))
+        hasher.combine(store.additionalEvidenceStepsByGroup)
+        hasher.combine(store.expandedTerminalStepIds.count)
+        hasher.combine(Self.unorderedSetHash(store.expandedTerminalStepIds))
+        hasher.combine(store.collapsedFailedTerminalStepIds.count)
+        hasher.combine(Self.unorderedSetHash(store.collapsedFailedTerminalStepIds))
+        hasher.combine(backgroundCount)
+        hasher.combine(backgroundOwner == store.activeCascadeId)
+        hasher.combine(store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0)
+        hasher.combine(store.activeSummary?.hasRunningSubagents == true)
+        hasher.combine(store.activeSummary?.isBackgroundWorking == true)
+        hasher.combine(store.activeSummary?.status.rawValue)
+        hasher.combine(store.queuedMessages.count)
+        for queued in store.queuedMessages where queued.cascadeId == store.activeCascadeId {
+            hasher.combine(queued.id)
+            hasher.combine(queued.text)
+            hasher.combine(queued.serverMessageId)
+        }
+        hasher.combine(store.editingQueuedMessageId)
+        hasher.combine(store.unsentQueuedMessages.count)
+        for tombstone in store.unsentQueuedMessages {
+            hasher.combine(tombstone.id)
+        }
+        hasher.combine(store.stepFeedbackByStepId.count)
+        var feedbackXor = 0
+        for (stepId, feedback) in store.stepFeedbackByStepId {
+            var entryHasher = Hasher()
+            entryHasher.combine(stepId)
+            entryHasher.combine(feedback)
+            feedbackXor ^= entryHasher.finalize()
+        }
+        hasher.combine(feedbackXor)
+        hasher.combine(store.automations.count)
+        for automation in store.automations {
+            hasher.combine(automation.id)
+            hasher.combine(automation.isEnabled)
+            hasher.combine(automation.title)
+            hasher.combine(automation.scheduleSummary)
+            hasher.combine(automation.lastRunText)
+            hasher.combine(automation.lastRunAt)
+            hasher.combine(automation.isRunningNow)
+            hasher.combine(automation.needsReview)
+            hasher.combine(automation.lastError)
+        }
+        hasher.combine(latestAssistantReplyStepId)
+        hasher.combine(lang.rawValue)
+        hasher.combine(shouldAnimateLive)
+        hasher.combine(unsentPage != nil)
+        return hasher.finalize()
+    }
+
     private func computeTimelineRenderFingerprint(
         allDisplayItemsCount: Int,
         hiddenPrefixCount: Int,
@@ -3118,7 +3249,6 @@ public struct CascadeChatViewController: View {
             let end = max(start, allDisplayItems.count - effectiveHiddenSuffixCount)
             return Array(allDisplayItems[start..<end])
         }()
-        let trailingDisplayItemId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: allDisplayItems)
         let activePendingWaitingStep = store.pendingWaitingStep
         let isTurnWaitingForApproval = !isTurnStopped && activePendingWaitingStep != nil
         let bottomDockedApproval: (step: CascadeStep, req: RequestedInteraction)? = {
@@ -3133,23 +3263,6 @@ public struct CascadeChatViewController: View {
                   waitingReq.kind != .elicitation else { return nil }
             return (waitingStep, waitingReq)
         }()
-        let renderedRows = CascadeTimelineRow.flatten(
-            items: renderedItems,
-            expandedEvidenceGroupIds: store.expandedEvidenceGroupIds,
-            trailingDisplayItemId: trailingDisplayItemId,
-            additionalEvidenceStepsByGroup: store.additionalEvidenceStepsByGroup,
-            initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
-            autoExpandTrailingRunning: false,
-            trailingWaitingStep: bottomDockedApproval?.step,
-            collapsedLiveEvidenceGroupIds: store.collapsedLiveEvidenceGroupIds
-        )
-        let stepIndices = resolveLatestStepIndices(in: store.activeSteps)
-        let latestConversationalStepIndex: Int = stepIndices.latestConversational
-        let lastUserStepIndex: Int? = stepIndices.lastUser
-        let assistantFooterEligibleStepIds = CascadeDisplayItem.assistantFooterEligibleStepIds(
-            in: allDisplayItems,
-            isSessionStreaming: store.isCascadeStreamingForDisplay
-        )
         let isCurrentTargetHostOnline = store.isDeviceNetworkReachable
             && isActiveSessionHostOnline
             && (isActiveSessionCloud || store.isLiveBackendConnected)
@@ -3227,40 +3340,89 @@ public struct CascadeChatViewController: View {
                                     hiddenPrefixCount: hiddenPrefixCount,
                                     bufferedCachedSteps: bufferedCachedSteps
                                 )
-                                let builtTimeline = buildLiveTimelineEntries(
-                                    renderedRows: renderedRows,
-                                    activePendingWaitingStep: activePendingWaitingStep,
-                                    isTurnWaitingForApproval: isTurnWaitingForApproval,
-                                    allDisplayItemCount: allDisplayItems.count,
-                                    hiddenPrefixCount: hiddenPrefixCount,
-                                    bufferedCachedSteps: bufferedCachedSteps,
-                                    resolvedTopPaginationState: resolvedTopPaginationState,
-                                    showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
-                                    assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
-                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                    lastUserStepIndex: lastUserStepIndex,
-                                    isCurrentTargetHostOnline: isCurrentTargetHostOnline,
-                                    isHeaderOffline: isHeaderOffline
-                                )
-                                let timelineRenderFingerprint = computeTimelineRenderFingerprint(
+                                let preBuildKey = computeTimelinePreBuildKey(
                                     allDisplayItemsCount: allDisplayItems.count,
+                                    renderedItemsFirstId: renderedItems.first?.id,
+                                    renderedItemsLastId: renderedItems.last?.id,
                                     hiddenPrefixCount: hiddenPrefixCount,
                                     bufferedCachedSteps: bufferedCachedSteps,
                                     effectiveHiddenSuffixCount: effectiveHiddenSuffixCount,
                                     showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
                                     resolvedTopPaginationState: resolvedTopPaginationState,
-                                    renderedRowsCount: renderedRows.count,
                                     isCurrentTargetHostOnline: isCurrentTargetHostOnline,
                                     isHeaderOffline: isHeaderOffline,
-                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                    lastUserStepIndex: lastUserStepIndex,
-                                    assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
-                                    inlineSubagentWaitingsCount: builtTimeline.inlineSubagentWaitingsCount
+                                    activePendingWaitingKey: activePendingWaitingStep?.waitingInteractionKey,
+                                    bottomDockedApprovalKey: bottomDockedApproval?.step.waitingInteractionKey,
+                                    isTurnWaitingForApproval: isTurnWaitingForApproval
                                 )
+                                let resolvedTimeline: ChatScrollBookkeeping.CachedTimelineBuild = {
+                                    if let cached = scrollBookkeeping.cachedTimelineBuild,
+                                       cached.preKey == preBuildKey,
+                                       cached.cascadeId == store.activeCascadeId {
+                                        return cached
+                                    }
+                                    let trailingDisplayItemId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: allDisplayItems)
+                                    let renderedRows = CascadeTimelineRow.flatten(
+                                        items: renderedItems,
+                                        expandedEvidenceGroupIds: store.expandedEvidenceGroupIds,
+                                        trailingDisplayItemId: trailingDisplayItemId,
+                                        additionalEvidenceStepsByGroup: store.additionalEvidenceStepsByGroup,
+                                        initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
+                                        autoExpandTrailingRunning: false,
+                                        trailingWaitingStep: bottomDockedApproval?.step,
+                                        collapsedLiveEvidenceGroupIds: store.collapsedLiveEvidenceGroupIds
+                                    )
+                                    let stepIndices = resolveLatestStepIndices(in: store.activeSteps)
+                                    let latestConversationalStepIndex: Int = stepIndices.latestConversational
+                                    let lastUserStepIndex: Int? = stepIndices.lastUser
+                                    let assistantFooterEligibleStepIds = CascadeDisplayItem.assistantFooterEligibleStepIds(
+                                        in: allDisplayItems,
+                                        isSessionStreaming: store.isCascadeStreamingForDisplay
+                                    )
+                                    let builtTimeline = buildLiveTimelineEntries(
+                                        renderedRows: renderedRows,
+                                        activePendingWaitingStep: activePendingWaitingStep,
+                                        isTurnWaitingForApproval: isTurnWaitingForApproval,
+                                        allDisplayItemCount: allDisplayItems.count,
+                                        hiddenPrefixCount: hiddenPrefixCount,
+                                        bufferedCachedSteps: bufferedCachedSteps,
+                                        resolvedTopPaginationState: resolvedTopPaginationState,
+                                        showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
+                                        assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+                                        latestConversationalStepIndex: latestConversationalStepIndex,
+                                        lastUserStepIndex: lastUserStepIndex,
+                                        isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                                        isHeaderOffline: isHeaderOffline
+                                    )
+                                    let timelineRenderFingerprint = computeTimelineRenderFingerprint(
+                                        allDisplayItemsCount: allDisplayItems.count,
+                                        hiddenPrefixCount: hiddenPrefixCount,
+                                        bufferedCachedSteps: bufferedCachedSteps,
+                                        effectiveHiddenSuffixCount: effectiveHiddenSuffixCount,
+                                        showExplicitLoadEarlierPill: showExplicitLoadEarlierPill,
+                                        resolvedTopPaginationState: resolvedTopPaginationState,
+                                        renderedRowsCount: renderedRows.count,
+                                        isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                                        isHeaderOffline: isHeaderOffline,
+                                        latestConversationalStepIndex: latestConversationalStepIndex,
+                                        lastUserStepIndex: lastUserStepIndex,
+                                        assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
+                                        inlineSubagentWaitingsCount: builtTimeline.inlineSubagentWaitingsCount
+                                    )
+                                    let fresh = ChatScrollBookkeeping.CachedTimelineBuild(
+                                        preKey: preBuildKey,
+                                        cascadeId: store.activeCascadeId,
+                                        entries: builtTimeline.entries,
+                                        assistantReplyContextsByStepId: builtTimeline.assistantReplyContextsByStepId,
+                                        renderFingerprint: timelineRenderFingerprint
+                                    )
+                                    scrollBookkeeping.cachedTimelineBuild = fresh
+                                    return fresh
+                                }()
                                 liveTimelineCollectionView(
-                                    timelineEntries: builtTimeline.entries,
-                                    assistantReplyContextsByStepId: builtTimeline.assistantReplyContextsByStepId,
-                                    timelineRenderFingerprint: timelineRenderFingerprint,
+                                    timelineEntries: resolvedTimeline.entries,
+                                    assistantReplyContextsByStepId: resolvedTimeline.assistantReplyContextsByStepId,
+                                    timelineRenderFingerprint: resolvedTimeline.renderFingerprint,
                                     effectiveTopInset: effectiveTopInset,
                                     pullToRefreshPolicy: pullToRefreshPolicy,
                                     hiddenPrefixCount: hiddenPrefixCount,
@@ -3445,6 +3607,20 @@ public struct CascadeChatViewController: View {
                                 }
                                 return
                             }
+                            #if canImport(UIKit)
+                            if ChatTimelineTransitionMode.shouldDelegateTailFollowToUIKitController(
+                                hasUIKitTimelineController: scrollBookkeeping.timelineController != nil,
+                                isStaticFixture: isStaticESDDFixtureView,
+                                didBackfillHistoryPrepend: didBackfillHistoryPrepend,
+                                hasSettledInitialScroll: hasSettledInitialScroll
+                            ) {
+                                // `ChatTimelineViewController.update(...)` is the single scroll owner for
+                                // live UIKit timelines: skipping the legacy SwiftUI settle snap prevents
+                                // cancelling `.tailAppend` spring glides, fighting turn-end fold anchors,
+                                // and duplicating `layoutIfNeeded()` + timer Tasks on every streaming chunk.
+                                return
+                            }
+                            #endif
                             if !store.isCascadeStreaming
                                 && !didGrowTotalCount
                                 && !scrollOverlayState.isContentOccludedBelowComposer
@@ -6361,6 +6537,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var hasSettledInitialScroll: Bool = false
     private var shouldPinToBottomOnLayout: Bool = false
     private var isAdjustingContentOffset: Bool = false
+    private var tailGlideGeneration: UInt64 = 0
     private var isInLayoutCallback: Bool = false
     private var isUserDragging: Bool = false
     private var lastReportedOccluded: Bool?
@@ -7362,12 +7539,16 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         activeApplyConfiguredIds = { id in configuredIdsInApply.insert(id) }
         defer { activeApplyConfiguredIds = nil }
 
+        let willGlideTailAppend = transitionMode.shouldDeferPreCommitBottomSnap(
+            shouldSnapToBottomAfterApply: shouldSnapToBottomAfterApply,
+            isRefreshControlSettling: isRefreshControlSettling
+        )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         UIView.performWithoutAnimation {
-            let wasAdjustingForHeldRow = isAdjustingContentOffset
-            if heldRow != nil { isAdjustingContentOffset = true }
-            defer { isAdjustingContentOffset = wasAdjustingForHeldRow }
+            let wasAdjustingForPreCommit = isAdjustingContentOffset
+            if heldRow != nil || willGlideTailAppend { isAdjustingContentOffset = true }
+            defer { isAdjustingContentOffset = wasAdjustingForPreCommit }
             dataSource.apply(snapshot, animatingDifferences: false)
             // Guard against UIKit coalescing `reconfigureItems` on visible cells during a
             // simultaneous structural insert/delete with `animatingDifferences: false` (e.g.
@@ -7581,7 +7762,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
             )
             if abs(maxY - previousOffsetY) > 0.5 {
-                let wasAdjusting = isAdjustingContentOffset
+                tailGlideGeneration &+= 1
+                let glideGen = tailGlideGeneration
                 isAdjustingContentOffset = true
                 UIView.animate(
                     withDuration: 0.26,
@@ -7592,8 +7774,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 ) {
                     collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: maxY)
                 } completion: { [weak self] _ in
-                    self?.isAdjustingContentOffset = wasAdjusting
-                    self?.reportOcclusionIfNeeded(deferCallback: true)
+                    guard let self else { return }
+                    if self.tailGlideGeneration == glideGen {
+                        self.isAdjustingContentOffset = false
+                    }
+                    self.reportOcclusionIfNeeded(deferCallback: true)
                 }
             }
         }
@@ -7979,6 +8164,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isUserDragging = true
         shouldPinToBottomOnLayout = false
+        tailGlideGeneration &+= 1
+        isAdjustingContentOffset = false
         let currentTop = max(0.0, Double(scrollView.contentOffset.y + scrollView.adjustedContentInset.top))
         _ = velocitySmoother.recordSample(
             distanceFromTopPts: currentTop,
