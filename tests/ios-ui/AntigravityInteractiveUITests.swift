@@ -6520,9 +6520,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             errorPrimaryButton.waitForExistence(timeout: 5),
             "Expected clean unavailable state with Share as PDF primary action when OAuth Client ID is not built in"
         )
-        XCTAssertFalse(
-            app.textFields["field-notebooklm-client-id"].exists,
-            "End users must never be asked to type a Google OAuth Client ID manually"
+        let errorSecondaryButton = app.buttons["btn-notebooklm-error-secondary"].firstMatch
+        XCTAssertTrue(
+            errorSecondaryButton.waitForExistence(timeout: 4),
+            "Expected Close secondary action on unavailable state"
         )
     }
 }

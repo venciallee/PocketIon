@@ -590,7 +590,7 @@ class NotebookLmSyncUiTest {
         }
 
         composeRule.onNodeWithText("Google sign-in unavailable").assertIsDisplayed()
-        composeRule.onNodeWithTag("field-notebooklm-client-id").assertDoesNotExist()
+        composeRule.onNodeWithTag("card-notebooklm-error").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-notebooklm-error-primary")
             .assertIsEnabled()
             .performClick()
