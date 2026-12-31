@@ -64,6 +64,7 @@ fun NotebookLmSettingsSubpage(
     var searchQuery by remember { mutableStateOf("") }
     var newNotebookTitle by remember { mutableStateOf("") }
     var isCreatingNotebook by remember { mutableStateOf(false) }
+    var connectError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         NotebookLmAuthClient.refreshState(context)
@@ -180,6 +181,15 @@ fun NotebookLmSettingsSubpage(
                 )
             }
 
+            if (!connectError.isNullOrBlank()) {
+                Text(
+                    text = connectError.orEmpty(),
+                    style = style.typography.bodySmall,
+                    color = style.colors.slotCoral,
+                    modifier = Modifier.padding(horizontal = style.spacing.s4),
+                )
+            }
+
             Text(
                 text = UeWords.notebookRenamed(language),
                 style = style.typography.bodySmall,
@@ -188,7 +198,17 @@ fun NotebookLmSettingsSubpage(
 
             PocketIonPrimaryButton(
                 text = UeWords.connectGoogle(language),
-                onClick = { NotebookLmAuthClient.launchGoogleSignIn(context) },
+                onClick = {
+                    connectError = null
+                    val res = NotebookLmAuthClient.launchGoogleSignIn(context)
+                    if (res.isFailure) {
+                        connectError = if (language == AppLanguage.ZH_HANS) {
+                            "当前安装包未配置 Google 登录，仍可在会话中分享 PDF 导入。"
+                        } else {
+                            "Google sign-in isn't configured in this build. You can still share notes as PDF."
+                        }
+                    }
+                },
                 size = PocketIonButtonSize.MEDIUM_56,
                 modifier = Modifier.fillMaxWidth().testTag("btn-settings-notebooklm-connect"),
             )

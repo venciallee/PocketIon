@@ -183,6 +183,7 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           BUILD_NUM: ${{ steps.meta.outputs.build_number }}
           POCKETION_GITHUB_FEEDBACK_CLIENT_ID: ${{ vars.POCKETION_GITHUB_FEEDBACK_CLIENT_ID }}
+          POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID: ${{ vars.POCKETION_GOOGLE_NOTEBOOKLM_IOS_CLIENT_ID || vars.POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID }}
         run: |
           set -euo pipefail
           ARCHIVE_PATH="${RUNNER_TEMP}/PocketIon-dryrun.xcarchive"
@@ -196,6 +197,7 @@ jobs:
             MARKETING_VERSION="${VERSION_NAME}" \
             CURRENT_PROJECT_VERSION="${BUILD_NUM}" \
             POCKETION_GITHUB_FEEDBACK_CLIENT_ID="${POCKETION_GITHUB_FEEDBACK_CLIENT_ID}" \
+            POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID="${POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -292,6 +294,7 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           BUILD_NUM: ${{ steps.meta.outputs.build_number }}
           POCKETION_GITHUB_FEEDBACK_CLIENT_ID: ${{ vars.POCKETION_GITHUB_FEEDBACK_CLIENT_ID }}
+          POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID: ${{ vars.POCKETION_GOOGLE_NOTEBOOKLM_IOS_CLIENT_ID || vars.POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
@@ -313,6 +316,7 @@ jobs:
               MARKETING_VERSION="${VERSION_NAME}" \
               CURRENT_PROJECT_VERSION="${BUILD_NUM}" \
               POCKETION_GITHUB_FEEDBACK_CLIENT_ID="${POCKETION_GITHUB_FEEDBACK_CLIENT_ID}" \
+              POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID="${POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID}" \
               -authenticationKeyPath "${ASC_KEY_PATH}" \
               -authenticationKeyID "${ASC_API_KEY_ID}" \
               -authenticationKeyIssuerID "${ASC_API_ISSUER_ID}" \

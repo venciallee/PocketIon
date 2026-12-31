@@ -129,7 +129,6 @@ fun NotebookLmSyncSheet(
     var newNotebookError by remember { mutableStateOf<String?>(null) }
     var isConnecting by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<NotebookLmError?>(null) }
-    var customClientIdInput by remember { mutableStateOf(NotebookLmAuthClient.customClientId(context)) }
     var editorHistory by remember { mutableStateOf<NotebookLmNoteEditorHistory?>(null) }
     var readingEditedAfterSync by remember { mutableStateOf(false) }
     var pendingResumeFrom401Preview by remember { mutableStateOf(false) }
@@ -515,20 +514,6 @@ fun NotebookLmSyncSheet(
                 showErrorRoot -> NotebookLmErrorFooter(
                     language = language,
                     error = effectiveError!!,
-                    canConnectWithCustomClientId = customClientIdInput.trim().isNotEmpty(),
-                    onSaveClientIdAndConnect = {
-                        val trimmed = customClientIdInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            NotebookLmAuthClient.setCustomClientId(context, trimmed)
-                            authError = null
-                            isConnecting = true
-                            val launchResult = NotebookLmAuthClient.launchGoogleSignIn(context)
-                            if (launchResult.isFailure) {
-                                isConnecting = false
-                                authError = NotebookLmError.ClientNotConfigured
-                            }
-                        }
-                    },
                     onUseAnotherAccount = {
                         authError = null
                         NotebookLmAuthClient.disconnect(context)
@@ -549,6 +534,7 @@ fun NotebookLmSyncSheet(
                         if (isConnected) launchSyncOrPreview() else scope.launch { NotebookLmSyncController.loadNotebooks(context) }
                     },
                     onSharePdfInstead = { shareFallbackQuickCleanPdf() },
+                    onClose = onDismiss,
                 )
 
                 !isConnected -> NotebookLmConnectFooter(
@@ -591,8 +577,6 @@ fun NotebookLmSyncSheet(
             showErrorRoot -> notebookLmErrorBody(
                 language = language,
                 error = effectiveError!!,
-                customClientIdInput = customClientIdInput,
-                onCustomClientIdChange = { customClientIdInput = it },
             )
             !isConnected -> notebookLmConnectBody(language)
             showProgressRoot -> notebookLmProgressBody(
