@@ -1,6 +1,6 @@
 ---
 name: pocketion-reliability-perf
-description: Domain invariants for PocketIon networking, host/session state scoping, retries, message/approval delivery, bounded history paging, cross-scroll caching, sheets, app shells, launch motion, and streaming UI.
+description: Domain invariants for PocketIon networking, host/session state scoping, retries, message/approval delivery, bounded history paging, cross-scroll caching, composer/IME typing, sheets, app shells, launch motion, and streaming UI.
 ---
 
 # PocketIon Reliability & Runtime Performance Invariants
@@ -21,7 +21,8 @@ description: Domain invariants for PocketIon networking, host/session state scop
 - **Zero Per-Row Linear Scans & Warm WebView Pools**: Precompute `O(1)` lookup maps outside list item builders; pool inline WebViews with a bounded warm cache (`maxIdle = 4–6`) and defer cold loads while flinging.
 - **Flake-Free Async Tests**: Serialize concurrent per-key writes with monotonic generation checks, guard shared test recorders with `Mutex` / `actor`, and await explicit completion handles rather than fixed sleeps.
 
-## 4. Sheets, Shells, Motion & Release Budgets
+## 4. Composer, Sheets, Shells, Motion & Release Budgets
+- **Zero-Churn Composer & IME Keystroke Hot Path**: Never animate a composer container or Liquid Glass chrome on raw `draft` text changes (animate only on measured height buckets / structural state changes). On iOS TextKit 2 `UIViewRepresentable`, diff rendering-attribute ranges before calling `removeRenderingAttribute`, cache `(textVersion, width, fontSize)` height measurements while guarding non-finite `sizeThatFits` proposals, call `invalidateIntrinsicContentSize()` only when clamped height changes (including during CJK/Pinyin marked text), short-circuit `updateUIView` when the echoed draft matches `lastSyncedDraft`, and keep plain-text draft/trigger scans `O(1)`-allocation without `NSAttributedString` attribute enumeration. On Android Compose `BasicTextField`, keep `CompositionLocalProvider` (e.g. `LocalClipboardManager`) and plain-text `VisualTransformation.None` referentially stable across keystrokes, cache transformed spans, and never read `onTextLayout` state during composition when no inline chips are present.
 - **No Layout/Geometry State-Write Cascades**: Store layout-measured dimensions in plain fields rather than writing snapshot/`@State` state inside `Modifier.layout` or per-frame geometry callbacks; read streaming step snapshots untracked inside timeline cells instead of broad `@Observable` array subscriptions.
 - **Keep Static/Short Fast Paths on Unified Components**: Render Android modal sheets in-window (never a `ModalBottomSheet` Dialog window), skip `Lazy*`, `Crossfade`, and pull-to-refresh UIKit bridges (`if isEnabled`) on short or non-refreshable sheets.
 - **GPU-Offloaded Large-Surface & Launch Motion**: Drive launch reveals, home scale-ins, and sheet translations via CoreAnimation springs/curves or Compose `graphicsLayer { translationY }`, never main-thread 60/120Hz `CustomAnimation` / `GeometryEffect` or layout `.offset`.
