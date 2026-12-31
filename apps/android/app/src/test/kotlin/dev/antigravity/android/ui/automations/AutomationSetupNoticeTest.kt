@@ -152,16 +152,16 @@ class AutomationSetupNoticeTest {
                 val slowClient = slowHost.coordinator.connectionStore.activeClient()
                 val fastClient = fastHost.coordinator.connectionStore.activeClient()
                 val slowOlder = async(Dispatchers.Default) {
-                    store.refreshAutomations(client = slowClient, silent = true)
+                    store.refreshAutomations(client = slowClient, silent = false)
                 }
                 val startWaitMs = System.currentTimeMillis()
-                while ("GetSidecars" !in slowHost.calls && System.currentTimeMillis() - startWaitMs < 5_000L) {
+                while ("GetSidecars" !in slowHost.calls && System.currentTimeMillis() - startWaitMs < WAIT_MS) {
                     delay(10L)
                 }
                 assertTrue("GetSidecars" in slowHost.calls)
 
                 // A newer refresh commits the automation before the older slow refresh finishes.
-                store.refreshAutomations(client = fastClient, silent = true)
+                store.refreshAutomations(client = fastClient, silent = false)
                 assertEquals(AutomationSectionKind.PAUSED, slowHost.coordinator.automation(id).section)
 
                 // Release the older slow refresh returning empty sidecars; it must be dropped.
