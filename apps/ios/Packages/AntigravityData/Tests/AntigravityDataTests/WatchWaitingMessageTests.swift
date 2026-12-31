@@ -161,6 +161,24 @@ struct WatchWaitingMessageTests {
         #expect(after.messages[5].id == "followup-q2" && after.messages[5].deliveryState == .queued)
     }
 
+    @Test("Attachment-only follow-up message projects using files-only fallback label")
+    func followUpAttachmentOnlyMessage() throws {
+        var projector = WatchTranscriptProjector()
+        let attachment = ComposerAttachmentChip(kind: .fileMention, label: "@notes.md", targetUri: "file:///workspace/notes.md")
+        projector.delivery.followUpMessages = [
+            QueuedMessageItem(
+                id: "q-file", cascadeId: "c", text: "", attachments: [attachment],
+                createdAt: start.addingTimeInterval(320), slotOrder: 1, clientMessageId: "watch-file-1"
+            ),
+        ]
+
+        let page = try #require(projector.page(in: conversation, before: nil))
+        let last = try #require(page.messages.last)
+        #expect(last.id == "followup-q-file")
+        #expect(last.deliveryState == .queued)
+        #expect(!last.text.isEmpty)
+    }
+
     @Test("A follow-up bubble from iPhone replaces the Watch's temporary sent echo without duplicating")
     func followUpReplacesEcho() {
         let echo = WatchChatBubbleItem(id: "sent-cmd-1", isUser: true, isVoiceInput: true, text: "太卡了吧")

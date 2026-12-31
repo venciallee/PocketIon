@@ -83,7 +83,14 @@ def run_gate(sha: str, fetch: Fetch = github_get) -> int:
 
 def archive_problems(archive: Path, build_number: str = "") -> list[str]:
     app = archive / "Products/Applications/PocketIon.app"
-    bundles = [app, *(app / "PlugIns" / name for name in EXTENSIONS)]
+    watch_app = app / "Watch/PocketIonWatch.app"
+    watch_widgets = watch_app / "PlugIns/PocketIonWatchWidgets.appex"
+    bundles = [
+        app,
+        *(app / "PlugIns" / name for name in EXTENSIONS),
+        watch_app,
+        watch_widgets,
+    ]
     missing = [p for p in (archive / "Info.plist", *(b / "Info.plist" for b in bundles)) if not p.is_file()]
     if missing:
         return [f"missing {p.relative_to(archive)}" for p in missing]
@@ -94,13 +101,19 @@ def archive_problems(archive: Path, build_number: str = "") -> list[str]:
     for bundle in bundles:
         if not (bundle / "PrivacyInfo.xcprivacy").is_file():
             problems.append(f"missing embedded privacy manifest in {bundle.name}")
-    # The watch app is not shipped yet (see the PocketIon dependencies in project.yml).
-    if (app / "Watch").exists():
-        problems.append("PocketIonWatch must not be embedded until the watch app ships")
 
     plists = [plistlib.loads((b / "Info.plist").read_bytes()) for b in bundles]
     if plists[0].get("ITSAppUsesNonExemptEncryption") is not False:
         problems.append("ITSAppUsesNonExemptEncryption must be false")
+    watch_plist = plists[bundles.index(watch_app)]
+    if watch_plist.get("ITSAppUsesNonExemptEncryption") is not False:
+        problems.append("PocketIonWatch.app ITSAppUsesNonExemptEncryption must be false")
+    app_bundle_id = plists[0].get("CFBundleIdentifier")
+    watch_companion_id = watch_plist.get("WKCompanionAppBundleIdentifier")
+    if app_bundle_id and watch_companion_id and watch_companion_id != app_bundle_id:
+        problems.append(
+            f"PocketIonWatch.app WKCompanionAppBundleIdentifier={watch_companion_id!r} differs from {app_bundle_id!r}"
+        )
     for bundle, plist in zip(bundles, plists):
         for key in ("CFBundleShortVersionString", "CFBundleVersion"):
             if plist.get(key) != plists[0].get(key):
@@ -116,7 +129,7 @@ def run_verify_archive(archive: Path, build_number: str = "") -> int:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         return 1
-    print("[PASS] Archive structure, 3 bundles (no Watch app), privacy manifests, versions and export compliance.")
+    print("[PASS] Archive structure, 5 bundles (including Apple Watch & WatchWidgets), privacy manifests, versions and export compliance.")
     return 0
 
 
@@ -146,12 +159,25 @@ def run_self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp)
         app = archive / "Products/Applications/PocketIon.app"
-        good = {"CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "42", "ITSAppUsesNonExemptEncryption": False}
+        watch_app = app / "Watch/PocketIonWatch.app"
+        watch_widgets = watch_app / "PlugIns/PocketIonWatchWidgets.appex"
+        good = {
+            "CFBundleIdentifier": "com.thousandtimes.pocketion",
+            "CFBundleShortVersionString": "1.2.3",
+            "CFBundleVersion": "42",
+            "ITSAppUsesNonExemptEncryption": False,
+        }
+        good_watch = {
+            **good,
+            "CFBundleIdentifier": "com.thousandtimes.pocketion.watchkitapp",
+            "WKCompanionAppBundleIdentifier": "com.thousandtimes.pocketion",
+        }
         assert archive_problems(archive), "an empty archive must fail"
         (archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": {}}))
-        for bundle in (app, *(app / "PlugIns" / name for name in EXTENSIONS)):
+        for bundle in (app, *(app / "PlugIns" / name for name in EXTENSIONS), watch_app, watch_widgets):
             bundle.mkdir(parents=True)
-            (bundle / "Info.plist").write_bytes(plistlib.dumps(good))
+            plist = good_watch if bundle == watch_app else good
+            (bundle / "Info.plist").write_bytes(plistlib.dumps(plist))
             (bundle / "PrivacyInfo.xcprivacy").touch()
         assert archive_problems(archive, "42") == []
         assert archive_problems(archive, "43"), "a wrong build number must fail"
@@ -162,8 +188,16 @@ def run_self_test() -> int:
         (share / "PrivacyInfo.xcprivacy").unlink()
         assert archive_problems(archive), "a missing privacy manifest must fail"
         (share / "PrivacyInfo.xcprivacy").touch()
-        (app / "Watch").mkdir()
-        assert archive_problems(archive), "an embedded Watch app must fail"
+        (watch_app / "Info.plist").write_bytes(
+            plistlib.dumps({**good_watch, "WKCompanionAppBundleIdentifier": "com.wrong.app"})
+        )
+        assert archive_problems(archive), "mismatched watch companion bundle id must fail"
+        (watch_app / "Info.plist").write_bytes(plistlib.dumps(good_watch))
+        (watch_widgets / "PrivacyInfo.xcprivacy").unlink()
+        assert archive_problems(archive), "a missing watch widget privacy manifest must fail"
+        (watch_widgets / "PrivacyInfo.xcprivacy").touch()
+        (watch_app / "Info.plist").unlink()
+        assert archive_problems(archive), "a missing embedded watch app must fail"
 
     print("xcode_cloud.py --self-test PASSED")
     return 0
