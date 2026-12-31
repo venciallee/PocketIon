@@ -1645,16 +1645,6 @@ extension AntigravityRPCClient {
             let knownLiveIds = Set(
                 reachableNowIds.filter { lastEndToEndVerifiedAtByUuid[$0] != nil }
             )
-            let instancesToVerify: [RelayInstanceInfo] = {
-                guard !instances.isEmpty else { return [] }
-                let candidateReachable = instances.filter(\.status.isReachable)
-                if verifyEndToEnd {
-                    return candidateReachable
-                }
-                return candidateReachable.filter { inst in
-                    prevDisconnectedIds.contains(inst.uuid) || !recentlyVerifiedIds.contains(inst.uuid)
-                }
-            }()
             let selectedHostUuid: String? = {
                 if let prevActiveUuid, instances.contains(where: { $0.uuid == prevActiveUuid }) {
                     return prevActiveUuid
@@ -1664,6 +1654,22 @@ extension AntigravityRPCClient {
                     return matched.uuid
                 }
                 return instances.first?.uuid
+            }()
+            let instancesToVerify: [RelayInstanceInfo] = {
+                guard !instances.isEmpty else { return [] }
+                let candidateReachable = instances.filter(\.status.isReachable)
+                let scopedCandidates: [RelayInstanceInfo] = {
+                    if !allowCrossHostFallback, let selectedHostUuid {
+                        return candidateReachable.filter { $0.uuid == selectedHostUuid }
+                    }
+                    return candidateReachable
+                }()
+                if verifyEndToEnd {
+                    return scopedCandidates
+                }
+                return scopedCandidates.filter { inst in
+                    prevDisconnectedIds.contains(inst.uuid) || !recentlyVerifiedIds.contains(inst.uuid)
+                }
             }()
             var definitelyFailedUuids = Set<String>()
             var transientFailedOnlineCandidates = Set<String>()
