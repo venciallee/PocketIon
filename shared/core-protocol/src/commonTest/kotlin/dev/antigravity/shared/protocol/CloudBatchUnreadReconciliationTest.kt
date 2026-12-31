@@ -156,4 +156,171 @@ class CloudBatchUnreadReconciliationTest {
         assertFalse(map.getValue(unknownTime.cascadeId).isUnread)
         assertFalse(map.getValue(cancelled.cascadeId).isUnread)
     }
+
+    private fun extractTopLevelMessage(bytes: ByteArray, targetField: Int): ByteArray? {
+        val offset = intArrayOf(0)
+        while (offset[0] < bytes.size) {
+            val tag = ProtobufStepCodec.readVarint(bytes, offset) ?: break
+            val field = (tag shr 3).toInt()
+            val wire = (tag and 0x07UL).toInt()
+            when (wire) {
+                0 -> ProtobufStepCodec.readVarint(bytes, offset)
+                2 -> {
+                    val len = ProtobufStepCodec.readVarint(bytes, offset)?.toInt() ?: break
+                    val slice = bytes.copyOfRange(offset[0], offset[0] + len)
+                    offset[0] += len
+                    if (field == targetField) return slice
+                }
+                else -> break
+            }
+        }
+        return null
+    }
+
+    private fun extractMaskPaths(reqBytes: ByteArray): List<String> {
+        val maskBytes = extractTopLevelMessage(reqBytes, targetField = 2) ?: return emptyList()
+        val paths = mutableListOf<String>()
+        val offset = intArrayOf(0)
+        while (offset[0] < maskBytes.size) {
+            val tag = ProtobufStepCodec.readVarint(maskBytes, offset) ?: break
+            val field = (tag shr 3).toInt()
+            val wire = (tag and 0x07UL).toInt()
+            if (field == 1 && wire == 2) {
+                val len = ProtobufStepCodec.readVarint(maskBytes, offset)?.toInt() ?: break
+                paths.add(maskBytes.copyOfRange(offset[0], offset[0] + len).decodeToString())
+                offset[0] += len
+            } else {
+                break
+            }
+        }
+        return paths
+    }
+
+    private fun extractConfigFields(reqBytes: ByteArray): Map<Int, Any> {
+        val cfgBytes = extractTopLevelMessage(reqBytes, targetField = 1) ?: return emptyMap()
+        val fields = linkedMapOf<Int, Any>()
+        val offset = intArrayOf(0)
+        while (offset[0] < cfgBytes.size) {
+            val tag = ProtobufStepCodec.readVarint(cfgBytes, offset) ?: break
+            val field = (tag shr 3).toInt()
+            val wire = (tag and 0x07UL).toInt()
+            when (wire) {
+                0 -> fields[field] = ProtobufStepCodec.readVarint(cfgBytes, offset)?.toLong() ?: 0L
+                2 -> {
+                    val len = ProtobufStepCodec.readVarint(cfgBytes, offset)?.toInt() ?: break
+                    fields[field] = cfgBytes.copyOfRange(offset[0], offset[0] + len).decodeToString()
+                    offset[0] += len
+                }
+                else -> break
+            }
+        }
+        return fields
+    }
+
+    @Test
+    fun upsertConversationConfigEncodesMarkedAsUnreadAndServerStampedViewTime() {
+        val markReadReq = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId = "v1/default/jetski_remote_agents_3p/cid-1",
+            markedAsUnread = false,
+            updateLastUserViewTime = true,
+        )
+        assertEquals(listOf("marked_as_unread", "last_user_view_time"), extractMaskPaths(markReadReq))
+        val readCfg = extractConfigFields(markReadReq)
+        assertEquals("v1/default/jetski_remote_agents_3p/cid-1", readCfg[1])
+        assertFalse(readCfg.containsKey(6), "Server stamps last_user_view_time from update_mask without client field 6")
+
+        val markUnreadReq = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId = "v1/default/jetski_remote_agents_3p/cid-1",
+            markedAsUnread = true,
+            updateLastUserViewTime = false,
+        )
+        assertEquals(listOf("marked_as_unread"), extractMaskPaths(markUnreadReq))
+        val unreadCfg = extractConfigFields(markUnreadReq)
+        assertEquals(1L, unreadCfg[5])
+        assertFalse("last_user_view_time" in extractMaskPaths(markUnreadReq))
+    }
+
+    @Test
+    fun jsonDecoderDoesNotShortCircuitOnMarkedAsUnreadFalseAndExcludesOfflineCache() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val newerReplyAfterRead = json.parseToJsonElement(
+            """
+            {
+              "summary": "Previously Read Chat With New Reply",
+              "stepCount": 5,
+              "status": "CASCADE_RUN_STATUS_IDLE",
+              "lastModifiedTime": "2026-12-31T06:10:00Z",
+              "annotations": {
+                "markedAsUnread": false,
+                "lastUserViewTime": "2026-12-31T06:00:00Z"
+              }
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+        val decodedNewer = JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry("cid-newer", newerReplyAfterRead)
+        assertTrue(
+            decodedNewer?.isUnread == true,
+            "markedAsUnread=false must fall through to lastModifiedTime > lastUserViewTime",
+        )
+
+        val offlineCache = json.parseToJsonElement(
+            """
+            {
+              "summary": "Offline Cached Chat",
+              "stepCount": 4,
+              "status": "CASCADE_RUN_STATUS_IDLE",
+              "lastModifiedTime": "2026-12-31T06:10:00Z",
+              "offlineRemoteControlCache": true,
+              "annotations": {
+                "markedAsUnread": true
+              }
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+        val decodedOffline = JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry("cid-offline", offlineCache)
+        assertFalse(
+            decodedOffline?.isUnread == true,
+            "offlineRemoteControlCache=true must never decode as unread",
+        )
+
+        val proactiveChat = json.parseToJsonElement(
+            """
+            {
+              "summary": "Proactive Chat",
+              "stepCount": 3,
+              "status": "CASCADE_RUN_STATUS_IDLE",
+              "lastModifiedTime": "2026-12-31T06:10:00Z",
+              "annotations": {
+                "tags": ["proactive_chat"],
+                "markedAsUnread": true
+              }
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+        val decodedProactive = JsonStepAndSummaryDecoder.decodeTrajectorySummaryEntry("cid-proactive", proactiveChat)
+        assertFalse(
+            decodedProactive?.isUnread == true,
+            "proactive_chat tag must never decode as unread",
+        )
+
+        // Direct OnePlatform Cloud proto field 33 (offline_remote_control_cache) & annotations.tags (field 3)
+        val offlineProto = buildCloudEntry(
+            id = "v1/default/jetski_remote_agents_3p/cloud-offline-cache",
+            title = "Offline Cached Cloud",
+            updatedEpochSec = (nowMs / 1000L) - 10L,
+            lastUserViewSec = (nowMs / 1000L) - 300L,
+        ) + pbVarint(33, 1L)
+        val proactiveProto = pbStr(1, "Proactive Cloud") +
+            pbVarint(2, 4L) +
+            pbLen(3, pbVarint(1, (nowMs / 1000L) - 10L)) +
+            pbStr(4, "v1/default/jetski_remote_agents_3p/cloud-proactive") +
+            pbVarint(5, 1L) +
+            pbLen(15, pbStr(3, "proactive") + pbVarint(8, 1L))
+        val page = DirectOnePlatformCodec.decodeListConversationsResponse(
+            pbLen(1, offlineProto) + pbLen(1, proactiveProto),
+        )
+        val byId = page.summaries.associateBy { it.cascadeId }
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-offline-cache").isUnread)
+        assertFalse(byId.getValue("v1/default/jetski_remote_agents_3p/cloud-proactive").isUnread)
+    }
 }

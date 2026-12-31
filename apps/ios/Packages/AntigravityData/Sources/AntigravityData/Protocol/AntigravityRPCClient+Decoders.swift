@@ -1929,21 +1929,32 @@ extension AntigravityRPCClient {
         // Not sent: 1970, so the lists show no time. Now would be a time that is not true.
         let updatedAt = updatedDate ?? Date(timeIntervalSince1970: 0)
 
+        let offlineRemoteControlCache = obj["offlineRemoteControlCache"]?.boolValue == true
+            || obj["offline_remote_control_cache"]?.boolValue == true
+        let annotTags = annotations?["tags"]?.arrayValue?
+            .compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty } ?? []
+        let isProactiveExcluded = annotTags.contains("proactive_chat")
+            || (annotTags.contains("proactive") && !annotTags.contains("proactive_acted"))
+
+        // Matching live Antigravity (`ko(a)` / `_.rBc(a)`): only `markedAsUnread == true` forces
+        // unread; `markedAsUnread == false` (written whenever a chat was previously marked read)
+        // MUST fall through to `lastModifiedTime > lastUserViewTime` so subsequent replies surface.
+        let explicitMarkedAsUnread = obj["markedAsUnread"]?.boolValue == true
+            || obj["marked_as_unread"]?.boolValue == true
+            || annotations?["markedAsUnread"]?.boolValue == true
+            || annotations?["marked_as_unread"]?.boolValue == true
+            || trajMeta?["markedAsUnread"]?.boolValue == true
         let unreadCandidates: [Bool?] = [
-            obj["markedAsUnread"]?.boolValue,
-            obj["marked_as_unread"]?.boolValue,
             obj["isUnread"]?.boolValue,
             obj["unread"]?.boolValue,
             obj["hasUnread"]?.boolValue,
             obj["hasUnreadMessages"]?.boolValue,
             obj["hasUnseenUpdates"]?.boolValue,
             obj["unseen"]?.boolValue,
-            annotations?["markedAsUnread"]?.boolValue,
-            annotations?["marked_as_unread"]?.boolValue,
             annotations?["isUnread"]?.boolValue,
             annotations?["unread"]?.boolValue,
             annotations?["hasUnread"]?.boolValue,
-            trajMeta?["markedAsUnread"]?.boolValue,
             trajMeta?["unread"]?.boolValue,
             trajMeta?["isUnread"]?.boolValue
         ]
@@ -1982,13 +1993,16 @@ extension AntigravityRPCClient {
         }
 
         let isUnread: Bool
-        if let explicitUnread {
-            isUnread = explicitUnread
+        if offlineRemoteControlCache || isProactiveExcluded {
+            isUnread = false
         } else if status == .inProgress || status == .pending || notFullyIdle || hasRunningSubagents || backgroundTaskCount > 0 {
             isUnread = false
+        } else if explicitMarkedAsUnread {
+            isUnread = true
+        } else if let explicitUnread {
+            isUnread = explicitUnread
         } else if let updatedDate, let lastViewedDate {
             isUnread = updatedDate.timeIntervalSince(lastViewedDate) > 0.5
-                || statusRaw.uppercased() == "CASCADE_RUN_STATUS_DONE"
                 || status == .waiting
         } else {
             isUnread = statusRaw.uppercased() == "CASCADE_RUN_STATUS_DONE" || status == .waiting

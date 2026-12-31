@@ -348,6 +348,7 @@ public object DirectOnePlatformCodec {
         var isPinned = false
         var markedAsUnread = false
         var lastUserViewTimeMs: Long? = null
+        val annotTags = mutableListOf<String>()
         var annotProjectId: String? = null
         var metaProjectId: String? = null
         var parentConversationId: String? = null
@@ -365,6 +366,7 @@ public object DirectOnePlatformCodec {
         var rawHasActivity = false
         var rawBackgroundTaskCount = 0
         var rawHasRunningSubagents = false
+        var offlineRemoteControlCache = false
         var lastUserInputStepIndex = 0
 
         while (r.hasRemaining) {
@@ -405,6 +407,10 @@ public object DirectOnePlatformCodec {
                             af == 1 && aw == 2 -> {
                                 val t = ar.readString()?.trim()
                                 if (!t.isNullOrEmpty()) annotTitle = t
+                            }
+                            af == 3 && aw == 2 -> {
+                                val tag = ar.readString()?.trim()
+                                if (!tag.isNullOrEmpty()) annotTags.add(tag)
                             }
                             af == 4 && aw == 0 -> isArchived = (ar.readVarint() ?: 0UL) != 0UL
                             af == 7 && aw == 2 -> {
@@ -508,6 +514,7 @@ public object DirectOnePlatformCodec {
                 field == 26 && wire == 0 -> rawHasActivity = (r.readVarint() ?: 0UL) != 0UL
                 field == 29 && wire == 0 -> rawBackgroundTaskCount = (r.readVarint()?.toInt() ?: 0).coerceAtLeast(0)
                 field == 30 && wire == 0 -> rawHasRunningSubagents = (r.readVarint() ?: 0UL) != 0UL
+                field == 33 && wire == 0 -> offlineRemoteControlCache = (r.readVarint() ?: 0UL) != 0UL
                 else -> r.skipField(wire)
             }
         }
@@ -601,7 +608,10 @@ public object DirectOnePlatformCodec {
         val isBackgroundWorking = (status == CortexStepStatus.DONE || status == CortexStepStatus.UNSPECIFIED) &&
             !hasRunningSubagents &&
             (notFullyIdle || backgroundTaskCount > 0)
+        val isProactiveExcluded = "proactive_chat" in annotTags ||
+            ("proactive" in annotTags && "proactive_acted" !in annotTags)
         val isUnread = when {
+            offlineRemoteControlCache || isProactiveExcluded -> false
             status == CortexStepStatus.IN_PROGRESS ||
                 status == CortexStepStatus.PENDING ||
                 notFullyIdle ||
@@ -1927,7 +1937,9 @@ public object DirectOnePlatformCodec {
         pinned: Boolean? = null,
         archived: Boolean? = null,
         title: String? = null,
+        markedAsUnread: Boolean? = null,
         lastUserViewTimeEpochMs: Long? = null,
+        updateLastUserViewTime: Boolean = false,
     ): ByteArray {
         val paths = mutableListOf<String>()
         val cfgBytes = ProtoWriter().apply {
@@ -1944,8 +1956,14 @@ public object DirectOnePlatformCodec {
                 writeStringField(4, title)
                 paths.add("title")
             }
-            if (lastUserViewTimeEpochMs != null && lastUserViewTimeEpochMs > 0L) {
-                writeTimestampField(6, lastUserViewTimeEpochMs)
+            if (markedAsUnread != null) {
+                // Verified against live `boq-jetski` `_.Hy.prototype.setMarkedAsUnread` (field 5).
+                writeBoolField(5, markedAsUnread)
+                paths.add("marked_as_unread")
+            }
+            if (updateLastUserViewTime || (lastUserViewTimeEpochMs != null && lastUserViewTimeEpochMs > 0L)) {
+                // Verified against live `boq-jetski` `Bch`: OnePlatform server stamps
+                // `last_user_view_time` from server time whenever `"last_user_view_time"` is in `update_mask`.
                 paths.add("last_user_view_time")
             }
         }.toByteArray()

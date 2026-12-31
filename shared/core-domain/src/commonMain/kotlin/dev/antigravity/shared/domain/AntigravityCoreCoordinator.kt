@@ -14934,11 +14934,18 @@ public class AntigravityCoreCoordinator(
         val canonicalId = existing?.cascadeId ?: trimmed
         clearDeliveredNotificationsForRead(listOf(canonicalId))
         if (existing == null) return
-        if (!forceRemoteSync && !existing.isUnread) return
+        val isActiveOrWaiting = existing.isEffectivelyRunning ||
+            existing.status == CortexStepStatus.WAITING ||
+            existing.status == CortexStepStatus.BLOCKED
+        val serverViewedMs = existing.lastUserViewTimeEpochMs
+        val serverViewBehind = serverViewedMs == null ||
+            (existing.updatedAtEpochMs > 0L && (existing.updatedAtEpochMs - serverViewedMs) > 500L)
+        val needsServerViewSync = !isActiveOrWaiting && (existing.isUnread || serverViewBehind)
+        if (!forceRemoteSync && !needsServerViewSync) return
 
         val markerUpdatedAt = existing.updatedAtEpochMs
         val markerStepCount = existing.stepCount
-        if (forceRemoteSync && !existing.isUnread) {
+        if (!existing.isUnread) {
             val prevSynced = lastSyncedViewedMarkerByCascadeId.value[canonicalId]
             if (prevSynced != null && prevSynced.first >= markerUpdatedAt && prevSynced.second >= markerStepCount) {
                 return

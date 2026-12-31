@@ -697,5 +697,62 @@ class MarkReadPersistenceTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun markConversationViewedSyncsWhenServerViewTimeMissingOrStaleEvenIfLocalRead() = runTest {
+        val syncedPaths = mutableListOf<String>()
+        val syncedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val coordinator = makeCoordinator(
+            mockResponder = { path ->
+                if (path.contains("UpdateConversationAnnotations")) {
+                    syncedPaths += path
+                    if (!syncedSignal.isCompleted) syncedSignal.complete(Unit)
+                }
+                HttpStatusCode.OK to "{}"
+            },
+        )
+        try {
+            coordinator.connectDirectLan(
+                endpointUrlString = localTestEndpoint,
+                csrfToken = "test-csrf",
+                hostName = "studio-box",
+                startSummaryStream = false,
+            )
+            val hostId = coordinator.connectionState.value.activeHost?.instanceId ?: "host-1"
+            val settledWithoutServerView = makeUnreadSummary(
+                id = "cid-local-read-no-server-view",
+                updatedAtMs = baseNowMs,
+                stepCount = 6,
+                isUnread = false,
+                hasAuthoritativeAnnotations = true,
+            ).copy(
+                originInstanceUuid = hostId,
+                lastUserViewTimeEpochMs = null,
+            )
+            val runningWithoutServerView = settledWithoutServerView.copy(
+                cascadeId = "cid-running-no-server-view",
+                status = CortexStepStatus.IN_PROGRESS,
+            )
+            coordinator.conversationSyncStore.updateSummaries {
+                listOf(settledWithoutServerView, runningWithoutServerView)
+            }
+
+            // Running chat must NOT prematurely sync viewed state on open
+            coordinator.markConversationViewed("cid-running-no-server-view")
+            // Settled chat with isUnread=false but lastUserViewTime=null MUST sync to server
+            coordinator.markConversationViewed("cid-local-read-no-server-view")
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000L) { syncedSignal.await() }
+            }
+            assertEquals(1, syncedPaths.size)
+
+            // Re-opening at the exact same (updatedAt, stepCount) must NOT dispatch a duplicate RPC
+            coordinator.markConversationViewed("cid-local-read-no-server-view")
+            kotlinx.coroutines.yield()
+            assertEquals(1, syncedPaths.size)
+        } finally {
+            coordinator.close()
+        }
+    }
 }
 
