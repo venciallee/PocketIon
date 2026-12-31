@@ -2051,6 +2051,9 @@ extension AntigravitySessionStore {
             conversationModelConfigs.removeAll()
             availableAgents = ["Default"]
             hasLiveModelCatalog = false
+            hasFreshModelCatalogForSession = false
+            modelCatalogScopeKey = nil
+            lastModelCatalogSyncedAt = nil
             isRefreshingModels = false
             accountPlanDisplayName = nil
             isStarterOrFreeTier = false
@@ -3634,7 +3637,7 @@ extension AntigravitySessionStore {
             Task { [weak self] in
                 await self?.replayPendingOutbox()
                 _ = await self?.flushPendingMarkReadRecords()
-                if self?.hasLiveModelCatalog == false {
+                if self?.shouldRefreshModelCatalogOnReconnect() == true {
                     await self?.refreshModelCatalog()
                 }
                 if self?.userDisplayName == nil {
@@ -4310,12 +4313,41 @@ extension AntigravitySessionStore {
 
     /// Queries the connected `language_server` / `agy` daemon for live models, disabled/tier-locked models,
     /// dual-pool usage quota, custom agents, and Cloud GitHub repos (KMP-first when attached).
-    public func refreshModelCatalog(forceRefresh: Bool = false) async {
+    public static let modelCatalogSoftRefreshTTLSeconds: TimeInterval = 60.0
+
+    internal func currentModelCatalogScopeKey(preferCloud: Bool? = nil) -> String {
+        let isCloud = preferCloud ?? (selectedHostScope == .antigravityCloud || isCloudOnlyConnected)
+        let hostPart: String = isCloud
+            ? "cloud"
+            : (activeHost.instanceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "default"
+                : activeHost.instanceId.trimmingCharacters(in: .whitespacesAndNewlines))
+        let accountPart = preferencesStore.string(forKey: Self.userDisplayNameDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        return "\(accountPart.isEmpty ? "default" : accountPart)|\(hostPart)"
+    }
+
+    internal func shouldRefreshModelCatalogOnReconnect(now: Date = Date()) -> Bool {
+        guard hasLiveModelCatalog, hasFreshModelCatalogForSession else { return true }
+        if let modelCatalogScopeKey, modelCatalogScopeKey != currentModelCatalogScopeKey() {
+            return true
+        }
+        guard let syncedAt = lastModelCatalogSyncedAt else { return true }
+        let age = now.timeIntervalSince(syncedAt)
+        return age < 0 || age >= Self.modelCatalogSoftRefreshTTLSeconds
+    }
+
+    public func refreshModelCatalog(
+        forceRefresh: Bool = false,
+        userInitiated: Bool = false
+    ) async {
         guard kmpEngine != nil || rpcClient != nil else {
             if !isVerificationMode { setModelCatalogFailure(failureWithoutClient) }
             return
         }
-        if !forceRefresh && shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
+        let isInteractive = forceRefresh || userInitiated
+        if !isInteractive && shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
             return
         }
         let canQueryLocalHost = activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost
@@ -4324,8 +4356,9 @@ extension AntigravitySessionStore {
             && isCloudOnline
             && !isCloudReauthRequired
         let preferCloud = (selectedHostScope == .antigravityCloud || isCloudOnlyConnected)
-        if canQueryLocalHost || canQueryCloudDirect || forceRefresh {
-            let shouldShowSpinner = forceRefresh || !hasLiveModelCatalog
+        let scopeKey = currentModelCatalogScopeKey(preferCloud: preferCloud)
+        if canQueryLocalHost || canQueryCloudDirect || isInteractive {
+            let shouldShowSpinner = isInteractive || !hasLiveModelCatalog
             if shouldShowSpinner && !isRefreshingModels {
                 isRefreshingModels = true
             }
@@ -4337,7 +4370,11 @@ extension AntigravitySessionStore {
 
             var resolvedResult: AntigravityRPCClient.LiveModelCatalogResult? = nil
             if let engine = kmpEngine {
-                resolvedResult = await engine.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
+                resolvedResult = await engine.fetchModelCatalog(
+                    forceRefresh: forceRefresh,
+                    preferCloud: preferCloud,
+                    userInitiated: userInitiated
+                )
             }
             let needsFallback = resolvedResult == nil || resolvedResult?.isFromLiveServer == false
             let fallbackReason = Self.classifyKmpFallbackReason(
@@ -4349,7 +4386,11 @@ extension AntigravitySessionStore {
             if needsFallback,
                fallbackReason.allowsSwiftRpcFallback,
                let client = rpcClient {
-                let swiftResult = await client.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
+                let swiftResult = await client.fetchModelCatalog(
+                    forceRefresh: forceRefresh,
+                    preferCloud: preferCloud,
+                    userInitiated: userInitiated
+                )
                 if swiftResult.isFromLiveServer || resolvedResult == nil {
                     resolvedResult = swiftResult
                 }
@@ -4362,9 +4403,14 @@ extension AntigravitySessionStore {
                     }
                     await projectionStore.saveUsageQuota(quota)
                 }
-                applyModelCatalogResult(result)
+                let syncedAt = Date()
+                if result.isFromLiveServer {
+                    modelCatalogScopeKey = scopeKey
+                    lastModelCatalogSyncedAt = syncedAt
+                }
+                applyModelCatalogResult(result, markFreshForSession: result.isFromLiveServer)
                 if !isVerificationMode, result.isFromLiveServer, !result.models.isEmpty {
-                    await projectionStore.saveModelCatalog(result)
+                    await projectionStore.saveModelCatalog(result, scopeKey: scopeKey, syncedAt: syncedAt)
                 }
             }
             // Who left before the answer didn't get one, and that is no failure.
@@ -4387,7 +4433,10 @@ extension AntigravitySessionStore {
         if modelCatalogFailure != failure { modelCatalogFailure = failure }
     }
 
-    public func applyModelCatalogResult(_ result: AntigravityRPCClient.LiveModelCatalogResult) {
+    public func applyModelCatalogResult(
+        _ result: AntigravityRPCClient.LiveModelCatalogResult,
+        markFreshForSession: Bool = true
+    ) {
         if let quota = result.usageQuota, usageQuota != quota {
             usageQuota = quota
         }
@@ -4408,6 +4457,9 @@ extension AntigravitySessionStore {
         if result.isFromLiveServer {
             if !hasLiveModelCatalog {
                 hasLiveModelCatalog = true
+            }
+            if markFreshForSession && !hasFreshModelCatalogForSession {
+                hasFreshModelCatalogForSession = true
             }
             if isStarterOrFreeTier != result.isStarterOrFreeTier {
                 isStarterOrFreeTier = result.isStarterOrFreeTier

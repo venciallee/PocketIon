@@ -4447,7 +4447,9 @@ public actor AntigravityRPCClient {
 
     /// One of the methods that may have the list of models.
     private func askForModels(
-        _ method: String, _ body: [String: JSONValue]
+        _ method: String,
+        _ body: [String: JSONValue],
+        bypassMetadataShedding: Bool = false
     ) async -> Result<[String: JSONValue], any Error> {
         do {
             return .success(
@@ -4456,7 +4458,8 @@ public actor AntigravityRPCClient {
                     body: body,
                     allowCrossHostFailover: true,
                     timeoutInterval: 7.0,
-                    respectNegativeCache: false
+                    respectNegativeCache: false,
+                    bypassMetadataShedding: bypassMetadataShedding
                 )
             )
         } catch {
@@ -4474,8 +4477,10 @@ public actor AntigravityRPCClient {
 
     public func fetchModelCatalog(
         forceRefresh: Bool = false,
-        preferCloud: Bool = false
+        preferCloud: Bool = false,
+        userInitiated: Bool = false
     ) async -> LiveModelCatalogResult {
+        let isInteractive = forceRefresh || userInitiated
         if forceRefresh {
             self.cachedValidUpstreamModels = nil
             self.cachedDefaultUpstreamModel = nil
@@ -4487,13 +4492,14 @@ public actor AntigravityRPCClient {
         ]
 
         if preferCloud && channel == .cloudRelay {
-            async let cloudCatalogTask = fetchDirectCloudModelCatalog(forceRefresh: forceRefresh)
+            async let cloudCatalogTask = fetchDirectCloudModelCatalog(forceRefresh: isInteractive)
             async let quotaSummaryTask: [String: JSONValue]? = try? callUnaryJSON(
                 method: "RetrieveUserQuotaSummary",
                 body: quotaSummaryReq,
                 allowCrossHostFailover: true,
                 timeoutInterval: 7.0,
-                respectNegativeCache: !forceRefresh
+                respectNegativeCache: !isInteractive,
+                bypassMetadataShedding: isInteractive
             )
             let (cloudCatalog, quotaResp) = await (cloudCatalogTask, quotaSummaryTask)
             if let cloudCatalog {
@@ -4552,19 +4558,21 @@ public actor AntigravityRPCClient {
 
         // 1. Query `GetUserStatus`, `RetrieveUserQuotaSummary` (authoritative weekly + 5h dual-pool
         // quota with `forceRefresh` support), and `GetAllCustomAgentConfigs` IN PARALLEL.
-        async let statusTask = askForModels("GetUserStatus", cleanMetaReq)
+        async let statusTask = askForModels("GetUserStatus", cleanMetaReq, bypassMetadataShedding: isInteractive)
         async let quotaSummaryTask: [String: JSONValue]? = try? callUnaryJSON(
             method: "RetrieveUserQuotaSummary",
             body: quotaSummaryReq,
             allowCrossHostFailover: true,
             timeoutInterval: 7.0,
-            respectNegativeCache: !forceRefresh
+            respectNegativeCache: !isInteractive,
+            bypassMetadataShedding: isInteractive
         )
         async let agentsTask: [String: JSONValue]? = try? callUnaryJSON(
             method: "GetAllCustomAgentConfigs",
             body: [:],
             allowCrossHostFailover: true,
-            timeoutInterval: 5.0
+            timeoutInterval: 5.0,
+            bypassMetadataShedding: isInteractive
         )
 
         let (status, quotaSummaryResp, agentResp) = await (statusTask, quotaSummaryTask, agentsTask)
@@ -4592,20 +4600,24 @@ public actor AntigravityRPCClient {
         if userStatusSlice == nil || userStatusSlice?.models.isEmpty == true {
             var fetchedSlice: DecodedModelCatalogSlice? = nil
 
-            if let obj = answer(await askForModels("GetCascadeModelConfigData", cleanMetaReq)),
+            if let obj = answer(await askForModels("GetCascadeModelConfigData", cleanMetaReq, bypassMetadataShedding: isInteractive)),
                let slice = Self.parseClientModelConfigsResponse(obj, accountTier: accountTier), !slice.models.isEmpty {
                 fetchedSlice = slice
             }
 
             if fetchedSlice == nil,
-               let obj = answer(await askForModels("GetCascadeModelConfigs", refreshMetaReq)),
+               let obj = answer(await askForModels("GetCascadeModelConfigs", refreshMetaReq, bypassMetadataShedding: isInteractive)),
                let slice = Self.parseClientModelConfigsResponse(obj, accountTier: accountTier), !slice.models.isEmpty {
                 fetchedSlice = slice
             }
 
             if fetchedSlice == nil && (userStatusSlice?.models.isEmpty != false),
                let availWrapper = answer(
-                   await askForModels("GetAvailableModels", ["forceRefresh": .bool(forceRefresh)])
+                   await askForModels(
+                       "GetAvailableModels",
+                       ["forceRefresh": .bool(forceRefresh)],
+                       bypassMetadataShedding: isInteractive
+                   )
                ) {
                 let slice = Self.parseAvailableModelsResponse(availWrapper, accountTier: accountTier)
                 if !slice.models.isEmpty {

@@ -766,6 +766,11 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// (`GetUserStatus` / `GetCascadeModelConfigData` / `GetCascadeModelConfigs` / `GetAvailableModels` / Cloud `ListAvailableModels`).
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult?
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult?
+    func fetchModelCatalog(
+        forceRefresh: Bool,
+        preferCloud: Bool,
+        userInitiated: Bool
+    ) async -> AntigravityRPCClient.LiveModelCatalogResult?
 
     /// Checks for a newer PocketIon release via KMP (iTunes Lookup for App Store, GitHub Releases for TestFlight/dev).
     func checkForAppUpdate(
@@ -1357,6 +1362,13 @@ public extension AntigravityKmpEnginePort {
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
         await fetchModelCatalog(forceRefresh: forceRefresh)
+    }
+    func fetchModelCatalog(
+        forceRefresh: Bool,
+        preferCloud: Bool,
+        userInitiated: Bool
+    ) async -> AntigravityRPCClient.LiveModelCatalogResult? {
+        await fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
     }
     func checkForAppUpdate(
         currentVersion: String,

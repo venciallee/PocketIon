@@ -19326,7 +19326,9 @@ public class AntigravityKmpRpcClient(
     public suspend fun fetchModelCatalog(
         forceRefresh: Boolean = false,
         preferCloud: Boolean = false,
+        userInitiated: Boolean = false,
     ): LiveModelCatalogResult {
+        val isInteractive = forceRefresh || userInitiated
         if (forceRefresh) {
             stateMutex.withLock {
                 cachedValidUpstreamModels = null
@@ -19342,12 +19344,14 @@ public class AntigravityKmpRpcClient(
             body: JsonObject,
             respectNegativeCache: Boolean = false,
         ): JsonObject? = try {
-            callUnaryJson(
+            callUnaryJsonInternal(
                 method = method,
                 body = body,
                 allowCrossHostFailover = true,
                 respectNegativeCache = respectNegativeCache,
                 perCallTimeoutMs = 7_000L,
+                forceFreshRead = isInteractive,
+                bypassMetadataShedding = isInteractive,
             )
         } catch (e: CancellationException) {
             throw e
@@ -19363,13 +19367,13 @@ public class AntigravityKmpRpcClient(
 
         if (preferCloud && channel == RemoteConnectionChannel.CLOUD_RELAY) {
             val (cloudCatalog, quotaResp) = coroutineScope {
-                val cloudDeferred = async { fetchDirectCloudModelCatalog(forceRefresh = forceRefresh) }
+                val cloudDeferred = async { fetchDirectCloudModelCatalog(forceRefresh = isInteractive) }
                 val quotaDeferred = async {
                     if (currentActiveRelayInstance() != null || currentCachedRelayInstances().any { it.status.isReachable }) {
                         callCatalogRpc(
                             method = "RetrieveUserQuotaSummary",
                             body = quotaSummaryReq,
-                            respectNegativeCache = !forceRefresh,
+                            respectNegativeCache = !isInteractive,
                         )
                     } else {
                         null
@@ -19438,7 +19442,7 @@ public class AntigravityKmpRpcClient(
                 callCatalogRpc(
                     method = "RetrieveUserQuotaSummary",
                     body = quotaSummaryReq,
-                    respectNegativeCache = !forceRefresh,
+                    respectNegativeCache = !isInteractive,
                 )
             }
             val agentsDef = async {

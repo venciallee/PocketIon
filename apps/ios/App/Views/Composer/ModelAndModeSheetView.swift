@@ -76,7 +76,7 @@ public struct ModelAndModeSheetView: View {
                 // The sheet comes up first: a list that changes on the way makes it stutter.
                 do { try await Task.sleep(for: .seconds(PocketIonSpec.Wait.settle)) } catch { return }
             }
-            await store.refreshModelCatalog()
+            await store.refreshModelCatalog(userInitiated: true)
             revealExtraModelsIfSelected()
         }
         .accessibilityElement(children: .contain)
@@ -176,7 +176,7 @@ public struct ModelAndModeSheetView: View {
     private func openUsage() {
         path.append(.usage)
         if isLivePairedMode {
-            Task { await store.refreshModelCatalog() }
+            Task { await store.refreshModelCatalog(userInitiated: true) }
         }
     }
 
@@ -222,7 +222,7 @@ struct ModelListNote: View {
 
     /// Refresh was tapped. What went wrong is read aloud as well: the line can be far from the button.
     static func refresh(_ store: AntigravitySessionStore) async {
-        await store.refreshModelCatalog(forceRefresh: true)
+        await store.refreshModelCatalog(forceRefresh: true, userInitiated: true)
         guard store.modelCatalogFailure != nil, let note = note(store, store.appearancePreferences.language) else { return }
         AccessibilityNotification.Announcement(note.text).post()
     }

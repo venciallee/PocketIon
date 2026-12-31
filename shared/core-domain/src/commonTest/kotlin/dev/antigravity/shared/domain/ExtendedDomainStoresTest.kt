@@ -1517,8 +1517,11 @@ class ExtendedDomainStoresTest {
             isStarterOrFreeTier = true,
         )
 
-        store1.applyModelCatalog(starterCatalog)
+        store1.applyModelCatalog(starterCatalog, scopeKey = "user-a|host-1", syncedAtMs = 1_700_000_000_000L)
         assertTrue(store1.state.value.hasLiveModelCatalog)
+        assertTrue(store1.state.value.hasFreshModelCatalogForSession)
+        assertEquals("user-a|host-1", store1.state.value.modelCatalogScopeKey)
+        assertEquals(1_700_000_000_000L, store1.state.value.modelCatalogSyncedAtMs)
         assertEquals("Antigravity Starter", store1.state.value.accountPlanDisplayName)
         assertTrue(store1.state.value.isStarterOrFreeTier)
         assertEquals("MODEL_HYDROGEN_HIGH", store1.state.value.selectedModelId)
@@ -1541,17 +1544,25 @@ class ExtendedDomainStoresTest {
             store1.state.value.models.map { it.displayName },
         )
 
-        // Cold-start instance immediately hydrates persisted live Starter catalog
+        // Cold-start instance immediately hydrates persisted live Starter catalog for 0ms paint
+        // while keeping hasFreshModelCatalogForSession = false so reconnect refreshes live availability.
         val store2 = SettingsAndCustomizationStore(preferencesStore = prefs)
         assertTrue(store2.state.value.hasLiveModelCatalog)
+        assertFalse(store2.state.value.hasFreshModelCatalogForSession)
+        assertEquals("user-a|host-1", store2.state.value.modelCatalogScopeKey)
+        assertEquals(1_700_000_000_000L, store2.state.value.modelCatalogSyncedAtMs)
         assertEquals("Antigravity Starter", store2.state.value.accountPlanDisplayName)
         assertEquals("MODEL_HYDROGEN_HIGH", store2.state.value.selectedModelId)
         assertEquals(2, dev.antigravity.shared.model.CascadeModelConfig.disabledModels(store2.state.value.models).size)
 
-        // Sign-out clears persisted catalog and resets live flag
+        // Sign-out clears persisted catalog (v1 & v2) and resets live/freshness flags
         store2.resetModelCatalogForSignOut()
         assertFalse(store2.state.value.hasLiveModelCatalog)
+        assertFalse(store2.state.value.hasFreshModelCatalogForSession)
+        assertEquals(null, store2.state.value.modelCatalogScopeKey)
+        assertEquals(0L, store2.state.value.modelCatalogSyncedAtMs)
         assertEquals(null, prefs.getString(SettingsAndCustomizationStore.KEY_CACHED_MODEL_CATALOG))
+        assertEquals(null, prefs.getString(SettingsAndCustomizationStore.KEY_CACHED_MODEL_CATALOG_V2))
     }
 
     @Test

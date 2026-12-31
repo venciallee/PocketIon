@@ -24,6 +24,7 @@ import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.SkillRead
+import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.Throws
@@ -92,6 +94,9 @@ public data class SettingsState(
     public val appearance: AppAppearancePreferences = AppAppearancePreferences(),
     public val isRefreshingModels: Boolean = false,
     public val hasLiveModelCatalog: Boolean = false,
+    public val hasFreshModelCatalogForSession: Boolean = false,
+    public val modelCatalogScopeKey: String? = null,
+    public val modelCatalogSyncedAtMs: Long = 0L,
     public val accountPlanDisplayName: String? = null,
     public val isStarterOrFreeTier: Boolean = false,
     public val upgradeSubscriptionUri: String? = null,
@@ -245,8 +250,14 @@ public class SettingsAndCustomizationStore(
                 globalPermissionPreset = loadedLocalPreset,
             ),
         )
-        val hydratedState = if (loadedCatalog != null && loadedCatalog.models.isNotEmpty()) {
-            applyCatalogToState(prev = baseState, result = loadedCatalog)
+        val hydratedState = if (loadedCatalog != null && loadedCatalog.result.models.isNotEmpty()) {
+            applyCatalogToState(
+                prev = baseState,
+                result = loadedCatalog.result,
+                scopeKey = loadedCatalog.scopeKey.takeIf { it.isNotEmpty() },
+                syncedAtMs = loadedCatalog.fetchedAtMs,
+                markFreshForSession = false,
+            )
         } else {
             baseState
         }
@@ -259,12 +270,18 @@ public class SettingsAndCustomizationStore(
         client: AntigravityKmpRpcClient?,
         forceRefresh: Boolean = false,
         preferCloud: Boolean = false,
+        userInitiated: Boolean = false,
+        scopeKey: String? = null,
     ): LiveModelCatalogResult? {
         if (client == null) return null
         _state.update { it.copy(isRefreshingModels = true, lastCapabilityError = null) }
         return try {
-            val result = client.fetchModelCatalog(forceRefresh = forceRefresh, preferCloud = preferCloud)
-            applyModelCatalog(result)
+            val result = client.fetchModelCatalog(
+                forceRefresh = forceRefresh,
+                preferCloud = preferCloud,
+                userInitiated = userInitiated,
+            )
+            applyModelCatalog(result = result, scopeKey = scopeKey)
             result
         } catch (c: CancellationException) {
             throw c
@@ -275,10 +292,28 @@ public class SettingsAndCustomizationStore(
         }
     }
 
-    public fun applyModelCatalog(result: LiveModelCatalogResult) {
-        _state.update { prev -> applyCatalogToState(prev = prev, result = result) }
+    public fun applyModelCatalog(
+        result: LiveModelCatalogResult,
+        scopeKey: String? = null,
+        syncedAtMs: Long = currentTimeMillis(),
+    ) {
+        val cleanScope = scopeKey?.trim()?.takeIf { it.isNotEmpty() }
+        val effectiveSyncedAtMs = if (result.isFromLiveServer) syncedAtMs else _state.value.modelCatalogSyncedAtMs
+        _state.update { prev ->
+            applyCatalogToState(
+                prev = prev,
+                result = result,
+                scopeKey = cleanScope,
+                syncedAtMs = effectiveSyncedAtMs,
+                markFreshForSession = result.isFromLiveServer,
+            )
+        }
         if (result.isFromLiveServer && result.models.isNotEmpty()) {
-            persistModelCatalogIfEnabled(result)
+            persistModelCatalogIfEnabled(
+                result = result,
+                scopeKey = cleanScope.orEmpty(),
+                fetchedAtMs = effectiveSyncedAtMs,
+            )
         }
     }
 
@@ -292,6 +327,9 @@ public class SettingsAndCustomizationStore(
                 availableAgentPersonas = listOf("Default"),
                 isRefreshingModels = false,
                 hasLiveModelCatalog = false,
+                hasFreshModelCatalogForSession = false,
+                modelCatalogScopeKey = null,
+                modelCatalogSyncedAtMs = 0L,
                 accountPlanDisplayName = null,
                 isStarterOrFreeTier = false,
                 upgradeSubscriptionUri = null,
@@ -309,6 +347,7 @@ public class SettingsAndCustomizationStore(
         }
         if (persistPreferences) {
             preferencesStore.putString(KEY_CACHED_MODEL_CATALOG, null)
+            preferencesStore.putString(KEY_CACHED_MODEL_CATALOG_V2, null)
         }
     }
 
@@ -1370,10 +1409,20 @@ public class SettingsAndCustomizationStore(
         }
     }
 
-    private fun persistModelCatalogIfEnabled(result: LiveModelCatalogResult) {
+    private fun persistModelCatalogIfEnabled(
+        result: LiveModelCatalogResult,
+        scopeKey: String,
+        fetchedAtMs: Long,
+    ) {
         if (!persistPreferences) return
         runCatching {
-            preferencesStore.putString(KEY_CACHED_MODEL_CATALOG, persistenceJson.encodeToString(result))
+            val envelope = PersistedModelCatalogEnvelope(
+                result = result,
+                scopeKey = scopeKey,
+                fetchedAtMs = fetchedAtMs,
+            )
+            preferencesStore.putString(KEY_CACHED_MODEL_CATALOG_V2, persistenceJson.encodeToString(envelope))
+            preferencesStore.putString(KEY_CACHED_MODEL_CATALOG, null)
         }
     }
 
@@ -1392,12 +1441,20 @@ public class SettingsAndCustomizationStore(
         onCapabilityError(message)
     }
 
+    @Serializable
+    private data class PersistedModelCatalogEnvelope(
+        val result: LiveModelCatalogResult,
+        val scopeKey: String = "",
+        val fetchedAtMs: Long = 0L,
+    )
+
     public companion object {
         public const val KEY_APP_LANGUAGE: String = "antigravity.kmp.appLanguage.v1"
         public const val KEY_APPEARANCE_PREFERENCES: String = "antigravity.kmp.appearancePreferences.v1"
         public const val KEY_LOCAL_PERMISSION_PRESET: String = "antigravity.kmp.permissionPreset.local.v1"
         public const val KEY_REMOTE_PERMISSION_PRESET: String = "antigravity.kmp.permissionPreset.remote.v1"
         public const val KEY_CACHED_MODEL_CATALOG: String = "antigravity.kmp.cachedModelCatalog.v1"
+        public const val KEY_CACHED_MODEL_CATALOG_V2: String = "antigravity.kmp.cachedModelCatalog.v2"
 
         private val persistenceJson: Json = Json {
             ignoreUnknownKeys = true
@@ -1407,6 +1464,9 @@ public class SettingsAndCustomizationStore(
         private fun applyCatalogToState(
             prev: SettingsState,
             result: LiveModelCatalogResult,
+            scopeKey: String? = null,
+            syncedAtMs: Long = 0L,
+            markFreshForSession: Boolean = result.isFromLiveServer,
         ): SettingsState {
             // Never clobber a previously synced live account catalog with fallback defaults when offline
             if (!result.isFromLiveServer && prev.hasLiveModelCatalog) {
@@ -1459,6 +1519,13 @@ public class SettingsAndCustomizationStore(
                 availableAgentPersonas = result.customAgents.ifEmpty { prev.availableAgentPersonas },
                 isRefreshingModels = false,
                 hasLiveModelCatalog = prev.hasLiveModelCatalog || result.isFromLiveServer,
+                hasFreshModelCatalogForSession = if (markFreshForSession && result.isFromLiveServer) {
+                    true
+                } else {
+                    prev.hasFreshModelCatalogForSession
+                },
+                modelCatalogScopeKey = scopeKey ?: prev.modelCatalogScopeKey,
+                modelCatalogSyncedAtMs = if (syncedAtMs > 0L) syncedAtMs else prev.modelCatalogSyncedAtMs,
                 accountPlanDisplayName = result.accountPlanDisplayName ?: prev.accountPlanDisplayName,
                 isStarterOrFreeTier = if (result.isFromLiveServer) result.isStarterOrFreeTier else prev.isStarterOrFreeTier,
                 upgradeSubscriptionUri = result.upgradeSubscriptionUri ?: prev.upgradeSubscriptionUri,
@@ -1468,12 +1535,24 @@ public class SettingsAndCustomizationStore(
 
         private fun loadPersistedModelCatalog(
             preferencesStore: KeyValuePreferencesStore,
-        ): LiveModelCatalogResult? {
+        ): PersistedModelCatalogEnvelope? {
+            val v2Raw = preferencesStore.getString(KEY_CACHED_MODEL_CATALOG_V2)
+            if (!v2Raw.isNullOrBlank()) {
+                val decoded = runCatching {
+                    persistenceJson.decodeFromString<PersistedModelCatalogEnvelope>(v2Raw)
+                }.getOrNull()
+                if (decoded != null && decoded.result.models.isNotEmpty() && decoded.result.isFromLiveServer) {
+                    return decoded
+                }
+            }
+            // Legacy unscoped v1 fallback for 0ms paint; still treated as unfresh until live sync confirms.
             val rawJson = preferencesStore.getString(KEY_CACHED_MODEL_CATALOG) ?: return null
             if (rawJson.isBlank()) return null
             return runCatching {
                 persistenceJson.decodeFromString<LiveModelCatalogResult>(rawJson)
-            }.getOrNull()?.takeIf { it.models.isNotEmpty() && it.isFromLiveServer }
+            }.getOrNull()
+                ?.takeIf { it.models.isNotEmpty() && it.isFromLiveServer }
+                ?.let { PersistedModelCatalogEnvelope(result = it, scopeKey = "", fetchedAtMs = 0L) }
         }
 
         private fun loadPersistedLocalPermissionPreset(

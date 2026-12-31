@@ -2230,13 +2230,29 @@ final class AntigravityV233Tests: XCTestCase {
             isStarterOrFreeTier: tierInfo.isStarterOrFreeTier,
             upgradeSubscriptionUri: tierInfo.upgradeSubscriptionUri
         )
-        await projection.saveModelCatalog(catalogResult)
+        let syncedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        await projection.saveModelCatalog(catalogResult, scopeKey: "user-a|host-1", syncedAt: syncedAt)
+        let loadedEntry = await projection.loadModelCatalogEntry()
+        XCTAssertEqual(loadedEntry?.result.models.map(\.displayName), catalogResult.models.map(\.displayName))
+        XCTAssertEqual(loadedEntry?.result.accountPlanDisplayName, "Antigravity Starter")
+        XCTAssertEqual(loadedEntry?.scopeKey, "user-a|host-1")
+        XCTAssertEqual(loadedEntry?.syncedAt, syncedAt)
         let loaded = await projection.loadModelCatalog()
         XCTAssertEqual(loaded?.models.map(\.displayName), catalogResult.models.map(\.displayName))
         XCTAssertEqual(loaded?.accountPlanDisplayName, "Antigravity Starter")
         await projection.clearCachedProjections()
         let cleared = await projection.loadModelCatalog()
         XCTAssertNil(cleared)
+
+        // Legacy unscoped model_catalog.json still decodes for 0ms paint with nil scope/timestamp
+        let legacyData = try JSONEncoder().encode(catalogResult)
+        let legacyURL = tempDir.appendingPathComponent("model_catalog.json")
+        try legacyData.write(to: legacyURL, options: .atomic)
+        let legacyProjection = LocalProjectionStore(storageDirectory: tempDir)
+        let legacyEntry = await legacyProjection.loadModelCatalogEntry()
+        XCTAssertEqual(legacyEntry?.result.models.map(\.displayName), catalogResult.models.map(\.displayName))
+        XCTAssertNil(legacyEntry?.scopeKey)
+        XCTAssertNil(legacyEntry?.syncedAt)
     }
 
     @MainActor

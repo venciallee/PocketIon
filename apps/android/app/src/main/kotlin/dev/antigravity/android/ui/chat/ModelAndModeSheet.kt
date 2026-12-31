@@ -73,12 +73,12 @@ fun ModelAndModeSheetScreen(
 
     val hasComputer = connection.hasPairedBackend || connection.isConnected
     val refresh = remember(coordinator) { ModelListRefresh(coordinator) }
-    val refreshNow: () -> Unit = { scope.launch { refresh.run(isForced = true) } }
+    val refreshNow: () -> Unit = { scope.launch { refresh.run(isForced = true, userInitiated = true) } }
     LaunchedEffect(hasComputer, connection.isConnected, connection.isCloudOnline, connection.activeHost?.instanceId) {
         if (!hasComputer) return@LaunchedEffect
         // With a list to show, the new one waits until the sheet stands still.
         if (settings.hasLiveModelCatalog) delay(UeSpec.Wait.SETTLE)
-        refresh.run()
+        refresh.run(userInitiated = true)
     }
     val note = if (hasComputer) modelListNote(connection, health, settings, refresh.failure, lang) else null
 
@@ -133,7 +133,7 @@ fun ModelAndModeSheetScreen(
                 quota = settings.quota,
                 onOpen = {
                     showsUsage = true
-                    if (hasComputer) scope.launch { refresh.run() }
+                    if (hasComputer) scope.launch { refresh.run(userInitiated = true) }
                 },
             )
         }

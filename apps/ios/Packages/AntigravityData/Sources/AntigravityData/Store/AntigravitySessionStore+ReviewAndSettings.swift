@@ -1367,8 +1367,10 @@ extension AntigravitySessionStore {
             displayOptions = savedDisplayOptions
             kmpEngine?.setAutoPinOnMessage(savedDisplayOptions.autoPinOnMessage)
         }
-        if !isVerificationMode, let cachedCatalog = await projectionStore.loadModelCatalog(), !hasLiveModelCatalog {
-            applyModelCatalogResult(cachedCatalog)
+        if !isVerificationMode, let cachedEntry = await projectionStore.loadModelCatalogEntry(), !hasLiveModelCatalog {
+            modelCatalogScopeKey = cachedEntry.scopeKey
+            lastModelCatalogSyncedAt = cachedEntry.syncedAt
+            applyModelCatalogResult(cachedEntry.result, markFreshForSession: false)
         }
         if let quota = await projectionStore.loadUsageQuota() {
             usageQuota = quota

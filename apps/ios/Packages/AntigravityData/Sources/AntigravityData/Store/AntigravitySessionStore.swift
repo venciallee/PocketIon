@@ -643,6 +643,9 @@ public final class AntigravitySessionStore {
     public var availableAgents: [String]
     public var isRefreshingModels: Bool = false
     public var hasLiveModelCatalog: Bool = false
+    public var hasFreshModelCatalogForSession: Bool = false
+    public var modelCatalogScopeKey: String? = nil
+    public var lastModelCatalogSyncedAt: Date? = nil
     /// Why the last refresh of the models brought nothing. Stays until the next one has ended; the models stay too.
     public var modelCatalogFailure: SheetListFailure? = nil
     public var accountPlanDisplayName: String? = nil
