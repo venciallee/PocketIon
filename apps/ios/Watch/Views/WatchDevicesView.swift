@@ -69,7 +69,11 @@ public struct WatchDevicesView: View {
         })
         .onAppear {
             if link.isPhoneLevelBreak {
-                store.requestRefreshFromPhone(userInitiated: false, allowUnreachableProbe: true)
+                store.requestRefreshFromPhone(
+                    userInitiated: false,
+                    allowUnreachableProbe: true,
+                    ignoreProbeCooldown: true
+                )
             }
         }
     }

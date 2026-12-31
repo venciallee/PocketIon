@@ -360,6 +360,7 @@ public final class WatchApprovalNotificationState {
     public var statusMessage: String? = nil
     public var isAuthorizing: Bool = false
     public var resolvedOutcome: WatchApprovalResolutionOutcome? = nil
+    public var hasConfirmedDeliveryFailure: Bool = false
 
     public init(approval: WatchPendingApproval? = nil) {
         self.approval = approval
@@ -370,12 +371,23 @@ public final class WatchApprovalNotificationState {
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
+        let isActivated = (session.activationState == .activated)
+        if isActivated && session.isReachable {
+            hasConfirmedDeliveryFailure = false
+        }
         let latest = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
         if let latest, latest.language != language { language = latest.language }
         // The computer that asks need not be the chosen one.
         let host = latest?.devices.first { $0.name == approval?.hostName }
+        let isPhoneReachable = WatchSyncDeliveryPolicy.resolveNotificationPhoneReachable(
+            isActivated: isActivated,
+            sessionReachable: session.isReachable,
+            isCompanionAppInstalled: session.isCompanionAppInstalled,
+            needsUnlockAfterReboot: session.iOSDeviceNeedsUnlockAfterRebootForReachability,
+            hasConfirmedDeliveryFailure: hasConfirmedDeliveryFailure
+        )
         let link = WatchLinkState.resolve(
-            isPhoneReachable: session.isReachable,
+            isPhoneReachable: isPhoneReachable,
             phoneOnline: latest?.phoneOnline ?? true,
             hostOnline: host?.isOnline ?? latest?.activeDeviceOnline ?? true,
             hostName: host?.name ?? latest?.activeDeviceName ?? "",
@@ -585,7 +597,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 approvalScope: .once,
                 wristVerified: true
             ),
-            state.language
+            state
         )
         guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), approval, state) }
         WatchHaptics.success()
@@ -604,7 +616,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 stepIndex: approval.stepIndex,
                 approvalRequestId: approval.requestId
             ),
-            state.language
+            state
         )
         guard ack.accepted else { return refuse(ack.reason ?? PocketIonWords.notSent(state.language), approval, state) }
         finish(.denied, approval, state)
@@ -645,10 +657,18 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
             state.approval = parsed
             state.statusMessage = nil
             state.resolvedOutcome = nil
+            state.hasConfirmedDeliveryFailure = false
         }
         #if canImport(WatchConnectivity)
         if WCSession.isSupported(), WCSession.default.activationState != .activated {
             WCSession.default.activate()
+            Task { @MainActor [state] in
+                for _ in 0..<10 {
+                    if WCSession.default.activationState == .activated { break }
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                state.updateLink()
+            }
         }
         #endif
         state.updateLink()
@@ -656,8 +676,9 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
 
     private static func dispatchLiveApprovalCommand(
         _ command: WatchRemoteCommand,
-        _ language: AppLanguage
+        _ state: WatchApprovalNotificationState
     ) async -> WatchCommandAck {
+        let language = state.language
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported(),
               let data = WatchConnectivityCodec.encodeCommand(command) else {
@@ -671,21 +692,39 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 try? await Task.sleep(for: .milliseconds(120))
             }
         }
-        guard session.activationState == .activated, session.isReachable else {
+        guard session.activationState == .activated,
+              WatchSyncDeliveryPolicy.resolveNotificationPhoneReachable(
+                  isActivated: true,
+                  sessionReachable: session.isReachable,
+                  isCompanionAppInstalled: session.isCompanionAppInstalled,
+                  needsUnlockAfterReboot: session.iOSDeviceNeedsUnlockAfterRebootForReachability
+              ) else {
+            state.hasConfirmedDeliveryFailure = true
+            state.updateLink()
             return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
-        return await withCheckedContinuation { continuation in
+        let outcome: (ack: WatchCommandAck, transportSucceeded: Bool) = await withCheckedContinuation { continuation in
             session.sendMessageNonisolated(
                 payload,
                 replyHandler: { reply in
-                    continuation.resume(returning: WatchConnectivityCodec.decodeCommandAckPayload(reply))
+                    continuation.resume(returning: (WatchConnectivityCodec.decodeCommandAckPayload(reply), true))
                 },
                 errorHandler: { _ in
-                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: PocketIonWords.notSent(language)))
+                    let reason = WCSession.default.isReachable
+                        ? PocketIonWords.notSent(language)
+                        : PocketIonWords.needsIPhoneToApprove(language)
+                    continuation.resume(returning: (WatchCommandAck(accepted: false, reason: reason), false))
                 }
             )
         }
+        if outcome.transportSucceeded {
+            state.hasConfirmedDeliveryFailure = false
+        } else if !WCSession.default.isReachable {
+            state.hasConfirmedDeliveryFailure = true
+            state.updateLink()
+        }
+        return outcome.ack
         #else
         return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         #endif
