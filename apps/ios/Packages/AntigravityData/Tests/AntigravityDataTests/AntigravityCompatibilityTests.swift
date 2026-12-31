@@ -8279,6 +8279,151 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
     }
 
+    func testPendingSteerBadgeStepIdsClearsOnceConsumedOrIdle() {
+        let cid = "cas-steer-badge-lifecycle"
+        let user0 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 0,
+            type: .userInput,
+            status: .done,
+            userInput: "Diagnose typing lag"
+        )
+        let activeTool = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 1,
+            type: .runCommand,
+            status: .inProgress,
+            runCommand: RunCommandPayload(commandId: "c-steer", commandLine: "swift test", cwd: "~")
+        )
+        let optimisticSteer = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 2,
+            type: .userInput,
+            status: .done,
+            userInput: "Check TextKit 2 too",
+            deliveryStrategy: .nextInvocation,
+            isOptimisticLocal: true
+        )
+
+        // 1. Optimistic mid-turn steer at tail while running -> badge shown
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, activeTool, optimisticSteer],
+                isSessionStreaming: true
+            ),
+            [optimisticSteer.id]
+        )
+
+        // 2. Confirmed steer at tail (plus housekeeping CHECKPOINT) while still streaming -> badge stays until agent step arrives
+        var confirmedSteer = optimisticSteer
+        confirmedSteer.isOptimisticLocal = false
+        let checkpoint = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 3,
+            type: .checkpoint,
+            status: .done
+        )
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, activeTool, confirmedSteer, checkpoint],
+                isSessionStreaming: true
+            ),
+            [confirmedSteer.id]
+        )
+
+        // 3. Consecutive steers + trailing queued outbox bubble while still streaming -> both steers stay pending
+        let secondSteer = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 3,
+            type: .userInput,
+            status: .done,
+            userInput: "And Compose",
+            deliveryStrategy: .nextInvocation,
+            isOptimisticLocal: true
+        )
+        let queuedFollowUp = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 4,
+            type: .userInput,
+            status: .pending,
+            userInput: "Run release check after",
+            isQueuedInOutbox: true
+        )
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, activeTool, confirmedSteer, secondSteer, queuedFollowUp],
+                isSessionStreaming: true
+            ),
+            [confirmedSteer.id, secondSteer.id]
+        )
+
+        // 4. Agent emits a subsequent step (tool or reply) -> badge clears even if session is still streaming
+        let nextReply = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 4,
+            type: .plannerResponse,
+            status: .inProgress,
+            plannerResponse: PlannerResponsePayload(response: "Checking TextKit 2 now...")
+        )
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, activeTool, confirmedSteer, nextReply],
+                isSessionStreaming: true
+            ),
+            []
+        )
+
+        // 5. Session finishes or stops (`isSessionStreaming == false`) -> committed steer badge clears
+        var doneTool = activeTool
+        doneTool.status = .done
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, doneTool, confirmedSteer],
+                isSessionStreaming: false
+            ),
+            []
+        )
+
+        // 6. Unconfirmed optimistic/server-pending steer while paused on WAITING approval -> stays visible
+        var waitingTool = activeTool
+        waitingTool.status = .waiting
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, waitingTool, optimisticSteer],
+                isSessionStreaming: false
+            ),
+            [optimisticSteer.id]
+        )
+
+        // 7. Normal non-steer user turn after an earlier steer supersedes it
+        let normalFollowUp = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 3,
+            type: .userInput,
+            status: .done,
+            userInput: "New turn",
+            deliveryStrategy: .unspecified
+        )
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, activeTool, confirmedSteer, normalFollowUp],
+                isSessionStreaming: true
+            ),
+            []
+        )
+
+        // 8. Failed or cancelled steer never shows badge
+        var failedSteer = optimisticSteer
+        failedSteer.status = .error
+        XCTAssertEqual(
+            CascadeStep.pendingSteerBadgeStepIds(
+                in: [user0, activeTool, failedSteer],
+                isSessionStreaming: true
+            ),
+            []
+        )
+    }
+
     @MainActor
     func testActiveTurnStartedAtFocusFilesChangedAndOutcomeMetadata() async throws {
         let host = RemoteHostInstance(

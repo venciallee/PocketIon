@@ -2762,6 +2762,41 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         return !steps[(lastUserIdx + 1)...].contains { !$0.isInternalHousekeepingStep }
     }
 
+    /// Returns the step IDs of mid-turn steered (`NEXT_INVOCATION`) user messages that are still
+    /// waiting for the agent's next step and should display the transient `Steered · Next step`
+    /// badge.
+    ///
+    /// Once any subsequent non-housekeeping agent/tool/reply step (or normal non-steer user turn)
+    /// appears after a steered step, or once the session finishes/stops streaming for an already
+    /// server-committed steer (`!isOptimisticLocal`), the badge clears automatically while keeping
+    /// `step.deliveryStrategy` intact for internal revert and waiting-gate checks.
+    public static func pendingSteerBadgeStepIds(
+        in steps: [CascadeStep],
+        isSessionStreaming: Bool
+    ) -> Set<String> {
+        guard !steps.isEmpty else { return [] }
+        var pendingIds: Set<String> = []
+        for step in steps.reversed() {
+            if step.isInternalHousekeepingStep { continue }
+            if step.type == .userInput {
+                if step.isQueuedInOutbox { continue }
+                if step.deliveryStrategy == .nextInvocation {
+                    let isFailedOrCancelled = step.status == .error || step.status == .cancelled
+                    if !isFailedOrCancelled && (isSessionStreaming || step.isOptimisticLocal) {
+                        pendingIds.insert(step.id)
+                    }
+                    continue
+                }
+                // Any normal delivered user turn supersedes earlier steers.
+                break
+            }
+            // Any non-housekeeping agent/tool/reply/error step means earlier steers have already
+            // reached the next step and been consumed.
+            break
+        }
+        return pendingIds
+    }
+
     /// Returns `true` only when `errorStepIndex` is the latest renderable non-housekeeping step
     /// in `steps` and represents an error step — i.e., this error actually terminated the active
     /// turn. Earlier, superseded, or auto-retried errors (such as `API error (attempt 1)` followed

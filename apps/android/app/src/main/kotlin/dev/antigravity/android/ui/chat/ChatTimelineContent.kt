@@ -374,6 +374,12 @@ internal fun ChatTimelineListContent(
             isSessionStreaming = isCascadeStreamingForDisplay,
         )
     }
+    val pendingSteerBadgeStepIds = remember(projectionVersionKey, isCascadeStreamingForDisplay) {
+        CascadeStep.pendingSteerBadgeStepIds(
+            steps = chatState.activeSteps,
+            isSessionStreaming = isCascadeStreamingForDisplay,
+        )
+    }
     val latestAssistantReplyStepId = remember(projectionVersionKey) {
         chatState.activeSteps.lastOrNull {
             (it.type == CortexStepType.PLANNER_RESPONSE || it.type == CortexStepType.NOTIFY_USER) &&
@@ -857,6 +863,7 @@ internal fun ChatTimelineListContent(
                                 lastUserStepIndex = lastUserStepIndex,
                                 latestConversationalStepIndex = latestConversationalStepIndex,
                                 assistantFooterEligibleStepIds = assistantFooterEligibleStepIds,
+                                pendingSteerBadgeStepIds = pendingSteerBadgeStepIds,
                                 latestAssistantReplyStepId = latestAssistantReplyStepId,
                                 terminalErrorStepIndex = terminalErrorStepIndex,
                                 supersededWaitingStepIds = supersededWaitingStepIds,

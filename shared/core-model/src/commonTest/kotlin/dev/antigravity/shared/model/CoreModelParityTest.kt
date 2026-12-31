@@ -1399,6 +1399,147 @@ class CoreModelParityTest {
     }
 
     @Test
+    fun testPendingSteerBadgeStepIdsClearsOnceConsumedOrIdle() {
+        val cid = "cas-steer-badge-lifecycle"
+        val user0 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 0,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Diagnose typing lag",
+        )
+        val activeTool = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 1,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.IN_PROGRESS,
+            runCommand = RunCommandPayload(commandId = "c-steer", commandLine = "./gradlew test", cwd = "~"),
+        )
+        val optimisticSteer = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 2,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Check TextKit 2 too",
+            deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+            isOptimisticLocal = true,
+        )
+
+        // 1. Optimistic mid-turn steer at tail while running -> badge shown
+        assertEquals(
+            setOf(optimisticSteer.id),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool, optimisticSteer),
+                isSessionStreaming = true,
+            ),
+        )
+
+        // 2. Confirmed steer at tail (plus housekeeping CHECKPOINT) while still streaming -> badge stays until agent step arrives
+        val confirmedSteer = optimisticSteer.copy(isOptimisticLocal = false)
+        val checkpoint = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 3,
+            type = CortexStepType.CHECKPOINT,
+            status = CortexStepStatus.DONE,
+        )
+        assertEquals(
+            setOf(confirmedSteer.id),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool, confirmedSteer, checkpoint),
+                isSessionStreaming = true,
+            ),
+        )
+
+        // 3. Consecutive steers + trailing queued outbox bubble while still streaming -> both steers stay pending
+        val secondSteer = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 3,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "And Compose",
+            deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION,
+            isOptimisticLocal = true,
+        )
+        val queuedFollowUp = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 4,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.PENDING,
+            userInput = "Run release check after",
+            isQueuedInOutbox = true,
+        )
+        assertEquals(
+            setOf(confirmedSteer.id, secondSteer.id),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool, confirmedSteer, secondSteer, queuedFollowUp),
+                isSessionStreaming = true,
+            ),
+        )
+
+        // 4. Agent emits a subsequent step (tool or reply) -> badge clears even if session is still streaming
+        val nextReply = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 4,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.IN_PROGRESS,
+            plannerResponse = PlannerResponsePayload(response = "Checking TextKit 2 now..."),
+        )
+        assertEquals(
+            emptySet(),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool, confirmedSteer, nextReply),
+                isSessionStreaming = true,
+            ),
+        )
+
+        // 5. Session finishes or stops (`isSessionStreaming == false`) -> committed steer badge clears
+        assertEquals(
+            emptySet(),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool.copy(status = CortexStepStatus.DONE), confirmedSteer),
+                isSessionStreaming = false,
+            ),
+        )
+
+        // 6. Unconfirmed optimistic/server-pending steer while paused on WAITING approval -> stays visible
+        val waitingTool = activeTool.copy(status = CortexStepStatus.WAITING)
+        assertEquals(
+            setOf(optimisticSteer.id),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, waitingTool, optimisticSteer),
+                isSessionStreaming = false,
+            ),
+        )
+
+        // 7. Normal non-steer user turn after an earlier steer supersedes it
+        val normalFollowUp = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 3,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "New turn",
+            deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
+        )
+        assertEquals(
+            emptySet(),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool, confirmedSteer, normalFollowUp),
+                isSessionStreaming = true,
+            ),
+        )
+
+        // 8. Failed or cancelled steer never shows badge
+        val failedSteer = optimisticSteer.copy(status = CortexStepStatus.ERROR)
+        assertEquals(
+            emptySet(),
+            CascadeStep.pendingSteerBadgeStepIds(
+                steps = listOf(user0, activeTool, failedSteer),
+                isSessionStreaming = true,
+            ),
+        )
+    }
+
+    @Test
     fun testSidebarTaskStatusHelperCountsOnlyActiveRunningConversations() {
         val summaries = listOf(
             CascadeSummary(
