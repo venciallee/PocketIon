@@ -1451,14 +1451,8 @@ public object UeWords {
     public fun microphoneUnavailable(language: AppLanguage): String = language.t("The microphone is temporarily unavailable. Retry in a moment.", "麦克风暂不可用，请稍后重试。")
     /** In Settings, when this app is behind the computer. Not: 更新 App */
     public fun updateApp(language: AppLanguage): String = language.t("Update app", "更新应用")
-    /** Quotes a passage from a reply above the composer. Not: Quote in reply · 引用回复 */
+    /** Quotes a reply above the composer. Not: Quote in reply · 引用回复 */
     public fun quote(language: AppLanguage): String = language.t("Quote", "引用")
-    /** Quotes the text selected in the reply. Not: Quote highlighted text */
-    public fun quoteSelection(language: AppLanguage): String = language.t("Quote selection", "引用所选")
-    /** Quotes the whole reply when nothing is selected. Not: Quote full reply */
-    public fun quoteAll(language: AppLanguage): String = language.t("Quote all", "引用全文")
-    /** Hint under the title while picking a passage from a reply. Not: Drag to select */
-    public fun selectTextToQuote(language: AppLanguage): String = language.t("Select text to quote", "划选要引用的文本")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")

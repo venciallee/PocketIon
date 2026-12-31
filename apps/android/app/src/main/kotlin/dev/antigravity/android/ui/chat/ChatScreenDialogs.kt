@@ -301,26 +301,6 @@ internal fun ChatLongTextOverlays(
             },
         )
     }
-    dialogState.pendingQuoteReplyText?.let { replyText ->
-        ReplyQuoteSheet(
-            replyText = replyText,
-            onQuote = { passage ->
-                val cleaned = passage.trim()
-                if (cleaned.isNotEmpty()) {
-                    val existing = coordinator.workspaceStore.state.value.attachedComposerChips
-                    if (existing.none { it.isReplyQuote && it.decodedReplyQuote() == cleaned }) {
-                        val chip = ComposerAttachmentChip.replyQuote(
-                            id = "quote-${java.util.UUID.randomUUID().toString().lowercase()}",
-                            text = cleaned,
-                        )
-                        coordinator.workspaceStore.addComposerChip(chip)
-                    }
-                }
-                dialogState.pendingQuoteReplyText = null
-            },
-            onDismiss = { dialogState.pendingQuoteReplyText = null },
-        )
-    }
 }
 
 @Composable
