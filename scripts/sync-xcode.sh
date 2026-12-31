@@ -143,11 +143,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ "$WITH_WATCH" -eq 1 && "$RELEASE_KMP" -eq 1 ]]; then
-  echo "[!] --with-watch cannot be combined with --release-kmp (Release archives must not embed PocketIonWatch until the watch app ships)." >&2
-  exit 2
-fi
-
 detect_stale_pbxproj() {
   local pbx_path="$1"
   python3 - "$pbx_path" <<'PY'
@@ -1116,16 +1111,16 @@ assert "PrivacyInfo.xcprivacy" in txt, "PrivacyInfo.xcprivacy resource missing"
 assert "ITSAppUsesNonExemptEncryption: false" in txt, "ITSAppUsesNonExemptEncryption missing"
 PY
 
-  # 3c. Local --with-watch spec rewriting embeds PocketIonWatch into PocketIon.dependencies (and composes with --swift-only)
+  # 3c. PocketIonWatch is embedded by default and --with-watch stays idempotent across default/release/swift-only specs
   write_watch_embedded_spec "$ROOT_DIR/project.yml" "$tmp_dir/project.with-watch.yml"
   write_watch_embedded_spec "$tmp_dir/project.with-watch.yml" "$tmp_dir/project.with-watch-idempotent.yml"
   write_watch_embedded_spec "$tmp_dir/project.swift-only.yml" "$tmp_dir/project.swift-only-watch.yml"
-  python3 - "$tmp_dir/project.with-watch.yml" "$tmp_dir/project.with-watch-idempotent.yml" "$tmp_dir/project.swift-only-watch.yml" <<'PY'
+  python3 - "$tmp_dir/project.with-watch.yml" "$tmp_dir/project.with-watch-idempotent.yml" "$tmp_dir/project.swift-only-watch.yml" "$tmp_dir/project.release-kmp.yml" <<'PY'
 import re
 import sys
 from pathlib import Path
 
-for label, path in (("default", sys.argv[1]), ("idempotent", sys.argv[2]), ("swift-only", sys.argv[3])):
+for label, path in (("default", sys.argv[1]), ("idempotent", sys.argv[2]), ("swift-only", sys.argv[3]), ("release-kmp", sys.argv[4])):
     txt = Path(path).read_text(encoding="utf-8")
     m = re.search(r"^  PocketIon:\n(.*?)(?=^  \S|\Z)", txt, re.M | re.S)
     assert m, f"{label}: missing PocketIon target block"
@@ -1135,10 +1130,6 @@ for label, path in (("default", sys.argv[1]), ("idempotent", sys.argv[2]), ("swi
     if label == "swift-only":
         assert "AntigravityShared.xcframework" not in txt, "swift-only+watch must still strip XCFramework"
 PY
-  if bash "$ROOT_DIR/scripts/sync-xcode.sh" --release-kmp --with-watch >/dev/null 2>&1; then
-    echo "[FAIL] --release-kmp --with-watch must be rejected" >&2
-    exit 1
-  fi
 
   # 4. KMP freshness detection: missing -> fresh -> stale
   local fake_repo="$tmp_dir/repo"

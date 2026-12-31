@@ -127,7 +127,7 @@ struct WatchTranscriptProjector {
                 return false
             }
             guard !alreadyInSent else { return nil }
-            let text = trimmedText ?? FailedSendSnapshot.filesOnlyPrompt(item.attachments)
+            let text = trimmedText ?? PersistedFailedSendRecord.filesOnlyPrompt(item.attachments)
             let isCut = text.count > limit
             let isLong = text.count > Self.shortReply || text.contains("\n")
             return WatchChatBubbleItem(
