@@ -53,6 +53,41 @@ final class ComposerModelChipTests: XCTestCase {
         )
     }
 
+    func testPlaceholderHidesDuringIMEMarkedTextComposition() {
+        // Empty input with no IME composition shows placeholder.
+        XCTAssertTrue(
+            ComposerModelChipFormatting.shouldShowPlaceholder(
+                isDraftEmpty: true,
+                hasMarkedText: false,
+                isVoiceActive: false
+            )
+        )
+        // Active IME pre-edit (e.g. Chinese Pinyin markedTextRange) must hide placeholder even while draft is still empty.
+        XCTAssertFalse(
+            ComposerModelChipFormatting.shouldShowPlaceholder(
+                isDraftEmpty: true,
+                hasMarkedText: true,
+                isVoiceActive: false
+            )
+        )
+        // Committed draft hides placeholder even after marked text clears.
+        XCTAssertFalse(
+            ComposerModelChipFormatting.shouldShowPlaceholder(
+                isDraftEmpty: false,
+                hasMarkedText: false,
+                isVoiceActive: false
+            )
+        )
+        // Active voice dictation always hides placeholder.
+        XCTAssertFalse(
+            ComposerModelChipFormatting.shouldShowPlaceholder(
+                isDraftEmpty: true,
+                hasMarkedText: false,
+                isVoiceActive: true
+            )
+        )
+    }
+
     func testModelChipFormattingAndAccessibilityLabel() {
         let neon = CascadeModelConfig(
             modelId: "MODEL_GOOGLE_GEMINI_4_NEON",

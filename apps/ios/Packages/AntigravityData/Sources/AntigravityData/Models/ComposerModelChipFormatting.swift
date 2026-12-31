@@ -28,6 +28,16 @@ public enum ComposerModelChipFormatting {
         return !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Returns `true` only when the composer input has neither committed draft content nor active IME
+    /// marked text (e.g. Chinese Pinyin pre-edit composition) and voice dictation is inactive.
+    public static func shouldShowPlaceholder(
+        isDraftEmpty: Bool,
+        hasMarkedText: Bool,
+        isVoiceActive: Bool
+    ) -> Bool {
+        isDraftEmpty && !hasMarkedText && !isVoiceActive
+    }
+
     /// Formats a model configuration into a truncatable model name and non-truncating effort label.
     public static func formatParts(
         for config: CascadeModelConfig,

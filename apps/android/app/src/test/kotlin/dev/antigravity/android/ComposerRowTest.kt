@@ -385,6 +385,21 @@ class ComposerRowTest {
     }
 
     @Test
+    fun `placeholder hides immediately while typing and returns when cleared`() {
+        open(verify = EsddVerifySceneCase.AGENTS_HOME).workspaceStore.clearComposerChips()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ask anything, @ files, / actions", useUnmergedTree = true).assertExists()
+
+        home.write("为sha")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ask anything, @ files, / actions", useUnmergedTree = true).assertDoesNotExist()
+
+        home.write("")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ask anything, @ files, / actions", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
     fun `a refused message is back in the box and can be sent`() {
         val coordinator = openIdleConversation(refusingComputer())
         try {

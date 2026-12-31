@@ -3,7 +3,7 @@
 # PocketIon — Build, Sign & Install on Physical iPhone + Start Live Bridge
 # Usage on your Mac (with iPhone connected via USB or same Wi-Fi):
 #   bash scripts/install-on-iphone.sh
-#   bash scripts/install-on-iphone.sh --with-watch   # Embed PocketIonWatch.app inside PocketIon.app/Watch (required for WCSession pairing)
+#   bash scripts/install-on-iphone.sh --with-watch   # Embed & install matching PocketIonWatch.app inside PocketIon.app/Watch (required for WCSession pairing)
 # Optional overrides:
 #   TEAM_ID=ABCDE12345 BUNDLE_PREFIX=com.thousandtimes.pocketion bash scripts/install-on-iphone.sh
 # ==============================================================================
@@ -20,7 +20,7 @@ for arg in "$@"; do
     --with-bridge) WITH_BRIDGE=1 ;;
     --with-watch)
       WITH_WATCH=1
-      SYNC_ARGS+=("$arg")
+      SYNC_ARGS+=("--with-watch")
       ;;
     --swift-only|--rebuild-kmp|--clean|--require-kmp) SYNC_ARGS+=("$arg") ;;
   esac
@@ -782,18 +782,78 @@ rm -f "$SETTINGS_JSON_FILE"
 
 ACTUAL_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" 2>/dev/null || echo "${BUNDLE_PREFIX}")"
 echo "[+] Built app bundle  : ${APP_PATH} (${ACTUAL_BUNDLE_ID})"
-if [[ "$WITH_WATCH" -eq 1 ]]; then
-  if [[ -d "$APP_PATH/Watch/PocketIonWatch.app" ]]; then
-    echo "[+] Embedded Watch app: ${APP_PATH}/Watch/PocketIonWatch.app"
-  else
-    echo "[!] Warning: --with-watch was set, but ${APP_PATH}/Watch/PocketIonWatch.app was not found in the built bundle." >&2
-  fi
-fi
 echo "[*] Installing PocketIon.app onto ${DEVICE_NAME}..."
 xcrun devicectl device install app --device "$CORE_DEVICE_ID" "$APP_PATH"
 if ! xcrun devicectl device process launch --device "$CORE_DEVICE_ID" "$ACTUAL_BUNDLE_ID" >/dev/null 2>&1; then
   echo "[!] Installed on ${DEVICE_NAME}! If launch was blocked by iOS first-time signing trust:"
   echo "    On iPhone, open Settings > General > VPN & Device Management -> trust your Apple ID certificate, then tap PocketIon."
+fi
+
+if [[ "$WITH_WATCH" -eq 1 ]]; then
+  WATCH_APP_PATH="$APP_PATH/Watch/PocketIonWatch.app"
+  if [[ -d "$WATCH_APP_PATH" ]]; then
+    WATCH_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WATCH_APP_PATH/Info.plist" 2>/dev/null || echo "unknown")"
+    WATCH_COMPANION_ID="$(/usr/libexec/PlistBuddy -c "Print :WKCompanionAppBundleIdentifier" "$WATCH_APP_PATH/Info.plist" 2>/dev/null || echo "unknown")"
+    echo "[+] Embedded Watch app: ${WATCH_APP_PATH} (${WATCH_BUNDLE_ID}, companion=${WATCH_COMPANION_ID})"
+    if [[ "$WATCH_COMPANION_ID" != "$ACTUAL_BUNDLE_ID" ]]; then
+      echo "[!] Warning: Watch WKCompanionAppBundleIdentifier (${WATCH_COMPANION_ID}) != iPhone bundle (${ACTUAL_BUNDLE_ID}); WatchConnectivity will not pair." >&2
+    fi
+    WATCH_DEVICE_LINE="$(python3 - "$IPHONE_INFO_FILE" "$SIM_LIST_FILE" <<'PY'
+import json
+import sys
+
+devicectl_path, simctl_path = sys.argv[1], sys.argv[2]
+sim_udids = set()
+try:
+    sim_data = json.load(open(simctl_path, "r", encoding="utf-8"))
+    for runtime_devs in (sim_data.get("devices") or {}).values():
+        for sdev in runtime_devs or []:
+            u = str(sdev.get("udid") or "").strip().lower()
+            if u:
+                sim_udids.add(u)
+except Exception:
+    pass
+
+try:
+    data = json.load(open(devicectl_path, "r", encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+
+for dev in data.get("result", {}).get("devices", []):
+    hw = dev.get("hardwareProperties") or {}
+    conn = dev.get("connectionProperties") or {}
+    props = dev.get("deviceProperties") or {}
+    platform = str(hw.get("platform") or "")
+    reality = str(hw.get("reality") or "").strip().lower()
+    udid = str(hw.get("udid") or dev.get("identifier") or "").strip()
+    core_id = str(dev.get("identifier") or udid).strip()
+    pairing = str(conn.get("pairingState") or "").strip().lower()
+    tunnel = str(conn.get("tunnelState") or "").strip().lower()
+    name = str(props.get("name") or "Apple Watch").strip()
+    if reality and reality != "physical":
+        continue
+    if udid.lower() in sim_udids or core_id.lower() in sim_udids:
+        continue
+    if platform == "watchOS" and pairing == "paired" and tunnel not in ("unavailable", ""):
+        print(f"{core_id}|{name}")
+        sys.exit(0)
+PY
+)"
+    if [[ -n "$WATCH_DEVICE_LINE" ]]; then
+      IFS='|' read -r WATCH_CORE_ID WATCH_DEVICE_NAME <<< "$WATCH_DEVICE_LINE"
+      echo "[*] Installing embedded PocketIonWatch.app onto ${WATCH_DEVICE_NAME}..."
+      if xcrun devicectl device install app --device "$WATCH_CORE_ID" "$WATCH_APP_PATH"; then
+        echo "[+] PocketIonWatch.app installed on ${WATCH_DEVICE_NAME} (paired with ${ACTUAL_BUNDLE_ID})."
+      else
+        echo "[!] Direct Watch install failed; open the Apple Watch app on iPhone -> PocketIon -> Install to sync the embedded Watch app."
+      fi
+    else
+      echo "[i] No paired physical Apple Watch reachable via devicectl right now."
+      echo "    PocketIonWatch.app is embedded inside PocketIon.app; open the Watch app on iPhone to install it on Apple Watch."
+    fi
+  else
+    echo "[!] --with-watch was set, but ${WATCH_APP_PATH} was not found inside PocketIon.app." >&2
+  fi
 fi
 
 echo ""

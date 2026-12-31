@@ -13,9 +13,13 @@ public enum WatchForegroundPolling: Equatable, Sendable {
     /// How often to look whether a request is due.
     public static let tick: TimeInterval = 4
 
-    public init(openChatStatus: WatchSessionStatus?, hasActiveWork: Bool, hasSyncedFromPhone: Bool = true) {
+    public init(
+        openChatStatus: WatchSessionStatus?,
+        hasActiveWork: Bool,
+        hasSyncedFromPhone: Bool = true
+    ) {
         if !hasSyncedFromPhone {
-            self = .active
+            self = .runningChat
             return
         }
         switch openChatStatus {
