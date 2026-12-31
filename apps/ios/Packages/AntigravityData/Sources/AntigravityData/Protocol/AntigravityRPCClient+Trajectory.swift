@@ -7251,8 +7251,8 @@ extension AntigravityRPCClient {
                             attachments: attachments,
                             modelId: nil,
                             isModelAlias: false,
-                            deliveryStrategy: 0,
-                            clientMessageId: nil,
+                            deliveryStrategy: deliveryStrategy == .whenIdle ? deliveryStrategy.protoInt : 0,
+                            clientMessageId: resolvedClientMessageId,
                             includeConfigOverrides: false
                         )
                         var stopCandidateLoop = false

@@ -241,4 +241,52 @@ class PendingAgentMessagesProtocolTest {
         assertEquals("srv-msg-77", json["messageId"]?.jsonPrimitive?.content)
         assertEquals("cas-desktop-1", json["recipient"]?.jsonPrimitive?.content)
     }
+
+    @Test
+    fun whenIdleSendNeverStripsDeliveryStrategyOnUnknownFieldOrInvalidEnum() = runTest {
+        val capturedBodies = mutableListOf<String>()
+        val engine = MockEngine { req ->
+            capturedBodies.add(req.body.toByteArray().decodeToString())
+            respond(
+                content = """{"code":"invalid_argument","message":"proto: unknown field \"deliveryStrategy\""}""",
+                status = HttpStatusCode.BadRequest,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }
+        val host = RemoteHostInstance(
+            instanceId = "lan-legacy-host",
+            hostname = "LegacyWorkstation",
+            endpointUrl = "http://127.0.0.1:42102",
+            channel = RemoteConnectionChannel.DIRECT_HOST,
+        )
+        val client = AntigravityKmpRpcClient(
+            host = host,
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+
+        val firstAttempt = runCatching {
+            client.sendUserCascadeMessage(
+                cascadeId = "cas-legacy-1",
+                message = "Queue me safely",
+                deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE,
+                clientMessageId = "msg-queued-legacy-1",
+            )
+        }
+        assertTrue(firstAttempt.isFailure, "WHEN_IDLE send must fail instead of retrying without deliveryStrategy")
+        assertEquals(1, capturedBodies.size, "Must NOT retry SendUserCascadeMessage with stripped deliveryStrategy")
+        assertTrue(capturedBodies[0].contains("MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE"))
+
+        // Subsequent WHEN_IDLE call must fast-fail from capability profile without hitting the wire.
+        val secondAttempt = runCatching {
+            client.sendUserCascadeMessage(
+                cascadeId = "cas-legacy-1",
+                message = "Queue me safely again",
+                deliveryStrategy = MessageDeliveryStrategy.WHEN_IDLE,
+                clientMessageId = "msg-queued-legacy-2",
+            )
+        }
+        assertTrue(secondAttempt.isFailure)
+        assertEquals(1, capturedBodies.size, "Subsequent WHEN_IDLE must fast-fail once deliveryStrategy is known unsupported")
+    }
 }

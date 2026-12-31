@@ -1037,10 +1037,24 @@ public final class AntigravitySessionStore {
     internal var hasDeferredQueueFlushWhileEditing: Bool = false
     internal var preEditQueuedComposerDraft: ComposerDraft? = nil
     internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
+    internal struct PendingDeletedQueuedEntry: Equatable, Sendable {
+        var localId: String
+        var serverMessageId: String?
+        var clientMessageId: String?
+        var normalizedText: String
+        var attachmentCount: Int
+        var createdAt: Date
+        var seenOnServer: Bool
+        var deleteInFlightServerIds: Set<String>
+        var allowTextFallback: Bool
+    }
+
     @ObservationIgnored internal var serverPendingSteersByCascadeId: [String: [PendingAgentMessage]] = [:]
     @ObservationIgnored internal var inFlightServerQueueIds: Set<String> = []
-    @ObservationIgnored internal var pendingDeletedServerQueueIds: Set<String> = []
-    @ObservationIgnored internal var pendingDeletedClientQueueIds: Set<String> = []
+    @ObservationIgnored internal var inFlightServerQueueTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var pendingDeletedQueuedByCascadeId: [String: [PendingDeletedQueuedEntry]] = [:]
+    @ObservationIgnored internal var orphanQueueReapTasksByCascadeId: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var pendingDeletedQueuedTtlSeconds: TimeInterval = 90.0
     @ObservationIgnored internal var heldForEditServerQueueIdsByCascadeId: [String: Set<String>] = [:]
     @ObservationIgnored internal var queueServerMutationTaskByCascadeId: [String: Task<Void, Never>] = [:]
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
@@ -3997,14 +4011,13 @@ public final class AntigravitySessionStore {
 
         let hadPendingOptimistic = hasPendingOptimisticUserTurn(for: cid)
         if update.hasPendingAgentMessagesUpdate {
-            let serverSteers = update.pendingAgentMessages.filter(\.isSteerNextInvocation)
-            let serverQueued = update.pendingAgentMessages.filter(\.isQueuedWhenIdle)
+            let visiblePending = reconcilePendingAgentMessages(for: cid, serverMessages: update.pendingAgentMessages)
+            let serverSteers = visiblePending.filter(\.isSteerNextInvocation)
             if serverSteers.isEmpty {
                 serverPendingSteersByCascadeId.removeValue(forKey: cid)
             } else {
                 serverPendingSteersByCascadeId[cid] = serverSteers
             }
-            reconcileServerPendingQueuedMessages(for: cid, serverQueued: serverQueued)
         }
         let incomingSteps = update.steps
         let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)

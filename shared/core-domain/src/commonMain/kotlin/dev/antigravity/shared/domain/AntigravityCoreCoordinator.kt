@@ -319,13 +319,27 @@ public class AntigravityCoreCoordinator(
     internal var cookieExpiryLeadTimeMs: Long = DEFAULT_COOKIE_EXPIRY_LEAD_TIME_MS
     internal var proactiveExpiryRetryCooldownMs: Long = DEFAULT_EXPIRY_RETRY_COOLDOWN_MS
     private var streamErrorProbeJob: Job? = null
+    private data class PendingDeletedQueuedEntry(
+        val localId: String,
+        val serverMessageId: String? = null,
+        val clientMessageId: String? = null,
+        val normalizedText: String = "",
+        val attachmentCount: Int = 0,
+        val createdAtMs: Long = currentTimeMillis(),
+        val seenOnServer: Boolean = !serverMessageId.isNullOrBlank(),
+        val deleteInFlightServerIds: Set<String> = emptySet(),
+        val allowTextFallback: Boolean = serverMessageId.isNullOrBlank(),
+    )
+
     private val unsentTombstoneDismissJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
     private val inFlightServerQueueIds = MutableStateFlow<Set<String>>(emptySet())
-    private val pendingDeletedServerQueueIds = MutableStateFlow<Set<String>>(emptySet())
-    private val pendingDeletedClientQueueIds = MutableStateFlow<Set<String>>(emptySet())
+    private val inFlightServerQueueJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val pendingDeletedQueuedByCascadeId = MutableStateFlow<Map<String, List<PendingDeletedQueuedEntry>>>(emptyMap())
+    private val orphanQueueReapJobsByCascadeId = MutableStateFlow<Map<String, Job>>(emptyMap())
     private val heldForEditServerQueueIdsByCascadeId = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val queueServerMutationMutex = Mutex()
     private val persistQueuedMessagesMutex = Mutex()
+    internal var pendingDeletedQueuedTtlMs: Long = 90_000L
     public var unsentTombstoneAutoDismissDelayMs: Long = DEFAULT_UNSENT_TOMBSTONE_TTL_MS
     internal var outboxBackoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS
         set(value) {
@@ -7121,7 +7135,8 @@ public class AntigravityCoreCoordinator(
                                 it.status == CortexStepStatus.BLOCKED
                         }
                         val hasSubagentWaitingNow = !chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].isNullOrEmpty()
-                        val hasServerQueuedNow = orchestrationStore.queuedMessagesFor(cascadeId).any { it.isServerBacked }
+                        val hasServerQueuedNow = orchestrationStore.queuedMessagesFor(cascadeId).any { it.isServerBacked } ||
+                            hasPendingDeletedQueuedItems(cascadeId)
                         val hasUnseenServerSteps = summary.stepCount > coveredExtentNow
                         val isSettledIdleLargeRelayChat = knownStepsNow >= CLOUD_RELAY_IDLE_STREAM_DEFER_MIN_STEPS &&
                             existingStepsNow.isNotEmpty() &&
@@ -7217,17 +7232,18 @@ public class AntigravityCoreCoordinator(
                                             )
                                         }
                                         var pendingAgentMessagesChanged = false
+                                        var filteredPendingForEmit = update.pendingAgentMessages
                                         if (update.hasPendingAgentMessagesUpdate) {
-                                            val serverSteers = update.pendingAgentMessages.filter { it.isSteerNextInvocation }
-                                            val serverQueued = update.pendingAgentMessages.filter { it.isQueuedWhenIdle }
-                                            val steersChanged = chatStore.applyServerPendingSteerMessages(cascadeId, serverSteers)
-                                            val queuedChanged = reconcileServerQueuedMessagesFromStream(
+                                            val reconciled = reconcilePendingAgentMessagesFromStream(
                                                 cascadeId = cascadeId,
-                                                serverQueued = serverQueued,
+                                                serverMessages = update.pendingAgentMessages,
                                                 isCloud = resolvedIsCloud,
                                                 instanceUuidOverride = targetUuid,
                                             )
-                                            pendingAgentMessagesChanged = steersChanged || queuedChanged
+                                            filteredPendingForEmit = reconciled.visibleMessages
+                                            val serverSteers = reconciled.visibleMessages.filter { it.isSteerNextInvocation }
+                                            val steersChanged = chatStore.applyServerPendingSteerMessages(cascadeId, serverSteers)
+                                            pendingAgentMessagesChanged = steersChanged || reconciled.queuedChanged
                                         }
                                         val effectiveSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                                             .ifEmpty { update.steps }
@@ -7257,9 +7273,13 @@ public class AntigravityCoreCoordinator(
                                                 totalLength = maxOf(update.totalLength ?: 0, effectiveExtent),
                                                 isSnapshotComplete = update.isSnapshotComplete && !chatStore.hasPendingOptimisticUserTurn(cascadeId),
                                                 pendingWaitingSteps = currentSubagentWaitings,
+                                                pendingAgentMessages = filteredPendingForEmit,
                                             )
-                                        } else if (update.pendingWaitingSteps != currentSubagentWaitings) {
-                                            update.copy(pendingWaitingSteps = currentSubagentWaitings)
+                                        } else if (update.pendingWaitingSteps != currentSubagentWaitings || filteredPendingForEmit != update.pendingAgentMessages) {
+                                            update.copy(
+                                                pendingWaitingSteps = currentSubagentWaitings,
+                                                pendingAgentMessages = filteredPendingForEmit,
+                                            )
                                         } else {
                                             update
                                         }
@@ -9646,6 +9666,9 @@ public class AntigravityCoreCoordinator(
             draftParts = draftParts,
         )
         if (enqueued != null) {
+            if (effectiveCid.isNotBlank()) {
+                disarmTextFallbackPendingDeletes(cascadeId = effectiveCid, normalizedText = enqueued.text.trim())
+            }
             notifyUserTaskDispatched()
             persistQueuedMessagesAsync()
             // Queued from the composer as it came back, the refused message is in the queue and no longer failed.
@@ -9674,12 +9697,20 @@ public class AntigravityCoreCoordinator(
     ) {
         val existing = orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
+        val wasInFlight = id in inFlightServerQueueIds.value
+        val becomesEmpty = existing != null && newText.trim().isEmpty() && existing.attachments.isEmpty()
+        if (becomesEmpty) {
+            cancelInFlightServerQueueSend(id)
+        }
         orchestrationStore.updateQueuedMessage(id = id, newText = newText, draftParts = draftParts)
         persistQueuedMessagesAsync()
-        if (existing != null && targetCid.isNotBlank() && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
-            if (newText.trim().isEmpty() && existing.attachments.isEmpty()) {
-                suppressAndDeleteServerQueuedItem(existing, targetCid)
-            } else {
+        if (existing != null && targetCid.isNotBlank()) {
+            if (becomesEmpty) {
+                if (existing.isServerBacked || wasInFlight) {
+                    suppressAndDeleteServerQueuedItem(existing, targetCid)
+                }
+            } else if ((existing.isServerBacked || wasInFlight) && shouldSyncQueuedMessageToServer(targetCid)) {
+                disarmTextFallbackPendingDeletes(cascadeId = targetCid, normalizedText = newText.trim())
                 syncServerQueueSuffixAsync(cascadeId = targetCid, startingAtLocalId = id)
             }
         }
@@ -9712,11 +9743,13 @@ public class AntigravityCoreCoordinator(
         val existing = orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
         val wasEditing = orchestrationStore.state.value.editingQueuedMessageId == id
+        val wasInFlight = id in inFlightServerQueueIds.value
         val heldForCascade = if (targetCid.isNotBlank()) heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty() else emptySet()
         val wasHeld = id in heldForCascade
+        cancelInFlightServerQueueSend(id)
         orchestrationStore.removeQueuedMessage(id = id)
         persistQueuedMessagesAsync()
-        if (existing != null && targetCid.isNotBlank() && !wasHeld && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
+        if (existing != null && targetCid.isNotBlank() && !wasHeld && (existing.isServerBacked || wasInFlight)) {
             suppressAndDeleteServerQueuedItem(existing, targetCid)
         }
         if (targetCid.isNotBlank() && (wasEditing || wasHeld)) {
@@ -9753,6 +9786,7 @@ public class AntigravityCoreCoordinator(
         val targetId = id ?: orchestrationStore.state.value.editingQueuedMessageId
         val existing = targetId?.let { tid -> orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == tid } }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
+        val wasInFlight = targetId != null && targetId in inFlightServerQueueIds.value
         val heldForCascade = if (targetCid.isNotBlank()) heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty() else emptySet()
         val outcome = orchestrationStore.commitEditingQueuedMessage(
             newText = newText,
@@ -9766,9 +9800,10 @@ public class AntigravityCoreCoordinator(
         persistQueuedMessagesAsync()
         when (outcome) {
             is QueuedMessageEditOutcome.Unsent -> {
+                if (targetId != null) cancelInFlightServerQueueSend(targetId)
                 scheduleUnsentTombstoneAutoDismiss(outcome.tombstone.id)
                 val wasHeld = existing != null && existing.id in heldForCascade
-                if (existing != null && targetCid.isNotBlank() && !wasHeld && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
+                if (existing != null && targetCid.isNotBlank() && !wasHeld && (existing.isServerBacked || wasInFlight)) {
                     suppressAndDeleteServerQueuedItem(existing, targetCid)
                 }
                 val remainingHeld = if (existing != null) heldForCascade - existing.id else heldForCascade
@@ -9780,9 +9815,11 @@ public class AntigravityCoreCoordinator(
                 val shouldSync = existing != null && targetCid.isNotBlank() && (
                     existing.id in heldForCascade ||
                         heldForCascade.isNotEmpty() ||
-                        shouldSyncQueuedMessageMutationToServer(existing, targetCid)
+                        existing.isServerBacked ||
+                        wasInFlight
                     ) && shouldSyncQueuedMessageToServer(targetCid)
                 if (shouldSync) {
+                    disarmTextFallbackPendingDeletes(cascadeId = targetCid, normalizedText = outcome.item.text.trim())
                     syncServerQueueSuffixAsync(
                         cascadeId = targetCid,
                         startingAtLocalId = outcome.item.id,
@@ -9819,13 +9856,15 @@ public class AntigravityCoreCoordinator(
         val existing = orchestrationStore.state.value.queuedMessages.firstOrNull { it.id == id }
         val targetCid = existing?.cascadeId?.ifBlank { chatStore.state.value.activeCascadeId }.orEmpty()
         val wasEditing = orchestrationStore.state.value.editingQueuedMessageId == id
+        val wasInFlight = id in inFlightServerQueueIds.value
         val heldForCascade = if (targetCid.isNotBlank()) heldForEditServerQueueIdsByCascadeId.value[targetCid].orEmpty() else emptySet()
         val wasHeld = id in heldForCascade
+        cancelInFlightServerQueueSend(id)
         val tombstone = orchestrationStore.unsendQueuedMessage(id = id)
         if (tombstone != null) {
             persistQueuedMessagesAsync()
             scheduleUnsentTombstoneAutoDismiss(tombstone.id)
-            if (existing != null && targetCid.isNotBlank() && !wasHeld && shouldSyncQueuedMessageMutationToServer(existing, targetCid)) {
+            if (existing != null && targetCid.isNotBlank() && !wasHeld && (existing.isServerBacked || wasInFlight)) {
                 suppressAndDeleteServerQueuedItem(existing, targetCid)
             }
             if (targetCid.isNotBlank() && (wasEditing || wasHeld)) {
@@ -9842,6 +9881,171 @@ public class AntigravityCoreCoordinator(
     private fun clearHeldForEditQueueIds(cascadeId: String) {
         heldForEditServerQueueIdsByCascadeId.update { prev ->
             if (cascadeId !in prev) prev else prev - cascadeId
+        }
+    }
+
+    private fun hasPendingDeletedQueuedItems(cascadeId: String): Boolean =
+        !pendingDeletedQueuedByCascadeId.value[cascadeId].isNullOrEmpty()
+
+    private fun cancelInFlightServerQueueSend(localId: String) {
+        val job = inFlightServerQueueJobs.value[localId]
+        if (job != null) {
+            inFlightServerQueueJobs.update { it - localId }
+            job.cancel()
+        }
+    }
+
+    private fun disarmTextFallbackPendingDeletes(cascadeId: String, normalizedText: String) {
+        if (cascadeId.isBlank()) return
+        pendingDeletedQueuedByCascadeId.update { prev ->
+            val list = prev[cascadeId] ?: return@update prev
+            var changed = false
+            val updated = list.map { entry ->
+                if (entry.allowTextFallback && (normalizedText.isEmpty() || entry.normalizedText == normalizedText)) {
+                    changed = true
+                    entry.copy(allowTextFallback = false)
+                } else {
+                    entry
+                }
+            }
+            if (!changed) prev else prev + (cascadeId to updated)
+        }
+    }
+
+    private fun recordPendingDeletedQueuedEntry(
+        cascadeId: String,
+        localId: String,
+        serverMessageId: String?,
+        clientMessageId: String?,
+        normalizedText: String,
+        attachmentCount: Int,
+        allowTextFallback: Boolean,
+        markDeleteInFlight: Boolean = false,
+    ) {
+        if (cascadeId.isBlank()) return
+        val srvId = serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        val cliId = clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (srvId == null && cliId == null && !allowTextFallback) return
+        val nowMs = currentTimeMillis()
+        pendingDeletedQueuedByCascadeId.update { prev ->
+            val existingList = prev[cascadeId].orEmpty()
+            val matchIdx = existingList.indexOfFirst { entry ->
+                (srvId != null && entry.serverMessageId == srvId) ||
+                    (cliId != null && entry.clientMessageId == cliId) ||
+                    (localId.isNotBlank() && entry.localId == localId)
+            }
+            val inFlightSet = if (markDeleteInFlight && srvId != null) setOf(srvId) else emptySet()
+            val updated = if (matchIdx >= 0) {
+                val cur = existingList[matchIdx]
+                val merged = cur.copy(
+                    serverMessageId = srvId ?: cur.serverMessageId,
+                    clientMessageId = cliId ?: cur.clientMessageId,
+                    normalizedText = normalizedText.ifBlank { cur.normalizedText },
+                    attachmentCount = maxOf(attachmentCount, cur.attachmentCount),
+                    createdAtMs = nowMs,
+                    seenOnServer = cur.seenOnServer || srvId != null,
+                    deleteInFlightServerIds = cur.deleteInFlightServerIds + inFlightSet,
+                    allowTextFallback = (cur.allowTextFallback || allowTextFallback) && (srvId ?: cur.serverMessageId) == null,
+                )
+                existingList.toMutableList().apply { this[matchIdx] = merged }
+            } else {
+                existingList + PendingDeletedQueuedEntry(
+                    localId = localId,
+                    serverMessageId = srvId,
+                    clientMessageId = cliId,
+                    normalizedText = normalizedText,
+                    attachmentCount = attachmentCount,
+                    createdAtMs = nowMs,
+                    seenOnServer = srvId != null,
+                    deleteInFlightServerIds = inFlightSet,
+                    allowTextFallback = allowTextFallback && srvId == null,
+                )
+            }
+            prev + (cascadeId to updated)
+        }
+    }
+
+    private fun removePendingDeletedQueuedEntry(
+        cascadeId: String,
+        localId: String,
+        serverMessageId: String?,
+        clientMessageId: String?,
+    ) {
+        if (cascadeId.isBlank()) return
+        val srvId = serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        val cliId = clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        pendingDeletedQueuedByCascadeId.update { prev ->
+            val list = prev[cascadeId] ?: return@update prev
+            val filtered = list.filterNot { entry ->
+                (localId.isNotBlank() && entry.localId == localId) ||
+                    (srvId != null && entry.serverMessageId == srvId) ||
+                    (cliId != null && entry.clientMessageId == cliId)
+            }
+            if (filtered.isEmpty()) prev - cascadeId else prev + (cascadeId to filtered)
+        }
+    }
+
+    private fun clearDeleteInFlightServerId(cascadeId: String, serverMessageId: String) {
+        pendingDeletedQueuedByCascadeId.update { prev ->
+            val list = prev[cascadeId] ?: return@update prev
+            var changed = false
+            val updated = list.map { entry ->
+                if (serverMessageId in entry.deleteInFlightServerIds) {
+                    changed = true
+                    entry.copy(deleteInFlightServerIds = entry.deleteInFlightServerIds - serverMessageId)
+                } else {
+                    entry
+                }
+            }
+            if (!changed) prev else prev + (cascadeId to updated)
+        }
+    }
+
+    private fun deleteServerQueuedMessageWithRetryAsync(
+        cascadeId: String,
+        serverMessageId: String,
+        isCloudOverride: Boolean? = null,
+        instanceUuidOverride: String? = null,
+    ) {
+        val cleanCid = cascadeId.trim()
+        val cleanSrvId = serverMessageId.trim()
+        if (cleanCid.isEmpty() || cleanSrvId.isEmpty()) return
+        scope.launch(workDispatcher) {
+            val delaysMs = longArrayOf(0L, 400L, 1_200L)
+            var succeeded = false
+            var lastError: Throwable? = null
+            for (delayMs in delaysMs) {
+                if (delayMs > 0L) delay(delayMs)
+                try {
+                    val summary = routingSummary(cleanCid)
+                    val resolvedCloud = isCloudOverride ?: isSummaryCloudRuntime(cleanCid, summary)
+                    val ok = deleteServerAgentMessage(
+                        cascadeId = cleanCid,
+                        messageId = cleanSrvId,
+                        isCloud = resolvedCloud,
+                        instanceUuidOverride = instanceUuidOverride ?: summary?.originInstanceUuid,
+                    )
+                    if (ok) {
+                        succeeded = true
+                        break
+                    }
+                } catch (c: CancellationException) {
+                    clearDeleteInFlightServerId(cleanCid, cleanSrvId)
+                    throw c
+                } catch (e: Throwable) {
+                    lastError = e
+                    val isPermanent = e is AntigravityRpcError.HttpError &&
+                        (e.statusCode == 404 || e.statusCode == 501 || ProtocolCompatibilityEngine.isMethodUnimplementedError(e))
+                    if (isPermanent) {
+                        if (e.statusCode == 404) succeeded = true
+                        break
+                    }
+                }
+            }
+            if (!succeeded) {
+                clearDeleteInFlightServerId(cleanCid, cleanSrvId)
+                connectionStore.recordDiagnosticEvent("delete-queued-message-failed", lastError?.message ?: "unknown")
+            }
         }
     }
 
@@ -9867,15 +10071,22 @@ public class AntigravityCoreCoordinator(
         }
         val serverIdsToDelete = mutableListOf<String>()
         for (entry in serverBackedSuffix) {
+            cancelInFlightServerQueueSend(entry.id)
             val srvId = entry.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
             val cliId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
             if (srvId != null) {
-                pendingDeletedServerQueueIds.update { it + srvId }
                 serverIdsToDelete.add(srvId)
             }
-            if (cliId != null) {
-                pendingDeletedClientQueueIds.update { it + cliId }
-            }
+            recordPendingDeletedQueuedEntry(
+                cascadeId = cascadeId,
+                localId = entry.id,
+                serverMessageId = srvId,
+                clientMessageId = cliId,
+                normalizedText = entry.text.trim(),
+                attachmentCount = entry.attachments.size,
+                allowTextFallback = srvId == null,
+                markDeleteInFlight = srvId != null,
+            )
             orchestrationStore.markQueuedMessageLocalFallback(localId = entry.id)
         }
         persistQueuedMessagesAsync()
@@ -9885,13 +10096,16 @@ public class AntigravityCoreCoordinator(
                 val summary = routingSummary(cascadeId)
                 val resolvedCloud = isSummaryCloudRuntime(cascadeId, summary)
                 for (srvId in serverIdsToDelete) {
-                    runCatching {
+                    val ok = runCatching {
                         deleteServerAgentMessage(
                             cascadeId = cascadeId,
                             messageId = srvId,
                             isCloud = resolvedCloud,
                             instanceUuidOverride = summary?.originInstanceUuid,
                         )
+                    }.getOrDefault(false)
+                    if (!ok) {
+                        clearDeleteInFlightServerId(cascadeId, srvId)
                     }
                 }
             }
@@ -9904,6 +10118,11 @@ public class AntigravityCoreCoordinator(
     ) {
         if (heldIds.isEmpty()) return
         val itemsForCascade = orchestrationStore.queuedMessagesFor(cascadeId)
+        for (item in itemsForCascade) {
+            if (item.id in heldIds) {
+                disarmTextFallbackPendingDeletes(cascadeId = cascadeId, normalizedText = item.text.trim())
+            }
+        }
         val firstHeldIdx = itemsForCascade.indexOfFirst { it.id in heldIds }
         if (firstHeldIdx < 0) return
         syncServerQueueSuffixAsync(
@@ -9946,18 +10165,12 @@ public class AntigravityCoreCoordinator(
         return true
     }
 
-    private fun shouldSyncQueuedMessageMutationToServer(
-        item: QueuedMessageItem,
-        cascadeId: String,
-    ): Boolean = (item.isServerBacked || item.id in inFlightServerQueueIds.value) &&
-        shouldSyncQueuedMessageToServer(cascadeId)
-
     private fun dispatchServerQueuedMessageAsync(
         item: QueuedMessageItem,
         cascadeId: String,
     ) {
         inFlightServerQueueIds.update { it + item.id }
-        scope.launch(workDispatcher) {
+        val job = scope.launch(workDispatcher) {
             try {
                 val summary = routingSummary(cascadeId)
                 val resolvedCloud = isSummaryCloudRuntime(cascadeId, summary)
@@ -9977,8 +10190,24 @@ public class AntigravityCoreCoordinator(
                         orchestrationStore.markQueuedMessageDispatchedToServer(localId = item.id)
                         persistQueuedMessagesAsync()
                     } else {
-                        item.clientMessageId?.takeIf { it.isNotBlank() }?.let { cid ->
-                            pendingDeletedClientQueueIds.update { it + cid }
+                        recordPendingDeletedQueuedEntry(
+                            cascadeId = cascadeId,
+                            localId = item.id,
+                            serverMessageId = item.serverMessageId,
+                            clientMessageId = item.clientMessageId,
+                            normalizedText = item.text.trim(),
+                            attachmentCount = item.attachments.size,
+                            allowTextFallback = true,
+                        )
+                        if (activeLiveChatStreamCascadeId != cascadeId) {
+                            reapOrphanedServerQueuedMessagesAsync(
+                                cascadeId = cascadeId,
+                                clientMessageId = item.clientMessageId,
+                                normalizedText = item.text.trim(),
+                                attachmentCount = item.attachments.size,
+                                isCloud = resolvedCloud,
+                                instanceUuidOverride = summary?.originInstanceUuid,
+                            )
                         }
                     }
                 } else {
@@ -9988,12 +10217,18 @@ public class AntigravityCoreCoordinator(
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                orchestrationStore.markQueuedMessageLocalFallback(localId = item.id)
-                persistQueuedMessagesAsync()
+                if (orchestrationStore.state.value.queuedMessages.any { it.id == item.id }) {
+                    orchestrationStore.markQueuedMessageLocalFallback(localId = item.id)
+                    persistQueuedMessagesAsync()
+                }
             } finally {
                 inFlightServerQueueIds.update { it - item.id }
+                inFlightServerQueueJobs.update { prev ->
+                    if (prev[item.id] === coroutineContext[Job]) prev - item.id else prev
+                }
             }
         }
+        inFlightServerQueueJobs.update { it + (item.id to job) }
     }
 
     private fun suppressAndDeleteServerQueuedItem(
@@ -10002,29 +10237,32 @@ public class AntigravityCoreCoordinator(
     ) {
         val srvId = item.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
         val cliId = item.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
-        if (srvId != null) {
-            pendingDeletedServerQueueIds.update { it + srvId }
-        }
-        if (cliId != null) {
-            pendingDeletedClientQueueIds.update { it + cliId }
-        }
-        if (srvId != null) {
-            scope.launch(workDispatcher) {
-                try {
-                    val summary = routingSummary(cascadeId)
-                    val resolvedCloud = isSummaryCloudRuntime(cascadeId, summary)
-                    deleteServerAgentMessage(
-                        cascadeId = cascadeId,
-                        messageId = srvId,
-                        isCloud = resolvedCloud,
-                        instanceUuidOverride = summary?.originInstanceUuid,
-                    )
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (e: Throwable) {
-                    connectionStore.recordDiagnosticEvent("delete-queued-message-failed", e.message ?: "unknown")
-                }
-            }
+        val canSyncNow = shouldSyncQueuedMessageToServer(cascadeId)
+        recordPendingDeletedQueuedEntry(
+            cascadeId = cascadeId,
+            localId = item.id,
+            serverMessageId = srvId,
+            clientMessageId = cliId,
+            normalizedText = item.text.trim(),
+            attachmentCount = item.attachments.size,
+            allowTextFallback = srvId == null,
+            markDeleteInFlight = srvId != null && canSyncNow,
+        )
+        if (srvId != null && canSyncNow) {
+            deleteServerQueuedMessageWithRetryAsync(
+                cascadeId = cascadeId,
+                serverMessageId = srvId,
+            )
+        } else if (srvId == null && item.dispatchedToServer && canSyncNow && activeLiveChatStreamCascadeId != cascadeId) {
+            val summary = routingSummary(cascadeId)
+            reapOrphanedServerQueuedMessagesAsync(
+                cascadeId = cascadeId,
+                clientMessageId = cliId,
+                normalizedText = item.text.trim(),
+                attachmentCount = item.attachments.size,
+                isCloud = isSummaryCloudRuntime(cascadeId, summary),
+                instanceUuidOverride = summary?.originInstanceUuid,
+            )
         }
     }
 
@@ -10051,15 +10289,22 @@ public class AntigravityCoreCoordinator(
                     val resolvedCloud = isSummaryCloudRuntime(cascadeId, summary)
                     val oldServerIdsToDelete = mutableListOf<String>()
                     for (entry in suffix) {
+                        cancelInFlightServerQueueSend(entry.id)
                         val oldServerId = entry.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
                         val oldClientId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
                         val newClientId = "msg-queued-${entry.id}-r${currentTimeMillis()}"
                         inFlightServerQueueIds.update { it + entry.id }
-                        if (oldServerId != null) {
-                            pendingDeletedServerQueueIds.update { it + oldServerId }
-                        }
-                        if (oldClientId != null) {
-                            pendingDeletedClientQueueIds.update { it + oldClientId }
+                        if (oldServerId != null || oldClientId != null) {
+                            recordPendingDeletedQueuedEntry(
+                                cascadeId = cascadeId,
+                                localId = "replaced-${entry.id}-${oldServerId ?: oldClientId}",
+                                serverMessageId = oldServerId,
+                                clientMessageId = oldClientId,
+                                normalizedText = entry.text.trim(),
+                                attachmentCount = entry.attachments.size,
+                                allowTextFallback = false,
+                                markDeleteInFlight = oldServerId != null,
+                            )
                         }
                         // Update local clientMessageId BEFORE sending so any live StreamAgentStateUpdates
                         // echo arriving before the unary HTTP response reconciles in place without duplicates.
@@ -10106,13 +10351,16 @@ public class AntigravityCoreCoordinator(
                     }
                     persistQueuedMessagesAsync()
                     for (oldServerId in oldServerIdsToDelete) {
-                        runCatching {
+                        val ok = runCatching {
                             deleteServerAgentMessage(
                                 cascadeId = cascadeId,
                                 messageId = oldServerId,
                                 isCloud = resolvedCloud,
                                 instanceUuidOverride = summary?.originInstanceUuid,
                             )
+                        }.getOrDefault(false)
+                        if (!ok) {
+                            clearDeleteInFlightServerId(cascadeId, oldServerId)
                         }
                     }
                 } catch (c: CancellationException) {
@@ -10124,52 +10372,207 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    private fun reconcileServerQueuedMessagesFromStream(
+    internal data class PendingMessagesReconcileOutcome(
+        val visibleMessages: List<PendingAgentMessage>,
+        val queuedChanged: Boolean,
+    )
+
+    internal fun reconcilePendingAgentMessagesFromStream(
         cascadeId: String,
-        serverQueued: List<PendingAgentMessage>,
+        serverMessages: List<PendingAgentMessage>,
         isCloud: Boolean,
         instanceUuidOverride: String?,
-    ): Boolean {
-        val currentServerIds = serverQueued.mapNotNullTo(HashSet()) { it.id.trim().takeIf(String::isNotEmpty) }
-        val currentClientIds = serverQueued.mapNotNullTo(HashSet()) { it.clientMessageId?.trim()?.takeIf(String::isNotEmpty) }
+    ): PendingMessagesReconcileOutcome {
+        val nowMs = currentTimeMillis()
+        val entries = pendingDeletedQueuedByCascadeId.value[cascadeId].orEmpty()
+        val activeLocalClientIds = orchestrationStore.queuedMessagesFor(cascadeId)
+            .mapNotNullTo(HashSet()) { it.clientMessageId?.trim()?.takeIf(String::isNotEmpty) }
+        val inFlightIds = inFlightServerQueueIds.value
 
-        // If an item was deleted locally while its initial WHEN_IDLE send was still in-flight,
-        // and the server just echoed its real message id, fire DeleteAgentMessage now to clean it up on PC.
-        val suppressedClients = pendingDeletedClientQueueIds.value
-        for (srv in serverQueued) {
+        val updatedEntries = entries.toMutableList()
+        val matchedEntryIndices = hashSetOf<Int>()
+        val visibleMessages = ArrayList<PendingAgentMessage>(serverMessages.size)
+        val serverIdsToDelete = linkedSetOf<String>()
+
+        for (srv in serverMessages) {
             val srvId = srv.id.trim()
-            val cliId = srv.clientMessageId?.trim()
-            if (srvId.isNotEmpty() && cliId != null && cliId in suppressedClients && srvId !in pendingDeletedServerQueueIds.value) {
-                pendingDeletedServerQueueIds.update { it + srvId }
-                scope.launch(workDispatcher) {
-                    runCatching {
-                        deleteServerAgentMessage(
-                            cascadeId = cascadeId,
-                            messageId = srvId,
-                            isCloud = isCloud,
-                            instanceUuidOverride = instanceUuidOverride,
-                        )
-                    }
+            val cliId = srv.clientMessageId?.trim().orEmpty()
+            val normText = srv.text.trim()
+
+            var matchedIdx = -1
+            if (srvId.isNotEmpty()) {
+                matchedIdx = updatedEntries.indexOfFirst { it.serverMessageId == srvId }
+            }
+            if (matchedIdx < 0 && cliId.isNotEmpty()) {
+                matchedIdx = updatedEntries.indexOfFirst { it.clientMessageId == cliId }
+            }
+            if (matchedIdx < 0 && cliId.isEmpty() && srvId !in activeLocalClientIds) {
+                matchedIdx = updatedEntries.indexOfFirst { entry ->
+                    entry.allowTextFallback &&
+                        entry.serverMessageId == null &&
+                        (entry.normalizedText == normText) &&
+                        (entry.normalizedText.isNotEmpty() || entry.attachmentCount == srv.attachments.size)
                 }
+            }
+
+            if (matchedIdx >= 0) {
+                val cur = updatedEntries[matchedIdx]
+                matchedEntryIndices.add(matchedIdx)
+                val needsDelete = srvId.isNotEmpty() && srvId !in cur.deleteInFlightServerIds
+                if (needsDelete) {
+                    serverIdsToDelete.add(srvId)
+                }
+                updatedEntries[matchedIdx] = cur.copy(
+                    serverMessageId = srvId.ifEmpty { cur.serverMessageId },
+                    seenOnServer = true,
+                    allowTextFallback = false,
+                    deleteInFlightServerIds = if (needsDelete) cur.deleteInFlightServerIds + srvId else cur.deleteInFlightServerIds,
+                )
+            } else {
+                visibleMessages.add(srv)
             }
         }
 
-        // Clear suppression entries once the server confirms they are gone.
-        pendingDeletedServerQueueIds.update { prev -> prev.filterTo(HashSet()) { it in currentServerIds } }
-        pendingDeletedClientQueueIds.update { prev -> prev.filterTo(HashSet()) { it in currentClientIds } }
+        // Only prune a pending deletion once the server has actually echoed it and subsequently
+        // removed it, OR once its grace TTL expires with no in-flight send still running.
+        val retainedEntries = updatedEntries.filterIndexed { idx, entry ->
+            if (idx in matchedEntryIndices) {
+                true
+            } else if (entry.seenOnServer) {
+                false
+            } else {
+                entry.localId in inFlightIds || (nowMs - entry.createdAtMs) < pendingDeletedQueuedTtlMs
+            }
+        }
+        pendingDeletedQueuedByCascadeId.update { prev ->
+            if (retainedEntries.isEmpty()) prev - cascadeId else prev + (cascadeId to retainedEntries)
+        }
+
+        for (srvId in serverIdsToDelete) {
+            deleteServerQueuedMessageWithRetryAsync(
+                cascadeId = cascadeId,
+                serverMessageId = srvId,
+                isCloudOverride = isCloud,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
 
         val heldIds = heldForEditServerQueueIdsByCascadeId.value[cascadeId].orEmpty()
+        val visibleQueued = visibleMessages.filter { it.isQueuedWhenIdle }
         val changed = orchestrationStore.reconcileServerPendingQueuedMessages(
             cascadeId = cascadeId,
-            serverMessages = serverQueued,
-            inFlightLocalIds = inFlightServerQueueIds.value + heldIds,
-            suppressedServerIds = pendingDeletedServerQueueIds.value,
-            suppressedClientIds = pendingDeletedClientQueueIds.value,
+            serverMessages = visibleQueued,
+            inFlightLocalIds = inFlightIds + heldIds,
         )
         if (changed) {
             persistQueuedMessagesAsync()
         }
-        return changed
+        return PendingMessagesReconcileOutcome(
+            visibleMessages = visibleMessages,
+            queuedChanged = changed,
+        )
+    }
+
+    private fun reapOrphanedServerQueuedMessagesAsync(
+        cascadeId: String,
+        clientMessageId: String?,
+        normalizedText: String,
+        attachmentCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+    ) {
+        if (isVerificationMode || cascadeId.isBlank()) return
+        orphanQueueReapJobsByCascadeId.value[cascadeId]?.cancel()
+        val job = scope.launch(workDispatcher) {
+            try {
+                reapOrphanedServerQueuedMessages(
+                    cascadeId = cascadeId,
+                    clientMessageId = clientMessageId,
+                    text = normalizedText,
+                    attachmentCount = attachmentCount,
+                    isCloud = isCloud,
+                    instanceUuidOverride = instanceUuidOverride,
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // Best-effort orphan cleanup; live stream reconciliation remains the fallback.
+            } finally {
+                orphanQueueReapJobsByCascadeId.update { prev ->
+                    if (prev[cascadeId] === coroutineContext[Job]) prev - cascadeId else prev
+                }
+            }
+        }
+        orphanQueueReapJobsByCascadeId.update { it + (cascadeId to job) }
+    }
+
+    /**
+     * Bounded single-shot cleanup for a queued follow-up that was unsent while its `WHEN_IDLE`
+     * send was still in-flight and no live chat stream is open for [cascadeId] (for example,
+     * when the user immediately backed out to Home). Reads the initial `pending_agent_messages`
+     * snapshot and fires `DeleteAgentMessage` for any matching item.
+     */
+    @Throws(Throwable::class)
+    public suspend fun reapOrphanedServerQueuedMessages(
+        cascadeId: String,
+        clientMessageId: String? = null,
+        text: String = "",
+        attachmentCount: Int = 0,
+        isCloud: Boolean? = null,
+        instanceUuidOverride: String? = null,
+    ): Int {
+        val cleanCid = cascadeId.trim()
+        if (isVerificationMode || cleanCid.isEmpty() || isOptimisticLocalDraftId(cleanCid)) return 0
+        val client = connectionStore.activeClient() ?: return 0
+        val summary = routingSummary(cleanCid)
+        val resolvedCloud = isCloud ?: isSummaryCloudRuntime(cleanCid, summary)
+        val targetUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: summary?.originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanCliId = clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        val normText = text.trim()
+        if (cleanCliId == null && normText.isEmpty() && attachmentCount <= 0) return 0
+
+        val matchedServerIds = linkedSetOf<String>()
+        withTimeoutOrNull(5_000L) {
+            try {
+                client.streamAgentStateUpdates(
+                    cascadeId = cleanCid,
+                    isCloud = resolvedCloud,
+                    instanceUuidOverride = targetUuid,
+                ).collect { update ->
+                    if (!update.hasPendingAgentMessagesUpdate) return@collect
+                    for (srv in update.pendingAgentMessages) {
+                        val srvId = srv.id.trim()
+                        if (srvId.isEmpty()) continue
+                        val srvCliId = srv.clientMessageId?.trim().orEmpty()
+                        val matchesClient = cleanCliId != null && srvCliId == cleanCliId
+                        val matchesFallback = srvCliId.isEmpty() &&
+                            srv.text.trim() == normText &&
+                            (normText.isNotEmpty() || srv.attachments.size == attachmentCount)
+                        if (matchesClient || matchesFallback) {
+                            matchedServerIds.add(srvId)
+                        }
+                    }
+                    // Stop right after inspecting the first pending_agent_messages snapshot.
+                    throw CancellationException("orphan-reap-complete")
+                }
+            } catch (c: CancellationException) {
+                if (c.message != "orphan-reap-complete") throw c
+            }
+        }
+        var deletedCount = 0
+        for (srvId in matchedServerIds) {
+            val ok = runCatching {
+                deleteServerAgentMessage(
+                    cascadeId = cleanCid,
+                    messageId = srvId,
+                    isCloud = resolvedCloud,
+                    instanceUuidOverride = targetUuid,
+                )
+            }.getOrDefault(false)
+            if (ok) deletedCount += 1
+        }
+        return deletedCount
     }
 
     /**
@@ -10760,6 +11163,8 @@ public class AntigravityCoreCoordinator(
         permissionPreset: AgentPermissionPreset? = null,
         instanceUuidOverride: String? = null,
     ): SendMessageOutcome? {
+        val wasInFlight = queuedId in inFlightServerQueueIds.value
+        cancelInFlightServerQueueSend(queuedId)
         val queued = orchestrationStore.takeQueuedMessage(queuedId) ?: return null
         persistQueuedMessagesAsync()
         val targetCid = queued.cascadeId.ifBlank { cascadeId.ifBlank { chatStore.state.value.activeCascadeId } }
@@ -10772,8 +11177,18 @@ public class AntigravityCoreCoordinator(
         }
         val oldServerId = queued.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
         val oldClientId = queued.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
-        if (oldServerId != null) pendingDeletedServerQueueIds.update { it + oldServerId }
-        if (oldClientId != null && queued.isServerBacked) pendingDeletedClientQueueIds.update { it + oldClientId }
+        if (oldServerId != null || (oldClientId != null && (queued.isServerBacked || wasInFlight))) {
+            recordPendingDeletedQueuedEntry(
+                cascadeId = targetCid,
+                localId = "steer-${queued.id}",
+                serverMessageId = oldServerId,
+                clientMessageId = if (queued.isServerBacked || wasInFlight) oldClientId else null,
+                normalizedText = queued.text.trim(),
+                attachmentCount = queued.attachments.size,
+                allowTextFallback = false,
+                markDeleteInFlight = oldServerId != null,
+            )
+        }
         return try {
             val outcome = sendMessage(
                 cascadeId = targetCid,
@@ -10794,25 +11209,26 @@ public class AntigravityCoreCoordinator(
                 draftParts = queued.draftParts,
             )
             if (oldServerId != null) {
-                runCatching {
+                val ok = runCatching {
                     deleteServerAgentMessage(
                         cascadeId = targetCid,
                         messageId = oldServerId,
                         isCloud = resolvedCloud,
                         instanceUuidOverride = instanceUuidOverride ?: summary?.originInstanceUuid,
                     )
+                }.getOrDefault(false)
+                if (!ok) {
+                    clearDeleteInFlightServerId(targetCid, oldServerId)
                 }
             }
             outcome
         } catch (c: CancellationException) {
-            if (oldServerId != null) pendingDeletedServerQueueIds.update { it - oldServerId }
-            if (oldClientId != null) pendingDeletedClientQueueIds.update { it - oldClientId }
+            removePendingDeletedQueuedEntry(targetCid, "steer-${queued.id}", oldServerId, oldClientId)
             orchestrationStore.reinsertQueuedMessage(item = queued, cascadeId = targetCid, index = 0)
             persistQueuedMessagesAsync()
             throw c
         } catch (e: Throwable) {
-            if (oldServerId != null) pendingDeletedServerQueueIds.update { it - oldServerId }
-            if (oldClientId != null) pendingDeletedClientQueueIds.update { it - oldClientId }
+            removePendingDeletedQueuedEntry(targetCid, "steer-${queued.id}", oldServerId, oldClientId)
             orchestrationStore.reinsertQueuedMessage(item = queued, cascadeId = targetCid, index = 0)
             persistQueuedMessagesAsync()
             throw e
@@ -10845,6 +11261,8 @@ public class AntigravityCoreCoordinator(
         while (true) {
             if (orchestrationStore.isEditingQueuedMessage(targetCid)) break
             val next = orchestrationStore.dequeueNextFollowUp(targetCid) ?: break
+            val wasInFlight = next.id in inFlightServerQueueIds.value
+            cancelInFlightServerQueueSend(next.id)
             persistQueuedMessagesAsync()
             val summary = routingSummary(targetCid)
             val resolvedCloud = isCloud ?: isSummaryCloudRuntime(targetCid, summary)
@@ -10855,8 +11273,18 @@ public class AntigravityCoreCoordinator(
             }
             val oldServerId = next.serverMessageId?.trim()?.takeIf { it.isNotEmpty() }
             val oldClientId = next.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
-            if (oldServerId != null) pendingDeletedServerQueueIds.update { it + oldServerId }
-            if (oldClientId != null && next.isServerBacked) pendingDeletedClientQueueIds.update { it + oldClientId }
+            if (oldServerId != null || (oldClientId != null && (next.isServerBacked || wasInFlight))) {
+                recordPendingDeletedQueuedEntry(
+                    cascadeId = targetCid,
+                    localId = "steer-${next.id}",
+                    serverMessageId = oldServerId,
+                    clientMessageId = if (next.isServerBacked || wasInFlight) oldClientId else null,
+                    normalizedText = next.text.trim(),
+                    attachmentCount = next.attachments.size,
+                    allowTextFallback = false,
+                    markDeleteInFlight = oldServerId != null,
+                )
+            }
             try {
                 val outcome = sendMessage(
                     cascadeId = targetCid,
@@ -10877,25 +11305,26 @@ public class AntigravityCoreCoordinator(
                     draftParts = next.draftParts,
                 )
                 if (oldServerId != null) {
-                    runCatching {
+                    val ok = runCatching {
                         deleteServerAgentMessage(
                             cascadeId = targetCid,
                             messageId = oldServerId,
                             isCloud = resolvedCloud,
                             instanceUuidOverride = instanceUuidOverride ?: summary?.originInstanceUuid,
                         )
+                    }.getOrDefault(false)
+                    if (!ok) {
+                        clearDeleteInFlightServerId(targetCid, oldServerId)
                     }
                 }
                 outcomes.add(outcome)
             } catch (c: CancellationException) {
-                if (oldServerId != null) pendingDeletedServerQueueIds.update { it - oldServerId }
-                if (oldClientId != null) pendingDeletedClientQueueIds.update { it - oldClientId }
+                removePendingDeletedQueuedEntry(targetCid, "steer-${next.id}", oldServerId, oldClientId)
                 orchestrationStore.reinsertQueuedMessage(item = next, cascadeId = targetCid, index = 0)
                 persistQueuedMessagesAsync()
                 throw c
             } catch (e: Throwable) {
-                if (oldServerId != null) pendingDeletedServerQueueIds.update { it - oldServerId }
-                if (oldClientId != null) pendingDeletedClientQueueIds.update { it - oldClientId }
+                removePendingDeletedQueuedEntry(targetCid, "steer-${next.id}", oldServerId, oldClientId)
                 orchestrationStore.reinsertQueuedMessage(item = next, cascadeId = targetCid, index = 0)
                 persistQueuedMessagesAsync()
                 throw e
@@ -17621,8 +18050,11 @@ public class AntigravityCoreCoordinator(
         chatStore.clear(clearPersistedDrafts = true)
         cancelAllUnsentTombstoneAutoDismissJobs()
         heldForEditServerQueueIdsByCascadeId.value = emptyMap()
-        pendingDeletedServerQueueIds.value = emptySet()
-        pendingDeletedClientQueueIds.value = emptySet()
+        inFlightServerQueueJobs.value.values.forEach { it.cancel() }
+        inFlightServerQueueJobs.value = emptyMap()
+        orphanQueueReapJobsByCascadeId.value.values.forEach { it.cancel() }
+        orphanQueueReapJobsByCascadeId.value = emptyMap()
+        pendingDeletedQueuedByCascadeId.value = emptyMap()
         inFlightServerQueueIds.value = emptySet()
         orchestrationStore.clearAllUnsentTombstones()
         orchestrationStore.clearSwarmCache()

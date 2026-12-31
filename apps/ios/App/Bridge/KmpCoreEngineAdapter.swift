@@ -739,6 +739,29 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func reapOrphanedServerQueuedMessages(
+        cascadeId: String,
+        clientMessageId: String?,
+        text: String,
+        attachmentCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> Int {
+        do {
+            let deleted = try await coordinator.reapOrphanedServerQueuedMessages(
+                cascadeId: cascadeId,
+                clientMessageId: clientMessageId,
+                text: text,
+                attachmentCount: Int32(clamping: attachmentCount),
+                isCloud: KotlinBoolean(bool: isCloud),
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return deleted.intValue
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public var validatesRelayCommandBeforeWrite: Bool { true }
 
     public func checkApprovalStep(cascadeId: String, sourceCascadeId: String, index: Int, origin: String?, isCloud: Bool) async throws -> AntigravityData.CascadeStep? {
