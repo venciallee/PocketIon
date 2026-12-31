@@ -227,4 +227,61 @@ struct ChatSyncTransitionPolicyTests {
         #expect(ChatUnreadTailCounter.formattedBadgeLabel(count: 2, isChinese: true) == "2 条新消息")
         #expect(ChatUnreadTailCounter.formattedBadgeLabel(count: 10, isChinese: true) == "9+ 条新消息")
     }
+
+    @Test
+    func tailAppendDefersPreCommitSnapOnlyWhenGlidingWithoutRefreshSettle() {
+        let append = ChatTimelineTransitionMode.tailAppend(insertedIds: ["row-2"])
+        #expect(append.shouldDeferPreCommitBottomSnap(shouldSnapToBottomAfterApply: true, isRefreshControlSettling: false))
+        #expect(!append.shouldDeferPreCommitBottomSnap(shouldSnapToBottomAfterApply: true, isRefreshControlSettling: true))
+        #expect(!append.shouldDeferPreCommitBottomSnap(shouldSnapToBottomAfterApply: false, isRefreshControlSettling: false))
+
+        #expect(!ChatTimelineTransitionMode.atomicNoAnimation.shouldDeferPreCommitBottomSnap(shouldSnapToBottomAfterApply: true, isRefreshControlSettling: false))
+        #expect(!ChatTimelineTransitionMode.batchCrossDissolve.shouldDeferPreCommitBottomSnap(shouldSnapToBottomAfterApply: true, isRefreshControlSettling: false))
+        #expect(!ChatTimelineTransitionMode.coldContentFadeIn.shouldDeferPreCommitBottomSnap(shouldSnapToBottomAfterApply: true, isRefreshControlSettling: false))
+    }
+
+    @Test
+    func steadyStateTailFollowDelegatesToUIKitControllerInsteadOfDoubleSnapping() {
+        #expect(
+            ChatTimelineTransitionMode.shouldDelegateTailFollowToUIKitController(
+                hasUIKitTimelineController: true,
+                isStaticFixture: false,
+                didBackfillHistoryPrepend: false,
+                hasSettledInitialScroll: true
+            )
+        )
+        // Must NOT delegate when falling back to SwiftUI ScrollView, static fixture, initial settle, or history backfill.
+        #expect(
+            !ChatTimelineTransitionMode.shouldDelegateTailFollowToUIKitController(
+                hasUIKitTimelineController: false,
+                isStaticFixture: false,
+                didBackfillHistoryPrepend: false,
+                hasSettledInitialScroll: true
+            )
+        )
+        #expect(
+            !ChatTimelineTransitionMode.shouldDelegateTailFollowToUIKitController(
+                hasUIKitTimelineController: true,
+                isStaticFixture: true,
+                didBackfillHistoryPrepend: false,
+                hasSettledInitialScroll: true
+            )
+        )
+        #expect(
+            !ChatTimelineTransitionMode.shouldDelegateTailFollowToUIKitController(
+                hasUIKitTimelineController: true,
+                isStaticFixture: false,
+                didBackfillHistoryPrepend: true,
+                hasSettledInitialScroll: true
+            )
+        )
+        #expect(
+            !ChatTimelineTransitionMode.shouldDelegateTailFollowToUIKitController(
+                hasUIKitTimelineController: true,
+                isStaticFixture: false,
+                didBackfillHistoryPrepend: false,
+                hasSettledInitialScroll: false
+            )
+        )
+    }
 }

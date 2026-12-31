@@ -65,6 +65,36 @@ public enum ChatTimelineTransitionMode: Equatable, Sendable {
         }
         return .batchCrossDissolve
     }
+
+    /// True when `ChatTimelineViewController.update` should suppress immediate bottom snapping during
+    /// `performWithoutAnimation { layoutIfNeeded() }` so `animateTailAppendTransition` glides smoothly
+    /// from the pre-apply `contentOffset.y` to the new bottom edge instead of animating a 0pt no-op.
+    public func shouldDeferPreCommitBottomSnap(
+        shouldSnapToBottomAfterApply: Bool,
+        isRefreshControlSettling: Bool
+    ) -> Bool {
+        guard shouldSnapToBottomAfterApply, !isRefreshControlSettling else { return false }
+        if case .tailAppend = self {
+            return true
+        }
+        return false
+    }
+
+    /// True when steady-state tail following should remain exclusively owned by the UIKit
+    /// `ChatTimelineViewController` (preventing SwiftUI's `onChange(of: streamingFollowSignature)` from
+    /// issuing a redundant unanimated `scrollToBottom` that cancels `.tailAppend` spring glides, fights
+    /// turn-end fold anchoring, and doubles `layoutIfNeeded()` work on every streaming chunk).
+    public static func shouldDelegateTailFollowToUIKitController(
+        hasUIKitTimelineController: Bool,
+        isStaticFixture: Bool,
+        didBackfillHistoryPrepend: Bool,
+        hasSettledInitialScroll: Bool
+    ) -> Bool {
+        hasUIKitTimelineController
+            && !isStaticFixture
+            && !didBackfillHistoryPrepend
+            && hasSettledInitialScroll
+    }
 }
 
 /// Counts newly arrived readable conversational messages at the tail while the user is reading
