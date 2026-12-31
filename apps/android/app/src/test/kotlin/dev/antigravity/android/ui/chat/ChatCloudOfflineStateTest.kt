@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
@@ -11,6 +12,7 @@ import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.AntigravityRpcError
@@ -133,5 +135,50 @@ class ChatCloudOfflineStateTest {
         composeRule.onNodeWithTag("chat-offline-card").assertIsDisplayed()
         composeRule.onNodeWithText("Sign in to Google").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun unsentCloudDraftWhileConnectingOrUnprobedNeverShowsCloudIsOffline() {
+        val coordinator = seedCloudChat(isConnecting = false, isCloudOnline = false)
+        coordinator.chatStore.setActiveCascade("")
+        coordinator.chatStore.setPendingDraftConversation(
+            draft = PendingDraftConversation(
+                projectId = "PocketIon",
+                projectName = "PocketIon",
+                workspaceUri = "cloud://demo/PocketIon",
+                isCloud = true,
+                originHostName = "Antigravity",
+                title = "New conversation",
+            ),
+            workflowCommand = null,
+            draftText = "Check sync status",
+        )
+        composeRule.setContent {
+            AntigravityTheme {
+                CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    onRetryLoadSteps = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-card").fetchSemanticsNodes().size)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Cloud is offline", substring = true, ignoreCase = true, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .size,
+        )
     }
 }

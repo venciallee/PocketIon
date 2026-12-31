@@ -92,10 +92,24 @@ extension AntigravitySessionStore {
         )
     }
 
+    /// Unified offline/connecting presentation for the open conversation, matching `CascadeChatViewController`
+    /// and Android `chatOfflinePresentationForSummary`.
+    public var openConversationOfflinePresentation: ChatOfflinePresentation {
+        ChatOfflinePresentation.evaluate(
+            isVerificationMode: isVerificationMode,
+            hasPairedBackend: hasPairedBackend,
+            isDeviceNetworkReachable: isDeviceNetworkReachable,
+            isCloudConversation: isOpenConversationInCloud,
+            isCloudRelayChannel: activeHost.channel == .cloudRelay,
+            isActiveSessionHostOnline: isOpenConversationHostOnline,
+            isBackendConnecting: isConnectingToBackend || connectionLifecyclePhase == .connecting,
+            needsGoogleSignIn: needsGoogleSignIn
+        )
+    }
+
     /// For a sheet with a list: nothing new can come, so it says so.
     public var isOpenConversationOffline: Bool {
-        guard !isVerificationMode, hasPairedBackend else { return false }
-        return !isDeviceNetworkReachable || !isOpenConversationHostOnline
+        openConversationOfflinePresentation.isOfflineShown
     }
 
     /// Whether anybody can be asked for the older messages of a conversation. Only for the open one is it known where it runs.

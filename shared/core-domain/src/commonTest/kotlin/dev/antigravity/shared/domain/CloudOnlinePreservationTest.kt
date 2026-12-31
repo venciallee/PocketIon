@@ -140,4 +140,67 @@ class CloudOnlinePreservationTest {
             assertTrue(store.state.value.needsGoogleSignIn)
         }
     }
+
+    @Test
+    fun chatOfflinePresentationForSummaryMatchesCloudRelayConnectingAndAuthStates() = runTest {
+        withContext(Dispatchers.Default) {
+            val coordinator = AntigravityCoreCoordinator(
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+            )
+            val macHost = RemoteHostInstance(
+                instanceId = "demo-mac-3",
+                hostname = "Demo Mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/demo-mac-3",
+                isOnline = false,
+            )
+            coordinator.connectionStore.seedVerificationConnection(
+                activeHost = macHost,
+                knownHosts = listOf(macHost),
+                isCloudOnline = false,
+                isConnecting = false,
+            )
+            coordinator.isVerificationMode = false
+            val cloudSummary = dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "v1/default/jetski_remote_agents/cloud-summary-1",
+                title = "Cloud Review",
+                workspaceUri = "cloud://demo/PocketIon",
+                status = dev.antigravity.shared.model.CortexStepStatus.DONE,
+                stepCount = 6,
+                isCloud = true,
+                originHostName = "Antigravity",
+            )
+            val localSummary = dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "local-summary-1",
+                title = "Local Review",
+                workspaceUri = "file:///demo/PocketIon",
+                status = dev.antigravity.shared.model.CortexStepStatus.DONE,
+                stepCount = 6,
+                isCloud = false,
+                originInstanceUuid = macHost.instanceId,
+                originHostName = macHost.hostname,
+            )
+
+            val cloudUnprobed = coordinator.chatOfflinePresentationForSummary(cloudSummary)
+            assertFalse(cloudUnprobed.isOfflineShown, "Unprobed Cloud Relay with internet must not mark sheets/paging offline")
+            assertFalse(cloudUnprobed.isNoInternet)
+
+            val localOffline = coordinator.chatOfflinePresentationForSummary(localSummary)
+            assertTrue(localOffline.isOfflineShown, "Settled offline local host must report offline")
+
+            coordinator.connectionStore.markAllChannelHostsOffline(
+                error = AntigravityRpcError.Unauthorized("Session expired"),
+                preserveCloudOnline = false,
+            )
+            val cloudExpired = coordinator.chatOfflinePresentationForSummary(cloudSummary)
+            assertTrue(cloudExpired.isGoogleSignInExpired)
+            assertTrue(cloudExpired.isOfflineShown)
+
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            val cloudNoNet = coordinator.chatOfflinePresentationForSummary(cloudSummary)
+            assertTrue(cloudNoNet.isNoInternet)
+            assertTrue(cloudNoNet.isOfflineShown)
+        }
+    }
 }

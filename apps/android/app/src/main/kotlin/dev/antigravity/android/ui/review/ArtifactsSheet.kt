@@ -327,8 +327,8 @@ private fun rememberArtifactsLoad(
 ): ArtifactsLoad {
     val lang = LocalAppLanguage.current
     val connection by coordinator.connectionState.collectAsStateWithLifecycle()
-    val isOffline = remember(connection, summary) {
-        !coordinator.isVerificationMode && !coordinator.isHostOnlineForSummary(summary)
+    val isOffline = remember(connection, summary, cascadeId) {
+        coordinator.chatOfflinePresentationForSummary(summary = summary, cascadeId = cascadeId).isOfflineShown
     }
     val canAsk = !coordinator.isVerificationMode && cascadeId.isNotBlank() &&
         (connection.isConnected || connection.hasPairedBackend)

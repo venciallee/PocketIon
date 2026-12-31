@@ -425,7 +425,9 @@ private fun rememberConversationActivity(coordinator: AntigravityCoreCoordinator
         summary = summary,
         snapshot = snapshot,
         surroundings = surroundings,
-        isOffline = remember(connection, summary) { !isVerify && !coordinator.isHostOnlineForSummary(summary) },
+        isOffline = remember(connection, summary, cascadeId) {
+            coordinator.chatOfflinePresentationForSummary(summary = summary, cascadeId = cascadeId).isOfflineShown
+        },
         isPhoneOffline = !isVerify && connection.hasPairedBackend && !connection.isDeviceNetworkReachable,
         computer = connection.conversationComputerName(
             isInCloud = coordinator.isSummaryCloudRuntime(cascadeId, summary),

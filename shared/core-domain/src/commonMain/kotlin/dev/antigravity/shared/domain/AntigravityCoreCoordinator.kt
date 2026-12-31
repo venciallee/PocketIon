@@ -27,6 +27,7 @@ import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
 import dev.antigravity.shared.model.CascadeTimelineCompleteness
 import dev.antigravity.shared.model.CascadeUserInteractionPayload
+import dev.antigravity.shared.model.ChatOfflinePresentation
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -128,6 +129,7 @@ import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.CacheLookupTier
 import dev.antigravity.shared.protocol.ComputerFailureWords
+import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HeartbeatDecisionKind
 import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
@@ -9448,6 +9450,35 @@ public class AntigravityCoreCoordinator(
         if (!conn.isDeviceNetworkReachable) return false
         if (summary == null) return conn.isConnected && (conn.activeHost?.isOnline == true)
         return isSummaryHostReachable(summary, conn)
+    }
+
+    /**
+     * Unified offline/connecting presentation for a conversation, mirrored by iOS
+     * `AntigravitySessionStore.openConversationOfflinePresentation`.
+     */
+    public fun chatOfflinePresentationForSummary(
+        summary: CascadeSummary?,
+        cascadeId: String = summary?.cascadeId ?: chatStore.state.value.activeCascadeId,
+        isCloudOverride: Boolean? = null,
+    ): ChatOfflinePresentation {
+        val conn = connectionStore.state.value
+        val resolvedIsCloud = isCloudOverride ?: isSummaryCloudRuntime(cascadeId, summary)
+        val isHostOnline = if (resolvedIsCloud) {
+            conn.isHostScopeOnline(AgentsHostFilterScope.AntigravityCloud)
+        } else {
+            isHostOnlineForSummary(summary)
+        }
+        return ChatOfflinePresentation.evaluate(
+            isVerificationMode = isVerificationMode,
+            hasPairedBackend = conn.hasPairedBackend,
+            isDeviceNetworkReachable = conn.isDeviceNetworkReachable,
+            isCloudConversation = resolvedIsCloud,
+            isCloudRelayChannel = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+            isActiveSessionHostOnline = isHostOnline,
+            isBackendConnecting = conn.isConnecting ||
+                conn.lifecyclePhase is ConnectionLifecyclePhase.Connecting,
+            needsGoogleSignIn = conn.needsGoogleSignIn,
+        )
     }
 
     /**

@@ -1111,11 +1111,19 @@ extension AntigravitySessionStore {
                 if effectiveScope != .antigravityCloud,
                    !federated.availableRelayInstances.isEmpty,
                    federated.availableRelayInstances.allSatisfy({ !$0.status.isReachable }) {
+                    consecutiveSyncFailures += 1
+                    let threshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                        channel: activeHost.channel,
+                        error: AntigravityRPCError.httpError(statusCode: 504, body: "Sync timed out")
+                    )
                     markBackendOffline(
                         error: AntigravityRPCError.httpError(
                             statusCode: 503,
                             body: "No reachable Antigravity Desktop instances online"
                         ),
+                        preserveCloudOnline: isCloudOnline
+                            && !isCloudReauthRequired
+                            && consecutiveSyncFailures < threshold,
                         operationStartedAt: syncStartedAt,
                         expectedGeneration: generation
                     )

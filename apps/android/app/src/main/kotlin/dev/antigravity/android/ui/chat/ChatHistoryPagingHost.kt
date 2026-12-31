@@ -1128,6 +1128,10 @@ internal fun computeChatPagingDerivedSnapshot(
             (!isHydratedTailSlice && bodyCompleteness.isRemoteCaughtUp && !connectionState.hasPairedBackend))
     val isAtTopBoundaryForTopState = isAtTopBoundaryNow ||
         (!pagingState.isTimelineContentScrollable && !pagingState.isPullRefreshing)
+    val isPagingHostOnline = !coordinator.chatOfflinePresentationForSummary(
+        summary = activeSummary,
+        cascadeId = activeCascadeId,
+    ).isOfflineShown
     val topPaginationState = resolveHistoryPaginationTopState(
         hiddenPrefixCount = hiddenPrefixCount,
         hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
@@ -1143,7 +1147,7 @@ internal fun computeChatPagingDerivedSnapshot(
         failedBeforeStepIndex = activeFailedBeforeStepIndex,
         errorMessage = activeEarlierServerHistoryError,
         isNetworkReachable = connectionState.isDeviceNetworkReachable && !connectionState.isNetworkingSuspended,
-        isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,
+        isHostOnline = isPagingHostOnline,
         oldestLoadedStepIndex = activeFirstStepIndex,
         knownTotalStepCount = knownHistoryStepCount,
         hasConfirmedBeginningOfHistory = hasConfirmedBeginningOfHistory,
@@ -1217,7 +1221,7 @@ internal fun computeChatPagingDerivedSnapshot(
     pagingState.latestIsCascadeStreaming = isCascadeStreaming
     pagingState.latestIsAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix
     pagingState.latestConnectionState = connectionState
-    pagingState.latestIsHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline
+    pagingState.latestIsHostOnline = isPagingHostOnline
     pagingState.latestActiveSummary = activeSummary
     pagingState.latestPullToRefreshPolicy = pullToRefreshPolicy
 
