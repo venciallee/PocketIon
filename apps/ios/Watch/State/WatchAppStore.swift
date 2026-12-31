@@ -518,6 +518,12 @@ public final class WatchAppStore {
         }
     }
 
+    /// Pushes `destination` unless it is already the top route so rapid double-taps never stack duplicate pages.
+    public func pushDestination(_ destination: WatchNavigationDestination) {
+        guard navigationPath.last != destination else { return }
+        navigationPath.append(destination)
+    }
+
     public func handleHomeLeftControlTap(
         isVoiceOverRunning: Bool,
         isInMiddleStrip: Bool = false
@@ -534,7 +540,7 @@ public final class WatchAppStore {
             hostControlSettleTask?.cancel()
             hostControlSettleTask = nil
         case .openDevices:
-            navigationPath.append(.devices)
+            pushDestination(.devices)
         case .ignore:
             break
         }
@@ -1042,6 +1048,29 @@ public final class WatchAppStore {
                 guard let self, self.isSceneActive, !self.isVerificationMode else { break }
                 try? await Task.sleep(for: .seconds(WatchForegroundPolling.tick))
                 guard !Task.isCancelled, self.isSceneActive, !self.isVerificationMode else { break }
+                #if canImport(WatchConnectivity) && os(watchOS)
+                if !self.hasSyncedFromPhone, WCSession.isSupported() {
+                    let session = WCSession.default
+                    if session.activationState == .activated {
+                        let reachable = session.isReachable
+                        let companionInstalled = session.isCompanionAppInstalled
+                        let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
+                        if reachable != self.isPhoneReachable
+                            || companionInstalled != self.isCompanionAppInstalled
+                            || needsUnlock != self.phoneNeedsUnlockAfterReboot {
+                            self.syncWatchSessionFlags(
+                                activated: true,
+                                reachable: reachable,
+                                companionInstalled: companionInstalled,
+                                needsUnlockAfterReboot: needsUnlock
+                            )
+                        }
+                        if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext) {
+                            self.applyReceivedSnapshot(existing)
+                        }
+                    }
+                }
+                #endif
                 guard self.isPhoneReachable,
                       !self.isRefreshingFromPhone,
                       !self.isAuthorizingApproval,
@@ -1051,7 +1080,8 @@ public final class WatchAppStore {
                 let openChatStatus = self.focusedCascadeId.map { self.session(for: $0)?.status ?? .idle }
                 let polling = WatchForegroundPolling(
                     openChatStatus: openChatStatus,
-                    hasActiveWork: self.snapshot.hasActiveWork
+                    hasActiveWork: self.snapshot.hasActiveWork,
+                    hasSyncedFromPhone: self.hasSyncedFromPhone
                 )
                 guard polling.isDue(
                     lastRequestAt: self.lastRefreshRequestedAt,
@@ -1176,6 +1206,8 @@ public final class WatchAppStore {
                     )
                     if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
                         self.applyReceivedSnapshot(fallbackContext)
+                    } else if !self.hasSyncedFromPhone && reachable && allowColdWakeRetry {
+                        self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
                     } else if userInitiated {
                         self.showToast(PocketIonWords.noIPhone(self.language))
                     }

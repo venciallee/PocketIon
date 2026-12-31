@@ -78,12 +78,12 @@ public struct WatchSessionsListView: View {
 
     private func tap(_ session: WatchSessionSnapshot, _ waiting: WatchLocalQueuedMessage?) {
         guard let waiting, waiting.isNewTask else {
-            store.navigationPath.append(.chat(cascadeId: session.cascadeId))
+            store.pushDestination(.chat(cascadeId: session.cascadeId))
             return
         }
         switch waiting.stage {
         case .notSent: store.retryQueuedMessage(commandId: waiting.commandId)
-        case .queued: store.navigationPath.append(.chat(cascadeId: session.cascadeId))
+        case .queued: store.pushDestination(.chat(cascadeId: session.cascadeId))
         // There is nothing to open yet.
         case .transcribing, .starting, .notUnderstood: break
         }
@@ -128,7 +128,7 @@ public struct WatchSessionsListView: View {
         } else {
             (words, dot) = (PocketIonWords.notSynced(language), WatchTheme.greyDot)
         }
-        return Button { store.navigationPath.append(.devices) } label: {
+        return Button { store.pushDestination(.devices) } label: {
             HStack(spacing: 6) {
                 WatchMark.dot(dot, size: 7)
                 Text(words)

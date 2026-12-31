@@ -74,25 +74,30 @@ public struct WatchRootContainerView: View {
                     WatchSessionsListView(store: store)
                         .watchPageNow()
                         .navigationDestination(for: WatchNavigationDestination.self) { destination in
-                            switch destination {
-                            case .devices:
-                                WatchDevicesView(store: store) {
-                                    popNavigation()
+                            Group {
+                                switch destination {
+                                case .devices:
+                                    WatchDevicesView(store: store) {
+                                        popNavigation()
+                                    }
+                                    .watchPageNow()
+                                case .chat(let cascadeId):
+                                    WatchChatStreamView(store: store, cascadeId: cascadeId) {
+                                        popNavigation()
+                                    }
+                                    .watchPageNow()
+                                case .artifact(let cascadeId):
+                                    WatchArtifactSummaryView(store: store, cascadeId: cascadeId) {
+                                        popNavigation()
+                                    }
+                                case .changes(let cascadeId):
+                                    WatchChangedFilesView(store: store, cascadeId: cascadeId) {
+                                        popNavigation()
+                                    }
                                 }
-                                .watchPageNow()
-                            case .chat(let cascadeId):
-                                WatchChatStreamView(store: store, cascadeId: cascadeId) {
-                                    popNavigation()
-                                }
-                                .watchPageNow()
-                            case .artifact(let cascadeId):
-                                WatchArtifactSummaryView(store: store, cascadeId: cascadeId) {
-                                    popNavigation()
-                                }
-                            case .changes(let cascadeId):
-                                WatchChangedFilesView(store: store, cascadeId: cascadeId) {
-                                    popNavigation()
-                                }
+                            }
+                            .watchEdgeSwipeBack(isEnabled: !store.voice.isSpeaking) {
+                                popNavigation()
                             }
                         }
                 }
