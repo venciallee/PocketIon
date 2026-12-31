@@ -1069,10 +1069,10 @@ struct LiveQueueAndMarkReadParityTests {
         let host = RemoteHostInstance(
             instanceId: "host-cloud-bg",
             hostname: "Antigravity",
-            endpointURL: URL(string: "https://relay.example.invalid")!,
-            channel: .cloudRelay
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://relay.example.invalid")!
         )
-        let kmp = MockMarkReadKmpEngine()
+        let kmp = MockKmpMarkReadEngine()
         let baseDate = Date().addingTimeInterval(-30)
 
         var runningWithSteps = makeSummary(
