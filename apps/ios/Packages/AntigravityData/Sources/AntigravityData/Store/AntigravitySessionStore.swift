@@ -4916,7 +4916,7 @@ public final class AntigravitySessionStore {
                         let activeChatSummaryProgressed = stepCountAdvanced || meaningfulStatusChanged || needsTimestampRead
                         if isViewingThisChat && (isShowingFailedEmptyLoad ? activeChatSummaryProgressed : (hasUnfetchedSteps || meaningfulStatusChanged || needsTimestampRead)) {
                             shouldSyncActiveChat = true
-                        } else if !isViewingThisChat && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
+                        } else if !isViewingThisChat && !merged.isCloud && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
                             self.scheduleBoundedRunningApprovalCatchUp(
                                 reason: .runningStepDelta,
                                 targetHostId: merged.originInstanceUuid

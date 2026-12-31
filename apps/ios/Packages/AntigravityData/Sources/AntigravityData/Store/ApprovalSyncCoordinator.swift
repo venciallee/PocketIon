@@ -1018,14 +1018,30 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             } else {
                 presentation = "idle"
             }
+            let isCompletedWithoutApproval = isAuthoritativeTerminal && activeForCid == 0
             conv.summaryStatus = summary.status
             conv.summaryStepCount = max(conv.summaryStepCount, summary.stepCount)
             conv.pendingWaitingCount = activeForCid
             if isRunning && hasGap {
                 conv.catchUpState = .queued
+            } else if isCompletedWithoutApproval && (conv.catchUpState == .queued || conv.catchUpState == .failed) {
+                conv.catchUpState = .done
+                conv.lastFailure = nil
+                conv.nextRetryAt = nil
+                conv.consecutiveFailures = 0
             }
             conv.homePresentation = presentation
             conversationsByKey[convKey] = conv
+        }
+
+        pendingDebtHostIds = pendingDebtHostIds.filter { debtHost in
+            let hasQueuedOrFailed = conversationsByKey.values.contains {
+                $0.hostId == debtHost && ($0.catchUpState == .queued || $0.catchUpState == .failed)
+            }
+            let hasStaleApproval = recordsByKey.values.contains {
+                $0.identity.hostId == debtHost && $0.state.isActiveOnUi && $0.isStaleUnverified
+            }
+            return hasQueuedOrFailed || hasStaleApproval
         }
 
         recordLifecycleEventLocked(
@@ -1556,7 +1572,12 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             let approvalDue = conv?.lastApprovalVerifiedAt.map {
                 !(0..<runningQueueStaleSeconds).contains(ts.timeIntervalSince($0))
             } ?? true
-            let urgent = activeSummary.status == .waiting || activeSummary.status == .blocked
+            let hasTrackedApproval = recordsByKey.values.contains {
+                $0.identity.hostId == cleanHost
+                    && matchesCascade($0.identity.cascadeId, activeSummary.cascadeId)
+                    && $0.state.isActiveOnUi
+            }
+            let urgent = (activeSummary.status == .waiting || activeSummary.status == .blocked) && !hasTrackedApproval
             if canRetry && (hasGap || urgent || (isActiveStatus && approvalDue) || forceOnRecovery) {
                 let (start, count) = computeBoundedDeltaRange(localExtent: localExtent, serverStepCount: activeSummary.stepCount)
                 addBoundedItem(
@@ -1583,9 +1604,15 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             // Host debt from a failed sibling does not invalidate this conversation's verified tail.
             let isRecoveryTrigger = reason == .foregroundRecovery || reason == .streamReconnect
                 || (pendingDebtHostIds.contains(cleanHost) && conv?.catchUpState != .done)
+            let isWaitingOrBlocked = summary.status == .waiting || summary.status == .blocked
+            let hasTrackedApproval = isWaitingOrBlocked && recordsByKey.values.contains {
+                $0.identity.hostId == cleanHost
+                    && matchesCascade($0.identity.cascadeId, summary.cascadeId)
+                    && $0.state.isActiveOnUi
+            }
+            let needsUnverifiedWaitingDiscovery = isWaitingOrBlocked && !hasTrackedApproval
             let shouldCheck = hasGap
-                || summary.status == .waiting
-                || summary.status == .blocked
+                || needsUnverifiedWaitingDiscovery
                 || isRecoveryTrigger
                 || ageSinceVerify >= runningPriorityVerifyStaleSeconds
                 || (ageSinceVerify >= runningQueueStaleSeconds && conv?.catchUpState == .queued)
@@ -2003,6 +2030,7 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
 
     private func belongsToHost(_ summary: CascadeSummary, _ hostId: String) -> Bool {
         if hostId == "cloud" { return summary.isCloud }
+        if summary.isCloud { return false }
         let origin = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return origin.isEmpty || origin == hostId
     }

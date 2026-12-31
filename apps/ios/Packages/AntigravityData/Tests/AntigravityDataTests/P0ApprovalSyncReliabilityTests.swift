@@ -803,4 +803,156 @@ final class P0ApprovalSyncReliabilityTests: XCTestCase {
         XCTAssertFalse(report.contains("host-a-real-uuid"), "Diagnostics must anonymize raw host IDs")
         XCTAssertFalse(report.contains("cas-sample-raw-id"), "Diagnostics must anonymize raw cascade IDs")
     }
+
+    func testCloudRunningSummariesNeverPolluteLocalHostCatchUpOrDelayedState() async {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = ApprovalSyncCoordinator(clock: { base })
+        let cloudZero = CascadeSummary(
+            cascadeId: "cas-cloud-0",
+            title: "Cloud Zero",
+            projectSlug: "cloud",
+            workspaceUri: "",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 0,
+            updatedAt: base,
+            statusSubtitle: "Working...",
+            isCloud: true,
+            originInstanceUuid: nil,
+            originHostName: "Antigravity Cloud"
+        )
+        let cloudActive = CascadeSummary(
+            cascadeId: "cas-cloud-active",
+            title: "Cloud Active",
+            projectSlug: "cloud",
+            workspaceUri: "",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 651,
+            updatedAt: base,
+            statusSubtitle: "Working...",
+            isCloud: true,
+            originInstanceUuid: nil,
+            originHostName: "Antigravity Cloud"
+        )
+        let localRunning = makeSummary(
+            cascadeId: "cas-local-run",
+            hostId: "host-a",
+            status: .inProgress,
+            stepCount: 42,
+            updatedAt: base
+        )
+
+        coordinator.onSummaryBatchReceived(hostId: "cloud", summaries: [cloudZero, cloudActive], now: base)
+        coordinator.onSummaryBatchReceived(hostId: "host-a", summaries: [localRunning], now: base)
+
+        let plan = coordinator.planBoundedCatchUp(
+            hostId: "host-a",
+            activeCascadeId: nil,
+            summaries: [cloudZero, cloudActive, localRunning],
+            reason: .runningStepDelta,
+            now: base
+        )
+        XCTAssertEqual(plan.map(\.cascadeId), ["cas-local-run"])
+
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.isNetworkingSuspended = false
+        store.activeCascadeId = ""
+        store.summaries = [cloudZero, cloudActive, localRunning]
+        store.hostSyncHealthTracker.recordStreamFrame(hostId: "host-a", hasBusinessPayload: true)
+
+        let doneStep = makeDoneStep(cascadeId: "cas-local-run", stepIndex: 41)
+        let verified = await store.runBoundedRunningApprovalCatchUp(
+            reason: .runningStepDelta,
+            targetHostId: "host-a",
+            stepFetcherOverride: { cid, _, _, _ in
+                XCTAssertEqual(cid, "cas-local-run")
+                return [doneStep]
+            }
+        )
+        XCTAssertEqual(verified, 1)
+        let health = store.hostSyncHealthTracker.snapshot(hostId: "host-a")
+        XCTAssertEqual(health.pendingCatchUpCount, 0)
+        XCTAssertEqual(health.syncState, .fresh)
+    }
+
+    func testFreshlyVerifiedWaitingSummaryRespectsCooldownAndTerminalSummaryClearsDebt() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = ApprovalSyncCoordinator(clock: { base })
+        let cid = "cas-waiting-cooldown"
+        let waitingStep = makeWaitingStep(cascadeId: cid, stepIndex: 370, commandLine: "swift test")
+        let waitingSummary = makeSummary(
+            cascadeId: cid,
+            hostId: "host-a",
+            status: .waiting,
+            stepCount: 371,
+            updatedAt: base
+        )
+
+        // Unverified WAITING summary must schedule immediately.
+        let initialPlan = coordinator.planBoundedCatchUp(
+            hostId: "host-a",
+            activeCascadeId: nil,
+            summaries: [waitingSummary],
+            reason: .runningStaleCheck,
+            now: base
+        )
+        XCTAssertEqual(initialPlan.map(\.cascadeId), [cid])
+
+        // Once live steps confirm step 370, repeated checks within 30s must not loop.
+        coordinator.onStepPageReceived(
+            hostId: "host-a",
+            cascadeId: cid,
+            steps: [waitingStep],
+            coveredStartIndex: 369,
+            coveredEndExclusive: 371,
+            totalStepCount: 371,
+            now: base
+        )
+        coordinator.onSummaryBatchReceived(hostId: "host-a", summaries: [waitingSummary], now: base.addingTimeInterval(1))
+        XCTAssertTrue(
+            coordinator.planBoundedCatchUp(
+                hostId: "host-a",
+                activeCascadeId: nil,
+                summaries: [waitingSummary],
+                reason: .runningStaleCheck,
+                now: base.addingTimeInterval(12)
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            coordinator.planBoundedCatchUp(
+                hostId: "host-a",
+                activeCascadeId: cid,
+                summaries: [waitingSummary],
+                reason: .runningStaleCheck,
+                now: base.addingTimeInterval(5)
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            coordinator.planBoundedCatchUp(
+                hostId: "host-a",
+                activeCascadeId: nil,
+                summaries: [waitingSummary],
+                reason: .runningStaleCheck,
+                now: base.addingTimeInterval(35)
+            ).map(\.cascadeId),
+            [cid]
+        )
+
+        // Terminal DONE summary clears queued/failed debt.
+        let doneCid = "cas-done-debt"
+        let running = makeSummary(cascadeId: doneCid, hostId: "host-b", status: .inProgress, stepCount: 20, updatedAt: base)
+        coordinator.onSummaryBatchReceived(hostId: "host-b", summaries: [running], now: base)
+        coordinator.recordCatchUpOutcome(hostId: "host-b", cascadeId: doneCid, succeeded: false, failureReason: "client-timeout", now: base.addingTimeInterval(1))
+        XCTAssertTrue(coordinator.hasCatchUpDebt(hostId: "host-b"))
+
+        var done = running
+        done.status = .done
+        done.stepCount = 21
+        coordinator.onSummaryBatchReceived(hostId: "host-b", summaries: [done], now: base.addingTimeInterval(2))
+        XCTAssertFalse(coordinator.hasCatchUpDebt(hostId: "host-b"))
+    }
 }
