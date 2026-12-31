@@ -95,6 +95,7 @@ public struct WatchGlassCircleButton: View {
     public var foreground: Color
     public var iconSize: CGFloat
     public var iconWeight: Font.Weight
+    public var expandsTouchTarget: Bool
     public var accessibilityLabelText: String?
     public var accessibilityId: String?
     public var action: () -> Void
@@ -104,6 +105,7 @@ public struct WatchGlassCircleButton: View {
         foreground: Color = WatchTheme.ink,
         iconSize: CGFloat = 11,
         iconWeight: Font.Weight = .semibold,
+        expandsTouchTarget: Bool = true,
         accessibilityLabel: String? = nil,
         accessibilityId: String? = nil,
         action: @escaping () -> Void
@@ -112,21 +114,26 @@ public struct WatchGlassCircleButton: View {
         self.foreground = foreground
         self.iconSize = max(12, iconSize)
         self.iconWeight = iconWeight
+        self.expandsTouchTarget = expandsTouchTarget
         self.accessibilityLabelText = accessibilityLabel
         self.accessibilityId = accessibilityId
         self.action = action
     }
 
     public var body: some View {
+        let hitExtent = expandsTouchTarget ? WatchMetrics.touchTarget : WatchMetrics.control
+        let horizontalOutset = expandsTouchTarget ? (WatchMetrics.touchTarget - WatchMetrics.control) / 2 : 0
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: iconSize, weight: iconWeight))
                 .foregroundStyle(foreground)
                 .frame(width: WatchMetrics.control, height: WatchMetrics.control)
                 .background(WatchGlassCapsuleBackground())
-                .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+                .frame(width: hitExtent, height: hitExtent)
+                .contentShape(Rectangle())
         }
         .buttonStyle(WatchTactileButtonStyle())
+        .padding(.horizontal, -horizontalOutset)
         .accessibilityLabel(accessibilityLabelText ?? systemName)
         .accessibilityIdentifier(accessibilityId ?? systemName)
     }
@@ -222,7 +229,11 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         // The system keeps 2 free at the sides of some sizes. The edges here are measured from the glass.
         .ignoresSafeArea(.container, edges: .all)
         .navigationBarBackButtonHidden(true)
+        #if os(watchOS) || os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #else
         .toolbar(.hidden, for: .automatic)
+        #endif
     }
 
     /// How small the page gets while you speak.
@@ -307,9 +318,11 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         .allowsHitTesting(false)
     }
 
-    /// Outside the scroll view.
+    /// Outside the scroll view. Keeps a real 44 pt vertical hit band centered on the 32 pt visual row (`midY = 56`)
+    /// so touch targets near the leading curved bezel are never clipped by a 32 pt container frame.
     private var pinnedControls: some View {
-        Group {
+        let verticalOutset = (WatchMetrics.touchTarget - WatchMetrics.control) / 2
+        return Group {
             if usesFullWidthControlRow {
                 leftControl()
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -323,11 +336,11 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(height: WatchMetrics.control)
         .padding(.horizontal, WatchMetrics.shapeEdge)
+        .frame(maxWidth: .infinity, minHeight: WatchMetrics.touchTarget, maxHeight: WatchMetrics.touchTarget, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("watch.frame.controlRow")
-        .padding(.top, WatchMetrics.controlRowY)
+        .padding(.top, WatchMetrics.controlRowY - verticalOutset)
     }
 }
 
@@ -1386,7 +1399,7 @@ private struct WatchEdgeSwipeBackModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(
-            DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            DragGesture(minimumDistance: 16, coordinateSpace: .global)
                 .onEnded { value in
                     guard isEnabled else { return }
                     guard WatchEdgeSwipeBackPolicy.shouldPop(

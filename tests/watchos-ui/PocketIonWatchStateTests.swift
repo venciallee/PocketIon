@@ -71,6 +71,12 @@ final class PocketIonWatchStateTests: PocketIonWatchTestCase {
                 verifyScene: "W01_SESSIONS", language: language, extraArguments: ["--watch-scene", scene]
             )
             XCTAssertTrue(waitForTextAnywhere(words, in: app, timeout: 8), "\(scene) in \(language)")
+            let back = app.buttons["watch.devices.back"]
+            XCTAssertTrue(back.waitForExistence(timeout: 4), "\(scene): back button must exist")
+            XCTAssertGreaterThanOrEqual(back.frame.width, 43, "\(scene): back button must have a 44pt layout hit width")
+            XCTAssertGreaterThanOrEqual(back.frame.height, 43, "\(scene): back button must have a 44pt layout hit height")
+            let diagnostic = app.buttons["watch.devices.diagnosticCard"]
+            XCTAssertTrue(diagnostic.waitForExistence(timeout: 4), "\(scene): diagnostic card must be tappable to retry sync")
             let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "watch.devices.row.")).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 4))
             XCTAssertFalse(row.isEnabled, "Nothing can be chosen without the iPhone")

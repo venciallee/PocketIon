@@ -4,7 +4,7 @@ import Foundation
 /// `.navigationBarBackButtonHidden(true)` disables the system interactive pop gesture.
 public enum WatchEdgeSwipeBackPolicy: Sendable {
     /// Leading-edge band (in points) where a swipe-back gesture may originate.
-    public static let edgeWidth: Double = 32
+    public static let edgeWidth: Double = 44
     /// Minimum horizontal travel required to commit a back navigation.
     public static let minimumTravel: Double = 36
     /// Minimum predicted horizontal travel (including flick velocity) to commit.

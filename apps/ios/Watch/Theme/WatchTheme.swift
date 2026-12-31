@@ -261,6 +261,8 @@ public enum WatchMetrics {
 
     // Heights
     public static let control: CGFloat = 32
+    /// Minimum finger hit target (44x44 pt) for top-row controls while keeping the visual glass 32 pt tall.
+    public static let touchTarget: CGFloat = 44
     public static let button: CGFloat = 40
     public static let rowMinHeight: CGFloat = 54
 

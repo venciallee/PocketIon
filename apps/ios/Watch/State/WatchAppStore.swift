@@ -132,6 +132,8 @@ public final class WatchAppStore {
     private var lastAutoRefreshAt: Date = .distantPast
     public private(set) var lastSnapshotAppliedAt: Date = .distantPast
     private var lastRefreshRequestedAt: Date = .distantPast
+    @ObservationIgnored private var lastLivePhoneContactAt: Date? = nil
+    @ObservationIgnored private var lastUnreachableProbeAt: Date = .distantPast
     private var complicationReloads = WatchComplicationReloadPlan()
     /// A redraw that waits for its turn.
     private var complicationReloadTask: Task<Void, Never>?
@@ -1088,7 +1090,11 @@ public final class WatchAppStore {
         }
         if Date().timeIntervalSince(lastAutoRefreshAt) >= 1.5 {
             lastAutoRefreshAt = Date()
-            requestRefreshFromPhone(userInitiated: false, focusCascadeId: focusedCascadeId)
+            requestRefreshFromPhone(
+                userInitiated: false,
+                focusCascadeId: focusedCascadeId,
+                allowUnreachableProbe: true
+            )
         }
         #endif
     }
@@ -1111,7 +1117,13 @@ public final class WatchAppStore {
                         let reachable = session.isReachable
                         let companionInstalled = session.isCompanionAppInstalled
                         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
-                        if reachable != self.isPhoneReachable
+                        let effectiveReachable = WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+                            sessionReachable: reachable,
+                            isCompanionAppInstalled: companionInstalled,
+                            needsUnlockAfterReboot: needsUnlock,
+                            lastLiveContactAt: self.lastLivePhoneContactAt
+                        )
+                        if effectiveReachable != self.isPhoneReachable
                             || companionInstalled != self.isCompanionAppInstalled
                             || needsUnlock != self.phoneNeedsUnlockAfterReboot {
                             self.syncWatchSessionFlags(
@@ -1128,10 +1140,23 @@ public final class WatchAppStore {
                     }
                 }
                 #endif
-                guard self.isPhoneReachable,
-                      !self.isRefreshingFromPhone,
+                guard !self.isRefreshingFromPhone,
                       !self.isAuthorizingApproval,
                       !self.voice.isSpeaking else {
+                    continue
+                }
+                if !self.isPhoneReachable {
+                    if WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+                        isCompanionAppInstalled: self.isCompanionAppInstalled,
+                        needsUnlockAfterReboot: self.phoneNeedsUnlockAfterReboot,
+                        lastProbeAt: self.lastUnreachableProbeAt
+                    ) {
+                        self.requestRefreshFromPhone(
+                            userInitiated: false,
+                            focusCascadeId: self.focusedCascadeId,
+                            allowUnreachableProbe: true
+                        )
+                    }
                     continue
                 }
                 let openChatStatus = self.focusedCascadeId.map { self.session(for: $0)?.status ?? .idle }
@@ -1153,7 +1178,8 @@ public final class WatchAppStore {
     public func requestRefreshFromPhone(
         userInitiated: Bool = false,
         allowColdWakeRetry: Bool = true,
-        focusCascadeId: String? = nil
+        focusCascadeId: String? = nil,
+        allowUnreachableProbe: Bool = false
     ) {
         guard !isVerificationMode else { return }
         refreshRetryTask?.cancel()
@@ -1195,11 +1221,21 @@ public final class WatchAppStore {
             }
         }
 
+        let effectiveReachable = session.isReachable || isPhoneReachable
+        let canProbe = allowUnreachableProbe
+            && !effectiveReachable
+            && !userInitiated
+            && WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+                isCompanionAppInstalled: session.isCompanionAppInstalled,
+                needsUnlockAfterReboot: session.iOSDeviceNeedsUnlockAfterRebootForReachability,
+                lastProbeAt: lastUnreachableProbeAt
+            )
         let decision = WatchSyncDeliveryPolicy.decideWatchRefresh(
-            isReachable: session.isReachable,
+            isReachable: effectiveReachable,
             isCompanionAppInstalled: session.isCompanionAppInstalled,
             hasSyncedFromPhone: hasSyncedFromPhone,
-            userInitiated: userInitiated
+            userInitiated: userInitiated,
+            allowUnreachableProbe: canProbe
         )
         guard decision.shouldAttemptLiveMessage else {
             isRefreshingFromPhone = false
@@ -1216,6 +1252,9 @@ public final class WatchAppStore {
                 showToast(PocketIonWords.noIPhone(language))
             }
             return
+        }
+        if canProbe {
+            lastUnreachableProbeAt = Date()
         }
 
         let effectiveFocusId = focusCascadeId ?? focusedCascadeId
@@ -1234,7 +1273,7 @@ public final class WatchAppStore {
         isRefreshingFromPhone = true
         lastRefreshRequestedAt = Date()
         refreshInitialSyncRunningState()
-        if userInitiated && hasSyncedFromPhone && session.isReachable {
+        if userInitiated && hasSyncedFromPhone {
             showToast(snapshot.phoneOnline ? PocketIonWords.syncing(language) : PocketIonWords.iPhoneNoNetwork(language))
         }
 
@@ -1247,7 +1286,7 @@ public final class WatchAppStore {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.isRefreshingFromPhone = false
-                    self.isPhoneReachable = true
+                    self.recordLivePhoneContact()
                     if ack.accepted { self.coldWakeRetries = 0 }
                     if let updated = ack.updatedSnapshot {
                         self.applyReceivedSnapshot(updated, refetchesOpenChat: ack.sessionDetail == nil)
@@ -1283,7 +1322,8 @@ public final class WatchAppStore {
                         activated: activated,
                         reachable: reachable,
                         companionInstalled: companionInstalled,
-                        needsUnlockAfterReboot: needsUnlock
+                        needsUnlockAfterReboot: needsUnlock,
+                        invalidateLiveContact: !reachable
                     )
                     if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
                         self.applyReceivedSnapshot(fallbackContext)
@@ -1336,20 +1376,42 @@ public final class WatchAppStore {
         }
     }
 
+    func recordLivePhoneContact(now: Date = Date()) {
+        lastLivePhoneContactAt = now
+        if !isPhoneReachable {
+            isPhoneReachable = true
+            if canStartVoiceTask {
+                syncHomeHostControlState()
+            }
+            sendWaitingReadMarks()
+        }
+    }
+
     fileprivate func syncWatchSessionFlags(
         activated: Bool,
         reachable: Bool,
         companionInstalled: Bool,
         needsUnlockAfterReboot: Bool,
-        activationFinished: Bool = false
+        activationFinished: Bool = false,
+        invalidateLiveContact: Bool = false
     ) {
         self.isWatchSessionActivated = activated
         if activationFinished || activated {
             self.isWatchSessionActivationInFlight = false
         }
-        self.isPhoneReachable = reachable
+        if invalidateLiveContact {
+            self.lastLivePhoneContactAt = nil
+        } else if reachable {
+            self.lastLivePhoneContactAt = Date()
+        }
         self.isCompanionAppInstalled = companionInstalled
         self.phoneNeedsUnlockAfterReboot = needsUnlockAfterReboot
+        self.isPhoneReachable = WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
+            sessionReachable: reachable,
+            isCompanionAppInstalled: companionInstalled,
+            needsUnlockAfterReboot: needsUnlockAfterReboot,
+            lastLiveContactAt: lastLivePhoneContactAt
+        )
         refreshInitialSyncRunningState()
         if canStartVoiceTask {
             syncHomeHostControlState()
@@ -1404,7 +1466,7 @@ public final class WatchAppStore {
             if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext) {
                 applyReceivedSnapshot(existing)
             }
-            requestRefreshFromPhone()
+            requestRefreshFromPhone(allowUnreachableProbe: true)
         } else {
             isWatchSessionActivationInFlight = true
             refreshInitialSyncRunningState()
@@ -1430,25 +1492,39 @@ public final class WatchAppStore {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         let session = WCSession.default
-        guard session.activationState == .activated, session.isReachable else {
+        guard session.activationState == .activated, (session.isReachable || isPhoneReachable) else {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         guard let data = WatchConnectivityCodec.encodeCommand(command) else {
             return WatchCommandAck(accepted: false, reason: notSent)
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
-        return await withCheckedContinuation { continuation in
+        let outcome: (ack: WatchCommandAck, transportSucceeded: Bool) = await withCheckedContinuation { continuation in
             session.sendMessageNonisolated(
                 payload,
                 replyHandler: { reply in
                     let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
-                    continuation.resume(returning: ack)
+                    continuation.resume(returning: (ack, true))
                 },
                 errorHandler: { _ in
-                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: notSent))
+                    continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
                 }
             )
         }
+        if outcome.transportSucceeded {
+            recordLivePhoneContact()
+        } else {
+            let activeSession = WCSession.default
+            let reachable = activeSession.isReachable
+            syncWatchSessionFlags(
+                activated: activeSession.activationState == .activated,
+                reachable: reachable,
+                companionInstalled: activeSession.isCompanionAppInstalled,
+                needsUnlockAfterReboot: activeSession.iOSDeviceNeedsUnlockAfterRebootForReachability,
+                invalidateLiveContact: !reachable
+            )
+        }
+        return outcome.ack
         #else
         return WatchCommandAck(accepted: false, reason: unreachableReason)
         #endif
@@ -1463,12 +1539,15 @@ public final class WatchAppStore {
         guard session.activationState == .activated,
               let data = WatchConnectivityCodec.encodeCommand(command) else { return }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
-        if session.isReachable {
+        if session.isReachable || isPhoneReachable {
             session.sendMessageNonisolated(
                 payload,
                 replyHandler: { [weak self] reply in
                     let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
-                    Task { @MainActor [weak self] in self?.handleMessageAck(ack, for: command) }
+                    Task { @MainActor [weak self] in
+                        self?.recordLivePhoneContact()
+                        self?.handleMessageAck(ack, for: command)
+                    }
                 },
                 errorHandler: { [weak self] _ in
                     // iPhone drops the second copy if this one did arrive.
@@ -1552,7 +1631,7 @@ public final class WatchAppStore {
               let data = WatchConnectivityCodec.encodeCommand(command) else { return false }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         let canWait = command.kind.allowsOfflineQueueing
-        if session.isReachable {
+        if session.isReachable || isPhoneReachable {
             session.sendMessageNonisolated(
                 payload,
                 replyHandler: nil,
@@ -1818,7 +1897,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 weakStore.applyReceivedSnapshot(existingSnapshot)
             }
             if activated {
-                weakStore.requestRefreshFromPhone()
+                weakStore.requestRefreshFromPhone(allowUnreachableProbe: true)
             }
         }
     }
@@ -1840,7 +1919,8 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 activated: activated,
                 reachable: reachable,
                 companionInstalled: companionInstalled,
-                needsUnlockAfterReboot: needsUnlock
+                needsUnlockAfterReboot: needsUnlock,
+                invalidateLiveContact: !reachable
             )
             weakStore.sweepExpiredQueuedMessages()
             if reachable {
@@ -1869,7 +1949,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 needsUnlockAfterReboot: needsUnlock
             )
             if reachable || (!weakStore.hasSyncedFromPhone && companionInstalled) {
-                weakStore.requestRefreshFromPhone()
+                weakStore.requestRefreshFromPhone(allowUnreachableProbe: true)
             }
         }
     }
@@ -1890,6 +1970,9 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 needsUnlockAfterReboot: needsUnlock
             )
             weakStore.applyReceivedSnapshot(decoded)
+            if !weakStore.isPhoneReachable, weakStore.isSceneActive {
+                weakStore.requestRefreshFromPhone(userInitiated: false, allowUnreachableProbe: true)
+            }
         }
     }
 
