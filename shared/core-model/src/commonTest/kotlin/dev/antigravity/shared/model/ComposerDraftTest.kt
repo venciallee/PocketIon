@@ -341,4 +341,58 @@ class ComposerDraftTest {
         assertNotNull(draft.accessibilityText(AppLanguage.ENGLISH).takeIf { it.contains("bucket.go, file") })
         assertNull(ComposerNameRef.fromCommandToken("   ", known))
     }
+
+    @Test
+    fun plainTextFastPathAndCjkTriggersStayExact() {
+        // Plain text without '/' or '@' short-circuits cleanly
+        val cjkSnap = ComposerDraft.plain("现在输入很流畅").toInlineTextSnapshot()
+        assertNull(ComposerDraft.activeTriggerInInlineText(cjkSnap, cursor = cjkSnap.text.length))
+
+        // IME composition preserves raw text and cursor without turning into names
+        val imeRes = ComposerDraft.applyInlineEdit(
+            previous = ComposerDraft.plain("你好").toInlineTextSnapshot(),
+            previousSelectionStart = 2,
+            previousSelectionEnd = 2,
+            nextText = "你好/plan ",
+            nextSelectionStart = 8,
+            nextSelectionEnd = 8,
+            isComposing = true,
+            known = known,
+        )
+        assertFalse(imeRes.draft.hasNames)
+        assertEquals("你好/plan ", imeRes.draft.plainText)
+        assertEquals(8, imeRes.selectionEnd)
+
+        // Single-char non-delimiter typing & backspace fast path
+        val typed = ComposerDraft.applyInlineEdit(
+            previous = ComposerDraft.plain("hello").toInlineTextSnapshot(),
+            previousSelectionStart = 5,
+            previousSelectionEnd = 5,
+            nextText = "hello!",
+            nextSelectionStart = 6,
+            nextSelectionEnd = 6,
+            isComposing = false,
+            known = known,
+        )
+        assertEquals("hello!", typed.draft.plainText)
+        assertEquals(6, typed.selectionEnd)
+
+        val deleted = ComposerDraft.applyInlineEdit(
+            previous = typed.snapshot,
+            previousSelectionStart = 6,
+            previousSelectionEnd = 6,
+            nextText = "hello",
+            nextSelectionStart = 5,
+            nextSelectionEnd = 5,
+            isComposing = false,
+            known = known,
+        )
+        assertEquals("hello", deleted.draft.plainText)
+        assertEquals(5, deleted.selectionEnd)
+
+        // Trigger detection still works after CJK text and spaces
+        val triggerSnap = ComposerDraft.plain("看看 @buck").toInlineTextSnapshot()
+        val trigger = ComposerDraft.activeTriggerInInlineText(triggerSnap, cursor = triggerSnap.text.length)
+        assertEquals(ActiveComposerTrigger.Mention("buck", start = 3, endExclusive = 8), trigger)
+    }
 }

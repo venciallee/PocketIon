@@ -6829,6 +6829,7 @@ private final class HomeDraftUIState {
     @ObservationIgnored var topSlashCommand: SlashCommandItem? = nil
     @ObservationIgnored var topMentionCandidate: ContextCandidateItem? = nil
     @ObservationIgnored var selectHighlightedAutocomplete: (() -> Bool)? = nil
+    @ObservationIgnored var draftSyncTask: Task<Void, Never>? = nil
 
     init(draft: ComposerDraft) {
         self.draft = draft
@@ -6856,7 +6857,7 @@ private struct HomeAutocompleteOverlay: View {
         draftState.draft.activeTrigger(atAttachmentCursor: draftState.cursorOffset)
     }
 
-    private var activeHomeSlashCommands: [SlashCommandItem] {
+    private func activeHomeSlashCommands(trigger: ActiveComposerTrigger?) -> [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {
             let prefix = draftState.draft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -6866,7 +6867,7 @@ private struct HomeAutocompleteOverlay: View {
                 isNewConversation: true
             )
         }
-        guard case .slash(_, _, let endExclusive) = activeTrigger else { return [] }
+        guard case .slash(_, _, let endExclusive) = trigger else { return [] }
         let filterDraft = draftState.draft.copyText(forAttachmentRange: 0, endExclusive: endExclusive)
         return store.filteredSlashCommands(
             for: filterDraft,
@@ -6876,16 +6877,19 @@ private struct HomeAutocompleteOverlay: View {
     }
 
     /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
-    private var typedSlashQuery: String? {
+    private func typedSlashQuery(trigger: ActiveComposerTrigger?) -> String? {
         guard !store.isSlashPopupDismissedManually else { return nil }
         if draftState.isSlashPopupForced { return "" }
-        if case .slash(let query, _, _) = activeTrigger { return query }
+        if case .slash(let query, _, _) = trigger { return query }
         return nil
     }
 
-    private func activeHomeMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
+    private func activeHomeMentionContext(
+        trigger: ActiveComposerTrigger?,
+        isSlashPopupVisible: Bool
+    ) -> MentionMatchContext? {
         guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
-        if case .mention(let query, _, _) = activeTrigger {
+        if case .mention(let query, _, _) = trigger {
             return MentionMatchContext(query: query, tokenStartIndex: query.startIndex)
         }
         return nil
@@ -6930,9 +6934,11 @@ private struct HomeAutocompleteOverlay: View {
     }
 
     var body: some View {
-        let slashMatches = activeHomeSlashCommands
-        let isSlashPopupVisible = typedSlashQuery != nil
-        let mentionContext = activeHomeMentionContext(isSlashPopupVisible: isSlashPopupVisible)
+        let trigger = activeTrigger
+        let resolvedSlashQuery = typedSlashQuery(trigger: trigger)
+        let isSlashPopupVisible = resolvedSlashQuery != nil
+        let slashMatches = isSlashPopupVisible ? activeHomeSlashCommands(trigger: trigger) : []
+        let mentionContext = activeHomeMentionContext(trigger: trigger, isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || mentionContext != nil
         // Anchor 8pt above the composer (6pt popup bottom + 2pt dock top) and grow upward to 8pt under the top bar.
         let effectiveCanvasHeight = isPopupVisible
@@ -6961,7 +6967,7 @@ private struct HomeAutocompleteOverlay: View {
                 let wsUrisForRetry = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
                 SlashCommandAutocompletePopupView(
                     commands: slashMatches,
-                    query: typedSlashQuery ?? "",
+                    query: resolvedSlashQuery ?? "",
                     language: language,
                     maxHeight: popupMaxHeight,
                     isLoading: !isSelectedProjectCloud && store.isRefreshingSlashCommands,
@@ -7101,14 +7107,73 @@ private struct HomeAutocompleteOverlay: View {
     }
 }
 
+private struct HomeDraftSyncObserver: View {
+    let store: AntigravitySessionStore
+    let draftState: HomeDraftUIState
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                if draftState.draft != store.homeDraft {
+                    draftState.setDraft(store.homeDraft)
+                }
+            }
+            .onChange(of: draftState.draft) { _, newValue in
+                // Debounce per-keystroke writes to global `@Observable store.homeDraft` (180ms)
+                // so rapid typing never wakes global store observers (e.g. sidebar drawer) on every character.
+                draftState.draftSyncTask?.cancel()
+                draftState.draftSyncTask = nil
+                if newValue.isEmpty || store.isVerificationMode {
+                    if store.homeDraft != newValue {
+                        store.homeDraft = newValue
+                    }
+                } else {
+                    let pendingDraft = newValue
+                    draftState.draftSyncTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(180))
+                        guard !Task.isCancelled else { return }
+                        draftState.draftSyncTask = nil
+                        if store.homeDraft != pendingDraft {
+                            store.homeDraft = pendingDraft
+                        }
+                    }
+                }
+                if store.isSlashPopupDismissedManually {
+                    store.isSlashPopupDismissedManually = false
+                }
+                if draftState.isMentionPopupDismissed {
+                    draftState.isMentionPopupDismissed = false
+                }
+                if draftState.isSlashPopupForced {
+                    draftState.isSlashPopupForced = false
+                }
+            }
+            .onChange(of: store.homeDraft) { _, newValue in
+                // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+                // above, would come back.
+                guard newValue == store.homeDraft else { return }
+                if draftState.draftSyncTask == nil && draftState.draft != newValue {
+                    draftState.setDraft(newValue)
+                }
+            }
+            .onDisappear {
+                draftState.draftSyncTask?.cancel()
+                draftState.draftSyncTask = nil
+                if store.homeDraft != draftState.draft {
+                    store.homeDraft = draftState.draft
+                }
+                store.flushPendingComposerDraftPersistence()
+            }
+    }
+}
+
 private struct HomeComposerDockSection: View {
     @Bindable var store: AntigravitySessionStore
     @Bindable var draftState: HomeDraftUIState
     let isSelectedProjectCloud: Bool
     let resolvedProjectSlug: String
     let language: AppLanguage
-
-    @State private var draftSyncTask: Task<Void, Never>? = nil
 
     var body: some View {
         ChatComposerView(
@@ -7139,8 +7204,8 @@ private struct HomeComposerDockSection: View {
                 draftState.isMentionPopupDismissed = false
             },
             onSubmitDraft: { submittedDraft in
-                draftSyncTask?.cancel()
-                draftSyncTask = nil
+                draftState.draftSyncTask?.cancel()
+                draftState.draftSyncTask = nil
                 draftState.setDraft(.empty, cursor: 0)
                 draftState.hasTouched = false
                 if !store.homeDraft.isEmpty {
@@ -7192,56 +7257,8 @@ private struct HomeComposerDockSection: View {
                 return false
             }
         )
-        .onAppear {
-            if draftState.draft != store.homeDraft {
-                draftState.setDraft(store.homeDraft)
-            }
-        }
-        .onChange(of: draftState.draft) { _, newValue in
-            // Debounce per-keystroke writes to global `@Observable store.homeDraft` (180ms)
-            // so rapid typing never wakes global store observers (e.g. sidebar drawer) on every character.
-            draftSyncTask?.cancel()
-            draftSyncTask = nil
-            if newValue.isEmpty || store.isVerificationMode {
-                if store.homeDraft != newValue {
-                    store.homeDraft = newValue
-                }
-            } else {
-                let pendingDraft = newValue
-                draftSyncTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(180))
-                    guard !Task.isCancelled else { return }
-                    draftSyncTask = nil
-                    if store.homeDraft != pendingDraft {
-                        store.homeDraft = pendingDraft
-                    }
-                }
-            }
-            if store.isSlashPopupDismissedManually {
-                store.isSlashPopupDismissedManually = false
-            }
-            if draftState.isMentionPopupDismissed {
-                draftState.isMentionPopupDismissed = false
-            }
-            if draftState.isSlashPopupForced {
-                draftState.isSlashPopupForced = false
-            }
-        }
-        .onChange(of: store.homeDraft) { _, newValue in
-            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
-            // above, would come back.
-            guard newValue == store.homeDraft else { return }
-            if draftSyncTask == nil && draftState.draft != newValue {
-                draftState.setDraft(newValue)
-            }
-        }
-        .onDisappear {
-            draftSyncTask?.cancel()
-            draftSyncTask = nil
-            if store.homeDraft != draftState.draft {
-                store.homeDraft = draftState.draft
-            }
-            store.flushPendingComposerDraftPersistence()
+        .background {
+            HomeDraftSyncObserver(store: store, draftState: draftState)
         }
     }
 }
