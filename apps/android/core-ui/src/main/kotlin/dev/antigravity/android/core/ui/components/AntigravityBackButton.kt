@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -30,6 +32,7 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -130,6 +133,7 @@ const val PAGE_BAR_SUBTITLE_TAG = "page-bar-subtitle"
  * @param titleColor another ink than the page's only over something that is dark in either theme.
  * @param titleContent takes the place of [title] and [subtitle]: the computer on Home, the two lines of a conversation.
  * @param titleStaysInBar only for a [titleContent] that is a control and not a title.
+ * @param centerTitle centers [title] and [subtitle] on the bar using symmetric clearance for both sides' buttons.
  */
 @Composable
 fun PocketIonTopAppBar(
@@ -146,6 +150,7 @@ fun PocketIonTopAppBar(
     subtitleColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
     titleContent: (@Composable () -> Unit)? = null,
     titleStaysInBar: Boolean = false,
+    centerTitle: Boolean = false,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val isUnderBar = !titleStaysInBar &&
@@ -153,7 +158,10 @@ fun PocketIonTopAppBar(
     val hasTitle = titleContent != null || title.isNotBlank() || !subtitle.isNullOrBlank() || subtitleContent != null
     val hasNavigation = navigationIcon != null || onNavigateBack != null
     val titleBlock: @Composable (Modifier) -> Unit = { blockModifier ->
-        Box(modifier = blockModifier.barPart(TITLE_ORDER)) {
+        Box(
+            modifier = blockModifier.barPart(TITLE_ORDER),
+            contentAlignment = if (centerTitle) Alignment.Center else Alignment.CenterStart,
+        ) {
             if (titleContent != null) {
                 titleContent()
             } else {
@@ -166,9 +174,36 @@ fun PocketIonTopAppBar(
                     titleColor = titleColor,
                     subtitleColor = subtitleColor,
                     isUnderBar = isUnderBar,
+                    centered = centerTitle,
                 )
             }
         }
+    }
+
+    val barRowModifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = UeSpec.Bar.HEIGHT.dp)
+        .padding(horizontal = ButtonToEdge)
+    val leadingSlot: (@Composable () -> Unit)? = if (hasNavigation) {
+        {
+            Box(modifier = Modifier.barPart(NAVIGATION_ORDER)) {
+                if (navigationIcon != null) navigationIcon() else onNavigateBack?.let { AntigravityBackButton(onClick = it) }
+            }
+        }
+    } else {
+        null
+    }
+    val trailingSlot: (@Composable () -> Unit)? = if (actions != null) {
+        {
+            Row(
+                modifier = Modifier.barPart(ACTIONS_ORDER),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(UeSpec.Bar.GAP.dp),
+                content = actions,
+            )
+        }
+    } else {
+        null
     }
 
     Column(
@@ -176,38 +211,37 @@ fun PocketIonTopAppBar(
             .fillMaxWidth()
             .semantics { isTraversalGroup = true },
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = UeSpec.Bar.HEIGHT.dp)
-                .padding(horizontal = ButtonToEdge),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(UeSpec.Bar.GAP.dp),
-        ) {
-            if (hasNavigation) {
-                Box(modifier = Modifier.barPart(NAVIGATION_ORDER)) {
-                    if (navigationIcon != null) navigationIcon() else onNavigateBack?.let { AntigravityBackButton(onClick = it) }
+        if (centerTitle) {
+            CenteredTopBarRow(
+                modifier = barRowModifier,
+                leading = leadingSlot,
+                title = if (hasTitle && !isUnderBar) {
+                    { titleBlock(Modifier) }
+                } else {
+                    null
+                },
+                trailing = trailingSlot,
+            )
+        } else {
+            Row(
+                modifier = barRowModifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(UeSpec.Bar.GAP.dp),
+            ) {
+                leadingSlot?.invoke()
+                if (hasTitle && !isUnderBar) {
+                    titleBlock(
+                        Modifier
+                            .weight(1f)
+                            .padding(
+                                start = if (hasNavigation) 0.dp else TextToButtonEdge,
+                                end = if (actions != null) 0.dp else TextToButtonEdge,
+                            ),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
-            }
-            if (hasTitle && !isUnderBar) {
-                titleBlock(
-                    Modifier
-                        .weight(1f)
-                        .padding(
-                            start = if (hasNavigation) 0.dp else TextToButtonEdge,
-                            end = if (actions != null) 0.dp else TextToButtonEdge,
-                        ),
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-            if (actions != null) {
-                Row(
-                    modifier = Modifier.barPart(ACTIONS_ORDER),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(UeSpec.Bar.GAP.dp),
-                    content = actions,
-                )
+                trailingSlot?.invoke()
             }
         }
         if (hasTitle && isUnderBar) {
@@ -216,6 +250,77 @@ fun PocketIonTopAppBar(
                     .fillMaxWidth()
                     .padding(horizontal = UeSpec.Distance.EDGE.dp)
                     .padding(top = TitleUnderRow, bottom = UeSpec.Distance.INLINE.dp),
+            )
+        }
+    }
+}
+
+private const val SLOT_LEADING = "leading"
+private const val SLOT_TITLE = "title"
+private const val SLOT_TRAILING = "trailing"
+
+/**
+ * Places [leading] at the start, [trailing] at the end, and [title] dead-center on the bar by reserving
+ * symmetric horizontal clearance equal to the wider side's buttons plus gap.
+ */
+@Composable
+private fun CenteredTopBarRow(
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)?,
+    title: (@Composable () -> Unit)?,
+    trailing: (@Composable () -> Unit)?,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            if (leading != null) Box(Modifier.layoutId(SLOT_LEADING)) { leading() }
+            if (title != null) Box(Modifier.layoutId(SLOT_TITLE)) { title() }
+            if (trailing != null) Box(Modifier.layoutId(SLOT_TRAILING)) { trailing() }
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val leadingPlaceable = measurables.firstOrNull { it.layoutId == SLOT_LEADING }?.measure(loose)
+        val trailingPlaceable = measurables.firstOrNull { it.layoutId == SLOT_TRAILING }?.measure(loose)
+
+        val gapPx = UeSpec.Bar.GAP.dp.roundToPx()
+        val edgePx = TextToButtonEdge.roundToPx()
+        val leadingWidth = leadingPlaceable?.width ?: 0
+        val trailingWidth = trailingPlaceable?.width ?: 0
+        val leadingClearance = if (leadingWidth > 0) leadingWidth + gapPx else edgePx
+        val trailingClearance = if (trailingWidth > 0) trailingWidth + gapPx else edgePx
+        val symmetricClearance = max(leadingClearance, trailingClearance)
+
+        val titlePlaceable = measurables.firstOrNull { it.layoutId == SLOT_TITLE }?.measure(
+            if (constraints.hasBoundedWidth) {
+                loose.copy(maxWidth = (constraints.maxWidth - 2 * symmetricClearance).coerceAtLeast(0))
+            } else {
+                loose
+            },
+        )
+        val totalWidth = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            max(constraints.minWidth, (titlePlaceable?.width ?: 0) + 2 * symmetricClearance)
+        }
+        val height = maxOf(
+            constraints.minHeight,
+            leadingPlaceable?.height ?: 0,
+            titlePlaceable?.height ?: 0,
+            trailingPlaceable?.height ?: 0,
+        )
+
+        layout(totalWidth, height) {
+            leadingPlaceable?.placeRelative(
+                x = 0,
+                y = (height - leadingPlaceable.height) / 2,
+            )
+            titlePlaceable?.placeRelative(
+                x = (totalWidth - titlePlaceable.width) / 2,
+                y = (height - titlePlaceable.height) / 2,
+            )
+            trailingPlaceable?.placeRelative(
+                x = totalWidth - trailingPlaceable.width,
+                y = (height - trailingPlaceable.height) / 2,
             )
         }
     }
@@ -231,15 +336,21 @@ private fun TitleAndSubtitle(
     titleColor: Color,
     subtitleColor: Color,
     isUnderBar: Boolean,
+    centered: Boolean = false,
 ) {
     val style = LocalPocketIonStyle.current
     val titleStyle = style.typography.titleLarge.copy(lineHeight = TITLE_LINE).wholeLines()
-    Column(verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.LINES.dp)) {
+    val textAlign = if (centered) TextAlign.Center else TextAlign.Unspecified
+    Column(
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(UeSpec.Distance.LINES.dp),
+    ) {
         if (title.isNotBlank()) {
             Text(
                 text = title,
                 style = titleStyle,
                 color = titleColor,
+                textAlign = textAlign,
                 autoSize = if (isUnderBar) null else ShrinkToFit(titleStyle.fontSize),
                 maxLines = if (isUnderBar) UeSpec.Bar.TITLE_LINES else 1,
                 overflow = overflow,
@@ -255,6 +366,7 @@ private fun TitleAndSubtitle(
                 text = subtitle,
                 style = style.typography.bodyMedium.wholeLines(),
                 color = subtitleColor,
+                textAlign = textAlign,
                 maxLines = if (isUnderBar) UeSpec.Bar.SUBTITLE_LINES else 1,
                 overflow = overflow,
                 modifier = Modifier.testTag(PAGE_BAR_SUBTITLE_TAG),

@@ -598,6 +598,56 @@ class TopBarBehaviorTest {
         composeRule.onNodeWithTag("embed-share").assertIsDisplayed()
     }
 
+    @Test
+    fun `a centered bar keeps a long title and subtitle centered even with no trailing button`() {
+        show {
+            PocketIonTopAppBar(
+                title = FILE,
+                subtitle = "Kotlin · $LONG_PROJECT-local-workstation",
+                titleOverflow = TextOverflow.MiddleEllipsis,
+                centerTitle = true,
+                navigationIcon = { BarButton(BACK) },
+                modifier = Modifier.testTag(BAR),
+            )
+        }
+        val bar = bounds(BAR)
+        val back = bounds(BACK)
+        val title = bounds(PAGE_BAR_TITLE_TAG)
+        val subtitle = bounds(PAGE_BAR_SUBTITLE_TAG)
+        val barCenter = (bar.left + bar.right) / 2
+        assertNear(barCenter, (title.left + title.right) / 2, "title center")
+        assertNear(barCenter, (subtitle.left + subtitle.right) / 2, "subtitle center")
+        assertTrue(title.left >= back.right + UeSpec.Bar.GAP.dp - 0.5.dp)
+        assertTrue(subtitle.left >= back.right + UeSpec.Bar.GAP.dp - 0.5.dp)
+    }
+
+    @Test
+    fun `a centered bar keeps the title centered with multiple trailing buttons`() {
+        show {
+            PocketIonTopAppBar(
+                title = FILE,
+                subtitle = "Kotlin · $LONG_PROJECT",
+                titleOverflow = TextOverflow.MiddleEllipsis,
+                centerTitle = true,
+                navigationIcon = { BarButton(BACK) },
+                modifier = Modifier.testTag(BAR),
+            ) {
+                BarButton("share")
+                BarButton(MORE)
+            }
+        }
+        val bar = bounds(BAR)
+        val back = bounds(BACK)
+        val share = bounds("share")
+        val title = bounds(PAGE_BAR_TITLE_TAG)
+        val subtitle = bounds(PAGE_BAR_SUBTITLE_TAG)
+        val barCenter = (bar.left + bar.right) / 2
+        assertNear(barCenter, (title.left + title.right) / 2, "title center")
+        assertNear(barCenter, (subtitle.left + subtitle.right) / 2, "subtitle center")
+        assertTrue(title.left >= back.right + UeSpec.Bar.GAP.dp - 0.5.dp)
+        assertTrue(title.right <= share.left - UeSpec.Bar.GAP.dp + 0.5.dp)
+    }
+
     private fun open(scene: EsddVerifySceneCase, height: Dp = 915.dp) = show {
         Box(Modifier.size(width = 412.dp, height = height).testTag("page")) {
             AntigravityAppRoot(
