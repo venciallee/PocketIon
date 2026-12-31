@@ -333,7 +333,9 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
     func rebuildAccessibilityCustomActions() {
         let sorted = currentNamesByOffset.sorted { $0.key < $1.key }
         if sorted.isEmpty {
-            accessibilityCustomActions = nil
+            if accessibilityCustomActions != nil {
+                accessibilityCustomActions = nil
+            }
             return
         }
         let lang = currentLanguage
@@ -354,6 +356,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
     @Binding var isFocused: Bool
     @Binding var hasTouched: Bool
     @Binding var hasMarkedText: Bool
+    @Binding var measuredHeightBucket: Int
     let placeholder: String
     let isLargePlaceholderHidden: Bool
     let knownCommands: KnownCommands
@@ -393,9 +396,12 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.colorScheme = colorScheme
         context.coordinator.displayScale = displayScale
-        uiView.currentLanguage = language
-        uiView.tintColor = UIColor(AntigravityTheme.accentPeriwinkle)
-        uiView.accessibilityLabel = placeholder
+        if uiView.currentLanguage != language {
+            uiView.currentLanguage = language
+        }
+        if uiView.accessibilityLabel != placeholder {
+            uiView.accessibilityLabel = placeholder
+        }
         context.coordinator.syncFromSwiftUI(tv: uiView, parent: self, colorScheme: colorScheme, displayScale: displayScale)
     }
 
@@ -404,31 +410,58 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         uiView: InlineComposerUITextView,
         context: Context
     ) -> CGSize? {
-        let width = proposal.width ?? uiView.bounds.width
-        let safeWidth = width > 1 ? width : UIScreen.main.bounds.width - 96
-        let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: uiView.traitCollection)
-        let lineH = InlineComposerCapsuleRenderer.lineHeight(for: bodyFont)
-        let verticalInsets = uiView.textContainerInset.top + uiView.textContainerInset.bottom
-        let minHeight = ceil(lineH + verticalInsets)
-        let maxHeight = ceil(lineH * CGFloat(max(1, maxVisibleLines)) + verticalInsets)
-
-        let measured = uiView.sizeThatFits(CGSize(width: safeWidth, height: .greatestFiniteMagnitude)).height
-        let shouldScroll = measured > maxHeight + 0.5
-        if uiView.isScrollEnabled != shouldScroll {
-            uiView.isScrollEnabled = shouldScroll
+        let hasFiniteProposal = (proposal.width.map { $0.isFinite && $0 > 1 } ?? false)
+        let safeWidth: CGFloat
+        if let proposed = proposal.width, proposed.isFinite, proposed > 1 {
+            safeWidth = proposed
+        } else if uiView.bounds.width > 1 {
+            safeWidth = uiView.bounds.width
+        } else {
+            safeWidth = max(180, UIScreen.main.bounds.width - 96)
         }
-        let clampedHeight = min(max(minHeight, ceil(measured)), maxHeight)
-        return CGSize(width: safeWidth, height: clampedHeight)
+        let layout = context.coordinator.measuredLayout(
+            for: uiView,
+            width: safeWidth,
+            maxVisibleLines: maxVisibleLines
+        )
+        if hasFiniteProposal && uiView.isScrollEnabled != layout.shouldScroll {
+            uiView.isScrollEnabled = layout.shouldScroll
+        }
+        return CGSize(width: safeWidth, height: layout.clampedHeight)
     }
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
+        struct CachedStyle {
+            let contentSizeCategory: UIContentSizeCategory
+            let font: UIFont
+            let fontPointSizeTenths: Int
+            let lineHeight: CGFloat
+            let baseAttributes: [NSAttributedString.Key: Any]
+        }
+
+        struct CachedMeasurement {
+            let textVersion: UInt64
+            let quantizedWidth: Int
+            let fontPointSizeTenths: Int
+            let maxVisibleLines: Int
+            let clampedHeight: CGFloat
+            let shouldScroll: Bool
+        }
+
         var parent: ComposerInlineTextView
         var colorScheme: ColorScheme = .light
         var displayScale: CGFloat = 2.0
         private var isApplyingProgrammaticUpdate = false
         private var lastSyncedDraft: ComposerDraft?
         private var lastRenderStyleKey: String = ""
+        private var textVersion: UInt64 = 0
+        private var lastReportedHeight: CGFloat = 0
+        private var lastHighlightRange: NSRange?
+        private var lastSelectionVersion: UInt64 = .max
+        private var lastSelectionCursor: Int = -1
+        private var cachedStyle: CachedStyle?
+        private var cachedMeasurement: CachedMeasurement?
         private weak var textView: InlineComposerUITextView?
 
         init(_ parent: ComposerInlineTextView) {
@@ -486,6 +519,103 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             }
         }
 
+        func resolvedStyle(for traitCollection: UITraitCollection) -> CachedStyle {
+            let category = traitCollection.preferredContentSizeCategory
+            if let existing = cachedStyle, existing.contentSizeCategory == category {
+                return existing
+            }
+            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: traitCollection)
+            let lineH = InlineComposerCapsuleRenderer.lineHeight(for: bodyFont)
+            let pStyle = NSMutableParagraphStyle()
+            pStyle.minimumLineHeight = lineH
+            pStyle.maximumLineHeight = lineH
+            pStyle.lineBreakMode = .byWordWrapping
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: bodyFont,
+                .foregroundColor: UIColor(AntigravityTheme.inkReading),
+                .paragraphStyle: pStyle,
+            ]
+            let built = CachedStyle(
+                contentSizeCategory: category,
+                font: bodyFont,
+                fontPointSizeTenths: Int((bodyFont.pointSize * 10).rounded()),
+                lineHeight: lineH,
+                baseAttributes: attrs
+            )
+            cachedStyle = built
+            return built
+        }
+
+        func measuredLayout(
+            for tv: InlineComposerUITextView,
+            width: CGFloat,
+            maxVisibleLines: Int
+        ) -> (clampedHeight: CGFloat, shouldScroll: Bool) {
+            let style = resolvedStyle(for: tv.traitCollection)
+            let quantizedWidth = Int(width.rounded())
+            if let cached = cachedMeasurement,
+               cached.textVersion == textVersion,
+               cached.quantizedWidth == quantizedWidth,
+               cached.fontPointSizeTenths == style.fontPointSizeTenths,
+               cached.maxVisibleLines == maxVisibleLines {
+                return (cached.clampedHeight, cached.shouldScroll)
+            }
+
+            let verticalInsets = tv.textContainerInset.top + tv.textContainerInset.bottom
+            let minHeight = ceil(style.lineHeight + verticalInsets)
+            let maxHeight = ceil(style.lineHeight * CGFloat(max(1, maxVisibleLines)) + verticalInsets)
+
+            let clampedHeight: CGFloat
+            let shouldScroll: Bool
+            if tv.attributedText.length == 0 {
+                clampedHeight = minHeight
+                shouldScroll = false
+            } else {
+                let measured = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                shouldScroll = measured > maxHeight + 0.5
+                clampedHeight = min(max(minHeight, ceil(measured)), maxHeight)
+            }
+
+            cachedMeasurement = CachedMeasurement(
+                textVersion: textVersion,
+                quantizedWidth: quantizedWidth,
+                fontPointSizeTenths: style.fontPointSizeTenths,
+                maxVisibleLines: maxVisibleLines,
+                clampedHeight: clampedHeight,
+                shouldScroll: shouldScroll
+            )
+            return (clampedHeight, shouldScroll)
+        }
+
+        private func updateHeightIfNeeded(
+            for tv: InlineComposerUITextView,
+            allowSyncBindingUpdate: Bool
+        ) {
+            let hasBoundsWidth = tv.bounds.width > 1
+            let safeWidth = hasBoundsWidth ? tv.bounds.width : max(180, UIScreen.main.bounds.width - 96)
+            let layout = measuredLayout(for: tv, width: safeWidth, maxVisibleLines: parent.maxVisibleLines)
+            if hasBoundsWidth && tv.isScrollEnabled != layout.shouldScroll {
+                tv.isScrollEnabled = layout.shouldScroll
+            }
+            if abs(layout.clampedHeight - lastReportedHeight) > 0.5 {
+                lastReportedHeight = layout.clampedHeight
+                tv.invalidateIntrinsicContentSize()
+                let nextBucket = Int(layout.clampedHeight.rounded())
+                if parent.measuredHeightBucket != nextBucket {
+                    if allowSyncBindingUpdate {
+                        parent.measuredHeightBucket = nextBucket
+                    } else {
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            if self.parent.measuredHeightBucket != nextBucket {
+                                self.parent.measuredHeightBucket = nextBucket
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         func syncFromSwiftUI(
             tv: InlineComposerUITextView,
             parent: ComposerInlineTextView,
@@ -510,58 +640,58 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
                 return
             }
 
-            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            let style = resolvedStyle(for: tv.traitCollection)
             let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
-            let styleKey = "\(Int((bodyFont.pointSize * 10).rounded()))|\(colorScheme == .dark)|\(Int((displayScale * 10).rounded()))|\(Int(containerWidth / 16))|\(parent.language.rawValue)"
+            let widthBucket = parent.draft.hasNames ? Int(containerWidth / 16) : 0
+            let styleKey = "\(style.fontPointSizeTenths)|\(colorScheme == .dark)|\(Int((displayScale * 10).rounded()))|\(widthBucket)|\(parent.language.rawValue)"
 
-            let liveDraft = extractDraft(from: tv)
-            let draftChanged = (parent.draft != liveDraft)
             let styleChanged = (styleKey != lastRenderStyleKey)
+            let draftChanged = (lastSyncedDraft == nil) || (parent.draft != lastSyncedDraft)
 
-            if draftChanged || styleChanged || lastSyncedDraft == nil {
-                lastRenderStyleKey = styleKey
-                lastSyncedDraft = parent.draft
+            guard draftChanged || styleChanged else { return }
+
+            lastRenderStyleKey = styleKey
+            if !draftChanged && parent.draft.isEmpty && tv.attributedText.length == 0 {
+                tv.typingAttributes = style.baseAttributes
+                updateHeightIfNeeded(for: tv, allowSyncBindingUpdate: false)
+                return
+            }
+
+            let liveDraft = draftChanged ? extractDraft(from: tv) : parent.draft
+            let needsApply = styleChanged || (parent.draft != liveDraft) || lastSyncedDraft == nil
+            lastSyncedDraft = parent.draft
+            if needsApply {
                 applyDraft(
                     parent.draft,
                     to: tv,
                     targetCursor: draftChanged ? parent.cursorOffset : tv.selectedRange.location,
-                    bodyFont: bodyFont,
+                    style: style,
                     maxWidth: containerWidth,
                     colorScheme: colorScheme,
                     displayScale: displayScale
                 )
-            } else if tv.isFirstResponder {
-                // Keep typing attributes & trigger highlight fresh even when only cursor/known changed
-                applyTypingAttributes(to: tv, bodyFont: bodyFont)
-                updateActiveTriggerHighlight(in: tv, draft: liveDraft)
             }
         }
 
-        private func baseAttributes(bodyFont: UIFont) -> [NSAttributedString.Key: Any] {
-            let lineH = InlineComposerCapsuleRenderer.lineHeight(for: bodyFont)
-            let pStyle = NSMutableParagraphStyle()
-            pStyle.minimumLineHeight = lineH
-            pStyle.maximumLineHeight = lineH
-            pStyle.lineBreakMode = .byWordWrapping
-            return [
-                .font: bodyFont,
-                .foregroundColor: UIColor(AntigravityTheme.inkReading),
-                .paragraphStyle: pStyle,
-            ]
-        }
-
-        private func applyTypingAttributes(to tv: InlineComposerUITextView, bodyFont: UIFont) {
-            tv.typingAttributes = baseAttributes(bodyFont: bodyFont)
+        private func ensureTypingAttributesIfNeeded(on tv: InlineComposerUITextView, style: CachedStyle) {
+            if tv.attributedText.length == 0 {
+                tv.typingAttributes = style.baseAttributes
+                return
+            }
+            let currentFont = tv.typingAttributes[.font] as? UIFont
+            if currentFont == nil || abs((currentFont?.pointSize ?? 0) - style.font.pointSize) > 0.1 || tv.typingAttributes[.paragraphStyle] == nil {
+                tv.typingAttributes = style.baseAttributes
+            }
         }
 
         private func buildAttributedString(
             for draft: ComposerDraft,
-            bodyFont: UIFont,
+            style: CachedStyle,
             maxWidth: CGFloat,
             colorScheme: ColorScheme,
             displayScale: CGFloat
         ) -> (attributed: NSMutableAttributedString, namesByOffset: [Int: ComposerNameRef]) {
-            let attrs = baseAttributes(bodyFont: bodyFont)
+            let attrs = style.baseAttributes
             let out = NSMutableAttributedString()
             var map: [Int: ComposerNameRef] = [:]
             var utf16Offset = 0
@@ -573,7 +703,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
                 case .name(let ref):
                     let attachment = InlineComposerCapsuleRenderer.attachment(
                         for: ref,
-                        bodyFont: bodyFont,
+                        bodyFont: style.font,
                         maxWidth: maxWidth,
                         colorScheme: colorScheme,
                         displayScale: displayScale,
@@ -593,7 +723,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             _ draft: ComposerDraft,
             to tv: InlineComposerUITextView,
             targetCursor: Int,
-            bodyFont: UIFont,
+            style: CachedStyle,
             maxWidth: CGFloat,
             colorScheme: ColorScheme,
             displayScale: CGFloat
@@ -603,21 +733,28 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
 
             let built = buildAttributedString(
                 for: draft,
-                bodyFont: bodyFont,
+                style: style,
                 maxWidth: maxWidth,
                 colorScheme: colorScheme,
                 displayScale: displayScale
             )
+            textVersion &+= 1
+            cachedMeasurement = nil
+            lastHighlightRange = nil
             tv.attributedText = built.attributed
-            tv.typingAttributes = baseAttributes(bodyFont: bodyFont)
-            tv.currentNamesByOffset = built.namesByOffset
-            tv.currentAccessibilityValue = draft.hasNames ? draft.accessibilityText(parent.language) : nil
-            tv.rebuildAccessibilityCustomActions()
+            tv.typingAttributes = style.baseAttributes
+            if !built.namesByOffset.isEmpty || !tv.currentNamesByOffset.isEmpty {
+                tv.currentNamesByOffset = built.namesByOffset
+                tv.currentAccessibilityValue = draft.hasNames ? draft.accessibilityText(parent.language) : nil
+                tv.rebuildAccessibilityCustomActions()
+            }
 
             let clamped = max(0, min(targetCursor, built.attributed.length))
             tv.selectedRange = NSRange(location: clamped, length: 0)
+            lastSelectionVersion = textVersion
+            lastSelectionCursor = clamped
             updateActiveTriggerHighlight(in: tv, draft: draft)
-            tv.invalidateIntrinsicContentSize()
+            updateHeightIfNeeded(for: tv, allowSyncBindingUpdate: false)
             if parent.hasMarkedText && tv.markedTextRange == nil {
                 Task { @MainActor [weak self] in
                     guard let self, self.textView?.markedTextRange == nil else { return }
@@ -631,6 +768,9 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         func extractDraft(from tv: InlineComposerUITextView) -> ComposerDraft {
             guard let attr = tv.attributedText, attr.length > 0 else { return .empty }
             let raw = attr.string
+            if !raw.utf16.contains(ComposerDraft.attachmentUTF16) {
+                return ComposerDraft(parts: [.text(raw)])
+            }
             var map: [Int: ComposerNameRef] = [:]
             attr.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attr.length), options: []) { value, range, _ in
                 if let inlineAtt = value as? InlineNameTextAttachment {
@@ -641,28 +781,50 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         }
 
         private func updateActiveTriggerHighlight(in tv: InlineComposerUITextView, draft: ComposerDraft) {
-            guard let layout = tv.textLayoutManager,
-                  let content = layout.textContentManager else { return }
-            layout.removeRenderingAttribute(.foregroundColor, for: layout.documentRange)
-            guard tv.markedTextRange == nil else { return }
-            let cursor = tv.selectedRange.location
-            guard let trigger = draft.activeTrigger(atAttachmentCursor: cursor) else { return }
-            let startOffset: Int
-            let endOffset: Int
-            switch trigger {
-            case .slash(_, let s, let e), .mention(_, let s, let e):
-                startOffset = s
-                endOffset = e
+            let desiredRange: NSRange?
+            if tv.markedTextRange == nil,
+               let trigger = draft.activeTrigger(atAttachmentCursor: tv.selectedRange.location) {
+                let startOffset: Int
+                let endOffset: Int
+                switch trigger {
+                case .slash(_, let s, let e), .mention(_, let s, let e):
+                    startOffset = s
+                    endOffset = e
+                }
+                desiredRange = startOffset < endOffset
+                    ? NSRange(location: startOffset, length: endOffset - startOffset)
+                    : nil
+            } else {
+                desiredRange = nil
             }
-            guard startOffset < endOffset,
-                  let start = content.location(content.documentRange.location, offsetBy: startOffset),
-                  let end = content.location(start, offsetBy: endOffset - startOffset),
-                  let range = NSTextRange(location: start, end: end) else { return }
-            layout.addRenderingAttribute(
-                .foregroundColor,
-                value: UIColor(PocketIonAccentSlot.ionBlue.textColor),
-                for: range
-            )
+
+            if desiredRange == lastHighlightRange {
+                return
+            }
+
+            guard let layout = tv.textLayoutManager,
+                  let content = layout.textContentManager else {
+                lastHighlightRange = nil
+                return
+            }
+
+            if lastHighlightRange != nil {
+                layout.removeRenderingAttribute(.foregroundColor, for: layout.documentRange)
+            }
+
+            if let desiredRange,
+               let start = content.location(content.documentRange.location, offsetBy: desiredRange.location),
+               let end = content.location(start, offsetBy: desiredRange.length),
+               let range = NSTextRange(location: start, end: end) {
+                layout.addRenderingAttribute(
+                    .foregroundColor,
+                    value: UIColor(PocketIonAccentSlot.ionBlue.textColor),
+                    for: range
+                )
+                lastHighlightRange = desiredRange
+            } else {
+                lastHighlightRange = nil
+            }
         }
 
         private func tryCommitKnownName(in tv: InlineComposerUITextView, triggerChar: String) -> Bool {
@@ -692,17 +854,17 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             }()
             guard let insertedRef else { return false }
 
-            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            let style = resolvedStyle(for: tv.traitCollection)
             let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
             let attachment = InlineComposerCapsuleRenderer.attachment(
                 for: insertedRef,
-                bodyFont: bodyFont,
+                bodyFont: style.font,
                 maxWidth: containerWidth,
                 colorScheme: colorScheme,
                 displayScale: displayScale,
                 language: parent.language
             )
-            let attrs = baseAttributes(bodyFont: bodyFont)
+            let attrs = style.baseAttributes
             let replacement = NSMutableAttributedString(attachment: attachment)
             replacement.addAttributes(attrs, range: NSRange(location: 0, length: replacement.length))
             let suffixChar = (triggerChar == "\n") ? " " : triggerChar
@@ -730,6 +892,8 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             let clampedCursor = max(0, min(newCursor, tv.attributedText.length))
             tv.selectedRange = NSRange(location: clampedCursor, length: 0)
             isApplyingProgrammaticUpdate = false
+            textVersion &+= 1
+            cachedMeasurement = nil
 
             undo?.registerUndo(withTarget: self) { [weak tv] coordinator in
                 guard let tv else { return }
@@ -766,11 +930,11 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
 
         private func insertParsedText(_ raw: String, in tv: InlineComposerUITextView) {
             let parsed = ComposerDraft.fromMessage(message: raw, known: parent.knownCommands).draft
-            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
+            let style = resolvedStyle(for: tv.traitCollection)
             let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
             let built = buildAttributedString(
                 for: parsed,
-                bodyFont: bodyFont,
+                style: style,
                 maxWidth: containerWidth,
                 colorScheme: colorScheme,
                 displayScale: displayScale
@@ -793,15 +957,23 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
 
         private func publishLiveState(from tv: InlineComposerUITextView) {
             let nextDraft = extractDraft(from: tv)
-            let snap = nextDraft.toAttachmentSnapshot()
-            tv.currentNamesByOffset = snap.namesByOffset
-            tv.currentAccessibilityValue = nextDraft.hasNames ? nextDraft.accessibilityText(parent.language) : nil
-            tv.rebuildAccessibilityCustomActions()
+            if nextDraft.hasNames || !tv.currentNamesByOffset.isEmpty {
+                let nextNames = nextDraft.hasNames ? nextDraft.toAttachmentSnapshot().namesByOffset : [:]
+                if tv.currentNamesByOffset != nextNames {
+                    tv.currentNamesByOffset = nextNames
+                    tv.currentAccessibilityValue = nextDraft.hasNames ? nextDraft.accessibilityText(parent.language) : nil
+                    tv.rebuildAccessibilityCustomActions()
+                } else if nextDraft.hasNames {
+                    tv.currentAccessibilityValue = nextDraft.accessibilityText(parent.language)
+                }
+            }
             lastSyncedDraft = nextDraft
-            updateActiveTriggerHighlight(in: tv, draft: nextDraft)
-            tv.invalidateIntrinsicContentSize()
-
             let cursor = tv.selectedRange.location
+            lastSelectionVersion = textVersion
+            lastSelectionCursor = cursor
+            updateActiveTriggerHighlight(in: tv, draft: nextDraft)
+            updateHeightIfNeeded(for: tv, allowSyncBindingUpdate: true)
+
             if parent.draft != nextDraft {
                 parent.draft = nextDraft
             }
@@ -884,17 +1056,22 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplyingProgrammaticUpdate,
                   let tv = textView as? InlineComposerUITextView else { return }
+            textVersion &+= 1
+            cachedMeasurement = nil
             if !parent.hasTouched {
                 parent.hasTouched = true
             }
             syncMarkedTextState(from: tv)
             // While IME composing Chinese/Pinyin, hide placeholder immediately without converting any token to a name.
             if tv.markedTextRange != nil {
-                tv.invalidateIntrinsicContentSize()
+                if lastHighlightRange != nil {
+                    updateActiveTriggerHighlight(in: tv, draft: .empty)
+                }
+                updateHeightIfNeeded(for: tv, allowSyncBindingUpdate: true)
                 return
             }
-            let bodyFont = InlineComposerCapsuleRenderer.bodyFont(for: tv.traitCollection)
-            applyTypingAttributes(to: tv, bodyFont: bodyFont)
+            let style = resolvedStyle(for: tv.traitCollection)
+            ensureTypingAttributesIfNeeded(on: tv, style: style)
             publishLiveState(from: tv)
         }
 
@@ -904,10 +1081,15 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             syncMarkedTextState(from: tv)
             if tv.markedTextRange != nil { return }
             let cursor = tv.selectedRange.location
+            if lastSelectionVersion == textVersion && lastSelectionCursor == cursor {
+                return
+            }
+            lastSelectionVersion = textVersion
+            lastSelectionCursor = cursor
             if parent.cursorOffset != cursor {
                 parent.cursorOffset = cursor
             }
-            let draft = extractDraft(from: tv)
+            let draft = lastSyncedDraft ?? extractDraft(from: tv)
             updateActiveTriggerHighlight(in: tv, draft: draft)
         }
     }

@@ -803,9 +803,16 @@ public data class ComposerDraft(
             snapshot: InlineTextSnapshot,
             cursor: Int,
         ): ActiveComposerTrigger? {
-            val occupied = HashSet<Int>()
-            for (span in snapshot.spans) {
-                for (i in span.start until span.endExclusive) occupied.add(i)
+            if (cursor <= 0 || snapshot.text.isEmpty()) return null
+            if (!snapshot.text.contains('/') && !snapshot.text.contains('@')) return null
+            val occupied = if (snapshot.spans.isEmpty()) {
+                emptySet()
+            } else {
+                HashSet<Int>(snapshot.spans.size * 4).apply {
+                    for (span in snapshot.spans) {
+                        for (i in span.start until span.endExclusive) add(i)
+                    }
+                }
             }
             return findActiveTrigger(snapshot.text, cursor, forbiddenOffsets = occupied)
         }
@@ -954,6 +961,64 @@ public data class ComposerDraft(
                     selectionStart = snappedStart,
                     selectionEnd = snappedEnd,
                 )
+            }
+
+            // 1b. Fast path for plain text without inline names during IME composition or single-char typing/backspace
+            if (previous.spans.isEmpty()) {
+                val safeNextStart = nextSelectionStart.coerceIn(0, nextText.length)
+                val safeNextEnd = nextSelectionEnd.coerceIn(0, nextText.length)
+                if (isComposing) {
+                    return InlineEditResult(
+                        draft = plain(nextText),
+                        snapshot = InlineTextSnapshot(nextText, emptyList()),
+                        selectionStart = safeNextStart,
+                        selectionEnd = safeNextEnd,
+                    )
+                }
+                if (previousSelectionStart == previousSelectionEnd &&
+                    nextSelectionStart == nextSelectionEnd &&
+                    nextText.length == previous.text.length + 1 &&
+                    safeNextStart == previousSelectionStart + 1 &&
+                    previousSelectionStart in 0..previous.text.length
+                ) {
+                    val inserted = nextText[previousSelectionStart]
+                    if (inserted != ' ' && inserted != '\n' &&
+                        previous.text.regionMatches(0, nextText, 0, previousSelectionStart) &&
+                        previous.text.regionMatches(
+                            previousSelectionStart,
+                            nextText,
+                            previousSelectionStart + 1,
+                            previous.text.length - previousSelectionStart,
+                        )
+                    ) {
+                        return InlineEditResult(
+                            draft = plain(nextText),
+                            snapshot = InlineTextSnapshot(nextText, emptyList()),
+                            selectionStart = safeNextStart,
+                            selectionEnd = safeNextEnd,
+                        )
+                    }
+                }
+                if (previousSelectionStart == previousSelectionEnd &&
+                    nextSelectionStart == nextSelectionEnd &&
+                    nextText.length == previous.text.length - 1 &&
+                    safeNextStart == previousSelectionStart - 1 &&
+                    safeNextStart in 0..nextText.length &&
+                    previous.text.regionMatches(0, nextText, 0, safeNextStart) &&
+                    previous.text.regionMatches(
+                        previousSelectionStart,
+                        nextText,
+                        safeNextStart,
+                        nextText.length - safeNextStart,
+                    )
+                ) {
+                    return InlineEditResult(
+                        draft = plain(nextText),
+                        snapshot = InlineTextSnapshot(nextText, emptyList()),
+                        selectionStart = safeNextStart,
+                        selectionEnd = safeNextEnd,
+                    )
+                }
             }
 
             // 2. Compute minimal diff range [diffStart, oldDiffEnd) -> inserted text [diffStart, newDiffEnd)

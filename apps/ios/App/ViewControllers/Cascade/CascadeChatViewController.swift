@@ -5277,6 +5277,7 @@ private final class ChatDraftUIState {
     @ObservationIgnored var topSlashCommand: SlashCommandItem? = nil
     @ObservationIgnored var topMentionCandidate: ContextCandidateItem? = nil
     @ObservationIgnored var selectHighlightedAutocomplete: (() -> Bool)? = nil
+    @ObservationIgnored var draftSyncTask: Task<Void, Never>? = nil
 
     init(draft: ComposerDraft) {
         self.draft = draft
@@ -5533,6 +5534,65 @@ private struct CascadeDraftTargetSelectorBarView: View {
     }
 }
 
+private struct CascadeDraftSyncObserver: View {
+    let store: AntigravitySessionStore
+    let draftState: ChatDraftUIState
+    let persistsDraftToStore: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: draftState.draft) { _, newValue in
+                // Debounce per-keystroke writes to global `@Observable store.composerDraft` (180ms)
+                // so rapid typing during pull-to-refresh or history loading never triggers global store churn.
+                draftState.draftSyncTask?.cancel()
+                draftState.draftSyncTask = nil
+                if persistsDraftToStore {
+                    if newValue.isEmpty || store.isVerificationMode {
+                        if store.composerDraft != newValue {
+                            store.composerDraft = newValue
+                        }
+                    } else {
+                        let pendingDraft = newValue
+                        draftState.draftSyncTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(180))
+                            guard !Task.isCancelled else { return }
+                            draftState.draftSyncTask = nil
+                            if store.composerDraft != pendingDraft {
+                                store.composerDraft = pendingDraft
+                            }
+                        }
+                    }
+                }
+                if store.isSlashPopupDismissedManually {
+                    store.isSlashPopupDismissedManually = false
+                }
+                if draftState.isMentionPopupDismissed {
+                    draftState.isMentionPopupDismissed = false
+                }
+                if draftState.isSlashPopupForced {
+                    draftState.isSlashPopupForced = false
+                }
+            }
+            .onChange(of: store.composerDraft) { _, newValue in
+                // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
+                // above, would come back.
+                guard newValue == store.composerDraft else { return }
+                if draftState.draftSyncTask == nil && draftState.draft != newValue {
+                    draftState.setDraft(newValue)
+                }
+            }
+            .onDisappear {
+                draftState.draftSyncTask?.cancel()
+                draftState.draftSyncTask = nil
+                if persistsDraftToStore && store.composerDraft != draftState.draft {
+                    store.composerDraft = draftState.draft
+                }
+                store.flushPendingComposerDraftPersistence()
+            }
+    }
+}
+
 private struct CascadeComposerDockSection<Header: View>: View {
     @Bindable var store: AntigravitySessionStore
     @Bindable var draftState: ChatDraftUIState
@@ -5544,7 +5604,6 @@ private struct CascadeComposerDockSection<Header: View>: View {
     /// False for the static ESDD fixture view, whose sample draft must not overwrite the store draft.
     let persistsDraftToStore: Bool
     @ViewBuilder let header: () -> Header
-    @State private var draftSyncTask: Task<Void, Never>? = nil
 
     /// With the files beside the words, and with both back in the field when the answer isn't taken.
     private func answerRequest(_ text: String) {
@@ -5620,6 +5679,13 @@ private struct CascadeComposerDockSection<Header: View>: View {
             .padding(.horizontal, PocketIonSpacing.pageMargin)
             .padding(.bottom, PocketIonSpacing.s8)
         }
+        .background {
+            CascadeDraftSyncObserver(
+                store: store,
+                draftState: draftState,
+                persistsDraftToStore: persistsDraftToStore
+            )
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
             guard newHeight > 1 else { return }
             draftState.latestComposerHeight = newHeight
@@ -5627,54 +5693,6 @@ private struct CascadeComposerDockSection<Header: View>: View {
                abs(draftState.composerHeight - newHeight) > 1 {
                 draftState.composerHeight = newHeight
             }
-        }
-        .onChange(of: draftState.draft) { _, newValue in
-            // Debounce per-keystroke writes to global `@Observable store.composerDraft` (180ms)
-            // so rapid typing during pull-to-refresh or history loading never triggers global store churn.
-            draftSyncTask?.cancel()
-            draftSyncTask = nil
-            if persistsDraftToStore {
-                if newValue.isEmpty || store.isVerificationMode {
-                    if store.composerDraft != newValue {
-                        store.composerDraft = newValue
-                    }
-                } else {
-                    let pendingDraft = newValue
-                    draftSyncTask = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(180))
-                        guard !Task.isCancelled else { return }
-                        draftSyncTask = nil
-                        if store.composerDraft != pendingDraft {
-                            store.composerDraft = pendingDraft
-                        }
-                    }
-                }
-            }
-            if store.isSlashPopupDismissedManually {
-                store.isSlashPopupDismissedManually = false
-            }
-            if draftState.isMentionPopupDismissed {
-                draftState.isMentionPopupDismissed = false
-            }
-            if draftState.isSlashPopupForced {
-                draftState.isSlashPopupForced = false
-            }
-        }
-        .onChange(of: store.composerDraft) { _, newValue in
-            // The store can be a step ahead of `newValue`: the last character, deleted right after the delayed write
-            // above, would come back.
-            guard newValue == store.composerDraft else { return }
-            if draftSyncTask == nil && draftState.draft != newValue {
-                draftState.setDraft(newValue)
-            }
-        }
-        .onDisappear {
-            draftSyncTask?.cancel()
-            draftSyncTask = nil
-            if persistsDraftToStore && store.composerDraft != draftState.draft {
-                store.composerDraft = draftState.draft
-            }
-            store.flushPendingComposerDraftPersistence()
         }
     }
 }
@@ -5700,7 +5718,7 @@ private struct CascadeAutocompleteOverlay: View {
         draftState.draft.activeTrigger(atAttachmentCursor: draftState.cursorOffset)
     }
 
-    private var activeChatSlashCommands: [SlashCommandItem] {
+    private func activeChatSlashCommands(trigger: ActiveComposerTrigger?) -> [SlashCommandItem] {
         guard !store.isSlashPopupDismissedManually else { return [] }
         if draftState.isSlashPopupForced {
             let prefix = draftState.draft.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5710,7 +5728,7 @@ private struct CascadeAutocompleteOverlay: View {
                 isNewConversation: isNewConversation
             )
         }
-        guard case .slash(_, _, let endExclusive) = activeTrigger else { return [] }
+        guard case .slash(_, _, let endExclusive) = trigger else { return [] }
         let filterDraft = draftState.draft.copyText(forAttachmentRange: 0, endExclusive: endExclusive)
         return store.filteredSlashCommands(
             for: filterDraft,
@@ -5741,16 +5759,19 @@ private struct CascadeAutocompleteOverlay: View {
     }
 
     /// The letters after the `/`. The list stays as long as a command is being typed, also when nothing matches.
-    private var typedSlashQuery: String? {
+    private func typedSlashQuery(trigger: ActiveComposerTrigger?) -> String? {
         guard !store.isSlashPopupDismissedManually else { return nil }
         if draftState.isSlashPopupForced { return "" }
-        if case .slash(let query, _, _) = activeTrigger { return query }
+        if case .slash(let query, _, _) = trigger { return query }
         return nil
     }
 
-    private func activeChatMentionContext(isSlashPopupVisible: Bool) -> MentionMatchContext? {
+    private func activeChatMentionContext(
+        trigger: ActiveComposerTrigger?,
+        isSlashPopupVisible: Bool
+    ) -> MentionMatchContext? {
         guard !draftState.isMentionPopupDismissed, !isSlashPopupVisible else { return nil }
-        if case .mention(let query, _, _) = activeTrigger {
+        if case .mention(let query, _, _) = trigger {
             return MentionMatchContext(query: query, tokenStartIndex: query.startIndex)
         }
         return nil
@@ -5770,9 +5791,11 @@ private struct CascadeAutocompleteOverlay: View {
     }
 
     var body: some View {
-        let chatSlashMatches = activeChatSlashCommands
-        let isSlashPopupVisible = typedSlashQuery != nil
-        let chatMentionContext = activeChatMentionContext(isSlashPopupVisible: isSlashPopupVisible)
+        let trigger = activeTrigger
+        let resolvedSlashQuery = typedSlashQuery(trigger: trigger)
+        let isSlashPopupVisible = resolvedSlashQuery != nil
+        let chatSlashMatches = isSlashPopupVisible ? activeChatSlashCommands(trigger: trigger) : []
+        let chatMentionContext = activeChatMentionContext(trigger: trigger, isSlashPopupVisible: isSlashPopupVisible)
         let isPopupVisible = isSlashPopupVisible || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, PocketIonSpec.Bar.height)
         let activeComposerHeight: CGFloat = isPopupVisible
@@ -5812,7 +5835,7 @@ private struct CascadeAutocompleteOverlay: View {
                 }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
-                    query: typedSlashQuery ?? "",
+                    query: resolvedSlashQuery ?? "",
                     language: lang,
                     maxHeight: popupMaxHeight,
                     isLoading: !isActiveSessionCloud && store.isRefreshingSlashCommands,

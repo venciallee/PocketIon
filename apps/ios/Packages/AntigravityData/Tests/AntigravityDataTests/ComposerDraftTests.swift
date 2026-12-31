@@ -203,4 +203,25 @@ struct ComposerDraftTests {
         }
         #expect(labels == ["a", "b", "/x"])
     }
+
+    @Test func activeTriggerFastPathHandlesCjkAndInlineNames() {
+        let plainCjk = ComposerDraft.plain("现在输入很流畅")
+        #expect(plainCjk.activeTrigger(atAttachmentCursor: (plainCjk.plainText as NSString).length) == nil)
+        #expect(ComposerDraft.empty.activeTrigger(atAttachmentCursor: 0) == nil)
+
+        let cjkMention = ComposerDraft.plain("看看 @buck")
+        let trigger = cjkMention.activeTrigger(atAttachmentCursor: (cjkMention.plainText as NSString).length)
+        #expect(trigger == .mention(query: "buck", start: 3, endExclusive: 8))
+
+        let withChipNoTrigger = ComposerDraft(parts: [.name(planRef), .text(" 现在继续输入")])
+        let chipSnap = withChipNoTrigger.toAttachmentSnapshot()
+        #expect(withChipNoTrigger.activeTrigger(atAttachmentCursor: (chipSnap.text as NSString).length) == nil)
+
+        let withChipTrigger = ComposerDraft(parts: [.name(planRef), .text(" /rev")])
+        let chipTriggerSnap = withChipTrigger.toAttachmentSnapshot()
+        #expect(
+            withChipTrigger.activeTrigger(atAttachmentCursor: (chipTriggerSnap.text as NSString).length)
+                == .slash(query: "rev", start: 2, endExclusive: 6)
+        )
+    }
 }

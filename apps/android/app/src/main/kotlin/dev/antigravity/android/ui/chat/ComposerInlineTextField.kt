@@ -94,15 +94,24 @@ internal data class InlineNameVisualTransformation(
     val maxLabelChars: Int = 36,
 ) : VisualTransformation {
 
+    private var cachedSnapshotText: String? = null
+    private var cachedResult: Pair<TransformedText, List<TransformedNameSpan>>? = null
+
     internal fun buildTransformed(text: String): Pair<TransformedText, List<TransformedNameSpan>> {
-        val sortedSpans = snapshot.spans.sortedBy { it.start }
+        if (text == cachedSnapshotText) {
+            cachedResult?.let { return it }
+        }
+        val sortedSpans = if (snapshot.spans.size <= 1) snapshot.spans else snapshot.spans.sortedBy { it.start }
         val activeTrigger = if (!isComposing && text == snapshot.text) {
             ComposerDraft.activeTriggerInInlineText(snapshot, cursorOffset)
         } else {
             null
         }
         if (sortedSpans.isEmpty() && activeTrigger == null) {
-            return TransformedText(AnnotatedString(text), OffsetMapping.Identity) to emptyList()
+            val result = TransformedText(AnnotatedString(text), OffsetMapping.Identity) to emptyList<TransformedNameSpan>()
+            cachedSnapshotText = text
+            cachedResult = result
+            return result
         }
 
         val halfLeadSp = ((UeSpec.Chip.IN_BOX_SIDE + UeSpec.Chip.IN_MESSAGE + UeSpec.Chip.IN_MESSAGE_GAP) / 2f)
@@ -223,7 +232,10 @@ internal data class InlineNameVisualTransformation(
             override fun transformedToOriginal(offset: Int): Int =
                 transToOrig[offset.coerceIn(0, transLen)]
         }
-        return TransformedText(annotated, mapping) to mappedSpans
+        val result = TransformedText(annotated, mapping) to mappedSpans
+        cachedSnapshotText = text
+        cachedResult = result
+        return result
     }
 
     override fun filter(text: AnnotatedString): TransformedText = buildTransformed(text.text).first
@@ -319,26 +331,51 @@ internal fun ComposerInlineTextField(
     }
 
     val isComposing = resolvedValue.composition != null
-    val visual = remember(snapshot, resolvedValue.selection.end, isComposing, colors.slotIonBlueText) {
-        InlineNameVisualTransformation(
-            snapshot = snapshot,
-            cursorOffset = resolvedValue.selection.end,
-            isComposing = isComposing,
-            accentColor = colors.slotIonBlueText,
-        )
+    val activeTrigger = remember(snapshot, resolvedValue.selection.end, isComposing) {
+        if (!isComposing && resolvedValue.text == snapshot.text) {
+            ComposerDraft.activeTriggerInInlineText(snapshot, resolvedValue.selection.end)
+        } else {
+            null
+        }
+    }
+    val cursorForVisual = if (activeTrigger != null) resolvedValue.selection.end else -1
+    val visual: VisualTransformation = remember(
+        snapshot,
+        activeTrigger,
+        cursorForVisual,
+        isComposing,
+        colors.slotIonBlueText,
+    ) {
+        if (snapshot.spans.isEmpty() && activeTrigger == null) {
+            VisualTransformation.None
+        } else {
+            InlineNameVisualTransformation(
+                snapshot = snapshot,
+                cursorOffset = cursorForVisual,
+                isComposing = isComposing,
+                accentColor = colors.slotIonBlueText,
+            )
+        }
     }
     val mappedSpans = remember(visual, snapshot.text) {
-        visual.buildTransformed(snapshot.text).second
+        (visual as? InlineNameVisualTransformation)?.buildTransformed(snapshot.text)?.second ?: emptyList()
     }
 
     // Wrap clipboard so Copy/Cut serializes inline names as `/plan`, `@bucket.go`.
+    // Keep one stable ClipboardManager instance per parentClipboard so CompositionLocalProvider
+    // never invalidates BasicTextField internals on every keystroke.
     val parentClipboard = LocalClipboardManager.current
-    val inlineClipboard = remember(parentClipboard, snapshot, resolvedValue.selection) {
+    val latestSnapshotRef = remember { arrayOf(snapshot) }
+    val latestSelectionRef = remember { arrayOf(resolvedValue.selection) }
+    latestSnapshotRef[0] = snapshot
+    latestSelectionRef[0] = resolvedValue.selection
+    val inlineClipboard = remember(parentClipboard) {
         object : ClipboardManager by parentClipboard {
             override fun setText(annotatedString: AnnotatedString) {
-                val sel = resolvedValue.selection
-                if (!sel.collapsed && snapshot.spans.isNotEmpty()) {
-                    val serialized = ComposerDraft.copyTextInInlineText(snapshot, sel.min, sel.max)
+                val curSnapshot = latestSnapshotRef[0]
+                val sel = latestSelectionRef[0]
+                if (!sel.collapsed && curSnapshot.spans.isNotEmpty()) {
+                    val serialized = ComposerDraft.copyTextInInlineText(curSnapshot, sel.min, sel.max)
                     parentClipboard.setText(AnnotatedString(serialized))
                 } else {
                     parentClipboard.setText(annotatedString)
@@ -484,7 +521,11 @@ internal fun ComposerInlineTextField(
             visualTransformation = visual,
             cursorBrush = SolidColor(colors.slotIonBlue),
             maxLines = maxLines,
-            onTextLayout = { textLayoutResult = it },
+            onTextLayout = {
+                if (latestSnapshotRef[0].spans.isNotEmpty() || textLayoutResult != null) {
+                    textLayoutResult = it
+                }
+            },
             modifier = modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = minHeight)
@@ -535,6 +576,7 @@ internal fun ComposerInlineTextField(
                         modifier = Modifier
                             .fillMaxWidth()
                             .drawBehind {
+                                if (mappedSpans.isEmpty()) return@drawBehind
                                 val layout = textLayoutResult ?: return@drawBehind
                                 val maxIdx = layout.layoutInput.text.length
                                 if (maxIdx == 0) return@drawBehind
@@ -556,24 +598,26 @@ internal fun ComposerInlineTextField(
                             },
                     ) {
                         innerTextField()
-                        val layout = textLayoutResult
-                        if (layout != null && mappedSpans.isNotEmpty() && layout.layoutInput.text.isNotEmpty()) {
-                            val maxIdx = layout.layoutInput.text.length
-                            for (span in mappedSpans) {
-                                val s = span.transformedStart.coerceIn(0, maxIdx - 1)
-                                val line = layout.getLineForOffset(s)
-                                val lineCenterY = (layout.getLineTop(line) + layout.getLineBottom(line)) * 0.5f
-                                val leftBox = layout.getBoundingBox(s)
-                                val glyphX = (leftBox.left + capsuleSidePx).roundToInt()
-                                val glyphY = (lineCenterY - glyphSizePx * 0.5f).roundToInt()
-                                Box(
-                                    modifier = Modifier.offset { IntOffset(glyphX, glyphY) },
-                                ) {
-                                    PromptCapsuleGlyphIcon(
-                                        capsule = span.ref.capsule,
-                                        size = glyphSizeDp,
-                                        ink = colors.inkReading,
-                                    )
+                        if (mappedSpans.isNotEmpty()) {
+                            val layout = textLayoutResult
+                            if (layout != null && layout.layoutInput.text.isNotEmpty()) {
+                                val maxIdx = layout.layoutInput.text.length
+                                for (span in mappedSpans) {
+                                    val s = span.transformedStart.coerceIn(0, maxIdx - 1)
+                                    val line = layout.getLineForOffset(s)
+                                    val lineCenterY = (layout.getLineTop(line) + layout.getLineBottom(line)) * 0.5f
+                                    val leftBox = layout.getBoundingBox(s)
+                                    val glyphX = (leftBox.left + capsuleSidePx).roundToInt()
+                                    val glyphY = (lineCenterY - glyphSizePx * 0.5f).roundToInt()
+                                    Box(
+                                        modifier = Modifier.offset { IntOffset(glyphX, glyphY) },
+                                    ) {
+                                        PromptCapsuleGlyphIcon(
+                                            capsule = span.ref.capsule,
+                                            size = glyphSizeDp,
+                                            ink = colors.inkReading,
+                                        )
+                                    }
                                 }
                             }
                         }

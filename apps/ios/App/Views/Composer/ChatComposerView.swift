@@ -63,6 +63,7 @@ public struct ChatComposerView: View {
     public var onDismissExternalAutocomplete: (() -> Bool)?
     @State private var isInputFocused: Bool = false
     @State private var hasMarkedText: Bool = false
+    @State private var measuredInputHeightBucket: Int = 0
 
     @State private var localDraft: ComposerDraft
     @State private var localCursorOffset: Int = 0
@@ -953,12 +954,15 @@ public struct ChatComposerView: View {
     // MARK: - The Box (`v2-ds-composer-model`)
 
     /// Everything but the keyboard that can make the box higher or lower, so that all of it grows the same way.
+    /// Deliberately excludes raw `draft` text so typing characters on the same line never restarts a
+    /// Liquid Glass spring animation on every keystroke.
     private struct BoxContents: Equatable {
         let isVoiceActive: Bool
         let attachmentCount: Int
         let isImportingMedia: Bool
         let errors: [String]
-        let draft: ComposerDraft
+        let isExpandedWithoutFocus: Bool
+        let inputHeightBucket: Int
     }
 
     private var errorLines: [String] {
@@ -968,13 +972,14 @@ public struct ChatComposerView: View {
     /// From here the placeholder needs more than a line, and a model's name one of its own: it doesn't fit between two buttons.
     private var isTextLarge: Bool { dynamicTypeSize.isAccessibilitySize }
 
-    private func boxContents(isVoiceActive: Bool) -> BoxContents {
+    private func boxContents(expanded: Bool, isVoiceActive: Bool) -> BoxContents {
         BoxContents(
             isVoiceActive: isVoiceActive,
             attachmentCount: aboveTextAttachments.count,
             isImportingMedia: isImportingMedia,
             errors: errorLines,
-            draft: currentDraft
+            isExpandedWithoutFocus: !isInputFocused && expanded,
+            inputHeightBucket: measuredInputHeightBucket
         )
     }
 
@@ -1001,7 +1006,7 @@ public struct ChatComposerView: View {
         // another size on every frame, and the text lags behind. Editing a queued message brings the keyboard too.
         .animation(isVoiceActive ? growth : nil, value: isInputFocused)
         .animation(isEditingQueuedMessage ? nil : growth, value: isEditingQueuedMessage)
-        .animation(growth, value: boxContents(isVoiceActive: isVoiceActive))
+        .animation(growth, value: boxContents(expanded: expanded, isVoiceActive: isVoiceActive))
     }
 
     /// Swiping left while speaking cancels and brings the draft back.
@@ -1185,6 +1190,7 @@ public struct ChatComposerView: View {
             isFocused: $isInputFocused,
             hasTouched: hasTouchedBinding,
             hasMarkedText: $hasMarkedText,
+            measuredHeightBucket: $measuredInputHeightBucket,
             placeholder: resolvedPlaceholder,
             isLargePlaceholderHidden: isTextLarge,
             knownCommands: store.knownCommands,

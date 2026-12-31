@@ -435,8 +435,28 @@ public struct ComposerDraft: Codable, Sendable, Equatable, Hashable {
     }
 
     public func activeTrigger(atAttachmentCursor cursor: Int) -> ActiveComposerTrigger? {
+        guard !parts.isEmpty, cursor > 0 else { return nil }
+        if parts.count == 1, case .text(let raw) = parts[0] {
+            guard raw.utf8.contains(0x2F) || raw.utf8.contains(0x40) else { return nil }
+            return Self.findActiveTrigger(in: raw, namesByOffset: [:], cursor: cursor)
+        }
+        let hasCandidateTriggerChar = parts.contains { part in
+            if case .text(let value) = part {
+                return value.utf8.contains(0x2F) || value.utf8.contains(0x40)
+            }
+            return false
+        }
+        guard hasCandidateTriggerChar else { return nil }
         let snap = toAttachmentSnapshot()
-        let ns = snap.text as NSString
+        return Self.findActiveTrigger(in: snap.text, namesByOffset: snap.namesByOffset, cursor: cursor)
+    }
+
+    private static func findActiveTrigger(
+        in text: String,
+        namesByOffset: [Int: ComposerNameRef],
+        cursor: Int
+    ) -> ActiveComposerTrigger? {
+        let ns = text as NSString
         let len = ns.length
         let safeCursor = max(0, min(cursor, len))
         guard safeCursor > 0 else { return nil }
@@ -445,7 +465,7 @@ public struct ComposerDraft: Codable, Sendable, Equatable, Hashable {
         while start > 0 {
             let prevIdx = start - 1
             let unit = ns.character(at: prevIdx)
-            if unit == Self.attachmentUTF16 || snap.namesByOffset[prevIdx] != nil || Self.isUTF16Whitespace(unit) {
+            if unit == Self.attachmentUTF16 || (!namesByOffset.isEmpty && namesByOffset[prevIdx] != nil) || Self.isUTF16Whitespace(unit) {
                 break
             }
             start -= 1
@@ -459,7 +479,7 @@ public struct ComposerDraft: Codable, Sendable, Equatable, Hashable {
         if start > 0 {
             let before = start - 1
             let beforeUnit = ns.character(at: before)
-            if beforeUnit != Self.attachmentUTF16 && snap.namesByOffset[before] == nil && !Self.isUTF16Whitespace(beforeUnit) {
+            if beforeUnit != Self.attachmentUTF16 && (namesByOffset.isEmpty || namesByOffset[before] == nil) && !Self.isUTF16Whitespace(beforeUnit) {
                 return nil
             }
         }
@@ -467,7 +487,7 @@ public struct ComposerDraft: Codable, Sendable, Equatable, Hashable {
         var end = safeCursor
         while end < len {
             let unit = ns.character(at: end)
-            if unit == Self.attachmentUTF16 || snap.namesByOffset[end] != nil || Self.isUTF16Whitespace(unit) {
+            if unit == Self.attachmentUTF16 || (!namesByOffset.isEmpty && namesByOffset[end] != nil) || Self.isUTF16Whitespace(unit) {
                 break
             }
             end += 1
