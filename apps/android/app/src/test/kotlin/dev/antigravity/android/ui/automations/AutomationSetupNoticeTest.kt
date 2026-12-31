@@ -15,6 +15,10 @@ import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.AutomationSetupIssue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +54,11 @@ class AutomationSetupNoticeTest {
         }
         composeRule.onNodeWithTag("input-new-automation-prompt").performTextInput(PROMPT)
         composeRule.onNodeWithTag("btn-submit-new-automation").performClick()
-        composeRule.waitUntil(WAIT_MS) { isShown(NOTICE) }
+        // Wait for both the notice banner and AutomationsScreen's mount-time GetSidecars read to settle
+        // so subsequent readListAgain() calls never coalesce into the pre-update mount singleflight.
+        composeRule.waitUntil(WAIT_MS) {
+            isShown(NOTICE) && relay.coordinator.workspaceStore.state.value.hasLoadedAutomations
+        }
     }
 
     private fun readListAgain(relay: AutomationLiveHost) = runBlocking { relay.coordinator.refreshAutomations(silent = true) }
@@ -125,6 +133,47 @@ class AutomationSetupNoticeTest {
         val neither = base.copy(missingProject = "All projects", isNotEnabled = true)
         assertTrue(english(neither), "link it to all projects or turn it on" in english(neither))
         assertTrue(chinese(neither), "关联到“所有项目”，也无法启用它" in chinese(neither))
+    }
+
+    @Test
+    fun `an older slow refresh cannot overwrite a newer automation list`() {
+        val slowHost = AutomationLiveHost()
+        val fastHost = AutomationLiveHost()
+        try {
+            val id = "auto-newer-read-wins"
+            val slowGate = CompletableDeferred<Unit>()
+            slowHost.gate = slowGate
+            slowHost.sidecars = "{}"
+            fastHost.sidecars = """{"sidecars":[{"sidecarId":"$id","status":"SIDECAR_STATUS_STOPPED","config":{"builtin":"schedule",""" +
+                """"displayName":"$PROMPT","args":["0 9 * * *","agentapi","new-conversation","--","$PROMPT"]},""" +
+                """"userConfig":{"enabled":false}}]}"""
+            val store = slowHost.coordinator.workspaceStore
+            runBlocking {
+                val slowClient = slowHost.coordinator.connectionStore.activeClient()
+                val fastClient = fastHost.coordinator.connectionStore.activeClient()
+                val slowOlder = async(Dispatchers.Default) {
+                    store.refreshAutomations(client = slowClient, silent = true)
+                }
+                val startWaitMs = System.currentTimeMillis()
+                while ("GetSidecars" !in slowHost.calls && System.currentTimeMillis() - startWaitMs < 5_000L) {
+                    delay(10L)
+                }
+                assertTrue("GetSidecars" in slowHost.calls)
+
+                // A newer refresh commits the automation before the older slow refresh finishes.
+                store.refreshAutomations(client = fastClient, silent = true)
+                assertEquals(AutomationSectionKind.PAUSED, slowHost.coordinator.automation(id).section)
+
+                // Release the older slow refresh returning empty sidecars; it must be dropped.
+                slowGate.complete(Unit)
+                slowOlder.await()
+
+                assertEquals(AutomationSectionKind.PAUSED, slowHost.coordinator.automation(id).section)
+            }
+        } finally {
+            slowHost.close()
+            fastHost.close()
+        }
     }
 
     private companion object {
