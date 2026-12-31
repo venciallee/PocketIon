@@ -313,7 +313,24 @@ public actor LocalProjectionStore {
     private var cachedDisplayOptions: AgentDisplayOptions?
     private var cachedAppearancePreferences: AppAppearancePreferences?
     private var cachedUsageQuota: ModelUsageQuota?
+    public struct PersistedModelCatalogEntry: Codable, Sendable, Equatable {
+        public let result: AntigravityRPCClient.LiveModelCatalogResult
+        public let scopeKey: String?
+        public let syncedAt: Date?
+
+        public init(
+            result: AntigravityRPCClient.LiveModelCatalogResult,
+            scopeKey: String? = nil,
+            syncedAt: Date? = nil
+        ) {
+            self.result = result
+            self.scopeKey = scopeKey
+            self.syncedAt = syncedAt
+        }
+    }
+
     private var cachedModelCatalog: AntigravityRPCClient.LiveModelCatalogResult?
+    private var cachedModelCatalogEntry: PersistedModelCatalogEntry?
     private var cachedCustomizations: CustomizationsCatalog?
     private var outboxQueue: [OutboxEntry] = []
     private var hasLoadedOutboxFromDisk: Bool = false
@@ -1156,25 +1173,44 @@ public actor LocalProjectionStore {
         }
     }
 
-    public func loadModelCatalog() -> AntigravityRPCClient.LiveModelCatalogResult? {
+    public func loadModelCatalogEntry() -> PersistedModelCatalogEntry? {
         migrateFromLegacyCachesIfNeeded()
-        if let cachedModelCatalog { return cachedModelCatalog }
+        if let cachedModelCatalogEntry { return cachedModelCatalogEntry }
         let file = storageDirectory.appendingPathComponent("model_catalog.json")
-        guard let data = try? Data(contentsOf: file),
-              let decoded = try? JSONDecoder().decode(AntigravityRPCClient.LiveModelCatalogResult.self, from: data),
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        if let envelope = try? JSONDecoder().decode(PersistedModelCatalogEntry.self, from: data),
+           envelope.result.isFromLiveServer,
+           !envelope.result.models.isEmpty {
+            cachedModelCatalogEntry = envelope
+            cachedModelCatalog = envelope.result
+            return envelope
+        }
+        guard let decoded = try? JSONDecoder().decode(AntigravityRPCClient.LiveModelCatalogResult.self, from: data),
               decoded.isFromLiveServer,
               !decoded.models.isEmpty else {
             return nil
         }
+        let legacyEntry = PersistedModelCatalogEntry(result: decoded, scopeKey: nil, syncedAt: nil)
+        cachedModelCatalogEntry = legacyEntry
         cachedModelCatalog = decoded
-        return decoded
+        return legacyEntry
     }
 
-    public func saveModelCatalog(_ catalog: AntigravityRPCClient.LiveModelCatalogResult) {
+    public func loadModelCatalog() -> AntigravityRPCClient.LiveModelCatalogResult? {
+        loadModelCatalogEntry()?.result
+    }
+
+    public func saveModelCatalog(
+        _ catalog: AntigravityRPCClient.LiveModelCatalogResult,
+        scopeKey: String? = nil,
+        syncedAt: Date? = Date()
+    ) {
         guard catalog.isFromLiveServer, !catalog.models.isEmpty else { return }
+        let entry = PersistedModelCatalogEntry(result: catalog, scopeKey: scopeKey, syncedAt: syncedAt)
+        cachedModelCatalogEntry = entry
         cachedModelCatalog = catalog
         let file = storageDirectory.appendingPathComponent("model_catalog.json")
-        if let data = try? JSONEncoder().encode(catalog) {
+        if let data = try? JSONEncoder().encode(entry) {
             writeAtomically(data, to: file)
         }
     }
@@ -1367,6 +1403,7 @@ public actor LocalProjectionStore {
         stepReadMirror.removeAll()
         persistedStepFileBytesByName = nil
         cachedModelCatalog = nil
+        cachedModelCatalogEntry = nil
         cachedUsageQuota = nil
         cachedCustomizations = nil
         failedSendsByCascade.removeAll()

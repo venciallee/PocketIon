@@ -1391,13 +1391,22 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         forceRefresh: Bool,
         preferCloud: Bool
     ) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? {
+        await fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud, userInitiated: false)
+    }
+
+    public func fetchModelCatalog(
+        forceRefresh: Bool,
+        preferCloud: Bool,
+        userInitiated: Bool
+    ) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? {
         let isCloudRelay = coordinator.connectionState.value.activeHost.map {
             KmpBridgeHelpers.shared.isCloudRelayChannel(channel: $0.channel)
         } ?? false
         do {
             guard let kmpResult = try await coordinator.refreshModelCatalog(
                 forceRefresh: forceRefresh,
-                preferCloudOverride: KotlinBoolean(bool: preferCloud)
+                preferCloudOverride: KotlinBoolean(bool: preferCloud),
+                userInitiated: userInitiated
             ) else {
                 return nil
             }
@@ -2276,6 +2285,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func fetchUserDisplayName() async -> String? { nil }
     public func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? { nil }
     public func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? { nil }
+    public func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool, userInitiated: Bool) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? { nil }
     public func checkForAppUpdate(currentVersion: String, channel: AntigravityData.AppDistributionChannel, iosAppStoreId: String, forceRefresh: Bool) async -> AntigravityData.AppUpdateCheckResult? { nil }
     public func resolveGitHubPullRequests(_ pullRequests: [AntigravityData.GitHubPullRequestInfo], forceRefresh: Bool) async -> [AntigravityData.GitHubPullRequestInfo] { [] }
     public func markPullRequestOpenedExternally(_ pullRequest: AntigravityData.GitHubPullRequestInfo) {}

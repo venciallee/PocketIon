@@ -17682,6 +17682,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun refreshModelCatalog(
         forceRefresh: Boolean = false,
         preferCloudOverride: Boolean? = null,
+        userInitiated: Boolean = false,
     ): LiveModelCatalogResult? =
         withContext(workDispatcher) {
             val conn = connectionStore.state.value
@@ -17693,6 +17694,7 @@ public class AntigravityCoreCoordinator(
                 conn.isCloudOnline &&
                 !conn.requiresCloudSignIn
             if (!forceRefresh &&
+                !userInitiated &&
                 conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !conn.isConnected &&
                 !conn.hasAnyOnlineLocalHost &&
@@ -17703,12 +17705,25 @@ public class AntigravityCoreCoordinator(
             val preferCloud = preferCloudOverride
                 ?: (conn.selectedHostScope is AgentsHostFilterScope.AntigravityCloud || conn.isCloudOnlyOnline)
             val client = connectionStore.activeClient() ?: return@withContext null
+            val scopeKey = buildModelCatalogScopeKey(conn, preferCloud)
             settingsStore.refreshModelCatalog(
                 client = client,
                 forceRefresh = forceRefresh,
                 preferCloud = preferCloud,
+                userInitiated = userInitiated,
+                scopeKey = scopeKey,
             )
         }
+
+    private fun buildModelCatalogScopeKey(conn: ConnectionState, preferCloud: Boolean): String {
+        val account = conn.activeAuthUser.trim().ifEmpty { "default" }
+        val hostPart = if (preferCloud) {
+            "cloud"
+        } else {
+            conn.activeHost?.instanceId?.trim()?.ifEmpty { "default" } ?: "default"
+        }
+        return "$account|$hostPart"
+    }
 
     /**
      * Resolves the effective permission preset for a conversation (or new-conversation draft),

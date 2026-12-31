@@ -2760,13 +2760,29 @@ final class KmpEnginePortTests: XCTestCase {
         )
         await coldStore.loadPersistedV233Preferences()
         XCTAssertTrue(coldStore.hasLiveModelCatalog)
+        XCTAssertFalse(coldStore.hasFreshModelCatalogForSession)
+        XCTAssertTrue(coldStore.shouldRefreshModelCatalogOnReconnect())
         XCTAssertEqual(coldStore.accountPlanDisplayName, "Antigravity Starter")
         XCTAssertEqual(coldStore.selectedModelConfig.modelId, "MODEL_HYDROGEN_HIGH")
         XCTAssertEqual(CascadeModelConfig.disabledModels(coldStore.availableModels).count, 2)
 
+        // Fresh live sync marks session fresh until TTL expires or scope changes
+        XCTAssertTrue(store.hasFreshModelCatalogForSession)
+        XCTAssertFalse(store.shouldRefreshModelCatalogOnReconnect())
+        XCTAssertTrue(
+            store.shouldRefreshModelCatalogOnReconnect(
+                now: Date().addingTimeInterval(AntigravitySessionStore.modelCatalogSoftRefreshTTLSeconds + 1)
+            )
+        )
+        store.modelCatalogScopeKey = "other-account|other-host"
+        XCTAssertTrue(store.shouldRefreshModelCatalogOnReconnect())
+
         // Sign-out resets catalog & clears persisted cache
         await store.disconnectBackendAndClearKeychain()
         XCTAssertFalse(store.hasLiveModelCatalog)
+        XCTAssertFalse(store.hasFreshModelCatalogForSession)
+        XCTAssertNil(store.modelCatalogScopeKey)
+        XCTAssertNil(store.lastModelCatalogSyncedAt)
         XCTAssertNil(store.modelCatalogFailure)
         let cachedAfterSignOut = await projection.loadModelCatalog()
         XCTAssertNil(cachedAfterSignOut)

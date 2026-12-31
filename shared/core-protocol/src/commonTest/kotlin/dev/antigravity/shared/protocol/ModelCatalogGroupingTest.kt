@@ -7,13 +7,20 @@ import dev.antigravity.shared.model.ThinkingEffortLevel
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -717,5 +724,111 @@ class ModelCatalogGroupingTest {
         val (dedupedPrimary, dedupedExtra) = CascadeModelConfig.partitionPrimaryAndExtraModels(withDuplicate)
         assertEquals(primary.map { it.modelId }, dedupedPrimary.map { it.modelId })
         assertEquals(extra.map { it.modelId }, dedupedExtra.map { it.modelId })
+    }
+
+    @Test
+    fun userInitiatedModelCatalogBypassesCloudRelayMetadataSheddingWhileBackgroundRespectsIt() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "inst-model-shed-1"
+            val stateMutex = Mutex()
+            var proxyCalls = 0
+            var failListWith504 = false
+            val validKey = "AI" + "zaSyMODELSHED0000000000000000000000000"
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> if (stateMutex.withLock { failListWith504 }) {
+                        respond(
+                            content = "gateway timeout",
+                            status = HttpStatusCode.GatewayTimeout,
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                        )
+                    } else {
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.43.0",true],1,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        stateMutex.withLock { proxyCalls += 1 }
+                        val bodyText = req.body.toByteArray().decodeToString()
+                        val jspb = Json.parseToJsonElement(bodyText).jsonArray
+                        val rpcPath = jspb[1].jsonPrimitive.content
+                        val innerJson = if (rpcPath.endsWith("/GetUserStatus")) {
+                            """
+                            {
+                              "userStatus": {
+                                "userTier": { "id": "ultra", "name": "Google AI Ultra" },
+                                "cascadeModelConfigData": {
+                                  "clientModelConfigs": [
+                                    {
+                                      "label": "Gemini Carbon",
+                                      "modelOrAlias": { "model": "MODEL_CARBON_HIGH" },
+                                      "isRecommended": true
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        } else {
+                            "{}"
+                        }
+                        val b64 = innerJson.encodeToByteArray().toByteString().base64()
+                        respond(
+                            content = """["$b64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val relayHost = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo-mac",
+                endpointUrl = "https://antigravity.google.com",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+            )
+            val client = AntigravityKmpRpcClient(
+                host = relayHost,
+                sessionCookie = "SAPISID=test-sapisid",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            try {
+                assertEquals(1, client.listRelayInstances().size)
+                stateMutex.withLock { failListWith504 = true }
+                runCatching { client.listRelayInstances() }
+                runCatching { client.listRelayInstances() }
+                assertTrue(client.isMetadataSheddingActive(targetUuid = hostUuid))
+
+                // 1. Background refresh stays shed and avoids hitting the congested relay.
+                val background = client.fetchModelCatalog(
+                    forceRefresh = false,
+                    preferCloud = false,
+                    userInitiated = false,
+                )
+                assertFalse(background.isFromLiveServer)
+                assertEquals(0, stateMutex.withLock { proxyCalls }, "Background model refresh must stay shed during weak-network recovery")
+                assertTrue(client.shedMetadataRpcCount >= 1)
+
+                // 2. Interactive Model sheet open (userInitiated = true) bypasses shedding and returns live Ultra catalog.
+                val interactive = client.fetchModelCatalog(
+                    forceRefresh = false,
+                    preferCloud = false,
+                    userInitiated = true,
+                )
+                assertTrue(interactive.isFromLiveServer)
+                assertEquals("Google AI Ultra", interactive.accountPlanDisplayName)
+                assertEquals(listOf("Gemini Carbon"), interactive.models.map { it.displayName })
+                assertFalse(interactive.models.first().isDisabled)
+                assertTrue(stateMutex.withLock { proxyCalls } >= 1)
+            } finally {
+                client.close()
+            }
+        }
     }
 }

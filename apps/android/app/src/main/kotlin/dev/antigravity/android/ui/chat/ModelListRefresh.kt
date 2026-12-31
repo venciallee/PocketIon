@@ -42,10 +42,13 @@ internal class ModelListRefresh(private val coordinator: AntigravityCoreCoordina
     var failure by mutableStateOf<SheetListFailure?>(null)
         private set
 
-    suspend fun run(isForced: Boolean = false) {
+    suspend fun run(isForced: Boolean = false, userInitiated: Boolean = true) {
         if (coordinator.isVerificationMode) return
         failure = try {
-            val result = coordinator.refreshModelCatalog(forceRefresh = isForced)
+            val result = coordinator.refreshModelCatalog(
+                forceRefresh = isForced,
+                userInitiated = userInitiated,
+            )
             when {
                 result == null -> nobodyAsked()
                 result.isFromLiveServer -> null
