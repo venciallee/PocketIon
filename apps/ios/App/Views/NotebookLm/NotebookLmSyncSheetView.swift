@@ -42,6 +42,7 @@ public struct NotebookLmSyncSheetView: View {
     @State private var isCreatingNotebook: Bool = false
     @State private var isConnecting: Bool = false
     @State private var authError: NotebookLmError? = nil
+    @State private var customClientIdInput: String = NotebookLmService.shared.customClientId
     @State private var lastSavedNote: NotebookLmSavedNote? = nil
     @State private var editorHistory: NotebookLmNoteEditorHistory = NotebookLmNoteEditorHistory(
         NotebookLmNoteDocument(title: "", blocks: [])
@@ -874,6 +875,28 @@ public struct NotebookLmSyncSheetView: View {
                     title: PocketIonWords.googleSignedOut(language),
                     message: PocketIonWords.noteIsKept(language)
                 )
+            case .clientNotConfigured:
+                NotebookLmAlertCardView(
+                    systemImage: "lock.fill",
+                    tint: AntigravityTheme.statusError,
+                    title: language.t("Google OAuth client needed", "需要配置 Google OAuth Client ID"),
+                    message: language.t(
+                        "Paste a personal Google Cloud OAuth Client ID (with notebook.googleapis.com enabled), or share as PDF instead.",
+                        "请填入个人 Google Cloud 项目的 OAuth Client ID（需开启 notebook.googleapis.com），或改为分享 PDF 导入。"
+                    )
+                )
+                PocketIonSheetSection {
+                    TextField("123456-abc.apps.googleusercontent.com", text: $customClientIdInput)
+                        .pocketIonFont(.callout)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .autocorrectionDisabled()
+                        #if canImport(UIKit)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .pocketIonSheetRow(lines: 1, hasIcon: false)
+                        .accessibilityIdentifier("field-notebooklm-client-id")
+                }
             default:
                 NotebookLmAlertCardView(
                     systemImage: "exclamationmark.triangle.fill",
@@ -912,6 +935,19 @@ public struct NotebookLmSyncSheetView: View {
                     authError = nil
                     startGoogleConnect(forceSelectAccount: false)
                 }
+                notebookLmQuietButton(PocketIonWords.sharePdfInstead(language)) { shareFallbackQuickCleanPdf() }
+            case .clientNotConfigured:
+                let trimmedClientId = customClientIdInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                notebookLmSolidButton(
+                    PocketIonWords.connectGoogle(language),
+                    isEnabled: !trimmedClientId.isEmpty,
+                    isLoading: isConnecting
+                ) {
+                    service.setCustomClientId(trimmedClientId)
+                    authError = nil
+                    startGoogleConnect(forceSelectAccount: false)
+                }
+                .accessibilityIdentifier("btn-notebooklm-save-client-id")
                 notebookLmQuietButton(PocketIonWords.sharePdfInstead(language)) { shareFallbackQuickCleanPdf() }
             default:
                 notebookLmSolidButton(PocketIonWords.retry(language)) { retryAfterError() }
@@ -1081,6 +1117,11 @@ public struct NotebookLmSyncSheetView: View {
         var top = root
         while let presented = top.presentedViewController { top = presented }
         let sheet = UIActivityViewController(activityItems: [tempUrl], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 64, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
         top.present(sheet, animated: true)
         #endif
     }

@@ -6505,13 +6505,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(moreButton.waitForExistence(timeout: 8), "Expected conversation overflow menu button")
         moreButton.tap()
 
-        let syncMenuItem = app.buttons["Sync to NotebookLM"].firstMatch
-        XCTAssertTrue(syncMenuItem.waitForExistence(timeout: 5), "Expected Sync to NotebookLM in overflow menu")
+        let syncMenuItem = app.buttons["NotebookLM"].firstMatch
+        XCTAssertTrue(syncMenuItem.waitForExistence(timeout: 5), "Expected NotebookLM in overflow menu")
         syncMenuItem.tap()
 
         let connectButton = app.buttons["btn-notebooklm-connect"].firstMatch
         XCTAssertTrue(connectButton.waitForExistence(timeout: 8), "Expected Connect Google primary CTA on first-time sheet")
         let sharePdfButton = app.buttons["btn-notebooklm-share-pdf"].firstMatch
         XCTAssertTrue(sharePdfButton.waitForExistence(timeout: 4), "Expected Share as PDF instead fallback action")
+
+        connectButton.tap()
+        let clientIdField = app.textFields["field-notebooklm-client-id"].firstMatch
+        XCTAssertTrue(
+            clientIdField.waitForExistence(timeout: 5),
+            "Expected honest OAuth Client ID setup field instead of generic 'NotebookLM didn't answer' when unconfigured"
+        )
     }
 }

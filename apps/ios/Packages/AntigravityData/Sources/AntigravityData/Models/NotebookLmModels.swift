@@ -1290,7 +1290,28 @@ public enum NotebookLmOAuthProtocol {
     public static let scopeEmail = "https://www.googleapis.com/auth/userinfo.email"
     public static let fullScopes = "\(scopeNotebook) \(scopeEmail)"
     public static let notebookHomeUrl = "https://notebook.google.com"
+    public static let fallbackRedirectScheme = "pocketion"
     public static let redirectUri = "pocketion://oauth/notebooklm"
+    private static let googleClientIdSuffix = ".apps.googleusercontent.com"
+
+    /// Derives Google's required reversed client ID custom scheme for native iOS OAuth clients
+    /// (e.g. `123456-abc.apps.googleusercontent.com` -> `com.googleusercontent.apps.123456-abc`).
+    public static func redirectScheme(forClientId clientId: String) -> String {
+        let clean = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.lowercased().hasSuffix(googleClientIdSuffix),
+           clean.count > googleClientIdSuffix.count {
+            let prefix = clean.dropLast(googleClientIdSuffix.count)
+            return "com.googleusercontent.apps.\(prefix)"
+        }
+        return fallbackRedirectScheme
+    }
+
+    /// Derives Google's required redirect URI (`com.googleusercontent.apps.<id>:/oauth2redirect`),
+    /// falling back to `pocketion://oauth/notebooklm` for synthetic test client IDs.
+    public static func redirectUri(forClientId clientId: String) -> String {
+        let scheme = redirectScheme(forClientId: clientId)
+        return scheme == fallbackRedirectScheme ? redirectUri : "\(scheme):/oauth2redirect"
+    }
 
     public static func notebookWebUrl(_ notebookName: String) -> String {
         let clean = notebookName.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "/").last ?? ""
@@ -1299,15 +1320,16 @@ public enum NotebookLmOAuthProtocol {
 
     public static func buildAuthorizeUrl(
         clientId: String,
-        redirectUri: String = redirectUri,
+        redirectUri: String? = nil,
         codeChallenge: String,
         state: String,
         forceSelectAccount: Bool = false
     ) -> URL? {
+        let resolvedRedirect = redirectUri ?? self.redirectUri(forClientId: clientId)
         var comps = URLComponents(string: authorizeEndpoint)
         var items = [
             URLQueryItem(name: "client_id", value: clientId),
-            URLQueryItem(name: "redirect_uri", value: redirectUri),
+            URLQueryItem(name: "redirect_uri", value: resolvedRedirect),
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "scope", value: fullScopes),
             URLQueryItem(name: "code_challenge", value: codeChallenge),

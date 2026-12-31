@@ -100,16 +100,27 @@ final class NotebookLmModelsTests: XCTestCase {
         XCTAssertFalse(clean.contains("AIzaSy"))
         XCTAssertTrue(clean.contains("app.swift"))
 
+        XCTAssertEqual(
+            NotebookLmOAuthProtocol.redirectScheme(forClientId: "123456-abc.apps.googleusercontent.com"),
+            "com.googleusercontent.apps.123456-abc"
+        )
+        XCTAssertEqual(
+            NotebookLmOAuthProtocol.redirectUri(forClientId: "123456-abc.apps.googleusercontent.com"),
+            "com.googleusercontent.apps.123456-abc:/oauth2redirect"
+        )
+        XCTAssertEqual(NotebookLmOAuthProtocol.redirectScheme(forClientId: "client-123"), "pocketion")
+
         let url = NotebookLmOAuthProtocol.buildAuthorizeUrl(
-            clientId: "client-123",
+            clientId: "123456-abc.apps.googleusercontent.com",
             codeChallenge: "chal",
             state: "st-1",
             forceSelectAccount: true
         )
         XCTAssertNotNil(url)
         XCTAssertTrue(url!.absoluteString.contains("auth/notebook"))
+        XCTAssertTrue(url!.absoluteString.contains("com.googleusercontent.apps.123456-abc"))
         let parsed = NotebookLmOAuthProtocol.parseRedirectCallback(
-            URL(string: "pocketion://oauth/notebooklm?code=xyz&state=st-1")!,
+            URL(string: "com.googleusercontent.apps.123456-abc:/oauth2redirect?code=xyz&state=st-1")!,
             expectedState: "st-1"
         )
         XCTAssertEqual(parsed.code, "xyz")

@@ -192,7 +192,7 @@ private fun List<ConversationMenuGroup>.stillOffer(row: ConversationMenuItem): B
 private fun ConversationMenuIconKey.toGlyph(): ImageVector = when (this) {
     ConversationMenuIconKey.STOP -> LineGlyphs.Stop
     ConversationMenuIconKey.OVERVIEW -> LineGlyphs.Changes
-    ConversationMenuIconKey.NOTEBOOK -> LineGlyphs.Notebook
+    ConversationMenuIconKey.NOTEBOOK -> LineGlyphs.Sync
     ConversationMenuIconKey.PIN, ConversationMenuIconKey.UNPIN -> LineGlyphs.Pin
     ConversationMenuIconKey.UNREAD -> LineGlyphs.Unread
     ConversationMenuIconKey.READ -> LineGlyphs.Read

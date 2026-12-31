@@ -40,9 +40,10 @@ object NotebookLmAuthClient {
     private const val KEY_SAVED_NOTE_PREFIX = "saved_note_"
     private const val KEY_PENDING_VERIFIER = "pending_pkce_verifier"
     private const val KEY_PENDING_STATE = "pending_pkce_state"
+    private const val KEY_CUSTOM_CLIENT_ID = "custom_oauth_client_id"
     private const val METADATA_CLIENT_ID = "POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID"
 
-    const val REDIRECT_URI: String = "pocketion://oauth/notebooklm"
+    const val REDIRECT_URI: String = NotebookLmOAuthProtocol.FALLBACK_REDIRECT_URI
 
     private val json = Json { ignoreUnknownKeys = true }
     private val refreshMutex = Mutex()
@@ -79,7 +80,7 @@ object NotebookLmAuthClient {
         return _connectedEmail.value != null
     }
 
-    fun configuredClientId(context: Context): String {
+    fun buildConfiguredClientId(context: Context): String {
         val raw = runCatching {
             val appInfo = context.packageManager.getApplicationInfo(
                 context.packageName,
@@ -89,6 +90,21 @@ object NotebookLmAuthClient {
         }.getOrDefault("")
         if (raw.isEmpty() || raw.startsWith("\${")) return ""
         return raw
+    }
+
+    fun customClientId(context: Context): String =
+        prefs(context).getString(KEY_CUSTOM_CLIENT_ID, null)?.trim().orEmpty()
+
+    fun setCustomClientId(context: Context, raw: String) {
+        val clean = raw.trim()
+        prefs(context).edit().apply {
+            if (clean.isEmpty()) remove(KEY_CUSTOM_CLIENT_ID) else putString(KEY_CUSTOM_CLIENT_ID, clean)
+        }.apply()
+    }
+
+    fun configuredClientId(context: Context): String {
+        val builtIn = buildConfiguredClientId(context)
+        return builtIn.ifEmpty { customClientId(context) }
     }
 
     fun isOAuthConfigured(context: Context): Boolean = configuredClientId(context).isNotEmpty()
@@ -108,7 +124,7 @@ object NotebookLmAuthClient {
             .apply()
         val url = NotebookLmOAuthProtocol.buildAuthorizeUrl(
             clientId = clientId,
-            redirectUri = REDIRECT_URI,
+            redirectUri = NotebookLmOAuthProtocol.redirectUri(clientId),
             codeChallenge = challenge,
             state = state,
             forceSelectAccount = forceSelectAccount,
@@ -121,12 +137,17 @@ object NotebookLmAuthClient {
         }
     }
 
-    fun isNotebookLmOAuthCallback(uri: Uri?): Boolean =
-        uri != null && uri.scheme.equals("pocketion", ignoreCase = true) &&
-            uri.host.equals("oauth", ignoreCase = true) &&
-            uri.path.orEmpty().startsWith("/notebooklm")
+    fun isNotebookLmOAuthCallback(uri: Uri?): Boolean {
+        if (uri == null) return false
+        val scheme = uri.scheme.orEmpty().lowercase()
+        val path = uri.path.orEmpty()
+        if (scheme == "pocketion" && uri.host.equals("oauth", ignoreCase = true) && path.startsWith("/notebooklm")) {
+            return true
+        }
+        return scheme.startsWith("com.googleusercontent.apps.") && path.startsWith("/oauth2redirect")
+    }
 
-    /** Completes OAuth 2.0 PKCE code exchange when `MainActivity` receives `pocketion://oauth/notebooklm`. */
+    /** Completes OAuth 2.0 PKCE code exchange when `MainActivity` receives the Google OAuth redirect. */
     suspend fun handleOAuthCallback(context: Context, uri: Uri): NotebookLmAuthOutcome {
         val p = prefs(context)
         val expectedState = p.getString(KEY_PENDING_STATE, null).orEmpty()
@@ -150,7 +171,7 @@ object NotebookLmAuthClient {
                 clientId = clientId,
                 code = code,
                 codeVerifier = verifier,
-                redirectUri = REDIRECT_URI,
+                redirectUri = NotebookLmOAuthProtocol.redirectUri(clientId),
             )
             val email = apiClient.fetchUserEmail(tokens.accessToken)
             saveTokens(context, tokens.accessToken, tokens.refreshToken, tokens.expiresInSeconds, email)

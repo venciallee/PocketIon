@@ -105,6 +105,13 @@ object LineGlyphs {
     val Refresh: ImageVector by lazy {
         lineGlyph("Refresh", 2f, "M4.5 12a7.5 7.5 0 1 0 2.2 -5.3M4.5 4.5v3.7h3.7")
     }
+    val Sync: ImageVector by lazy {
+        lineGlyph(
+            "Sync", LINE_STROKE,
+            "M18.8 9.2A7.2 7.2 0 0 0 6.5 6.8M18.8 5.4v3.8h-3.8",
+            "M5.2 14.8a7.2 7.2 0 0 0 12.3 2.4M5.2 18.6v-3.8h3.8",
+        )
+    }
     val QrCode: ImageVector by lazy {
         lineGlyph(
             "QrCode", CHEVRON_STROKE,

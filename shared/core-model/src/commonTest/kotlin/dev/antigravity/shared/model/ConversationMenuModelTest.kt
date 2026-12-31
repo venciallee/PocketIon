@@ -62,8 +62,8 @@ class ConversationMenuModelTest {
         assertEquals("+128 \u221214", artifacts.subtitle)
         assertEquals("Background tasks", groups[0].items[1].labelEn)
         assertEquals("后台任务", groups[0].items[1].labelZh)
-        assertEquals("Sync to NotebookLM", groups[0].items[2].labelEn)
-        assertEquals("同步到 NotebookLM", groups[0].items[2].labelZh)
+        assertEquals("NotebookLM", groups[0].items[2].labelEn)
+        assertEquals("NotebookLM", groups[0].items[2].labelZh)
         assertNull(groups[0].items[2].subtitle)
 
         val syncingGroups = ConversationMenuModel.build(

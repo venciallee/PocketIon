@@ -1042,7 +1042,7 @@ private fun EmbedFullScreen(load: EmbedLoad, uri: String, explicitTitle: String?
                     val notebookSyncHandler = LocalNotebookLmArtifactSyncHandler.current
                     val syncToNotebook = notebookSyncHandler?.let { handler ->
                         ReplyHoldAction(
-                            label = UeWords.syncTo(UeWords.notebookApp(language), language),
+                            label = UeWords.notebookApp(language),
                             tag = "embed-sync-notebooklm",
                         ) {
                             onDismiss()

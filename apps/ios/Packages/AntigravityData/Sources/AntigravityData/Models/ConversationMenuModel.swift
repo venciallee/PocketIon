@@ -48,7 +48,7 @@ public enum ConversationMenuIconKey: String, Sendable, Equatable, Hashable {
         switch self {
         case .stop: return "stop"
         case .overview: return "plus.forwardslash.minus"
-        case .notebook: return "book.closed"
+        case .notebook: return "arrow.triangle.2.circlepath"
         case .pin: return "pin"
         case .unpin: return "pin.slash"
         case .unread: return "smallcircle.filled.circle"
@@ -330,8 +330,8 @@ public enum ConversationMenuModel {
             lookItems.append(
                 ConversationMenuItem(
                     id: .syncToNotebookLM,
-                    labelEn: PocketIonWords.syncTo(PocketIonWords.notebookApp(.english), .english),
-                    labelZh: PocketIonWords.syncTo(PocketIonWords.notebookApp(.zhHans), .zhHans),
+                    labelEn: PocketIonWords.notebookApp(.english),
+                    labelZh: PocketIonWords.notebookApp(.zhHans),
                     iconKey: .notebook,
                     subtitle: conversation.notebookSyncSubtitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                         ? conversation.notebookSyncSubtitle

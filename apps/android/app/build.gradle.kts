@@ -91,6 +91,15 @@ android {
         versionName = resolvedVersionName
         manifestPlaceholders["pocketionGitHubFeedbackClientId"] = resolvedGitHubFeedbackClientId
         manifestPlaceholders["pocketionGoogleNotebookLmClientId"] = resolvedNotebookLmClientId
+        val googleSuffix = ".apps.googleusercontent.com"
+        manifestPlaceholders["pocketionGoogleNotebookLmRedirectScheme"] =
+            if (resolvedNotebookLmClientId.endsWith(googleSuffix, ignoreCase = true) &&
+                resolvedNotebookLmClientId.length > googleSuffix.length
+            ) {
+                "com.googleusercontent.apps." + resolvedNotebookLmClientId.dropLast(googleSuffix.length)
+            } else {
+                "pocketion-notebooklm-oauth"
+            }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

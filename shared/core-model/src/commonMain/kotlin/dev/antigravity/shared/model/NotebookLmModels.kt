@@ -857,6 +857,39 @@ public object NotebookLmOAuthProtocol {
     public const val SCOPE_EMAIL: String = "https://www.googleapis.com/auth/userinfo.email"
     public const val FULL_SCOPES: String = "$SCOPE_NOTEBOOK $SCOPE_EMAIL"
     public const val NOTEBOOK_HOME_URL: String = "https://notebook.google.com"
+    public const val FALLBACK_REDIRECT_SCHEME: String = "pocketion"
+    public const val FALLBACK_REDIRECT_URI: String = "pocketion://oauth/notebooklm"
+    private const val GOOGLE_CLIENT_ID_SUFFIX: String = ".apps.googleusercontent.com"
+
+    /**
+     * Derives Google's required reversed client ID custom scheme for native iOS/Android OAuth clients
+     * (e.g. `123456-abc.apps.googleusercontent.com` -> `com.googleusercontent.apps.123456-abc`),
+     * falling back to `pocketion` for synthetic test client IDs.
+     */
+    public fun redirectScheme(clientId: String): String {
+        val clean = clientId.trim()
+        return if (clean.endsWith(GOOGLE_CLIENT_ID_SUFFIX, ignoreCase = true) &&
+            clean.length > GOOGLE_CLIENT_ID_SUFFIX.length
+        ) {
+            val prefix = clean.substring(0, clean.length - GOOGLE_CLIENT_ID_SUFFIX.length)
+            "com.googleusercontent.apps.$prefix"
+        } else {
+            FALLBACK_REDIRECT_SCHEME
+        }
+    }
+
+    /**
+     * Derives Google's required redirect URI for native OAuth clients (`com.googleusercontent.apps.<id>:/oauth2redirect`),
+     * falling back to `pocketion://oauth/notebooklm` for synthetic test client IDs.
+     */
+    public fun redirectUri(clientId: String): String {
+        val scheme = redirectScheme(clientId)
+        return if (scheme == FALLBACK_REDIRECT_SCHEME) {
+            FALLBACK_REDIRECT_URI
+        } else {
+            "$scheme:/oauth2redirect"
+        }
+    }
 
     public fun notebookWebUrl(notebookName: String): String {
         val cleanId = notebookName.trim().substringAfterLast('/')

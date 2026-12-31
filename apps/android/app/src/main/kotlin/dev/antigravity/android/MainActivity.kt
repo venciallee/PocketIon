@@ -407,12 +407,8 @@ class MainActivity : FragmentActivity() {
     private fun applyLaunchIntent(incomingIntent: Intent?, isShareOpenAgain: Boolean? = null) {
         val dataUri = incomingIntent?.data
 
-        // 0. NotebookLM Google OAuth 2.0 PKCE redirect (`pocketion://oauth/notebooklm?code=...`)
-        if (dataUri != null &&
-            dataUri.scheme.equals("pocketion", ignoreCase = true) &&
-            dataUri.host.equals("oauth", ignoreCase = true) &&
-            dataUri.path?.startsWith("/notebooklm") == true
-        ) {
+        // 0. NotebookLM Google OAuth 2.0 PKCE redirect (`com.googleusercontent.apps.<id>:/oauth2redirect` or `pocketion://oauth/notebooklm`)
+        if (dev.antigravity.android.ui.notebooklm.NotebookLmAuthClient.isNotebookLmOAuthCallback(dataUri) && dataUri != null) {
             lifecycleScope.launch {
                 dev.antigravity.android.ui.notebooklm.NotebookLmAuthClient.handleOAuthCallback(
                     context = applicationContext,

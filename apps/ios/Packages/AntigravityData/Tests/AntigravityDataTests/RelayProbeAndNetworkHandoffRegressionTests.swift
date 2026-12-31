@@ -177,11 +177,11 @@ final class RelayProbeAndNetworkHandoffRegressionTests: XCTestCase {
                 if bodyStr.contains(unprobedPeerUuid) {
                     let resp = HTTPURLResponse(
                         url: url,
-                        statusCode: 200,
+                        statusCode: 504,
                         httpVersion: nil,
-                        headerFields: ["Content-Type": "application/json+protobuf"]
+                        headerFields: ["Content-Type": "text/plain"]
                     )!
-                    return (resp, Data(#"["e30=",[["content-type","application/json"]]]"#.utf8))
+                    return (resp, Data("peer unverified timeout".utf8))
                 }
                 if box.mode == "ok" {
                     let resp = HTTPURLResponse(
