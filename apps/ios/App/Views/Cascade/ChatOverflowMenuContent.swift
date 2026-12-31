@@ -28,6 +28,7 @@ struct ChatOverflowMenuContent: View, Equatable {
             groups: snapshot.groups,
             isChinese: snapshot.isChinese,
             onOverview: { onSelect(.overview, nil, snapshot) },
+            onSyncToNotebookLM: { onSelect(.syncToNotebookLM, nil, snapshot) },
             onPinToggle: { onSelect(.pinToggle, nil, snapshot) },
             onRename: { onSelect(.rename, nil, snapshot) },
             onFork: { onSelect(.fork, $0, snapshot) },

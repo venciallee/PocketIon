@@ -58,6 +58,10 @@ PAGES = [
         ('反馈', 'feedback|从 /feedback 到 GitHub', 'feedback-slash|/feedback;feedback-sheet|确认要发的内容;feedback-preview|看原文;feedback-connect|连 GitHub;feedback-done|发出去了;feedback-failed|没发出去;feedback-help|设置里的入口'),
         ('电脑和手机的版本', 'compat|四种情况', 'compat-banner|电脑稍旧;compat-pc-old|电脑太旧;compat-steps|怎么更新;compat-app-old|手机太旧;compat-verify|不知道版本;compat-offline-cache|离线只读'),
         ('从别的 App 分享过来', '', 'share|分享')]),
+    ('notebook', '同步到 NotebookLM', [
+        ('怎么走、和需求哪里不同', 'notebooklm|每天、第一次、三种结果、和需求哪里不同;notebooklm-notes|最终的文档，每种产物怎么处理，怎么改，文案', ''),
+        ('每天看到的', '', 'notebooklm-sheet|主弹窗;notebooklm-preview|预览'),
+        ('只看一次的、一闪而过的', 'v2-ios-notebooklm-entry|从哪进、选格式;v2-ios-notebooklm-picker|选笔记本、选产物;v2-ios-notebooklm-connect|第一次连接;v2-ios-notebooklm-progress-done|进行中、完成、看全文、修改;v2-ios-notebooklm-errors|停住的时候;v2-and-notebooklm-picker|Android，选笔记本、选产物;v2-and-notebooklm-connect|Android，第一次连接;v2-and-notebooklm-progress-done|Android，进行中、完成、修改', '')]),
     ('live', '灵动岛和小组件', [
         ('几个会话排着看', 'live-queue|灵动岛、锁屏、Live Update', 'live-needs|等你处理;live-unread|未读;live-lock|锁屏，几个会话;live-lock-unread|锁屏，一条未读;live-motion|切换、标为已读，会动'),
         ('有新消息', 'island-update|圆环走一圈，点亮起来', 'island-update-motion|会动'),
@@ -113,7 +117,8 @@ def build(src):
         assert f not in boards, f'twice in the table: {name}'
         w, h = SIZE[f]
         r = 52 if '-ios-' in f else 36 if '-and-' in f else 42 if w == 208 else 0
-        boards[f] = {'x': x, 'y': y, 'w': w, 'h': h, 'title': title, 'page': page, **({'radius': r, 'is_interactive': True} if r else {})}
+        round_ = {'radius': r} if r and w <= 412 else {}    # several phones on one board: the board has no corners
+        boards[f] = {'x': x, 'y': y, 'w': w, 'h': h, 'title': title, 'page': page, **round_, **({'is_interactive': True} if r else {})}
         return w, h
 
     for pid, _, groups in PAGES:

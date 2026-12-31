@@ -82,6 +82,26 @@ object LineGlyphs {
     }
     val Read: ImageVector by lazy { lineGlyph("Read", LINE_STROKE, RING) }
     val Undo: ImageVector by lazy { lineGlyph("Undo", LINE_STROKE, "M9 14L4 9l5 -5M4 9h10.5a5.5 5.5 0 0 1 0 11H11") }
+    val Redo: ImageVector by lazy {
+        lineGlyph("Redo", LINE_STROKE, "M15 6l4.5 4.5L15 15", "M19.5 10.5H9a4.5 4.5 0 0 0 0 9h3")
+    }
+    val ChevronUpDown: ImageVector by lazy {
+        lineGlyph("ChevronUpDown", CHEVRON_STROKE, "M8 9.5l4-4 4 4", "M8 14.5l4 4 4-4")
+    }
+    val Notebook: ImageVector by lazy {
+        lineGlyph(
+            "Notebook", LINE_STROKE,
+            "M7.5 3.5h9A1.5 1.5 0 0 1 18 5v14a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z",
+            "M4 8h3.5M4 12h3.5M4 16h3.5M11 8h3.5M11 11.5h3.5",
+        )
+    }
+    val KeyboardHide: ImageVector by lazy {
+        lineGlyph(
+            "KeyboardHide", LINE_STROKE,
+            "M5.5 4h13A2.5 2.5 0 0 1 21 6.5v6.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 13V6.5A2.5 2.5 0 0 1 5.5 4z",
+            "M8 11.8h8M9.5 18.5l2.5 2.5 2.5-2.5",
+        )
+    }
     val Refresh: ImageVector by lazy {
         lineGlyph("Refresh", 2f, "M4.5 12a7.5 7.5 0 1 0 2.2 -5.3M4.5 4.5v3.7h3.7")
     }

@@ -82,7 +82,14 @@ final class CloudSideQuestionAndReplyQuoteTests: XCTestCase {
 
     @MainActor
     func testSessionStoreQuoteReplyDeduplicatesAndCloudSideQuestionSupport() {
-        let store = AntigravitySessionStore()
+        let host = RemoteHostInstance(
+            instanceId: "test-host-quote",
+            hostname: "Dev Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.invalid/r/test-host-quote")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
         store.isVerificationMode = false
         store.quoteReplyToComposer("  Keep this invariant intact.  ")
         store.quoteReplyToComposer("Keep this invariant intact.")

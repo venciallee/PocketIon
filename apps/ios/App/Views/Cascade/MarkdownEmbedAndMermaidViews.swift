@@ -293,6 +293,7 @@ internal struct EmbedFullScreenModalView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.dismiss) private var dismiss
     @State private var resource: ResolvedEmbedResource?
     @State private var isLoading: Bool
     /// Set if the sign-in was the reason why there is nothing.
@@ -423,6 +424,21 @@ internal struct EmbedFullScreenModalView: View {
                 } label: {
                     Label(lang.t("Copy path", "复制路径"), systemImage: "link")
                 }
+            }
+            if let store, !src.isEmpty {
+                Button {
+                    dismiss()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(320))
+                        store.presentedSheet = .syncToNotebookLM(preselectedArtifactPath: src, openSavedNoteDirectly: false)
+                    }
+                } label: {
+                    Label(
+                        PocketIonWords.syncTo(PocketIonWords.notebookApp(lang), lang),
+                        systemImage: "book.closed"
+                    )
+                }
+                .accessibilityIdentifier("embed-sync-notebooklm")
             }
         } label: {
             PocketIonPageBarButtonFace(systemImage: "ellipsis")

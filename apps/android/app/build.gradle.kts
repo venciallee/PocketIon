@@ -70,6 +70,12 @@ val resolvedGitHubFeedbackClientId = (
         ?: localProperties.getProperty("POCKETION_GITHUB_FEEDBACK_CLIENT_ID")
     )?.trim().orEmpty()
 
+val resolvedNotebookLmClientId = (
+    providers.gradleProperty("POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID").orNull
+        ?: System.getenv("POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID")
+        ?: localProperties.getProperty("POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID")
+    )?.trim().orEmpty()
+
 android {
     namespace = "dev.antigravity.android"
     compileSdk = 36
@@ -82,6 +88,7 @@ android {
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
         manifestPlaceholders["pocketionGitHubFeedbackClientId"] = resolvedGitHubFeedbackClientId
+        manifestPlaceholders["pocketionGoogleNotebookLmClientId"] = resolvedNotebookLmClientId
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

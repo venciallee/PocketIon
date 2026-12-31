@@ -486,6 +486,17 @@ public struct AntigravityRootContainerView: View {
                     switch modal {
                     case .conversationOverview:
                         ConversationOverviewSheetView(store: store)
+                    case .syncToNotebookLM(let preselectedArtifactPath, let openSavedNoteDirectly):
+                        NotebookLmSyncSheetView(
+                            store: store,
+                            cascadeId: store.activeCascadeId,
+                            conversationTitle: store.activeSummary?.title.isEmpty == false
+                                ? (store.activeSummary?.title ?? "Conversation")
+                                : "Conversation",
+                            preselectedArtifactPath: preselectedArtifactPath,
+                            openSavedNoteDirectly: openSavedNoteDirectly,
+                            onDismiss: { store.presentedSheet = nil }
+                        )
                     case .sideQuestion:
                         SideQuestionSheetView(store: store)
                     case .replyQuote(let text):

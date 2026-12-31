@@ -6055,7 +6055,8 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings-customizations-screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Not connected").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Not connected").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-notebooklm").assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Scan new QR").assertIsDisplayed()

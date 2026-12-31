@@ -15,6 +15,7 @@ public enum ConversationMenuGroupID: String, Sendable, Equatable, Hashable, Case
 public enum ConversationMenuItemID: String, Sendable, Equatable, Hashable {
     case stop
     case overview
+    case syncToNotebookLM
     case pinToggle
     case unreadToggle
     case rename
@@ -28,6 +29,7 @@ public enum ConversationMenuItemID: String, Sendable, Equatable, Hashable {
 public enum ConversationMenuIconKey: String, Sendable, Equatable, Hashable {
     case stop
     case overview
+    case notebook
     case pin
     case unpin
     case unread
@@ -46,6 +48,7 @@ public enum ConversationMenuIconKey: String, Sendable, Equatable, Hashable {
         switch self {
         case .stop: return "stop"
         case .overview: return "plus.forwardslash.minus"
+        case .notebook: return "book.closed"
         case .pin: return "pin"
         case .unpin: return "pin.slash"
         case .unread: return "smallcircle.filled.circle"
@@ -157,6 +160,7 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
     public let forkTargets: [ForkConversationTarget]
     public let isPersisted: Bool
     public let showOverview: Bool
+    public let notebookSyncSubtitle: String?
 
     public init(
         cascadeId: String,
@@ -169,7 +173,8 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
         hasForkableStep: Bool = false,
         forkTargets: [ForkConversationTarget] = Self.defaultForkTargets,
         isPersisted: Bool? = nil,
-        showOverview: Bool = true
+        showOverview: Bool = true,
+        notebookSyncSubtitle: String? = nil
     ) {
         self.cascadeId = cascadeId
         self.isRunning = isRunning
@@ -182,6 +187,7 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
         self.forkTargets = forkTargets
         self.isPersisted = isPersisted ?? !cascadeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         self.showOverview = showOverview
+        self.notebookSyncSubtitle = notebookSyncSubtitle
     }
 
     public static func fromSummary(
@@ -192,7 +198,8 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
         hasForkableStep: Bool = false,
         forkTargets: [ForkConversationTarget] = Self.defaultForkTargets,
         isPersistedOverride: Bool? = nil,
-        showOverview: Bool = true
+        showOverview: Bool = true,
+        notebookSyncSubtitle: String? = nil
     ) -> ConversationMenuConversationState {
         let cascadeId = summary?.cascadeId ?? ""
         let running = isRunningOverride ?? (summary?.status == .inProgress)
@@ -207,7 +214,8 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
             hasForkableStep: hasForkableStep,
             forkTargets: forkTargets,
             isPersisted: isPersistedOverride ?? !cascadeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            showOverview: showOverview
+            showOverview: showOverview,
+            notebookSyncSubtitle: notebookSyncSubtitle
         )
     }
 }
@@ -215,8 +223,8 @@ public struct ConversationMenuConversationState: Sendable, Equatable, Hashable {
 /// Single cross-platform source of truth for conversation menus (Chat header overflow and Home list long-press).
 /// Parity-aligned with `shared/core-model/.../ConversationMenuModel.kt`.
 ///
-/// Fixed group order (empty groups are pruned): Now (Stop, Home rows only) · Look at (Artifacts, Background tasks) ·
-/// Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete).
+/// Fixed group order (empty groups are pruned): Now (Stop, Home rows only) · Look at (Artifacts, Background tasks,
+/// Sync to NotebookLM) · Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete).
 public enum ConversationMenuModel {
 
     public static func formatDiffSubtitle(additions: Int, deletions: Int) -> String? {
@@ -245,7 +253,8 @@ public enum ConversationMenuModel {
         hasForkableStep: Bool = false,
         forkTargets: [ForkConversationTarget] = ConversationMenuConversationState.defaultForkTargets,
         isPersistedOverride: Bool? = nil,
-        showOverview: Bool = true
+        showOverview: Bool = true,
+        notebookSyncSubtitle: String? = nil
     ) -> [ConversationMenuGroup] {
         build(
             surface: surface,
@@ -257,7 +266,8 @@ public enum ConversationMenuModel {
                 hasForkableStep: hasForkableStep,
                 forkTargets: forkTargets,
                 isPersistedOverride: isPersistedOverride,
-                showOverview: showOverview
+                showOverview: showOverview,
+                notebookSyncSubtitle: notebookSyncSubtitle
             ),
             host: host
         )
@@ -313,6 +323,19 @@ public enum ConversationMenuModel {
                     labelEn: "Background tasks",
                     labelZh: "后台任务",
                     iconKey: .backgroundTasks
+                )
+            )
+        }
+        if isChat && isPersisted {
+            lookItems.append(
+                ConversationMenuItem(
+                    id: .syncToNotebookLM,
+                    labelEn: PocketIonWords.syncTo(PocketIonWords.notebookApp(.english), .english),
+                    labelZh: PocketIonWords.syncTo(PocketIonWords.notebookApp(.zhHans), .zhHans),
+                    iconKey: .notebook,
+                    subtitle: conversation.notebookSyncSubtitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                        ? conversation.notebookSyncSubtitle
+                        : nil
                 )
             )
         }

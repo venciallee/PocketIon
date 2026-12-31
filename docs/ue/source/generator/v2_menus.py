@@ -24,6 +24,7 @@ def ln(inner, size, color, sw=1.8):
             f'stroke-linejoin="round" aria-hidden="true" style="flex: none">{inner}</svg>')
 
 
+S.setdefault('notebook', '<path d="M7.5 3.5h9A1.5 1.5 0 0 1 18 5v14a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5zM4 8h3.5M4 12h3.5M4 16h3.5M11 8h3.5M11 11.5h3.5"/>')
 GLYPH = {
     'stop': S['stop_o'],
     'overview': S['diff'],
@@ -33,6 +34,7 @@ GLYPH = {
     'tasks': S['tasks'],
     'copy': S['copy'],
     'archive': S['archive'],
+    'notebook': S['notebook'],
     'delete': S['trash'],
 }
 
@@ -41,6 +43,7 @@ ACTIONS = [
     ('Now', 'stop', 'Stop', '停止', 'stop', 'l', 'Only while it runs. In chat, Stop is the composer’s button.'),
     ('Look', 'overview', 'Artifacts', '产物', 'overview', 'c', 'Opens the Artifacts sheet; subtitle = the +/− lines when there are any.'),
     ('Look', 'tasks', 'Background tasks', '后台任务', 'tasks', 'c', 'Opens the Tasks sheet (subagents inside).'),
+    ('Look', 'notebook', 'Sync to NotebookLM', '同步到 NotebookLM', 'notebook', 'c', 'Opens the sheet (v2-ds-notebooklm). Always there, connected or not. While it works, how far it is stands under it.'),
     ('Change', 'pin', 'Pin / Unpin', '置顶 / 取消置顶', 'pin', 'cl', 'Toast “Pinned to the top” / “Unpinned”.'),
     ('Change', 'unread', 'Mark as unread / read', '标为未读 / 已读', 'unread', 'l', 'The row’s dot changes in place — no toast.'),
     ('Change', 'rename', 'Rename', '重命名', 'rename', 'cl', 'System alert with a text field; the title changes in place.'),
@@ -244,7 +247,7 @@ take_html = ''.join(f'<div style="display: flex; gap: 12px; padding: 7px 0; bord
 rules = [('Trigger', 'iOS: the 44 pt Liquid Glass circle with “ellipsis” 17 pt medium — identical to the left button, no fill while open. Rows: long-press. Android: the 48 dp ⋮ icon button; rows: long-press.'),
          ('Presentation', 'iOS: native Menu / contextMenu — it grows from the trigger, no arrow. Android: M3 DropdownMenu anchored to the trigger (or the pressed row). No custom popovers: chat ••• is the only one today (.popover arrowEdge .top + attachmentChipFill overlay).'),
          ('One list', 'Conversation actions live in one shared model (ConversationMenuModel, KMP core-model): groups → items with id, en/zh labels per state, icon key, subtitle, isDestructive, needsConfirm, submenu, surfaces. iOS and Android render it; a parity test keeps them equal.'),
-         ('Order', 'Now (Stop) · Look (Artifacts, Background tasks) · Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete). Three groups in chat, none with a single action. A surface shows only what applies; empty groups vanish.'),
+         ('Order', 'Now (Stop) · Look (Artifacts, Background tasks, Sync to NotebookLM) · Change (Pin, Mark as unread, Rename, Fork, Copy ID) · Put away (Archive, Delete). Three groups in chat, none with a single action. A surface shows only what applies; empty groups vanish.'),
          ('Rows', 'Leading 21 pt line icon, 17 pt label in sentence case, 46 pt rows. A subtitle only for a count (Artifacts: +128 −14). A chevron only for a submenu (Fork). Labels wrap, never truncate.'),
          ('Toggles', 'The label says what the tap will do: Pin ↔ Unpin, Mark as unread ↔ Mark as read, Archive ↔ Unarchive; the icon follows.'),
          ('Red', 'Only when data is lost (Delete), always last, with the confirm dialog that exists. Archive is not red.'),

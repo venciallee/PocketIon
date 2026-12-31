@@ -2092,13 +2092,13 @@ public enum DirectOnePlatformCodec: Sendable {
     /// Decodes `google.gca.aicode.v1alpha.AskSideQuestionResponse`:
     /// - field 1 (`string`): `answer`
     public static func decodeAskSideQuestionResponse(_ data: Data) -> String {
-        var r = Reader(data)
+        var r = Reader(data: data)
         while r.hasRemaining {
             guard let (field, wire) = r.readTag() else { break }
             if field == 1 && wire == 2 {
                 return r.readString() ?? ""
             }
-            r.skipField(wire)
+            r.skipField(wireType: wire)
         }
         return ""
     }

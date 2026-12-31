@@ -48,6 +48,7 @@ fun ConversationMenuDropdown(
     offset: DpOffset = DpOffset.Zero,
     onStop: () -> Unit = {},
     onOverview: () -> Unit = {},
+    onSyncToNotebookLm: () -> Unit = {},
     onPinToggle: () -> Unit = {},
     onUnreadToggle: () -> Unit = {},
     onRename: () -> Unit = {},
@@ -102,6 +103,7 @@ fun ConversationMenuDropdown(
                                     onStop()
                                 }
                                 ConversationMenuItemId.OVERVIEW -> onOverview()
+                                ConversationMenuItemId.SYNC_TO_NOTEBOOK_LM -> onSyncToNotebookLm()
                                 ConversationMenuItemId.PIN_TOGGLE -> if (groups.stillOffer(item)) onPinToggle()
                                 ConversationMenuItemId.UNREAD_TOGGLE -> if (groups.stillOffer(item)) onUnreadToggle()
                                 ConversationMenuItemId.RENAME -> onRename()
@@ -190,6 +192,7 @@ private fun List<ConversationMenuGroup>.stillOffer(row: ConversationMenuItem): B
 private fun ConversationMenuIconKey.toGlyph(): ImageVector = when (this) {
     ConversationMenuIconKey.STOP -> LineGlyphs.Stop
     ConversationMenuIconKey.OVERVIEW -> LineGlyphs.Changes
+    ConversationMenuIconKey.NOTEBOOK -> LineGlyphs.Notebook
     ConversationMenuIconKey.PIN, ConversationMenuIconKey.UNPIN -> LineGlyphs.Pin
     ConversationMenuIconKey.UNREAD -> LineGlyphs.Unread
     ConversationMenuIconKey.READ -> LineGlyphs.Read
@@ -205,6 +208,7 @@ private fun ConversationMenuIconKey.toGlyph(): ImageVector = when (this) {
 private fun ConversationMenuItem.testTag(): String = when (id) {
     ConversationMenuItemId.STOP -> "chat-menu-stop"
     ConversationMenuItemId.OVERVIEW -> "btn-chat-overview"
+    ConversationMenuItemId.SYNC_TO_NOTEBOOK_LM -> "chat-menu-sync-notebooklm"
     ConversationMenuItemId.PIN_TOGGLE -> "chat-menu-pin"
     ConversationMenuItemId.UNREAD_TOGGLE -> "chat-menu-unread"
     ConversationMenuItemId.RENAME -> "chat-menu-rename"

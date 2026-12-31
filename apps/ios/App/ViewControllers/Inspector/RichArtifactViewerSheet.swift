@@ -196,7 +196,7 @@ public struct RichArtifactViewerSheet: View {
                 store: store,
                 initialResolved: resolvedResource,
                 onClose: {
-                    AntigravityHaptics.selection()
+                    AntigravityHaptics.changed()
                     if !isEmbeddedInNavigationStack {
                         store.presentedSheet = nil
                     }

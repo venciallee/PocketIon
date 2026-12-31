@@ -51,6 +51,7 @@ public struct RemotePairingViewController: View {
 
     private enum SettingsSubpage: String, Hashable, Identifiable {
         case hosts
+        case notebookLM
         case appearance
         case language
         case permissions
@@ -229,7 +230,7 @@ public struct RemotePairingViewController: View {
                 return lang.t("Offline demo", "离线演示")
             }
             if conn.isUnpaired {
-                return lang.t("Not connected", "未连接")
+                return PocketIonWords.notConnected(lang)
             }
             if shown.reason == .noNetwork {
                 return PocketIonWords.noNetwork(lang)
@@ -342,6 +343,21 @@ public struct RemotePairingViewController: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("row-settings-hosts")
+
+                        PocketIonInsetDivider()
+
+                        Button {
+                            activeSubpage = .notebookLM
+                        } label: {
+                            PocketIonListRow(
+                                leading: .badge(systemName: "book.closed.fill", slot: .ionBlue),
+                                title: PocketIonWords.notebookApp(lang),
+                                subtitle: NotebookLmService.shared.connectedEmail ?? PocketIonWords.notConnected(lang),
+                                showsChevron: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("row-settings-notebooklm")
 
                         PocketIonInsetDivider()
 
@@ -737,6 +753,7 @@ public struct RemotePairingViewController: View {
         let title: String = {
             switch subpage {
             case .hosts: return PocketIonWords.computers(lang)
+            case .notebookLM: return PocketIonWords.notebookApp(lang)
             case .appearance: return lang.t("Appearance", "外观")
             case .language: return lang.t("Language", "语言")
             case .permissions: return lang.t("Permissions", "权限")
@@ -750,6 +767,8 @@ public struct RemotePairingViewController: View {
                 switch subpage {
                 case .hosts:
                     hostsAndDiagnosticsContent
+                case .notebookLM:
+                    NotebookLmSettingsView(language: lang)
                 case .appearance:
                     appearanceSubpageContent
                 case .language:
@@ -863,12 +882,12 @@ public struct RemotePairingViewController: View {
             if displayedHosts.isEmpty && !store.isCloudOnlyConnected && !store.isVerificationMode {
                 PocketIonListRow(
                     leading: .badge(systemName: "qrcode", slot: .neutral),
-                    title: lang.t("Not connected", "未连接"),
+                    title: PocketIonWords.notConnected(lang),
                     subtitle: RemoteControlPairingGuide.fullPath
                 )
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
-                    "\(lang.t("Not connected", "未连接")), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
+                    "\(PocketIonWords.notConnected(lang)), \(RemoteControlPairingGuide.spoken(RemoteControlPairingGuide.fullPath))"
                 )
             } else {
                 let allSortedHosts = displayedHosts

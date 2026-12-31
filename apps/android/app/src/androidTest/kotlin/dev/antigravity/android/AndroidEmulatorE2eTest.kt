@@ -397,4 +397,21 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
         }
     }
+
+    @Test
+    fun emulatorSyncToNotebookLmEntryPointsAndConnectSheet() {
+        launchVerifyScene("UE07_CHAT_AND_COMPOSER").use {
+            composeRule.onNodeWithTag("btn-chat-more").assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("chat-menu-sync-notebooklm").assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("sheet-notebooklm-sync").assertIsDisplayed()
+            composeRule.onNodeWithTag("notebooklm-connect-title").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-notebooklm-connect").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-notebooklm-share-pdf").assertIsDisplayed()
+        }
+        launchVerifyScene("UE15_SETTINGS").use {
+            composeRule.onNodeWithTag("row-settings-notebooklm").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings-subpage-notebooklm").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-settings-notebooklm-connect").assertIsDisplayed()
+        }
+    }
 }

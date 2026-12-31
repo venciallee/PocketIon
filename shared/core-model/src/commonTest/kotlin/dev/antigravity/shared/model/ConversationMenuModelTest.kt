@@ -49,7 +49,11 @@ class ConversationMenuModelTest {
         )
 
         assertEquals(
-            listOf(ConversationMenuItemId.OVERVIEW, ConversationMenuItemId.BACKGROUND_TASKS),
+            listOf(
+                ConversationMenuItemId.OVERVIEW,
+                ConversationMenuItemId.BACKGROUND_TASKS,
+                ConversationMenuItemId.SYNC_TO_NOTEBOOK_LM,
+            ),
             groups[0].items.map { it.id },
         )
         val artifacts = groups[0].items[0]
@@ -58,6 +62,21 @@ class ConversationMenuModelTest {
         assertEquals("+128 \u221214", artifacts.subtitle)
         assertEquals("Background tasks", groups[0].items[1].labelEn)
         assertEquals("后台任务", groups[0].items[1].labelZh)
+        assertEquals("Sync to NotebookLM", groups[0].items[2].labelEn)
+        assertEquals("同步到 NotebookLM", groups[0].items[2].labelZh)
+        assertNull(groups[0].items[2].subtitle)
+
+        val syncingGroups = ConversationMenuModel.build(
+            surface = ConversationMenuSurface.CHAT,
+            conversation = sampleSummary(),
+            notebookSyncSubtitle = UeWords.sourceWriting(AppLanguage.ENGLISH),
+        )
+        assertEquals(
+            "Your agent is writing",
+            syncingGroups.first { it.id == ConversationMenuGroupId.LOOK }
+                .items.first { it.id == ConversationMenuItemId.SYNC_TO_NOTEBOOK_LM }
+                .subtitle,
+        )
 
         assertEquals(
             listOf(

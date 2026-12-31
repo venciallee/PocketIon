@@ -34,7 +34,7 @@ internal struct DesignCanvasArtifactCardView: View {
 
     var body: some View {
         Button {
-            AntigravityHaptics.selection()
+            AntigravityHaptics.changed()
             onOpen()
         } label: {
             VStack(alignment: .leading, spacing: 0) {

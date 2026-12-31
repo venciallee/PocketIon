@@ -137,7 +137,16 @@ final class TurnChangesTests: XCTestCase {
 
     @MainActor
     func testTurnChangesStoreNeverMutatesActiveTurnDiffs() {
-        let store = AntigravitySessionStore()
+        let store = AntigravitySessionStore(
+            activeHost: RemoteHostInstance(
+                instanceId: "test-host-turn-changes",
+                hostname: "Dev Mac",
+                channel: .cloudRelay,
+                endpointURL: URL(string: "https://example.invalid/r/test-host-turn-changes")!,
+                isOnline: true
+            ),
+            createInitialRPCClient: false
+        )
         XCTAssertTrue(store.activeTurnDiffs.isEmpty)
 
         let summary = TurnChangesSummary(
@@ -253,7 +262,16 @@ final class TurnChangesTests: XCTestCase {
 
     @MainActor
     func testApproveArtifactPlanDoubleTapSendsOnceAndDoesNotApproveCommand() {
-        let store = AntigravitySessionStore()
+        let store = AntigravitySessionStore(
+            activeHost: RemoteHostInstance(
+                instanceId: "test-host-turn-changes",
+                hostname: "Dev Mac",
+                channel: .cloudRelay,
+                endpointURL: URL(string: "https://example.invalid/r/test-host-turn-changes")!,
+                isOnline: true
+            ),
+            createInitialRPCClient: false
+        )
         store.activeCascadeId = "cas-plan-guard"
         let first = store.approveArtifactPlan(artifactPath: "/brain/implementation_plan.md", navigateBackToChat: false)
         let second = store.approveArtifactPlan(artifactPath: "/brain/implementation_plan.md", navigateBackToChat: false)

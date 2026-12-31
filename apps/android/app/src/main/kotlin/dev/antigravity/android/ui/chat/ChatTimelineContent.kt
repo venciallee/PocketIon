@@ -706,6 +706,12 @@ internal fun ChatTimelineListContent(
                 dialogState.inspectedArtifactUri = null
                 dialogState.activeDesignCanvas = req
             },
+            dev.antigravity.android.core.ui.components.LocalNotebookLmArtifactSyncHandler provides { artifactUri ->
+                dialogState.inspectedArtifactUri = null
+                dialogState.notebookLmPreselectedArtifactPath = artifactUri
+                dialogState.notebookLmOpenSavedNoteDirectly = false
+                dialogState.isNotebookLmSheetOpen = true
+            },
             LocalIsParentListScrolling provides isChatListScrollingForMedia,
         ) {
             val allowTailRowFadeIn = !coordinator.isPictureMode &&

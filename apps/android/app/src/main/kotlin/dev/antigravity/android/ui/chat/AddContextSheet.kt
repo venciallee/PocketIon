@@ -214,7 +214,7 @@ fun AddContextSheetScreen(
                 title = if (isNewConversationContext) {
                     language.t("New conversations", "新对话")
                 } else {
-                    language.t("This conversation", "当前对话")
+                    UeWords.thisConversation(language)
                 },
                 key = "conversation",
             ) {

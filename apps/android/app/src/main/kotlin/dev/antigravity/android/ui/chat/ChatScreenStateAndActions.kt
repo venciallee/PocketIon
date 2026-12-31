@@ -115,6 +115,9 @@ internal class ChatDialogUiState {
     var pendingQuoteReplyText by mutableStateOf<String?>(null)
     var dismissedCompatKeys by mutableStateOf(setOf<String>())
     var showCompatGuideSheet by mutableStateOf(false)
+    var isNotebookLmSheetOpen by mutableStateOf(false)
+    var notebookLmPreselectedArtifactPath by mutableStateOf<String?>(null)
+    var notebookLmOpenSavedNoteDirectly by mutableStateOf(false)
 }
 
 internal fun chatStepTakesAnswer(

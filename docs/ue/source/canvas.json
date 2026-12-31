@@ -51,6 +51,10 @@
    "name": "设置、反馈、版本"
   },
   {
+   "id": "notebook",
+   "name": "同步到 NotebookLM"
+  },
+  {
    "id": "live",
    "name": "灵动岛和小组件"
   },
@@ -4240,6 +4244,174 @@
    "radius": 36,
    "is_interactive": true
   },
+  "v2-ds-notebooklm.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1816,
+   "h": 5830,
+   "title": "每天、第一次、三种结果、和需求哪里不同",
+   "page": "notebook"
+  },
+  "v2-ds-notebooklm-notes.dc.html": {
+   "x": 1896,
+   "y": 0,
+   "w": 2180,
+   "h": 6084,
+   "title": "最终的文档，每种产物怎么处理，怎么改，文案",
+   "page": "notebook"
+  },
+  "v2-ios-notebooklm-sheet.dc.html": {
+   "x": 5316,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "主弹窗 · iPhone",
+   "page": "notebook",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-preview.dc.html": {
+   "x": 5808,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "预览 · iPhone",
+   "page": "notebook",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-sheet-light.dc.html": {
+   "x": 5316,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "主弹窗 · iPhone 浅色",
+   "page": "notebook",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-preview-light.dc.html": {
+   "x": 5808,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "预览 · iPhone 浅色",
+   "page": "notebook",
+   "radius": 52,
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-sheet.dc.html": {
+   "x": 5316,
+   "y": 1928,
+   "w": 412,
+   "h": 915,
+   "title": "主弹窗 · Android",
+   "page": "notebook",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-preview.dc.html": {
+   "x": 5808,
+   "y": 1928,
+   "w": 412,
+   "h": 915,
+   "title": "预览 · Android",
+   "page": "notebook",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-sheet-light.dc.html": {
+   "x": 5316,
+   "y": 2963,
+   "w": 412,
+   "h": 915,
+   "title": "主弹窗 · Android 浅色",
+   "page": "notebook",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-preview-light.dc.html": {
+   "x": 5808,
+   "y": 2963,
+   "w": 412,
+   "h": 915,
+   "title": "预览 · Android 浅色",
+   "page": "notebook",
+   "radius": 36,
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-entry.dc.html": {
+   "x": 0,
+   "y": 6704,
+   "w": 1330,
+   "h": 1872,
+   "title": "从哪进、选格式",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-picker.dc.html": {
+   "x": 1410,
+   "y": 6704,
+   "w": 1760,
+   "h": 1872,
+   "title": "选笔记本、选产物",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-connect.dc.html": {
+   "x": 3250,
+   "y": 6704,
+   "w": 900,
+   "h": 956,
+   "title": "第一次连接",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-progress-done.dc.html": {
+   "x": 4230,
+   "y": 6704,
+   "w": 3050,
+   "h": 1872,
+   "title": "进行中、完成、看全文、修改",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-ios-notebooklm-errors.dc.html": {
+   "x": 7360,
+   "y": 6704,
+   "w": 2190,
+   "h": 1872,
+   "title": "停住的时候",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-picker.dc.html": {
+   "x": 9630,
+   "y": 6704,
+   "w": 1396,
+   "h": 2014,
+   "title": "Android，选笔记本、选产物",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-connect.dc.html": {
+   "x": 11106,
+   "y": 6704,
+   "w": 944,
+   "h": 2014,
+   "title": "Android，第一次连接",
+   "page": "notebook",
+   "is_interactive": true
+  },
+  "v2-and-notebooklm-progress-done.dc.html": {
+   "x": 12130,
+   "y": 6704,
+   "w": 2752,
+   "h": 2014,
+   "title": "Android，进行中、完成、修改",
+   "page": "notebook",
+   "is_interactive": true
+  },
   "v2-ds-live-queue.dc.html": {
    "x": 0,
    "y": 0,
@@ -4343,7 +4515,6 @@
    "h": 480,
    "title": "会动 · iPhone",
    "page": "live",
-   "radius": 52,
    "is_interactive": true
   },
   "v2-live-activity.dc.html": {
@@ -5281,6 +5452,24 @@
   "v2-and-compat-verify.dc.html",
   "v2-ios-share.dc.html",
   "v2-and-share.dc.html",
+  "v2-ds-notebooklm.dc.html",
+  "v2-ds-notebooklm-notes.dc.html",
+  "v2-ios-notebooklm-sheet.dc.html",
+  "v2-ios-notebooklm-preview.dc.html",
+  "v2-ios-notebooklm-sheet-light.dc.html",
+  "v2-ios-notebooklm-preview-light.dc.html",
+  "v2-and-notebooklm-sheet.dc.html",
+  "v2-and-notebooklm-preview.dc.html",
+  "v2-and-notebooklm-sheet-light.dc.html",
+  "v2-and-notebooklm-preview-light.dc.html",
+  "v2-ios-notebooklm-entry.dc.html",
+  "v2-ios-notebooklm-picker.dc.html",
+  "v2-ios-notebooklm-connect.dc.html",
+  "v2-ios-notebooklm-progress-done.dc.html",
+  "v2-ios-notebooklm-errors.dc.html",
+  "v2-and-notebooklm-picker.dc.html",
+  "v2-and-notebooklm-connect.dc.html",
+  "v2-and-notebooklm-progress-done.dc.html",
   "v2-ds-live-queue.dc.html",
   "v2-ios-live-needs.dc.html",
   "v2-ios-live-unread.dc.html",
@@ -5697,6 +5886,33 @@
    "maxW": 1200,
    "w": 240,
    "page": "settings"
+  },
+  "notebook0": {
+   "kind": "title1",
+   "x": 0,
+   "y": -300,
+   "text": "怎么走、和需求哪里不同",
+   "maxW": 4076,
+   "w": 240,
+   "page": "notebook"
+  },
+  "notebook1": {
+   "kind": "title1",
+   "x": 5316,
+   "y": -300,
+   "text": "每天看到的",
+   "maxW": 1200,
+   "w": 240,
+   "page": "notebook"
+  },
+  "notebook2": {
+   "kind": "title1",
+   "x": 0,
+   "y": 6404,
+   "text": "只看一次的、一闪而过的",
+   "maxW": 14882,
+   "w": 240,
+   "page": "notebook"
   },
   "live0": {
    "kind": "title1",
