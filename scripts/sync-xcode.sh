@@ -12,6 +12,7 @@
 #   bash scripts/sync-xcode.sh --team ABCDE12345 # Save local DEVELOPMENT_TEAM once into gitignored local.signing.xcconfig
 #   bash scripts/sync-xcode.sh --clean --open   # Wipe stale .xcodeproj & DerivedData, then sync & open (keeps local signing)
 #   bash scripts/sync-xcode.sh --swift-only     # Fast Xcode sync without JDK/Gradle (pure-Swift fallback)
+#   bash scripts/sync-xcode.sh --with-watch     # Embed PocketIonWatch inside PocketIon.app for local real-device WatchConnectivity testing
 #   bash scripts/sync-xcode.sh --rebuild-kmp    # Force rebuild of KMP AntigravityShared.xcframework
 #   bash scripts/sync-xcode.sh --defer-kmp      # Regenerate .xcodeproj only; the next Xcode build refreshes the KMP XCFramework
 #   bash scripts/sync-xcode.sh --install-hooks  # Auto-sync Xcode project after `git pull` / branch switches (never runs Gradle)
@@ -44,6 +45,7 @@ OPEN_XCODE=0
 REBUILD_KMP=0
 RELEASE_KMP=0
 SWIFT_ONLY=0
+WITH_WATCH=0
 DEFER_KMP=0
 REQUIRE_KMP=0
 CLEAN_PROJECT=0
@@ -68,6 +70,7 @@ Options:
   --rebuild-kmp                  Force rebuild of KMP AntigravityShared.xcframework (debug by default, or release with --release-kmp)
   --release-kmp                  Build and link Release KMP XCFramework (shared/umbrella/build/XCFrameworks/release/AntigravityShared.xcframework) for App Store/TestFlight archives
   --swift-only                   Skip Gradle KMP XCFramework build and generate a pure-Swift Xcode project
+  --with-watch                   Embed PocketIonWatch.app inside PocketIon.app/Watch for local iPhone + Apple Watch WatchConnectivity testing (incompatible with --release-kmp)
   --defer-kmp                    Regenerate the Xcode project only; the KMP XCFramework is built by the next Xcode build (used by git hooks)
   --require-kmp                  Fail instead of falling back to --swift-only if JDK/Gradle cannot build the XCFramework
   --install-hooks                Configure git core.hooksPath=.githooks (Xcode auto-sync + pre-push history & test-gap guard)
@@ -85,6 +88,7 @@ while [[ $# -gt 0 ]]; do
     --rebuild-kmp) REBUILD_KMP=1 ;;
     --release-kmp) RELEASE_KMP=1 ;;
     --swift-only) SWIFT_ONLY=1 ;;
+    --with-watch) WITH_WATCH=1 ;;
     --defer-kmp) DEFER_KMP=1 ;;
     --require-kmp) REQUIRE_KMP=1 ;;
     --clean) CLEAN_PROJECT=1 ;;
@@ -138,6 +142,11 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+if [[ "$WITH_WATCH" -eq 1 && "$RELEASE_KMP" -eq 1 ]]; then
+  echo "[!] --with-watch cannot be combined with --release-kmp (Release archives must not embed PocketIonWatch until the watch app ships)." >&2
+  exit 2
+fi
 
 detect_stale_pbxproj() {
   local pbx_path="$1"
@@ -377,6 +386,71 @@ new = "shared/umbrella/build/XCFrameworks/release/AntigravityShared.xcframework"
 if old not in src:
     sys.stderr.write("[!] Warning: debug AntigravityShared.xcframework entry not found in project.yml\n")
 Path(sys.argv[2]).write_text(src.replace(old, new), encoding="utf-8")
+PY
+}
+
+write_watch_embedded_spec() {
+  local src_spec="$1"
+  local dst_spec="$2"
+  python3 - "$src_spec" "$dst_spec" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+lines = src.splitlines(keepends=True)
+
+# Locate `PocketIon:` target's `dependencies:` block and inject `- target: PocketIonWatch` / `embed: true`
+# right after `PocketIonShare` (idempotently).
+in_pocketion = False
+in_deps = False
+already_embedded = False
+insert_idx = None
+dep_indent = "      "
+
+for idx, line in enumerate(lines):
+    if re.match(r"^  PocketIon:\s*$", line):
+        in_pocketion = True
+        in_deps = False
+        continue
+    if in_pocketion and re.match(r"^  \S", line):
+        break
+    if in_pocketion and re.match(r"^    dependencies:\s*$", line):
+        in_deps = True
+        continue
+    if in_deps and re.match(r"^    \S", line):
+        break
+    if in_deps:
+        if re.match(r"^\s*-\s*target:\s*PocketIonWatch\s*$", line):
+            already_embedded = True
+            break
+        m = re.match(r"^(\s*)-\s*target:\s*PocketIonShare\s*$", line)
+        if m:
+            dep_indent = m.group(1)
+            # Advance past indented child properties of PocketIonShare (e.g. `embed: true`)
+            j = idx + 1
+            while j < len(lines):
+                nxt = lines[j]
+                if nxt.strip() == "" or nxt.lstrip(" ").startswith("#"):
+                    break
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent > len(dep_indent) and not nxt.lstrip(" ").startswith("-"):
+                    j += 1
+                else:
+                    break
+            insert_idx = j
+
+if already_embedded:
+    Path(sys.argv[2]).write_text(src, encoding="utf-8")
+    sys.exit(0)
+
+if insert_idx is None:
+    sys.stderr.write("[!] Error: Could not locate PocketIon -> dependencies -> PocketIonShare in project.yml\n")
+    sys.exit(1)
+
+injected = f"{dep_indent}- target: PocketIonWatch\n{dep_indent}  embed: true\n"
+lines.insert(insert_idx, injected)
+Path(sys.argv[2]).write_text("".join(lines), encoding="utf-8")
 PY
 }
 
@@ -1042,6 +1116,30 @@ assert "PrivacyInfo.xcprivacy" in txt, "PrivacyInfo.xcprivacy resource missing"
 assert "ITSAppUsesNonExemptEncryption: false" in txt, "ITSAppUsesNonExemptEncryption missing"
 PY
 
+  # 3c. Local --with-watch spec rewriting embeds PocketIonWatch into PocketIon.dependencies (and composes with --swift-only)
+  write_watch_embedded_spec "$ROOT_DIR/project.yml" "$tmp_dir/project.with-watch.yml"
+  write_watch_embedded_spec "$tmp_dir/project.with-watch.yml" "$tmp_dir/project.with-watch-idempotent.yml"
+  write_watch_embedded_spec "$tmp_dir/project.swift-only.yml" "$tmp_dir/project.swift-only-watch.yml"
+  python3 - "$tmp_dir/project.with-watch.yml" "$tmp_dir/project.with-watch-idempotent.yml" "$tmp_dir/project.swift-only-watch.yml" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+for label, path in (("default", sys.argv[1]), ("idempotent", sys.argv[2]), ("swift-only", sys.argv[3])):
+    txt = Path(path).read_text(encoding="utf-8")
+    m = re.search(r"^  PocketIon:\n(.*?)(?=^  \S|\Z)", txt, re.M | re.S)
+    assert m, f"{label}: missing PocketIon target block"
+    block = m.group(1)
+    matches = re.findall(r"^\s*-\s*target:\s*PocketIonWatch\n\s*embed:\s*true\s*$", block, re.M)
+    assert len(matches) == 1, f"{label}: expected exactly 1 embedded PocketIonWatch dep in PocketIon, got {len(matches)}"
+    if label == "swift-only":
+        assert "AntigravityShared.xcframework" not in txt, "swift-only+watch must still strip XCFramework"
+PY
+  if bash "$ROOT_DIR/scripts/sync-xcode.sh" --release-kmp --with-watch >/dev/null 2>&1; then
+    echo "[FAIL] --release-kmp --with-watch must be rejected" >&2
+    exit 1
+  fi
+
   # 4. KMP freshness detection: missing -> fresh -> stale
   local fake_repo="$tmp_dir/repo"
   local fake_xcf="$fake_repo/$XCF_REL"
@@ -1531,30 +1629,45 @@ if ! command -v xcodegen >/dev/null 2>&1; then
 fi
 
 # 4. Generate fresh PocketIon.xcodeproj from project.yml
-TMP_SPEC=""
+TMP_SPECS=()
 cleanup_tmp_spec() {
-  if [[ -n "${TMP_SPEC:-}" && -f "$TMP_SPEC" ]]; then
-    rm -f "$TMP_SPEC"
-  fi
+  local f
+  for f in ${TMP_SPECS[@]+"${TMP_SPECS[@]}"}; do
+    if [[ -n "$f" && -f "$f" ]]; then
+      rm -f "$f"
+    fi
+  done
 }
 trap cleanup_tmp_spec EXIT
 
+EFFECTIVE_SPEC="$ROOT_DIR/project.yml"
+SPEC_DESC="with KMP AntigravityShared.xcframework"
 if [[ "$USE_KMP_XCF" -eq 1 ]]; then
   if [[ "$RELEASE_KMP" -eq 1 ]]; then
-    TMP_SPEC="$ROOT_DIR/.project.release-kmp.tmp.yml"
-    write_release_kmp_spec "$ROOT_DIR/project.yml" "$TMP_SPEC"
-    echo "[*] Generating PocketIon.xcodeproj (with Release KMP AntigravityShared.xcframework)..."
-    xcodegen generate --spec "$TMP_SPEC" --project "$ROOT_DIR"
-  else
-    echo "[*] Generating PocketIon.xcodeproj (with KMP AntigravityShared.xcframework)..."
-    xcodegen generate --spec "$ROOT_DIR/project.yml" --project "$ROOT_DIR"
+    RELEASE_SPEC="$ROOT_DIR/.project.release-kmp.tmp.yml"
+    TMP_SPECS+=("$RELEASE_SPEC")
+    write_release_kmp_spec "$EFFECTIVE_SPEC" "$RELEASE_SPEC"
+    EFFECTIVE_SPEC="$RELEASE_SPEC"
+    SPEC_DESC="with Release KMP AntigravityShared.xcframework"
   fi
 else
-  TMP_SPEC="$ROOT_DIR/.project.swift-only.tmp.yml"
-  write_swift_only_spec "$ROOT_DIR/project.yml" "$TMP_SPEC"
-  echo "[*] Generating PocketIon.xcodeproj (pure-Swift mode, without AntigravityShared.xcframework)..."
-  xcodegen generate --spec "$TMP_SPEC" --project "$ROOT_DIR"
+  SWIFT_SPEC="$ROOT_DIR/.project.swift-only.tmp.yml"
+  TMP_SPECS+=("$SWIFT_SPEC")
+  write_swift_only_spec "$EFFECTIVE_SPEC" "$SWIFT_SPEC"
+  EFFECTIVE_SPEC="$SWIFT_SPEC"
+  SPEC_DESC="pure-Swift mode, without AntigravityShared.xcframework"
 fi
+
+if [[ "$WITH_WATCH" -eq 1 ]]; then
+  WATCH_SPEC="$ROOT_DIR/.project.with-watch.tmp.yml"
+  TMP_SPECS+=("$WATCH_SPEC")
+  write_watch_embedded_spec "$EFFECTIVE_SPEC" "$WATCH_SPEC"
+  EFFECTIVE_SPEC="$WATCH_SPEC"
+  SPEC_DESC="${SPEC_DESC}, with embedded PocketIonWatch"
+fi
+
+echo "[*] Generating PocketIon.xcodeproj (${SPEC_DESC})..."
+xcodegen generate --spec "$EFFECTIVE_SPEC" --project "$ROOT_DIR"
 
 # 5. Verify generated project points to the monorepo paths
 validate_generated_pbxproj "$XCODEPROJ_PATH/project.pbxproj"

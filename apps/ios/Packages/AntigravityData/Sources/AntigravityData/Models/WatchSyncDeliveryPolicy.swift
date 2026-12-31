@@ -69,6 +69,42 @@ public enum WatchSyncDeliveryPolicy {
         return DeliveryDecision(shouldSendLiveMessage: sendsLive, shouldUpdateApplicationContext: true)
     }
 
+    public struct RefreshDecision: Equatable, Sendable {
+        public let shouldAttemptLiveMessage: Bool
+        public let shouldQueueUserInfoFallbackOnFailure: Bool
+
+        public init(
+            shouldAttemptLiveMessage: Bool,
+            shouldQueueUserInfoFallbackOnFailure: Bool
+        ) {
+            self.shouldAttemptLiveMessage = shouldAttemptLiveMessage
+            self.shouldQueueUserInfoFallbackOnFailure = shouldQueueUserInfoFallbackOnFailure
+        }
+    }
+
+    /// Decides whether the Watch should attempt a live `sendMessage` refresh (and whether to queue
+    /// a coalesced `transferUserInfo` wake fallback if `sendMessage` fails).
+    ///
+    /// On watchOS, `WCSession.isReachable` can lag behind actual connectivity or stay `false` while
+    /// the companion iOS app is suspended or freshly installed, whereas `sendMessage` wakes the iOS
+    /// app in the background. Explicit user taps (`Sync now`) and first-sync attempts while the
+    /// companion is installed therefore still attempt live delivery instead of failing immediately.
+    public static func decideWatchRefresh(
+        isReachable: Bool,
+        isCompanionAppInstalled: Bool,
+        hasSyncedFromPhone: Bool,
+        userInitiated: Bool
+    ) -> RefreshDecision {
+        let shouldAttemptLive = isReachable
+            || userInitiated
+            || (!hasSyncedFromPhone && isCompanionAppInstalled)
+        let shouldQueueFallback = shouldAttemptLive && isCompanionAppInstalled
+        return RefreshDecision(
+            shouldAttemptLiveMessage: shouldAttemptLive,
+            shouldQueueUserInfoFallbackOnFailure: shouldQueueFallback
+        )
+    }
+
     /// A clock that was set back must not stretch the wait, so a date in the future counts as passed.
     private static func remaining(of interval: TimeInterval, since date: Date, now: Date) -> TimeInterval {
         let elapsed = now.timeIntervalSince(date)

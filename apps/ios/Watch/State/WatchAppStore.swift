@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import AntigravityData
+#if canImport(os)
+import os
+#endif
 #if canImport(WatchConnectivity) && os(watchOS)
 import WatchConnectivity
 #endif
@@ -25,6 +28,13 @@ public enum WatchNavigationDestination: Hashable, Sendable {
 public final class WatchAppStore {
     public static let cachedSnapshotDefaultsKey = "pocketion.watch.cached_snapshot.v1"
     public static let queuedMessagesDefaultsKey = "pocketion.watch.queued_messages.v1"
+
+    #if canImport(os)
+    fileprivate nonisolated static let logger = Logger(
+        subsystem: "com.thousandtimes.pocketion.watch",
+        category: "WatchConnectivity"
+    )
+    #endif
 
     // MARK: - Synced Data State
     public var snapshot: WatchCompanionSnapshot
@@ -1184,7 +1194,13 @@ public final class WatchAppStore {
             }
         }
 
-        guard session.isReachable else {
+        let decision = WatchSyncDeliveryPolicy.decideWatchRefresh(
+            isReachable: session.isReachable,
+            isCompanionAppInstalled: session.isCompanionAppInstalled,
+            hasSyncedFromPhone: hasSyncedFromPhone,
+            userInitiated: userInitiated
+        )
+        guard decision.shouldAttemptLiveMessage else {
             isRefreshingFromPhone = false
             refreshInitialSyncRunningState()
             if userInitiated {
@@ -1205,10 +1221,11 @@ public final class WatchAppStore {
             return
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+        let shouldQueueFallback = decision.shouldQueueUserInfoFallbackOnFailure
         isRefreshingFromPhone = true
         lastRefreshRequestedAt = Date()
         refreshInitialSyncRunningState()
-        if userInitiated && hasSyncedFromPhone {
+        if userInitiated && hasSyncedFromPhone && session.isReachable {
             showToast(snapshot.phoneOnline ? PocketIonWords.syncing(language) : PocketIonWords.iPhoneNoNetwork(language))
         }
 
@@ -1234,13 +1251,22 @@ public final class WatchAppStore {
                     self.refreshInitialSyncRunningState()
                 }
             },
-            errorHandler: { [weak self] _ in
+            errorHandler: { [weak self] error in
+                let nsError = error as NSError
                 let activeSession = WCSession.default
                 let activated = (activeSession.activationState == .activated)
                 let reachable = activeSession.isReachable
                 let companionInstalled = activeSession.isCompanionAppInstalled
                 let needsUnlock = activeSession.iOSDeviceNeedsUnlockAfterRebootForReachability
                 let fallbackContext = WatchConnectivityCodec.decodeSnapshotPayload(activeSession.receivedApplicationContext)
+                #if canImport(os)
+                Self.logger.error(
+                    "requestRefresh sendMessage failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public)): \(nsError.localizedDescription, privacy: .public)"
+                )
+                #endif
+                if shouldQueueFallback && activated && companionInstalled {
+                    Self.enqueueCoalescedRefreshTransfer(commandData: data, on: activeSession)
+                }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.isRefreshingFromPhone = false
@@ -1268,6 +1294,19 @@ public final class WatchAppStore {
         }
         #endif
     }
+
+    #if canImport(WatchConnectivity) && os(watchOS)
+    /// Queues at most one `.requestRefresh` wake via `transferUserInfo` so iPhone pushes a fresh
+    /// snapshot as soon as WatchConnectivity connects, without piling up duplicate refresh transfers.
+    private nonisolated static func enqueueCoalescedRefreshTransfer(commandData: Data, on session: WCSession) {
+        for transfer in session.outstandingUserInfoTransfers {
+            if WatchConnectivityCodec.decodeCommandPayload(transfer.userInfo)?.kind == .requestRefresh {
+                transfer.cancel()
+            }
+        }
+        session.transferUserInfo([WatchConnectivityCodec.commandKey: commandData])
+    }
+    #endif
 
     /// The iPhone app was just started and has nothing to say yet. What the Watch shows stays until it has.
     private func scheduleColdWakeRefreshRetry(focusCascadeId: String?) {
@@ -1734,6 +1773,12 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let companionInstalled = session.isCompanionAppInstalled
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
         let existingSnapshot = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
+        #if canImport(os)
+        let errorDesc = error?.localizedDescription ?? "none"
+        WatchAppStore.logger.info(
+            "WCSession activation completed (state=\(activationState.rawValue, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public), hasContext=\(existingSnapshot != nil, privacy: .public), error=\(errorDesc, privacy: .public))"
+        )
+        #endif
         let weakStore = store
         Task { @MainActor in
             guard let weakStore else { return }
@@ -1758,6 +1803,11 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let reachable = session.isReachable
         let companionInstalled = session.isCompanionAppInstalled
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
+        #if canImport(os)
+        WatchAppStore.logger.info(
+            "WCSession reachability changed (reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public))"
+        )
+        #endif
         let weakStore = store
         Task { @MainActor in
             guard let weakStore else { return }
@@ -1779,6 +1829,11 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let reachable = session.isReachable
         let companionInstalled = session.isCompanionAppInstalled
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
+        #if canImport(os)
+        WatchAppStore.logger.info(
+            "WCSession companion state changed (reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public))"
+        )
+        #endif
         let weakStore = store
         Task { @MainActor in
             guard let weakStore else { return }
@@ -1788,7 +1843,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 companionInstalled: companionInstalled,
                 needsUnlockAfterReboot: needsUnlock
             )
-            if reachable {
+            if reachable || (!weakStore.hasSyncedFromPhone && companionInstalled) {
                 weakStore.requestRefreshFromPhone()
             }
         }

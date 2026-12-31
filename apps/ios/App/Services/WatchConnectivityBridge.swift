@@ -52,6 +52,7 @@ public final class WatchConnectivityBridge: NSObject {
     /// there, all offline", and what the Watch asks for would be refused. So it is quiet until it knows.
     private var isStoreReady: Bool = false
     private var storeWait: Task<Void, Never>?
+    private var hasLoggedUninstalledWatchWarning: Bool = false
     private var trackedWatchMessages: [String: TrackedWatchMessage] = [:]
 
     /// Recordings from the Watch, each acted on once.
@@ -283,8 +284,17 @@ public final class WatchConnectivityBridge: NSObject {
         guard session.activationState == .activated,
               session.isPaired,
               (session.isWatchAppInstalled || session.isReachable) else {
+            if session.activationState == .activated && session.isPaired && !hasLoggedUninstalledWatchWarning {
+                hasLoggedUninstalledWatchWarning = true
+                #if canImport(os)
+                Self.logger.warning(
+                    "Watch is paired but isWatchAppInstalled=false and isReachable=false; skipping push. For local installs, embed PocketIonWatch inside PocketIon.app (--with-watch)."
+                )
+                #endif
+            }
             return
         }
+        hasLoggedUninstalledWatchWarning = false
 
         let isReachable = session.isReachable
         // When Watch is not actively open, project lightweight metadata only (zero streaming chat
@@ -918,6 +928,11 @@ extension WatchConnectivityBridge: WCSessionDelegate {
             Task { @MainActor in WatchConnectivityBridge.shared.isActivated = false }
             return
         }
+        #if canImport(os)
+        Self.logger.info(
+            "iOS WCSession activated (isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
+        )
+        #endif
         Task { @MainActor in
             if let store = WatchConnectivityBridge.shared.attachedStore {
                 WatchConnectivityBridge.shared.lastPushedLiveSnapshot = nil
@@ -934,6 +949,11 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     }
 
     public nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        #if canImport(os)
+        Self.logger.info(
+            "iOS WCSession watch state changed (isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
+        )
+        #endif
         guard session.activationState == .activated,
               session.isPaired,
               (session.isWatchAppInstalled || session.isReachable) else { return }
@@ -948,6 +968,11 @@ extension WatchConnectivityBridge: WCSessionDelegate {
 
     public nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         let isNowReachable = session.isReachable
+        #if canImport(os)
+        Self.logger.info(
+            "iOS WCSession reachability changed (isReachable=\(isNowReachable, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public))"
+        )
+        #endif
         Task { @MainActor in
             guard let store = WatchConnectivityBridge.shared.attachedStore else { return }
             if isNowReachable {
