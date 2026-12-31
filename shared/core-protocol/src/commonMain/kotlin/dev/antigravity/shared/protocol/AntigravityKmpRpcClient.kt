@@ -12482,7 +12482,9 @@ public class AntigravityKmpRpcClient(
         pinned: Boolean? = null,
         archived: Boolean? = null,
         title: String? = null,
+        markedAsUnread: Boolean? = null,
         lastUserViewTimeEpochMs: Long? = null,
+        updateLastUserViewTime: Boolean = false,
     ): Boolean {
         if (channel != RemoteConnectionChannel.CLOUD_RELAY) return false
         if (!isKnownCloudCascade(cascadeId)) return false
@@ -12507,7 +12509,9 @@ public class AntigravityKmpRpcClient(
                 pinned = pinned,
                 archived = archived,
                 title = title,
+                markedAsUnread = markedAsUnread,
                 lastUserViewTimeEpochMs = lastUserViewTimeEpochMs,
+                updateLastUserViewTime = updateLastUserViewTime,
             )
             try {
                 when (
@@ -18902,7 +18906,12 @@ public class AntigravityKmpRpcClient(
         } else {
             maxOf(nowMs, (updatedAtEpochMs ?: 0L) + 1_000L)
         }
-        if (tryUpsertConversationConfigDirectCloud(cascadeId = cascadeId, lastUserViewTimeEpochMs = targetViewEpochMs)) {
+        if (tryUpsertConversationConfigDirectCloud(
+                cascadeId = cascadeId,
+                markedAsUnread = isUnread,
+                updateLastUserViewTime = !isUnread,
+            )
+        ) {
             return
         }
         val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
@@ -18957,7 +18966,12 @@ public class AntigravityKmpRpcClient(
         instanceUuidOverride: String? = null,
     ) {
         if (cascadeId.isBlank()) return
-        if (tryUpsertConversationConfigDirectCloud(cascadeId = cascadeId, lastUserViewTimeEpochMs = viewedAtEpochMs)) {
+        if (tryUpsertConversationConfigDirectCloud(
+                cascadeId = cascadeId,
+                markedAsUnread = false,
+                updateLastUserViewTime = true,
+            )
+        ) {
             return
         }
         val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {

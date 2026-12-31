@@ -568,35 +568,48 @@ public object JsonStepAndSummaryDecoder {
             trajMeta?.get("lastUserViewTime"),
         ).firstNotNullOfOrNull { parseProtoTimestampEpochMs(it) }
 
+        val offlineRemoteControlCache = obj.bool("offlineRemoteControlCache") == true ||
+            obj.bool("offline_remote_control_cache") == true
+        val annotTags = annotations?.arr("tags")
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val isProactiveExcluded = "proactive_chat" in annotTags ||
+            ("proactive" in annotTags && "proactive_acted" !in annotTags)
+
+        // Matching live Antigravity (`ko(a)` / `_.rBc(a)`): only `markedAsUnread == true` forces
+        // unread; `markedAsUnread == false` (written whenever a chat was previously marked read)
+        // MUST fall through to `lastModifiedTime > lastUserViewTime` so subsequent replies surface.
+        val explicitMarkedAsUnread = obj.bool("markedAsUnread") == true ||
+            obj.bool("marked_as_unread") == true ||
+            annotations?.bool("markedAsUnread") == true ||
+            annotations?.bool("marked_as_unread") == true ||
+            trajMeta?.bool("markedAsUnread") == true
         val explicitUnread = listOf(
-            obj.bool("markedAsUnread"),
-            obj.bool("marked_as_unread"),
             obj.bool("isUnread"),
             obj.bool("unread"),
             obj.bool("hasUnread"),
             obj.bool("hasUnreadMessages"),
             obj.bool("hasUnseenUpdates"),
             obj.bool("unseen"),
-            annotations?.bool("markedAsUnread"),
-            annotations?.bool("marked_as_unread"),
             annotations?.bool("isUnread"),
             annotations?.bool("unread"),
             annotations?.bool("hasUnread"),
-            trajMeta?.bool("markedAsUnread"),
             trajMeta?.bool("unread"),
             trajMeta?.bool("isUnread"),
         ).firstOrNull { it != null }
 
         val isUnread = when {
-            explicitUnread != null -> explicitUnread
+            offlineRemoteControlCache || isProactiveExcluded -> false
             status == CortexStepStatus.IN_PROGRESS ||
                 status == CortexStepStatus.PENDING ||
                 notFullyIdle ||
                 hasRunningSubagents ||
                 backgroundTaskCount > 0 -> false
+            explicitMarkedAsUnread -> true
+            explicitUnread != null -> explicitUnread
             updatedEpochMs != null && lastViewedEpochMs != null ->
                 (updatedEpochMs - lastViewedEpochMs) > 500L ||
-                    statusRaw.equals("CASCADE_RUN_STATUS_DONE", ignoreCase = true) ||
                     status == CortexStepStatus.WAITING
             else -> statusRaw.equals("CASCADE_RUN_STATUS_DONE", ignoreCase = true) ||
                 status == CortexStepStatus.WAITING

@@ -317,6 +317,7 @@ public enum DirectOnePlatformCodec: Sendable {
         var isPinned = false
         var markedAsUnread = false
         var lastUserViewTime: Date? = nil
+        var annotTags: [String] = []
         var annotProjectId: String? = nil
         var metaProjectId: String? = nil
         var parentConversationId: String? = nil
@@ -334,6 +335,7 @@ public enum DirectOnePlatformCodec: Sendable {
         var rawHasActivity = false
         var rawBackgroundTaskCount = 0
         var rawHasRunningSubagents = false
+        var offlineRemoteControlCache = false
         var lastUserInputStepIndex = 0
 
         while r.hasRemaining {
@@ -372,6 +374,9 @@ public enum DirectOnePlatformCodec: Sendable {
                         case (1, 2):
                             let t = (ar.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if !t.isEmpty { annotTitle = t }
+                        case (3, 2):
+                            let tag = (ar.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !tag.isEmpty { annotTags.append(tag) }
                         case (4, 0):
                             isArchived = (ar.readVarint() ?? 0) != 0
                         case (7, 2):
@@ -479,6 +484,8 @@ public enum DirectOnePlatformCodec: Sendable {
                 rawBackgroundTaskCount = max(0, Int(r.readVarint() ?? 0))
             case (30, 0):
                 rawHasRunningSubagents = (r.readVarint() ?? 0) != 0
+            case (33, 0):
+                offlineRemoteControlCache = (r.readVarint() ?? 0) != 0
             default:
                 r.skipField(wireType: wire)
             }
@@ -590,7 +597,12 @@ public enum DirectOnePlatformCodec: Sendable {
         let isBackgroundWorking = (status == .done || status == .unspecified)
             && !hasRunningSubagents
             && (notFullyIdle || backgroundTaskCount > 0)
+        let isProactiveExcluded = annotTags.contains("proactive_chat")
+            || (annotTags.contains("proactive") && !annotTags.contains("proactive_acted"))
         let isUnread: Bool = {
+            if offlineRemoteControlCache || isProactiveExcluded {
+                return false
+            }
             if status == .inProgress
                 || status == .pending
                 || notFullyIdle
@@ -1952,7 +1964,9 @@ public enum DirectOnePlatformCodec: Sendable {
         pinned: Bool? = nil,
         archived: Bool? = nil,
         title: String? = nil,
-        lastUserViewTime: Date? = nil
+        markedAsUnread: Bool? = nil,
+        lastUserViewTime: Date? = nil,
+        updateLastUserViewTime: Bool = false
     ) -> Data {
         var paths: [String] = []
         var cfg = ProtoWriter()
@@ -1969,8 +1983,14 @@ public enum DirectOnePlatformCodec: Sendable {
             cfg.writeStringField(4, title)
             paths.append("title")
         }
-        if let lastUserViewTime {
-            cfg.writeTimestampField(6, date: lastUserViewTime)
+        if let markedAsUnread {
+            // Verified against live `boq-jetski` `_.Hy.prototype.setMarkedAsUnread` (field 5).
+            cfg.writeBoolField(5, markedAsUnread)
+            paths.append("marked_as_unread")
+        }
+        if updateLastUserViewTime || lastUserViewTime != nil {
+            // Verified against live `boq-jetski` `Bch`: OnePlatform server stamps
+            // `last_user_view_time` from server time whenever `"last_user_view_time"` is in `update_mask`.
             paths.append("last_user_view_time")
         }
         var mask = ProtoWriter()

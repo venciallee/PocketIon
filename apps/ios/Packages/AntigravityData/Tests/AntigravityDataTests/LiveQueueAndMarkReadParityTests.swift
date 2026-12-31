@@ -1199,5 +1199,121 @@ struct LiveQueueAndMarkReadParityTests {
         #expect(pageMap[page2Unviewed.cascadeId]?.isUnread == true)
         #expect(pageMap[unknownTime.cascadeId]?.isUnread == false)
     }
+
+    @Test("Cloud UpsertConversationConfig encodes marked_as_unread and selectCascade syncs missing server view time")
+    func cloudUpsertMarkedAsUnreadAndSelectCascadeSyncsMissingServerViewTime() async throws {
+        // 1. DirectOnePlatformCodec.encodeUpsertConversationConfigRequest parity with live boq-jetski
+        let readReq = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId: "v1/default/jetski_remote_agents_3p/cid-cloud-1",
+            markedAsUnread: false,
+            updateLastUserViewTime: true
+        )
+        let readText = String(decoding: readReq, as: UTF8.self)
+        #expect(readText.contains("marked_as_unread"))
+        #expect(readText.contains("last_user_view_time"))
+
+        let unreadReq = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId: "v1/default/jetski_remote_agents_3p/cid-cloud-1",
+            markedAsUnread: true,
+            updateLastUserViewTime: false
+        )
+        let unreadText = String(decoding: unreadReq, as: UTF8.self)
+        #expect(unreadText.contains("marked_as_unread"))
+        #expect(!unreadText.contains("last_user_view_time"))
+
+        // 2. JSON decoder must NOT short-circuit to read when markedAsUnread=false but lastModifiedTime > lastUserViewTime
+        let decodedNewer = AntigravityRPCClient.decodeTrajectorySummaryEntry(
+            cascadeId: "cid-newer-after-read",
+            value: .object([
+                "summary": .string("Previously Read Chat With New Reply"),
+                "stepCount": .int(5),
+                "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                "lastModifiedTime": .string("2026-12-31T06:10:00Z"),
+                "annotations": .object([
+                    "markedAsUnread": .bool(false),
+                    "lastUserViewTime": .string("2026-12-31T06:00:00Z")
+                ])
+            ])
+        )
+        #expect(decodedNewer?.isUnread == true)
+
+        let decodedOffline = AntigravityRPCClient.decodeTrajectorySummaryEntry(
+            cascadeId: "cid-offline",
+            value: .object([
+                "summary": .string("Offline Cache"),
+                "stepCount": .int(4),
+                "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                "lastModifiedTime": .string("2026-12-31T06:10:00Z"),
+                "offlineRemoteControlCache": .bool(true),
+                "annotations": .object(["markedAsUnread": .bool(true)])
+            ])
+        )
+        #expect(decodedOffline?.isUnread == false)
+
+        // 3. iOS selectCascade syncs viewed state when settled conversation has isUnread=false but lastUserViewTime=nil,
+        //    and does NOT stamp lastUserViewTime or sync while running.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-select-view-sync-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let kmp = MockKmpMarkReadEngine()
+        let host = RemoteHostInstance(
+            instanceId: "host-cloud-view",
+            hostname: "Mac-View",
+            endpointUrl: "https://antigravity.google.com",
+            channel: .cloudRelay,
+            isOnline: true
+        )
+        let settledNoServerView = CascadeSummary(
+            cascadeId: "v1/default/jetski_remote_agents_3p/no-view-ts",
+            title: "Cloud Chat Without Server View Time",
+            projectSlug: "PocketIon",
+            workspaceUri: "cloud://owner/PocketIon",
+            branchName: "main",
+            status: .done,
+            stepCount: 6,
+            currentStepIndex: 6,
+            totalSteps: 6,
+            updatedAt: Date(timeIntervalSince1970: 1_780_000_000),
+            isUnread: false,
+            isCloud: true,
+            originInstanceUuid: nil,
+            originHostName: "Antigravity",
+            lastUserViewTime: nil,
+            hasAuthoritativeAnnotations: true
+        )
+        var runningNoServerView = settledNoServerView
+        runningNoServerView.cascadeId = "v1/default/jetski_remote_agents_3p/running-no-view-ts"
+        runningNoServerView.status = .inProgress
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [settledNoServerView, runningNoServerView],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: InMemoryPrefsForMarkReadTests(),
+            kmpEngine: kmp,
+            createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+        store.activeRoute = .tabRoot
+
+        store.selectCascade(runningNoServerView.cascadeId)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(store.summaries.first(where: { $0.cascadeId == runningNoServerView.cascadeId })?.lastUserViewTime == nil)
+        let runningSynced = kmp.lock.withLock { kmp.syncViewedCalls.contains(runningNoServerView.cascadeId) }
+        #expect(!runningSynced)
+
+        store.selectCascade(settledNoServerView.cascadeId)
+        var settledSynced = false
+        for _ in 0..<40 {
+            settledSynced = kmp.lock.withLock { kmp.syncViewedCalls.contains(settledNoServerView.cascadeId) }
+            if settledSynced { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(settledSynced)
+    }
 }
 

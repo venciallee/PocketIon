@@ -1770,7 +1770,9 @@ extension AntigravityRPCClient {
         title: String? = nil,
         isArchived: Bool? = nil,
         isPinned: Bool? = nil,
-        lastUserViewTime: Date? = nil
+        markedAsUnread: Bool? = nil,
+        lastUserViewTime: Date? = nil,
+        updateLastUserViewTime: Bool = false
     ) async throws -> Bool {
         guard channel == .cloudRelay,
               isKnownCloudCascade(cascadeId) else {
@@ -1799,7 +1801,9 @@ extension AntigravityRPCClient {
                 pinned: isPinned,
                 archived: isArchived,
                 title: title,
-                lastUserViewTime: lastUserViewTime
+                markedAsUnread: markedAsUnread,
+                lastUserViewTime: lastUserViewTime,
+                updateLastUserViewTime: updateLastUserViewTime
             )
             do {
                 let res = try await callDirectOnePlatformUnary(
@@ -7940,7 +7944,11 @@ extension AntigravityRPCClient {
             let latest = max(now.timeIntervalSince1970, (updatedAt?.timeIntervalSince1970 ?? 0) + 1.0)
             targetViewDate = Date(timeIntervalSince1970: latest)
         }
-        if try await tryUpsertConversationConfigDirectCloud(cascadeId: cascadeId, lastUserViewTime: targetViewDate) {
+        if try await tryUpsertConversationConfigDirectCloud(
+            cascadeId: cascadeId,
+            markedAsUnread: isUnread,
+            updateLastUserViewTime: !isUnread
+        ) {
             return
         }
         let formatter = ISO8601DateFormatter()
@@ -7987,7 +7995,11 @@ extension AntigravityRPCClient {
         instanceUuidOverride: String? = nil
     ) async throws {
         guard !cascadeId.isEmpty else { return }
-        if try await tryUpsertConversationConfigDirectCloud(cascadeId: cascadeId, lastUserViewTime: viewedAt) {
+        if try await tryUpsertConversationConfigDirectCloud(
+            cascadeId: cascadeId,
+            markedAsUnread: false,
+            updateLastUserViewTime: true
+        ) {
             return
         }
         let formatter = ISO8601DateFormatter()
