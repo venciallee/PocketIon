@@ -361,8 +361,11 @@ extension AntigravitySessionStore {
             return false
         }
         let clientMessageId = Self.watchMessageId(messageId)
-        // Delivered twice, live and queued: the first one is already on its way.
-        if inFlightClientMessageIds.contains(clientMessageId) { return true }
+        // Delivered twice, live and queued: the first one is already on its way or queued for after this turn.
+        if inFlightClientMessageIds.contains(clientMessageId)
+            || queuedMessages.contains(where: { $0.cascadeId == cascadeId && $0.clientMessageId == clientMessageId }) {
+            return true
+        }
         let isOpenOnPhone = activeCascadeId == cascadeId
         let send = {
             self.activeCascadeId = cascadeId
@@ -378,5 +381,31 @@ extension AntigravitySessionStore {
         return keepingPhoneComposer {
             isOpenOnPhone ? send() : keepingPhoneConversation(send)
         }
+    }
+
+    /// Recent user messages and title for `cascadeId`, used to infer the conversation's language when
+    /// transcribing Apple Watch speech on iPhone (mirrors `ChatComposerView.voiceContextHint`).
+    public func watchVoiceContextTextHint(for cascadeId: String?) -> String? {
+        guard let rawId = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines), !rawId.isEmpty else {
+            return nil
+        }
+        let cid = summaryForWatch(rawId)?.cascadeId ?? currentCascadeId(for: rawId)
+        var parts: [String] = []
+        let recentInputs = (stepsByCascadeId[cid] ?? [])
+            .compactMap { $0.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .suffix(2)
+        parts.append(contentsOf: recentInputs)
+        let recentQueued = queuedMessages
+            .filter { $0.cascadeId == cid }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .suffix(2)
+        parts.append(contentsOf: recentQueued)
+        if let title = summaryForWatch(cid)?.title.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty, title != "New Conversation" {
+            parts.append(title)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }

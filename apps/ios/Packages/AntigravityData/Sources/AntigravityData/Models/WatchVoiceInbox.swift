@@ -80,3 +80,161 @@ private extension WatchVoiceTranscriptResponse {
         )
     }
 }
+
+/// Resolves speech recognizer locales and bilingual auto-detection probing for Apple Watch audio
+/// transcribed on the paired iPhone, matching `VoiceInputManager` on iPhone so Chinese speakers
+/// on English-UI Watches or iPhones are not mis-transcribed as English phonetic gibberish.
+public enum WatchVoiceLocalePlan {
+    public struct Context: Sendable, Equatable {
+        public var preference: VoiceDictationLanguage
+        public var appLanguage: AppLanguage
+        public var systemPreferredLanguages: [String]
+        public var installedKeyboardLanguages: [String]
+        public var contextTextHint: String?
+        public var lastDetectedLocaleTag: String?
+        public var watchLocaleHint: String?
+        public var fallbackLocaleTag: String?
+
+        public init(
+            preference: VoiceDictationLanguage = .auto,
+            appLanguage: AppLanguage = .english,
+            systemPreferredLanguages: [String] = [],
+            installedKeyboardLanguages: [String] = [],
+            contextTextHint: String? = nil,
+            lastDetectedLocaleTag: String? = nil,
+            watchLocaleHint: String? = nil,
+            fallbackLocaleTag: String? = nil
+        ) {
+            self.preference = preference
+            self.appLanguage = appLanguage
+            self.systemPreferredLanguages = systemPreferredLanguages
+            self.installedKeyboardLanguages = installedKeyboardLanguages
+            self.contextTextHint = contextTextHint
+            self.lastDetectedLocaleTag = lastDetectedLocaleTag
+            self.watchLocaleHint = watchLocaleHint
+            self.fallbackLocaleTag = fallbackLocaleTag
+        }
+    }
+
+    /// Returns up to 2 supported speech recognizer locale identifiers with distinct primary
+    /// languages (e.g. `["zh_CN", "en_US"]` instead of `["en_US", "en_GB"]`).
+    public static func resolveLocales(
+        context: Context,
+        supportedLocaleTags: Set<String>
+    ) -> [String] {
+        var systemLanguages = context.systemPreferredLanguages
+        if let watchHint = context.watchLocaleHint?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !watchHint.isEmpty,
+           !systemLanguages.contains(where: { $0.caseInsensitiveCompare(watchHint) == .orderedSame }) {
+            systemLanguages.append(watchHint)
+        }
+
+        let candidates = VoiceLocaleResolver.buildCandidateLocaleTags(
+            preference: context.preference,
+            appLanguage: context.appLanguage,
+            systemPreferredLanguages: systemLanguages,
+            activeKeyboardLanguage: nil,
+            installedKeyboardLanguages: context.installedKeyboardLanguages,
+            contextTextHint: context.contextTextHint,
+            lastDetectedLocaleTag: context.lastDetectedLocaleTag,
+            fallbackLocaleTag: context.fallbackLocaleTag ?? context.watchLocaleHint
+        )
+
+        let allowedLocales = VoiceLocaleResolver.buildAutoDetectionAllowedLocales(
+            candidates: candidates,
+            includeBilingualFallback: true,
+            maxCount: 3
+        )
+
+        var seen = Set<String>()
+        var resolved: [String] = []
+        for tag in allowedLocales {
+            if let matched = VoiceLocaleResolver.resolveBestLocaleTag(
+                candidates: [tag],
+                supportedLocaleTags: supportedLocaleTags
+            ), seen.insert(matched).inserted {
+                resolved.append(matched)
+                if resolved.count == 2 { break }
+            }
+        }
+
+        if resolved.isEmpty,
+           let fallback = VoiceLocaleResolver.resolveBestLocaleTag(
+               candidates: candidates,
+               supportedLocaleTags: supportedLocaleTags
+           ) {
+            resolved.append(fallback)
+        }
+        return resolved
+    }
+
+    /// Returns whether the paired iPhone should run a sequential second pass with `alternateLocaleTag`
+    /// on the recorded Watch audio file before accepting `primary`.
+    public static func shouldProbeAlternate(
+        primary: VoiceTranscriptCandidate,
+        alternateLocaleTag: String?,
+        preference: VoiceDictationLanguage,
+        purpose: WatchVoiceCapturePurpose,
+        speechDurationMs: Int
+    ) -> Bool {
+        guard let altTag = alternateLocaleTag?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !altTag.isEmpty else {
+            return false
+        }
+        let trimmed = primary.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if purpose == .approvalConfirmation {
+            return WatchVoiceApprovalParser.parseIntent(from: trimmed) == .none
+        }
+        guard preference == .auto else { return false }
+
+        if VoiceLocaleResolver.shouldProbeAlternateLocale(
+            primary: primary,
+            alternateLocaleTag: altTag,
+            activeSpeechDurationMs: max(speechDurationMs, 600),
+            isFinal: true
+        ) {
+            return true
+        }
+
+        // Watch audio files are short; an English recognizer can return short phonetic
+        // hallucinations (e.g. "Thai car water" for Chinese speech) with middling confidence.
+        let primaryLang = primaryLanguageCode(primary.localeTag)
+        let altLang = primaryLanguageCode(altTag)
+        if primaryLang == "en",
+           (altLang == "zh" || altLang == "yue"),
+           VoiceLocaleResolver.looksLikeSuspiciousEnglishPhoneticGibberish(trimmed),
+           (!primary.hasPopulatedConfidence || primary.averageConfidence < 0.88) {
+            return true
+        }
+        return false
+    }
+
+    public static func chooseWinner(
+        primary: VoiceTranscriptCandidate,
+        alternate: VoiceTranscriptCandidate
+    ) -> VoiceTranscriptCandidate {
+        VoiceLocaleResolver.chooseBetterAutoDetectTranscript(primary: primary, alternate: alternate)
+    }
+
+    public static func rememberedLocale(fromTranscript text: String, activeLocale: String) -> String {
+        if let inferred = VoiceLocaleResolver.inferLocaleTag(fromText: text) {
+            let activeNorm = activeLocale.replacingOccurrences(of: "_", with: "-").lowercased()
+            if inferred.hasPrefix("zh") && (activeNorm.hasPrefix("zh") || activeNorm.hasPrefix("yue")) {
+                return activeLocale
+            }
+            return inferred
+        }
+        return activeLocale
+    }
+
+    private static func primaryLanguageCode(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-")
+        guard !cleaned.isEmpty else { return nil }
+        let code = cleaned.split(separator: "-").first.map { String($0).lowercased() }
+        return (code?.isEmpty == false) ? code : nil
+    }
+}

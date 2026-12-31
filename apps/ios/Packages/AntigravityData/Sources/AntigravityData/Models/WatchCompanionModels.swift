@@ -2983,6 +2983,8 @@ public enum WatchCompanionProjector {
                     || summary.cascadeId == store.activeCascadeId
                     || store.lastFailedSendByCascadeId[summary.cascadeId] != nil
                     || store.retryingOutboxByCascadeId[summary.cascadeId] != nil
+                    || store.queuedMessages.contains(where: { $0.cascadeId == summary.cascadeId })
+                    || queuedMessageStatuses.contains(where: { $0.cascadeId == summary.cascadeId })
             )
 
             let session = makeSessionSnapshot(

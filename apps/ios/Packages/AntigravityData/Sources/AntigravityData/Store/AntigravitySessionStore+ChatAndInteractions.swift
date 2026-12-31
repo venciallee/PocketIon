@@ -186,7 +186,12 @@ extension AntigravitySessionStore {
             let effectiveMidTurnStrategy = deliveryStrategyOverride ?? appearancePreferences.queuedMessageDeliveryStrategy
             if effectiveMidTurnStrategy == .whenIdle {
                 if refusedMessage != nil { dismissFailedSend(for: activeCascadeId) }
-                enqueueFollowUpMessage(combinedText, attachments: composerAttachments, draftParts: draftPartsSnapshot)
+                enqueueFollowUpMessage(
+                    combinedText,
+                    attachments: composerAttachments,
+                    draftParts: draftPartsSnapshot,
+                    clientMessageIdOverride: clientMessageIdOverride
+                )
                 composerDraft = .empty
                 composerAttachments.removeAll()
                 isAutoScrollPinnedToBottom = true
@@ -196,7 +201,12 @@ extension AntigravitySessionStore {
             resolvedDeliveryStrategy = .nextInvocation
         } else if !bypassStreamingQueue && isActivelyStreamingMidTurn && deliveryStrategyOverride == .whenIdle {
             if refusedMessage != nil { dismissFailedSend(for: activeCascadeId) }
-            enqueueFollowUpMessage(combinedText, attachments: composerAttachments, draftParts: draftPartsSnapshot)
+            enqueueFollowUpMessage(
+                combinedText,
+                attachments: composerAttachments,
+                draftParts: draftPartsSnapshot,
+                clientMessageIdOverride: clientMessageIdOverride
+            )
             composerDraft = .empty
             composerAttachments.removeAll()
             isAutoScrollPinnedToBottom = true
@@ -5457,19 +5467,24 @@ extension AntigravitySessionStore {
     public func enqueueFollowUpMessage(
         _ text: String,
         attachments: [ComposerAttachmentChip] = [],
-        draftParts: [ComposerDraftPart] = []
+        draftParts: [ComposerDraftPart] = [],
+        clientMessageIdOverride: String? = nil
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty || !draftParts.isEmpty else { return }
         let slotOrder = allocateQueuedMessageSlotOrder()
         let itemId = UUID().uuidString
+        let trimmedClientOverride = clientMessageIdOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedClientMessageId = (trimmedClientOverride?.isEmpty == false)
+            ? trimmedClientOverride!
+            : "msg-queued-\(itemId)"
         let item = QueuedMessageItem(
             id: itemId,
             cascadeId: activeCascadeId,
             text: trimmed,
             attachments: attachments,
             slotOrder: slotOrder,
-            clientMessageId: "msg-queued-\(itemId)",
+            clientMessageId: resolvedClientMessageId,
             draftParts: draftParts
         )
         if !item.cascadeId.isEmpty {
