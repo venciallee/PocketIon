@@ -1,6 +1,16 @@
 name: Android Native Compose Verification (PR Fast Debug/Lint/JVM E2E; Opt-in Full Emulator)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/android/**"
+      - "shared/**"
+      - "gradle/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-verify.yml"
   pull_request:
     paths:
       - "apps/android/**"
@@ -22,56 +32,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  android-jvm-and-roborazzi:
-    name: Android Debug Build, Lint & JVM/Compose E2E Tests (Linux)
+  android-build-and-lint:
+    name: Android Debug Build & Lint (PR Fast)
+    if: >-
+      github.event_name == 'pull_request' &&
+      !(
+        startsWith(github.base_ref, 'release/') ||
+        startsWith(github.head_ref, 'release/') ||
+        contains(github.event.pull_request.labels.*.name, 'full-e2e') ||
+        contains(github.event.pull_request.labels.*.name, 'release') ||
+        contains(github.event.pull_request.labels.*.name, 'full-verification')
+      )
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    outputs:
-      android_emulator_e2e: ${{ steps.plan.outputs.android_emulator_e2e }}
-      android_release_and_visual: ${{ steps.plan.outputs.android_release_and_visual }}
-
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
-      - name: Evaluate Android Impact Scope & PR-Fast Mode
-        id: plan
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          mkdir -p verification/output
-          PR_FAST_FLAG=""
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            PR_FAST_FLAG="--pr-fast"
-          fi
-          python3 verification/e2e_impact_planner.py \
-            ${PR_FAST_FLAG} \
-            --plan-out verification/output/android-e2e-plan.json \
-            --github-output "$GITHUB_OUTPUT" \
-            --github-step-summary "$GITHUB_STEP_SUMMARY" \
-            --quiet
-
       - name: Set up JDK 21
-        if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Gradle
-        if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run Bidirectional Compatibility, UI Performance & Design Standard Guardrails
-        if: github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true'
         run: |
           set -euo pipefail
           python3 verification/verify_compat_guardrails.py
@@ -82,19 +76,110 @@ jobs:
           python3 verification/verify_ui_standard.py --self-test
           python3 verification/verify_ui_standard.py
 
-      - name: "[PR Fast] Assemble Debug APK & JVM Unit/Compose E2E Tests (Lint runs in parallel)"
-        if: (github.event_name != 'pull_request' || steps.plan.outputs.android_unit_and_roborazzi == 'true') && steps.plan.outputs.android_release_and_visual != 'true' && github.event_name == 'pull_request'
+      - name: Assemble Debug APK & Run Android Lint (Debug)
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           ./gradlew \
             :apps:android:app:assembleDebug \
-            :apps:android:app:testDebugUnitTest \
-            :apps:android:core-platform:testDebugUnitTest \
+            :apps:android:app:lintDebug \
             --no-daemon
 
+  android-unit-tests:
+    name: Android JVM & Compose E2E Tests (Shard ${{ matrix.shard }}/2)
+    if: >-
+      github.event_name == 'pull_request' &&
+      !(
+        startsWith(github.base_ref, 'release/') ||
+        startsWith(github.head_ref, 'release/') ||
+        contains(github.event.pull_request.labels.*.name, 'full-e2e') ||
+        contains(github.event.pull_request.labels.*.name, 'release') ||
+        contains(github.event.pull_request.labels.*.name, 'full-verification')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Sharded JVM Unit & Compose E2E Tests (PR Fast)
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          EXTRA_TASKS=""
+          if [ "${SHARD_INDEX}" = "0" ]; then
+            EXTRA_TASKS=":apps:android:core-platform:testDebugUnitTest"
+          fi
+          ./gradlew \
+            :apps:android:app:testDebugUnitTest \
+            ${EXTRA_TASKS} \
+            -Ppocketion.skipPureScreenshots=true \
+            -Ppocketion.testShardIndex="${SHARD_INDEX}" \
+            -Ppocketion.testShardCount=2 \
+            --no-daemon
+
+  android-full-release:
+    name: Android Full Release, Roborazzi & JVM E2E (Opt-in Full/Release Only)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'pull_request' &&
+        (
+          startsWith(github.base_ref, 'release/') ||
+          startsWith(github.head_ref, 'release/') ||
+          contains(github.event.pull_request.labels.*.name, 'full-e2e') ||
+          contains(github.event.pull_request.labels.*.name, 'release') ||
+          contains(github.event.pull_request.labels.*.name, 'full-verification')
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Bidirectional Compatibility, UI Performance & Design Standard Guardrails
+        run: |
+          set -euo pipefail
+          python3 verification/verify_compat_guardrails.py
+          python3 verification/verify_ui_perf_guardrails.py --self-test
+          python3 verification/verify_ui_perf_guardrails.py
+          python3 verification/verify_android_dex_limits.py --self-test
+          python3 scripts/render-ue-spec.py --check
+          python3 verification/verify_ui_standard.py --self-test
+          python3 verification/verify_ui_standard.py
+
       - name: "[Full / Release] Assemble Debug & R8 Release Builds, Lint, Roborazzi Capture & JVM Unit/Compose E2E Tests"
-        if: github.event_name != 'pull_request' || steps.plan.outputs.android_release_and_visual == 'true'
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -112,7 +197,6 @@ jobs:
             apps/android/app/build/outputs/apk/release/app-release*.apk
 
       - name: Generate Android UE vs Compose Side-by-Side Visual Comparisons (Full / Release only)
-        if: github.event_name != 'pull_request' || steps.plan.outputs.android_release_and_visual == 'true'
         run: |
           set -euo pipefail
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --break-system-packages --quiet pillow || pip3 install --quiet pillow
@@ -120,7 +204,7 @@ jobs:
           ls -la verification/output/android/ verification/output/android/comparisons/
 
       - name: Upload Android Visual Comparisons Artifact (Full / Release only)
-        if: always() && (github.event_name != 'pull_request' || steps.plan.outputs.android_release_and_visual == 'true')
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-visual-comparisons
@@ -132,45 +216,28 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  android-lint:
-    name: Android Lint (PR Fast Parallel)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Run Android Lint (Debug)
-        run: |
-          set -euo pipefail
-          chmod +x ./gradlew
-          ./gradlew :apps:android:app:lintDebug --no-daemon
-
   android-emulator-e2e:
     name: Android KVM Emulator Instrumented E2E (Opt-in Full/Release Only)
-    needs: android-jvm-and-roborazzi
+    needs: android-full-release
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.android-jvm-and-roborazzi.outputs.android_emulator_e2e == 'true'
+      (
+        github.event_name == 'pull_request' &&
+        (
+          startsWith(github.base_ref, 'release/') ||
+          startsWith(github.head_ref, 'release/') ||
+          contains(github.event.pull_request.labels.*.name, 'full-e2e') ||
+          contains(github.event.pull_request.labels.*.name, 'release') ||
+          contains(github.event.pull_request.labels.*.name, 'full-verification')
+        )
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 35
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Set up JDK 21
@@ -217,3 +284,34 @@ jobs:
           path: verification/output/android-emulator/
           if-no-files-found: warn
           retention-days: 14
+
+  android-main-cache-warm:
+    name: Warm Android Gradle Build Cache (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Precompile Android & Shared Modules to Warm Main Gradle Cache
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew \
+            :apps:android:app:compileDebugUnitTestKotlin \
+            :apps:android:core-platform:compileDebugUnitTestKotlin \
+            :apps:android:app:lintDebug \
+            --no-daemon
