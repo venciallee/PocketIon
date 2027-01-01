@@ -231,7 +231,7 @@ public data class ArtifactSnapshot(
             val byKey = LinkedHashMap<String, ArtifactSnapshot>()
             for (step in steps) {
                 val ca = step.codeAction ?: continue
-                if (!ca.isArtifactFile || !ca.hasResolvedFilePath) continue
+                if (!(ca.isArtifactFile || ca.isUrlArtifact) || !ca.hasResolvedFilePath) continue
                 val path = ca.targetFileUri.trim()
                 if (path.isEmpty() || isInternalOrUploadedPath(path)) continue
                 val (kind, rawKindName) = inferKindFromPath(path)

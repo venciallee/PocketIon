@@ -1,21 +1,19 @@
 package dev.antigravity.android
 
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
+import dev.antigravity.android.core.ui.components.PocketIonTurnDeliverableCard
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
-import dev.antigravity.android.ui.chat.CascadeStepItemView
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CodeActionPayload
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
-import dev.antigravity.shared.model.EmbedResourceSource
-import dev.antigravity.shared.model.GitHubPullRequestInfo
-import dev.antigravity.shared.model.ResolvedEmbedResource
+import dev.antigravity.shared.model.PlannerResponsePayload
+import dev.antigravity.shared.model.TurnDeliverableResolver
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -31,104 +29,126 @@ class UrlArtifactCardUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun prUrlArtifactCardDisplaysTitleAndStateAndOpensExternalPrUrl() {
+    fun prUrlArtifactRendersAsTurnDeliverableCardBelowReplyAndOpensExternalUrl() {
         val openedUrls = mutableListOf<String>()
-        val openedPrs = mutableListOf<GitHubPullRequestInfo>()
-        val step = CascadeStep(
-            cascadeId = "c1",
-            stepIndex = 7,
-            type = CortexStepType.CODE_ACTION,
-            status = CortexStepStatus.DONE,
-            codeAction = CodeActionPayload(
-                targetFileUri = "/home/user/.gemini/brain/c1/PR #916.url.json",
-                description = "Bookmark PR",
-                additions = 4,
-                deletions = 0,
-                isArtifactFile = true,
-                fileContent = """{"url":"https://github.com/demo/repo/pull/916","title":"Fix header subtitle jump"}""",
-                isUserFacingArtifact = true,
+        val steps = listOf(
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                userInput = "Fix and open PR",
+            ),
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 1,
+                type = CortexStepType.CODE_ACTION,
+                status = CortexStepStatus.DONE,
+                codeAction = CodeActionPayload(
+                    targetFileUri = "/home/user/.gemini/brain/c1/PR #916.url.json",
+                    description = "Bookmark PR",
+                    additions = 4,
+                    deletions = 0,
+                    isArtifactFile = true,
+                    fileContent = """{"url":"https://github.com/demo/repo/pull/916","title":"Fix header subtitle jump"}""",
+                    isUserFacingArtifact = true,
+                ),
+            ),
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 2,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "PR #916 is ready."),
             ),
         )
+        val slot = checkNotNull(
+            TurnDeliverableResolver.resolve(
+                steps = steps,
+                remoteArtifacts = emptyList(),
+                isConversationRunning = false,
+                language = AppLanguage.ENGLISH,
+            )[steps[2].id],
+        )
+        val card = slot.visibleCards.single()
 
         composeRule.setContent {
             AntigravityTheme {
-                CascadeStepItemView(
-                    step = step,
-                    isThinkingExpanded = false,
-                    onToggleThinking = {},
-                    onOpenPlanReview = {},
-                    onOpenSwarmBoard = {},
-                    onApproveCommand = {},
-                    onDenyCommand = {},
-                    onStopSubagent = {},
-                    onOpenPullRequest = { openedPrs.add(it) },
-                    onOpenExternalUrl = { openedUrls.add(it) },
-                    resolvePullRequest = { pr -> pr.copy(state = "OPEN") },
+                PocketIonTurnDeliverableCard(
+                    card = card,
+                    onOpen = { card.url?.let(openedUrls::add) },
+                    onProceed = {},
                 )
             }
         }
 
-        composeRule.onNodeWithTag("step-url-artifact-7").assertIsDisplayed()
         composeRule.onNodeWithText("Fix header subtitle jump", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Open · demo/repo #916", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Pull request #916 · github.com", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Open", useUnmergedTree = true).assertIsDisplayed()
 
-        composeRule.onNodeWithTag("step-url-artifact-7").performClick()
+        composeRule.onNodeWithText("Fix header subtitle jump", useUnmergedTree = true).performClick()
         assertEquals(listOf("https://github.com/demo/repo/pull/916"), openedUrls)
-        assertEquals(listOf(916), openedPrs.map { it.number })
     }
 
     @Test
-    fun urlArtifactCardResolvesMissingContentViaEmbedResolver() {
+    fun genericLinkUrlArtifactRendersHostAndOpensExternalUrl() {
         val openedUrls = mutableListOf<String>()
-        val step = CascadeStep(
-            cascadeId = "c1",
-            stepIndex = 9,
-            type = CortexStepType.CODE_ACTION,
-            status = CortexStepStatus.DONE,
-            codeAction = CodeActionPayload(
-                targetFileUri = "/home/user/.gemini/brain/c1/Design Doc.url.json",
-                description = "Bookmark doc",
-                additions = 3,
-                deletions = 0,
-                isArtifactFile = true,
-                fileContent = null,
-                isUserFacingArtifact = true,
+        val steps = listOf(
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                userInput = "Share architecture doc",
+            ),
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 1,
+                type = CortexStepType.CODE_ACTION,
+                status = CortexStepStatus.DONE,
+                codeAction = CodeActionPayload(
+                    targetFileUri = "/home/user/.gemini/brain/c1/Design Doc.url.json",
+                    description = "Bookmark doc",
+                    additions = 3,
+                    deletions = 0,
+                    isArtifactFile = true,
+                    fileContent = """{"url":"https://docs.google.com/document/d/abc","title":"Architecture Spec"}""",
+                    isUserFacingArtifact = true,
+                ),
+            ),
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 2,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "Shared the doc."),
             ),
         )
+        val slot = checkNotNull(
+            TurnDeliverableResolver.resolve(
+                steps = steps,
+                remoteArtifacts = emptyList(),
+                isConversationRunning = false,
+                language = AppLanguage.ENGLISH,
+            )[steps[2].id],
+        )
+        val card = slot.visibleCards.single()
 
         composeRule.setContent {
             AntigravityTheme {
-                CompositionLocalProvider(
-                    LocalEmbedResourceResolver provides { uri ->
-                        ResolvedEmbedResource(
-                            uri = uri,
-                            normalizedPath = uri,
-                            mimeType = "application/json",
-                            textContent = """{"url":"https://docs.google.com/document/d/abc","title":"Architecture Spec","description":"Review requested"}""",
-                            source = EmbedResourceSource.REMOTE_HOST,
-                        )
-                    },
-                ) {
-                    CascadeStepItemView(
-                        step = step,
-                        isThinkingExpanded = false,
-                        onToggleThinking = {},
-                        onOpenPlanReview = {},
-                        onOpenSwarmBoard = {},
-                        onApproveCommand = {},
-                        onDenyCommand = {},
-                        onStopSubagent = {},
-                        onOpenExternalUrl = { openedUrls.add(it) },
+                Column {
+                    PocketIonTurnDeliverableCard(
+                        card = card,
+                        onOpen = { card.url?.let(openedUrls::add) },
+                        onProceed = {},
                     )
                 }
             }
         }
 
-        composeRule.waitForIdle()
         composeRule.onNodeWithText("Architecture Spec", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Review requested", useUnmergedTree = true).assertIsDisplayed()
-
-        composeRule.onNodeWithTag("step-url-artifact-9").performClick()
+        composeRule.onNodeWithText("docs.google.com", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Architecture Spec", useUnmergedTree = true).performClick()
         assertEquals(listOf("https://docs.google.com/document/d/abc"), openedUrls)
     }
 }

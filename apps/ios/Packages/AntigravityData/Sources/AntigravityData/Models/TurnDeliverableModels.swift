@@ -169,13 +169,33 @@ public enum TurnDeliverableResolver {
         for remoteSnap in remoteArtifacts where remoteSnap.isUserVisibleArtifact {
             let key = normalizePathKey(remoteSnap.artifactPath)
             guard var existing = mergedByKey[key] else { continue }
-            if !remoteSnap.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                existing.title = remoteSnap.title
+            let remoteTitle = remoteSnap.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let remoteTitleIsRawUrlFilename = remoteSnap.kind == .urlBookmark
+                && remoteTitle.lowercased().hasSuffix(".url.json")
+            if !remoteTitle.isEmpty {
+                let existingHasParsedTitle = !existing.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !existing.title.lowercased().hasSuffix(".url.json")
+                if !(remoteTitleIsRawUrlFilename && existingHasParsedTitle) {
+                    existing.title = remoteTitle
+                }
             }
             if !remoteSnap.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 existing.summary = remoteSnap.summary
             }
             mergedByKey[key] = existing
+        }
+        var explicitlyHiddenKeys: Set<String> = []
+        for snap in remoteArtifacts where !snap.userFacing {
+            let key = normalizePathKey(snap.artifactPath)
+            if !key.isEmpty, mergedByKey[key] == nil {
+                explicitlyHiddenKeys.insert(key)
+            }
+        }
+        for snap in ArtifactSnapshot.synthesizeFromSteps(steps) where !snap.userFacing {
+            let key = normalizePathKey(snap.artifactPath)
+            if !key.isEmpty, mergedByKey[key] == nil {
+                explicitlyHiddenKeys.insert(key)
+            }
         }
         var overviewPrByKey: [String: GitHubPullRequestInfo] = [:]
         for pr in overviewPullRequests {
@@ -190,6 +210,7 @@ public enum TurnDeliverableResolver {
         let newestWaitingPlan = findNewestEligibleWaitingPlan(
             turns: turns,
             mergedByKey: mergedByKey,
+            explicitlyHiddenKeys: explicitlyHiddenKeys,
             normalizedProceeded: normalizedProceeded
         )
 
@@ -221,6 +242,7 @@ public enum TurnDeliverableResolver {
                 let rawCards = collectPhaseDeliverables(
                     phaseSteps: phaseSteps,
                     mergedByKey: mergedByKey,
+                    explicitlyHiddenKeys: explicitlyHiddenKeys,
                     overviewPrByKey: overviewPrByKey,
                     embeddedTargets: embeddedTargets,
                     projectRoot: projectRoot,
@@ -321,6 +343,7 @@ public enum TurnDeliverableResolver {
     private static func findNewestEligibleWaitingPlan(
         turns: [[CascadeStep]],
         mergedByKey: [String: ArtifactSnapshot],
+        explicitlyHiddenKeys: Set<String>,
         normalizedProceeded: Set<String>
     ) -> WaitingPlanTarget? {
         let lastTurnIdx = turns.count - 1
@@ -331,7 +354,11 @@ public enum TurnDeliverableResolver {
               let lastPhaseAnchor = resolvePhaseAnchor(lastPhase) else { return nil }
         let hasReviewWaitStep = lastPhase.contains(where: \.asksOnlyForReview)
 
-        let candidateKeys = collectArtifactKeysInSteps(lastPhase, mergedByKey: mergedByKey)
+        let candidateKeys = collectArtifactKeysInSteps(
+            lastPhase,
+            mergedByKey: mergedByKey,
+            explicitlyHiddenKeys: explicitlyHiddenKeys
+        )
         for key in candidateKeys.reversed() {
             guard let snap = mergedByKey[key],
                   snap.isUserVisibleArtifact,
@@ -351,13 +378,16 @@ public enum TurnDeliverableResolver {
 
     private static func collectArtifactKeysInSteps(
         _ phaseSteps: [CascadeStep],
-        mergedByKey: [String: ArtifactSnapshot]
+        mergedByKey: [String: ArtifactSnapshot],
+        explicitlyHiddenKeys: Set<String>
     ) -> [String] {
         var ordered: [String] = []
         var seen: Set<String> = []
         func addIfEligible(_ rawPath: String, fromCodeAction: Bool) {
             let key = normalizePathKey(rawPath)
-            guard !key.isEmpty, !ArtifactSnapshot.isInternalOrUploadedPath(rawPath) else { return }
+            guard !key.isEmpty,
+                  !explicitlyHiddenKeys.contains(key),
+                  !ArtifactSnapshot.isInternalOrUploadedPath(rawPath) else { return }
             let snap = mergedByKey[key]
             let isArtifact = fromCodeAction || snap != nil || isKnownArtifactPath(rawPath)
             guard isArtifact else { return }
@@ -367,7 +397,7 @@ public enum TurnDeliverableResolver {
             }
         }
         for step in phaseSteps {
-            if let ca = step.codeAction, ca.isArtifactFile, ca.hasResolvedFilePath {
+            if let ca = step.codeAction, (ca.isArtifactFile || ca.isUrlArtifact), ca.hasResolvedFilePath {
                 addIfEligible(ca.targetFileUri, fromCodeAction: true)
             }
             for ref in step.plannerResponse?.referencedFiles ?? [] {
@@ -380,6 +410,7 @@ public enum TurnDeliverableResolver {
     private static func collectPhaseDeliverables(
         phaseSteps: [CascadeStep],
         mergedByKey: [String: ArtifactSnapshot],
+        explicitlyHiddenKeys: Set<String>,
         overviewPrByKey: [String: GitHubPullRequestInfo],
         embeddedTargets: Set<String>,
         projectRoot: String?,
@@ -397,7 +428,11 @@ public enum TurnDeliverableResolver {
         var seenPrKeys: Set<String> = []
         var seenUrls: Set<String> = []
 
-        let artifactKeys = collectArtifactKeysInSteps(phaseSteps, mergedByKey: mergedByKey)
+        let artifactKeys = collectArtifactKeysInSteps(
+            phaseSteps,
+            mergedByKey: mergedByKey,
+            explicitlyHiddenKeys: explicitlyHiddenKeys
+        )
         for key in artifactKeys {
             guard !embeddedTargets.contains(key) else { continue }
             guard let snap = mergedByKey[key] ?? synthesizeFallbackArtifact(key: key, phaseSteps: phaseSteps),
@@ -714,8 +749,7 @@ public enum TurnDeliverableResolver {
     }
 
     private static func isKnownArtifactPath(_ path: String) -> Bool {
-        let normalized = ResolvedEmbedResource.normalizePath(path)
-            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalized = normalizePathKey(path)
         guard !normalized.isEmpty else { return false }
         return normalized.contains("/brain/")
             || normalized.contains("/.gemini/antigravity/brain/")
@@ -901,7 +935,10 @@ public enum TurnDeliverableResolver {
     }
 
     public static func normalizePathKey(_ path: String) -> String {
-        ResolvedEmbedResource.normalizePath(path)
+        let normalized = path.localizedCaseInsensitiveContains(".url.json")
+            ? UrlArtifactBookmark.canonicalPath(path)
+            : ResolvedEmbedResource.normalizePath(path)
+        return normalized
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
     }

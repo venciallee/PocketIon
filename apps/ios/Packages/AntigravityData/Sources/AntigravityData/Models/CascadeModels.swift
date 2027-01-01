@@ -1702,18 +1702,6 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
-    /// `true` when this step writes an actionable `.url.json` URL artifact (for example a GitHub PR
-    /// or shared document bookmark) that should surface as a standalone link card in the chat
-    /// timeline rather than folding into `Worked for … · 1 edit`.
-    public var isStandaloneUrlArtifactCard: Bool {
-        guard let ca = codeAction else { return false }
-        return type == .codeAction
-            && !showsStepError
-            && status != .cancelled
-            && ca.isUrlArtifact
-            && ca.isUserFacingArtifact != false
-    }
-
     public func resolveErrorPresentation() -> ErrorMessagePresentation {
         let primaryCandidates: [String?] = [errorMessage?.message, fallbackSummary, plannerResponse?.response]
         var rawPrimary: String? = nil
@@ -3201,7 +3189,6 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         var bufferStepPlan: StepPlanPayload? = nil
         var bufferHasActiveWork = false
         var latestPlanGroupResultIdxInTurn: Int? = nil
-        var urlCardResultIdxByPathInTurn: [String: Int] = [:]
 
         func recordMeta(_ step: CascadeStep, markActiveWork: Bool = true) {
             if bufferFirstIdx == nil { bufferFirstIdx = step.stepIndex }
@@ -3355,7 +3342,6 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             if step.type == .userInput {
                 flushBuffer()
                 latestPlanGroupResultIdxInTurn = nil
-                urlCardResultIdxByPathInTurn.removeAll()
                 result.append(.single(step))
             } else if isThinkingOnlyPlannerStep(step) {
                 let hasThinkingContent = !(step.plannerResponse?.thinking ?? "")
@@ -3378,8 +3364,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 bufferSteps.append(step)
             } else if (step.type.isGroupableEvidenceStep || step.isGenericToolStep || step.isUnrecognizedForwardStep)
                 && !step.isWaitingForUser
-                && step.requestedInteraction == nil
-                && !step.isStandaloneUrlArtifactCard {
+                && step.requestedInteraction == nil {
                 recordMeta(step)
                 bufferSteps.append(step)
             } else {
@@ -3389,17 +3374,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                     if thinkSec > 0 { bufferAbsorbedThinkingSec += thinkSec }
                 }
                 flushBuffer(followingStandaloneStep: step)
-                if step.isStandaloneUrlArtifactCard {
-                    let key = UrlArtifactBookmark.canonicalPath(step.codeAction?.targetFileUri ?? "").lowercased()
-                    if !key.isEmpty, let prevIdx = urlCardResultIdxByPathInTurn[key], prevIdx < result.count {
-                        result[prevIdx] = .single(step)
-                    } else {
-                        if !key.isEmpty { urlCardResultIdxByPathInTurn[key] = result.count }
-                        result.append(.single(step))
-                    }
-                } else {
-                    result.append(.single(step))
-                }
+                result.append(.single(step))
             }
         }
         flushBuffer()

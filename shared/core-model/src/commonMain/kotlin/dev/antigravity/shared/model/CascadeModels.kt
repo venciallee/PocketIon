@@ -1291,21 +1291,6 @@ public data class CascadeStep(
             }
         }
 
-    /**
-     * `true` when this step writes an actionable `.url.json` URL artifact (for example a GitHub PR
-     * or shared document bookmark) that should surface as a standalone link card in the chat
-     * timeline rather than folding into `Worked for … · 1 edit`.
-     */
-    public val isStandaloneUrlArtifactCard: Boolean
-        get() {
-            val ca = codeAction ?: return false
-            return type == CortexStepType.CODE_ACTION &&
-                !showsStepError &&
-                status != CortexStepStatus.CANCELLED &&
-                ca.isUrlArtifact &&
-                ca.isUserFacingArtifact != false
-        }
-
     public fun resolveErrorPresentation(): ErrorMessagePresentation {
         val rawPrimary = listOf(errorMessage?.message, fallbackSummary, plannerResponse?.response)
             .firstNotNullOfOrNull { candidate ->
@@ -3470,7 +3455,6 @@ public sealed interface CascadeDisplayItem {
             var bufferStepPlan: StepPlanPayload? = null
             var bufferHasActiveWork = false
             var latestPlanGroupResultIdxInTurn: Int? = null
-            val urlCardResultIdxByPathInTurn = HashMap<String, Int>()
 
             fun recordMeta(step: CascadeStep, markActiveWork: Boolean = true) {
                 if (bufferFirstIdx == null) bufferFirstIdx = step.stepIndex
@@ -3604,7 +3588,6 @@ public sealed interface CascadeDisplayItem {
                 if (step.type == CortexStepType.USER_INPUT) {
                     flushBuffer()
                     latestPlanGroupResultIdxInTurn = null
-                    urlCardResultIdxByPathInTurn.clear()
                     result.add(Single(step))
                 } else if (isThinkingOnlyPlannerStep(step)) {
                     // Absorb intermediate thinking-only planner turns into the single WorkGroup:
@@ -3629,8 +3612,7 @@ public sealed interface CascadeDisplayItem {
                         step.isGenericToolStep ||
                         step.isUnrecognizedForwardStep) &&
                     !step.isWaitingForUser &&
-                    step.requestedInteraction == null &&
-                    !step.isStandaloneUrlArtifactCard
+                    step.requestedInteraction == null
                 ) {
                     recordMeta(step)
                     bufferSteps.add(step)
@@ -3646,18 +3628,7 @@ public sealed interface CascadeDisplayItem {
                         if (thinkSec > 0) bufferAbsorbedThinkingSec += thinkSec
                     }
                     flushBuffer(followingStandaloneStep = step)
-                    if (step.isStandaloneUrlArtifactCard) {
-                        val key = UrlArtifactBookmark.canonicalPath(step.codeAction?.targetFileUri.orEmpty()).lowercase()
-                        val prevIdx = if (key.isNotEmpty()) urlCardResultIdxByPathInTurn[key] else null
-                        if (prevIdx != null && prevIdx in result.indices) {
-                            result[prevIdx] = Single(step)
-                        } else {
-                            if (key.isNotEmpty()) urlCardResultIdxByPathInTurn[key] = result.size
-                            result.add(Single(step))
-                        }
-                    } else {
-                        result.add(Single(step))
-                    }
+                    result.add(Single(step))
                 }
             }
             flushBuffer()

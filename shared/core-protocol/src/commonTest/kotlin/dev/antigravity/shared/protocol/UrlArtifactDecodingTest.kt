@@ -5,7 +5,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -55,8 +54,8 @@ class UrlArtifactDecodingTest {
         assertEquals(CortexStepType.CODE_ACTION, step.type)
         val ca = assertNotNull(step.codeAction)
         assertTrue(ca.isArtifactFile)
+        assertTrue(ca.isUrlArtifact)
         assertEquals(true, ca.isUserFacingArtifact)
-        assertTrue(step.isStandaloneUrlArtifactCard)
         val bookmark = assertNotNull(ca.parsedUrlArtifact)
         assertEquals("https://github.com/demo/repo/pull/916", bookmark.url)
         assertEquals("Fix subtitle jump", bookmark.title)
@@ -79,7 +78,7 @@ class UrlArtifactDecodingTest {
         ) as JsonObject
         val passiveStep = assertNotNull(JsonStepAndSummaryDecoder.decodeJsonStep(passiveRaw, cascadeId = "c1", fallbackIndex = 5))
         assertEquals(false, passiveStep.codeAction?.isUserFacingArtifact)
-        assertFalse(passiveStep.isStandaloneUrlArtifactCard)
+        assertTrue(passiveStep.codeAction?.isUrlArtifact == true)
     }
 
     @Test
@@ -102,7 +101,6 @@ class UrlArtifactDecodingTest {
         val ca = assertNotNull(step.codeAction)
         assertTrue(ca.isArtifactFile)
         assertTrue(ca.isUrlArtifact)
-        assertTrue(step.isStandaloneUrlArtifactCard)
         val bookmark = assertNotNull(ca.parsedUrlArtifact)
         assertEquals("https://github.com/demo/repo/pull/916", bookmark.url)
         assertEquals("PR #916", bookmark.title)

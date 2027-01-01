@@ -226,7 +226,17 @@ private fun openDeliverableCard(
     when (card.kind) {
         TurnDeliverableKind.LINK -> {
             val url = card.url?.trim().orEmpty()
-            if (url.isNotEmpty()) onOpenLink(url)
+            if (url.isNotEmpty()) {
+                dev.antigravity.shared.markdown.AntigravityMarkdownParser
+                    .extractGitHubPRLinks(url)
+                    .firstOrNull()
+                    ?.let { pr ->
+                        coordinator.markPullRequestOpenedExternally(
+                            coordinator.orchestrationStore.state.value.resolvedPullRequest(pr),
+                        )
+                    }
+                onOpenLink(url)
+            }
         }
 
         TurnDeliverableKind.PAGE -> {

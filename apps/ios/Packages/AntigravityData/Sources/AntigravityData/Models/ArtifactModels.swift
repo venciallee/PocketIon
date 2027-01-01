@@ -265,7 +265,7 @@ public struct ArtifactSnapshot: Codable, Sendable, Equatable, Identifiable {
         var orderedKeys: [String] = []
         var byKey: [String: ArtifactSnapshot] = [:]
         for step in steps {
-            guard let ca = step.codeAction, ca.isArtifactFile, ca.hasResolvedFilePath else { continue }
+            guard let ca = step.codeAction, (ca.isArtifactFile || ca.isUrlArtifact), ca.hasResolvedFilePath else { continue }
             let path = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty, !isInternalOrUploadedPath(path) else { continue }
             let inferred = inferKind(rawKindStr: nil, path: path)

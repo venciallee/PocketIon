@@ -156,10 +156,33 @@ public object TurnDeliverableResolver {
             if (!remoteSnap.isUserVisibleArtifact) continue
             val key = normalizePathKey(remoteSnap.artifactPath)
             val existing = mergedByKey[key] ?: continue
+            val remoteTitle = remoteSnap.title.trim()
+            val remoteTitleIsRawUrlFilename = remoteSnap.kind == ArtifactKind.URL_BOOKMARK &&
+                remoteTitle.endsWith(".url.json", ignoreCase = true)
+            val chosenTitle = when {
+                remoteTitle.isEmpty() -> existing.title
+                remoteTitleIsRawUrlFilename &&
+                    existing.title.isNotBlank() &&
+                    !existing.title.endsWith(".url.json", ignoreCase = true) -> existing.title
+                else -> remoteTitle
+            }
             mergedByKey[key] = existing.copy(
-                title = remoteSnap.title.ifBlank { existing.title },
+                title = chosenTitle,
                 summary = remoteSnap.summary.ifBlank { existing.summary },
             )
+        }
+        val explicitlyHiddenKeys = HashSet<String>()
+        for (snap in remoteArtifacts) {
+            if (!snap.userFacing) {
+                val key = normalizePathKey(snap.artifactPath)
+                if (key.isNotEmpty() && key !in mergedByKey) explicitlyHiddenKeys.add(key)
+            }
+        }
+        for (snap in ArtifactSnapshot.synthesizeFromSteps(steps)) {
+            if (!snap.userFacing) {
+                val key = normalizePathKey(snap.artifactPath)
+                if (key.isNotEmpty() && key !in mergedByKey) explicitlyHiddenKeys.add(key)
+            }
         }
         val overviewPrByKey = LinkedHashMap<String, GitHubPullRequestInfo>(overviewPullRequests.size)
         for (pr in overviewPullRequests) {
@@ -177,6 +200,7 @@ public object TurnDeliverableResolver {
         val newestWaitingPlan = findNewestEligibleWaitingPlan(
             turns = turns,
             mergedByKey = mergedByKey,
+            explicitlyHiddenKeys = explicitlyHiddenKeys,
             normalizedProceeded = normalizedProceeded,
         )
 
@@ -214,6 +238,7 @@ public object TurnDeliverableResolver {
                 val rawCards = collectPhaseDeliverables(
                     phaseSteps = phaseSteps,
                     mergedByKey = mergedByKey,
+                    explicitlyHiddenKeys = explicitlyHiddenKeys,
                     overviewPrByKey = overviewPrByKey,
                     embeddedTargets = embeddedTargets,
                     projectRoot = projectRoot,
@@ -326,6 +351,7 @@ public object TurnDeliverableResolver {
     private fun findNewestEligibleWaitingPlan(
         turns: List<List<CascadeStep>>,
         mergedByKey: Map<String, ArtifactSnapshot>,
+        explicitlyHiddenKeys: Set<String>,
         normalizedProceeded: Set<String>,
     ): WaitingPlanTarget? {
         // Only the latest turn can hold an active waiting plan ("nothing was said after it").
@@ -338,7 +364,7 @@ public object TurnDeliverableResolver {
         val hasReviewWaitStep = lastPhase.any { it.asksOnlyForReview }
 
         // Check artifacts touched or referenced in the final phase (latest first).
-        val candidateKeys = collectArtifactKeysInSteps(lastPhase, mergedByKey)
+        val candidateKeys = collectArtifactKeysInSteps(lastPhase, mergedByKey, explicitlyHiddenKeys)
         for (key in candidateKeys.asReversed()) {
             val snap = mergedByKey[key] ?: continue
             if (!snap.isUserVisibleArtifact) continue
@@ -359,12 +385,13 @@ public object TurnDeliverableResolver {
     private fun collectArtifactKeysInSteps(
         phaseSteps: List<CascadeStep>,
         mergedByKey: Map<String, ArtifactSnapshot>,
+        explicitlyHiddenKeys: Set<String>,
     ): List<String> {
         val ordered = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         fun addIfEligible(rawPath: String, fromCodeAction: Boolean) {
             val key = normalizePathKey(rawPath)
-            if (key.isEmpty() || ArtifactSnapshot.isInternalOrUploadedPath(rawPath)) return
+            if (key.isEmpty() || key in explicitlyHiddenKeys || ArtifactSnapshot.isInternalOrUploadedPath(rawPath)) return
             val snap = mergedByKey[key]
             val isArtifact = fromCodeAction || snap != null || isKnownArtifactPath(rawPath)
             if (!isArtifact) return
@@ -373,7 +400,7 @@ public object TurnDeliverableResolver {
         }
         for (step in phaseSteps) {
             val ca = step.codeAction
-            if (ca != null && ca.isArtifactFile && ca.hasResolvedFilePath) {
+            if (ca != null && (ca.isArtifactFile || ca.isUrlArtifact) && ca.hasResolvedFilePath) {
                 addIfEligible(ca.targetFileUri, fromCodeAction = true)
             }
             val refs = step.plannerResponse?.referencedFiles.orEmpty()
@@ -387,6 +414,7 @@ public object TurnDeliverableResolver {
     private fun collectPhaseDeliverables(
         phaseSteps: List<CascadeStep>,
         mergedByKey: Map<String, ArtifactSnapshot>,
+        explicitlyHiddenKeys: Set<String>,
         overviewPrByKey: Map<String, GitHubPullRequestInfo>,
         embeddedTargets: Set<String>,
         projectRoot: String?,
@@ -404,8 +432,8 @@ public object TurnDeliverableResolver {
         val seenPrKeys = mutableSetOf<String>()
         val seenUrls = mutableSetOf<String>()
 
-        // 1. Artifact cards from `codeAction.isArtifactFile` and artifact `referencedFiles`.
-        val artifactKeys = collectArtifactKeysInSteps(phaseSteps, mergedByKey)
+        // 1. Artifact cards from `codeAction.isArtifactFile` / `.url.json` and artifact `referencedFiles`.
+        val artifactKeys = collectArtifactKeysInSteps(phaseSteps, mergedByKey, explicitlyHiddenKeys)
         for (key in artifactKeys) {
             if (key in embeddedTargets) continue
             val snap = mergedByKey[key] ?: synthesizeFallbackArtifact(key, phaseSteps) ?: continue
@@ -724,7 +752,7 @@ public object TurnDeliverableResolver {
         snap.requestFeedback || isPlanFilename(snap.artifactPath)
 
     private fun isKnownArtifactPath(path: String): Boolean {
-        val normalized = ResolvedEmbedResource.normalizePath(path).trim().lowercase()
+        val normalized = normalizePathKey(path)
         if (normalized.isEmpty()) return false
         return normalized.contains("/brain/") ||
             normalized.contains("/.gemini/antigravity/brain/") ||
@@ -863,8 +891,14 @@ public object TurnDeliverableResolver {
         return hostPort.substringBefore(':').removePrefix("www.").lowercase()
     }
 
-    internal fun normalizePathKey(path: String): String =
-        ResolvedEmbedResource.normalizePath(path).trim().lowercase()
+    internal fun normalizePathKey(path: String): String {
+        val normalized = if (path.contains(".url.json", ignoreCase = true)) {
+            UrlArtifactBookmark.canonicalPath(path)
+        } else {
+            ResolvedEmbedResource.normalizePath(path)
+        }
+        return normalized.trim().lowercase()
+    }
 
     private fun normalizeUrlKey(url: String): String =
         cleanTrailingUrlPunctuation(url).trim().trimEnd('/').lowercase()

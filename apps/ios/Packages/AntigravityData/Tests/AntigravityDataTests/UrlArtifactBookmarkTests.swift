@@ -35,8 +35,8 @@ struct UrlArtifactBookmarkTests {
         #expect(!UrlArtifactBookmark.isUrlArtifactPath("/brain/c1/scratch/temp.url.json"))
     }
 
-    @Test("Actionable .url.json promotes to standalone card, survives TurnFoldPolicy, and is excluded from edit count")
-    func actionableUrlArtifactPromotesAndExcludesFromEdits() {
+    @Test("Actionable .url.json folds into Worked group, never counts as code edit, and surfaces below reply via TurnDeliverableResolver")
+    func actionableUrlArtifactFoldsAndSurfacesBelowReply() {
         let t0 = Date(timeIntervalSince1970: 1_750_000_000)
         let steps: [CascadeStep] = [
             CascadeStep(
@@ -72,7 +72,7 @@ struct UrlArtifactBookmarkTests {
                     additions: 5,
                     deletions: 0,
                     isArtifactFile: true,
-                    fileContent: #"{"url":"https://github.com/demo/repo/pull/916","title":"PR #916"}"#,
+                    fileContent: #"{"url":"https://github.com/demo/repo/pull/916","title":"Fix header jump (#916)"}"#,
                     isUserFacingArtifact: true
                 )
             ),
@@ -87,30 +87,39 @@ struct UrlArtifactBookmarkTests {
         ]
 
         let raw = CascadeDisplayItem.buildDisplayItems(from: steps)
-        #expect(raw.count == 4)
-        if case .evidenceGroup(_, _, let meta) = raw[1] {
+        #expect(raw.count == 3)
+        if case .evidenceGroup(_, let groupSteps, let meta) = raw[1] {
             #expect(meta.filesChangedCount == 0)
             #expect(meta.commandsCount == 1)
+            #expect(groupSteps.map(\.stepIndex) == [1, 2])
         } else {
             Issue.record("Expected evidenceGroup at index 1")
         }
-        if case .single(let cardStep) = raw[2] {
-            #expect(cardStep.stepIndex == 2)
-            #expect(cardStep.isStandaloneUrlArtifactCard)
-        } else {
-            Issue.record("Expected standalone URL artifact card at index 2")
-        }
 
         let folded = TurnFoldPolicy.fold(raw, isTrailingTurnActive: false)
-        #expect(folded.count == 4)
-        if case .single(let cardStep) = folded[2] {
-            #expect(cardStep.stepIndex == 2)
+        #expect(folded.count == 3)
+        if case .single(let replyStep) = folded[2] {
+            #expect(replyStep.stepIndex == 3)
         } else {
-            Issue.record("Expected standalone URL card to remain unfolded")
+            Issue.record("Expected reply step directly after folded Worked group")
         }
+
+        let slots = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: [],
+            isConversationRunning: false,
+            language: .english
+        )
+        let slot = slots[steps[3].id]
+        #expect(slot?.visibleCards.count == 1)
+        #expect(slot?.visibleCards.first?.kind == .link)
+        #expect(slot?.visibleCards.first?.glyph == .pullRequest)
+        #expect(slot?.visibleCards.first?.title == "Fix header jump (#916)")
+        #expect(slot?.visibleCards.first?.secondLine.text == "Pull request #916 · github.com")
+        #expect(slot?.visibleCards.first?.url == "https://github.com/demo/repo/pull/916")
     }
 
-    @Test("Passive .url.json stays folded and never counts as code edit")
+    @Test("Passive .url.json stays folded, never counts as code edit, and never surfaces as deliverable card")
     func passiveUrlArtifactStaysFolded() {
         let t0 = Date(timeIntervalSince1970: 1_750_000_000)
         let steps: [CascadeStep] = [
@@ -148,7 +157,89 @@ struct UrlArtifactBookmarkTests {
         } else {
             Issue.record("Expected passive URL artifact to stay in evidence group")
         }
-        #expect(!steps[1].isStandaloneUrlArtifactCard)
+
+        let slots = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: [],
+            isConversationRunning: false,
+            language: .english
+        )
+        #expect(slots.isEmpty)
+    }
+
+    @Test("Distinct # filenames in .url.json artifacts do not collide and repeated writes keep latest title")
+    func distinctHashUrlFilenamesResolveCleanlyBelowReply() {
+        let t0 = Date(timeIntervalSince1970: 1_750_000_000)
+        let steps: [CascadeStep] = [
+            CascadeStep(cascadeId: "c1", stepIndex: 0, type: .userInput, status: .done, createdAt: t0, userInput: "Ship"),
+            CascadeStep(
+                cascadeId: "c1",
+                stepIndex: 1,
+                type: .codeAction,
+                status: .done,
+                createdAt: t0.addingTimeInterval(5),
+                codeAction: CodeActionPayload(
+                    targetFileUri: "/home/user/.gemini/brain/c1/PR #916.url.json",
+                    description: "Initial",
+                    additions: 3,
+                    deletions: 0,
+                    isArtifactFile: true,
+                    fileContent: #"{"url":"https://github.com/demo/repo/pull/916","title":"Draft PR"}"#,
+                    isUserFacingArtifact: true
+                )
+            ),
+            CascadeStep(
+                cascadeId: "c1",
+                stepIndex: 2,
+                type: .codeAction,
+                status: .done,
+                createdAt: t0.addingTimeInterval(8),
+                codeAction: CodeActionPayload(
+                    targetFileUri: "/home/user/.gemini/brain/c1/PR #916.url.json",
+                    description: "Updated",
+                    additions: 3,
+                    deletions: 0,
+                    isArtifactFile: true,
+                    fileContent: #"{"url":"https://github.com/demo/repo/pull/916","title":"Ready PR #916"}"#,
+                    isUserFacingArtifact: true
+                )
+            ),
+            CascadeStep(
+                cascadeId: "c1",
+                stepIndex: 3,
+                type: .codeAction,
+                status: .done,
+                createdAt: t0.addingTimeInterval(10),
+                codeAction: CodeActionPayload(
+                    targetFileUri: "/home/user/.gemini/brain/c1/PR #971.url.json",
+                    description: "Second PR",
+                    additions: 3,
+                    deletions: 0,
+                    isArtifactFile: true,
+                    fileContent: #"{"url":"https://github.com/demo/repo/pull/971","title":"Follow-up PR #971"}"#,
+                    isUserFacingArtifact: true
+                )
+            ),
+            CascadeStep(
+                cascadeId: "c1",
+                stepIndex: 4,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: t0.addingTimeInterval(15),
+                plannerResponse: PlannerResponsePayload(response: "Both PRs are ready.")
+            )
+        ]
+
+        let items = CascadeDisplayItem.buildDisplayItems(from: steps)
+        #expect(items.count == 3)
+        let slots = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: [],
+            isConversationRunning: false,
+            language: .english
+        )
+        let cards = slots[steps[4].id]?.visibleCards ?? []
+        #expect(cards.map(\.title) == ["Ready PR #916", "Follow-up PR #971"])
     }
 
     @Test("ArtifactSnapshot.synthesizeFromSteps parses URL bookmark fields and honors userFacing")
@@ -222,8 +313,8 @@ struct UrlArtifactBookmarkTests {
         )
         #expect(decoded.type == .codeAction)
         #expect(decoded.codeAction?.isArtifactFile == true)
+        #expect(decoded.codeAction?.isUrlArtifact == true)
         #expect(decoded.codeAction?.isUserFacingArtifact == true)
-        #expect(decoded.isStandaloneUrlArtifactCard)
         #expect(decoded.codeAction?.parsedUrlArtifact?.url == "https://github.com/demo/repo/pull/916")
         #expect(decoded.codeAction?.parsedUrlArtifact?.title == "Fix subtitle jump")
     }
@@ -269,7 +360,6 @@ struct UrlArtifactBookmarkTests {
         #expect(step.type == .codeAction)
         #expect(step.codeAction?.isArtifactFile == true)
         #expect(step.codeAction?.isUrlArtifact == true)
-        #expect(step.isStandaloneUrlArtifactCard)
         #expect(step.codeAction?.parsedUrlArtifact?.url == "https://github.com/demo/repo/pull/916")
         #expect(step.codeAction?.parsedUrlArtifact?.title == "PR #916")
     }
