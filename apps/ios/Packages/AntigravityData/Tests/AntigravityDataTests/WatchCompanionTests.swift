@@ -3071,6 +3071,188 @@ final class WatchCompanionTests: XCTestCase {
         actionChanged.activeToolAction = "Formatting diff"
         XCTAssertFalse(first.semanticBroadcastEquals(actionChanged))
     }
+
+    @MainActor
+    func testProjectorBoundsDefaultWireProjectionForLargeSummaryCatalogs() throws {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macBook = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 20
+        )
+        store.hosts = [macBook]
+        store.activeHost = macBook
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.selectedHostScope = .allHosts
+
+        let base = Date(timeIntervalSince1970: 1_760_010_000)
+        var summaries: [CascadeSummary] = []
+        summaries.reserveCapacity(800)
+        for idx in 0..<798 {
+            summaries.append(
+                CascadeSummary(
+                    cascadeId: "cas-bulk-\(idx)",
+                    title: "Bulk conversation \(idx)",
+                    projectSlug: "pocketion",
+                    workspaceUri: "file:///Users/dev/pocketion",
+                    branchName: "main",
+                    status: .done,
+                    stepCount: 12,
+                    currentStepIndex: 12,
+                    totalSteps: 12,
+                    updatedAt: base.addingTimeInterval(TimeInterval(-idx * 60)),
+                    modelLabel: "Gemini",
+                    originInstanceUuid: "mac-1",
+                    originHostName: "MacBook Pro"
+                )
+            )
+        }
+        summaries.append(
+            CascadeSummary(
+                cascadeId: "cas-running-priority",
+                title: "Active run",
+                projectSlug: "pocketion",
+                workspaceUri: "file:///Users/dev/pocketion",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 5,
+                currentStepIndex: 5,
+                totalSteps: 8,
+                updatedAt: base.addingTimeInterval(-99_999),
+                modelLabel: "Gemini",
+                originInstanceUuid: "mac-1",
+                originHostName: "MacBook Pro"
+            )
+        )
+        summaries.append(
+            CascadeSummary(
+                cascadeId: "cas-waiting-priority",
+                title: "Needs approval",
+                projectSlug: "pocketion",
+                workspaceUri: "file:///Users/dev/pocketion",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 4,
+                currentStepIndex: 4,
+                totalSteps: 4,
+                updatedAt: base.addingTimeInterval(-120_000),
+                modelLabel: "Gemini",
+                pendingInteractionTitle: "Run swift test",
+                originInstanceUuid: "mac-1",
+                originHostName: "MacBook Pro"
+            )
+        )
+        store.summaries = summaries
+
+        let projected = WatchCompanionProjector.project(from: store, preloadDetailCount: 0)
+        XCTAssertEqual(projected.sessions.count, WatchCompanionProjector.defaultMaxWireSessions)
+        XCTAssertEqual(projected.sessions[0].cascadeId, "cas-waiting-priority")
+        XCTAssertEqual(projected.sessions[1].cascadeId, "cas-running-priority")
+        XCTAssertEqual(projected.activeApproval?.cascadeId, "cas-waiting-priority")
+
+        let packed = try XCTUnwrap(WatchConnectivityCodec.compactSnapshotForWire(projected))
+        XCTAssertLessThanOrEqual(packed.data.count, WatchConnectivityCodec.maxWirePayloadBytes)
+        XCTAssertEqual(packed.snapshot.sessions.first?.cascadeId, "cas-waiting-priority")
+
+        // Explicit `maxSessions: nil` remains available for unbounded projection callers.
+        let unbounded = WatchCompanionProjector.project(from: store, maxSessions: nil, preloadDetailCount: 0)
+        XCTAssertEqual(unbounded.sessions.count, 800)
+    }
+
+    @MainActor
+    func testSelectCascadeCoalescesUnreadClearIntoSingleSummaryRevisionAndWatchCallback() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macBook = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 20
+        )
+        store.hosts = [macBook]
+        store.activeHost = macBook
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cas-unread-1",
+                title: "Unread chat",
+                projectSlug: "pocketion",
+                workspaceUri: "file:///Users/dev/pocketion",
+                branchName: "main",
+                status: .done,
+                stepCount: 6,
+                currentStepIndex: 6,
+                totalSteps: 6,
+                isUnread: true,
+                modelLabel: "Gemini",
+                originInstanceUuid: "mac-1",
+                originHostName: "MacBook Pro"
+            )
+        ]
+
+        let revBefore = store.sidebarSnapshotRevision
+        var watchCallbacks: [Bool] = []
+        store.onWatchCompanionStateDidChange = { immediate in
+            watchCallbacks.append(immediate)
+        }
+
+        store.selectCascade("cas-unread-1")
+
+        XCTAssertFalse(store.summaries[0].isUnread)
+        XCTAssertEqual(store.sidebarSnapshotRevision, revBefore + 1)
+        XCTAssertEqual(watchCallbacks.count, 1)
+        XCTAssertEqual(watchCallbacks.first, false)
+    }
+
+    @MainActor
+    func testSummariesDidSetCachedWaitingSignatureDetectsApprovalTransitions() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let waitingSummary = CascadeSummary(
+            cascadeId: "cas-wait-1",
+            title: "Approval task",
+            projectSlug: "pocketion",
+            workspaceUri: "file:///Users/dev/pocketion",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 3,
+            currentStepIndex: 3,
+            totalSteps: 3,
+            modelLabel: "Gemini",
+            pendingInteractionTitle: "Run tests"
+        )
+        // Populate initial waiting state BEFORE attaching callback to verify cold cache initialization.
+        store.summaries = [waitingSummary]
+
+        var callbacks: [Bool] = []
+        store.onWatchCompanionStateDidChange = { immediate in
+            callbacks.append(immediate)
+        }
+
+        // Unchanged waiting signature (only title edited) -> non-immediate callback.
+        var sameWaiting = waitingSummary
+        sameWaiting.title = "Approval task updated"
+        store.summaries = [sameWaiting]
+        XCTAssertEqual(callbacks, [false])
+
+        // Resolving waiting -> done -> immediate callback.
+        var resolved = sameWaiting
+        resolved.status = .done
+        resolved.pendingInteractionTitle = nil
+        store.summaries = [resolved]
+        XCTAssertEqual(callbacks, [false, true])
+
+        // Re-entering waiting -> immediate callback.
+        store.summaries = [waitingSummary]
+        XCTAssertEqual(callbacks, [false, true, true])
+    }
 }
 
 private actor WatchSyncTestKmpEngineDouble: AntigravityKmpEnginePort {

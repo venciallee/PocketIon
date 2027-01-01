@@ -693,7 +693,7 @@ private struct WatchCompanionSyncModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: store.summaries) { _, _ in
+            .onChange(of: store.sidebarSnapshotRevision) { _, _ in
                 guard !isVerifyMode else { return }
                 LiveActivityCoordinator.shared.sync(with: store)
                 WatchConnectivityBridge.shared.sync(with: store)

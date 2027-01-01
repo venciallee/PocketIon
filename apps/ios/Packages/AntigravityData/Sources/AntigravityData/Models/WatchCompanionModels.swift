@@ -1935,10 +1935,14 @@ public enum WatchConnectivityCodec {
     public static let denyActionIdentifier = "POCKETION_APPROVAL_DENY"
     public static let replyVoiceActionIdentifier = "POCKETION_APPROVAL_REPLY_VOICE"
 
-    private static var encoder: JSONEncoder {
+    private static func makeEncoder() -> JSONEncoder {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         return enc
+    }
+
+    private static var encoder: JSONEncoder {
+        makeEncoder()
     }
 
     private static var decoder: JSONDecoder {
@@ -1954,7 +1958,7 @@ public enum WatchConnectivityCodec {
     static let maxRefreshDetailBytes = 16 * 1024
 
     public static func encodeSnapshot(_ snapshot: WatchCompanionSnapshot) -> Data? {
-        try? encoder.encode(snapshot)
+        try? makeEncoder().encode(snapshot)
     }
 
     /// Encodes `snapshot` within `maxBytes` so multi-byte UTF-8 session histories never fail `WCSession`
@@ -1964,12 +1968,19 @@ public enum WatchConnectivityCodec {
         _ snapshot: WatchCompanionSnapshot,
         maxBytes: Int = maxWirePayloadBytes
     ) -> (snapshot: WatchCompanionSnapshot, data: Data)? {
-        if let raw = encodeSnapshot(snapshot), raw.count <= maxBytes {
+        let enc = makeEncoder()
+        @inline(__always)
+        func encode(_ value: WatchCompanionSnapshot) -> Data? {
+            try? enc.encode(value)
+        }
+
+        if let raw = encode(snapshot), raw.count <= maxBytes {
             return (snapshot, raw)
         }
 
         // Pass 1: Keep first 2 sessions (and any waiting-approval session) rich; turn remaining rows lightweight.
         var candidate = snapshot
+        var pass1Changed = false
         for idx in candidate.sessions.indices where idx >= 2 && candidate.sessions[idx].status != .waitingApproval {
             if !candidate.sessions[idx].recentMessages.isEmpty
                 || candidate.sessions[idx].artifactSummary != nil
@@ -1978,20 +1989,26 @@ public enum WatchConnectivityCodec {
                 candidate.sessions[idx].artifactSummary = nil
                 candidate.sessions[idx].changes = nil
                 candidate.sessions[idx].hasHydratedDetails = false
+                pass1Changed = true
             }
         }
-        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+        if pass1Changed, let data = encode(candidate), data.count <= maxBytes {
             return (candidate, data)
         }
 
         // Pass 2: Strip details from every non-top session (keeping pendingApproval intact) and compact top session.
+        var pass2Changed = false
         for idx in candidate.sessions.indices {
             if idx == 0 {
-                candidate.sessions[idx].recentMessages = compactMessages(
+                let compacted = compactMessages(
                     candidate.sessions[idx].recentMessages,
                     maxCount: 4,
                     maxChars: 100
                 )
+                if compacted != candidate.sessions[idx].recentMessages {
+                    candidate.sessions[idx].recentMessages = compacted
+                    pass2Changed = true
+                }
             } else {
                 if !candidate.sessions[idx].recentMessages.isEmpty
                     || candidate.sessions[idx].artifactSummary != nil
@@ -2000,10 +2017,11 @@ public enum WatchConnectivityCodec {
                     candidate.sessions[idx].artifactSummary = nil
                     candidate.sessions[idx].changes = nil
                     candidate.sessions[idx].hasHydratedDetails = false
+                    pass2Changed = true
                 }
             }
         }
-        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+        if pass2Changed, let data = encode(candidate), data.count <= maxBytes {
             return (candidate, data)
         }
 
@@ -2028,33 +2046,42 @@ public enum WatchConnectivityCodec {
                     trimmed.sessions = candidate.sessions.enumerated().compactMap { idx, session in
                         (keptActive.contains(idx) || keptOther.contains(idx)) ? session : nil
                     }
-                    if let data = encodeSnapshot(trimmed), data.count <= maxBytes {
+                    if let data = encode(trimmed), data.count <= maxBytes {
                         return (trimmed, data)
                     }
                 }
                 candidate.sessions = activeIndices.map { candidate.sessions[$0] }
+                if let data = encode(candidate), data.count <= maxBytes {
+                    return (candidate, data)
+                }
             }
-        }
-        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
-            return (candidate, data)
         }
 
         // Pass 3: Strip secondary bodies from top session too so maximum lightweight list rows fit in the budget.
         if !candidate.sessions.isEmpty {
-            candidate.sessions[0].artifactSummary = nil
-            candidate.sessions[0].changes = nil
-            candidate.sessions[0].recentMessages = compactMessages(
+            let hadSecondary = candidate.sessions[0].artifactSummary != nil
+                || candidate.sessions[0].changes != nil
+                || candidate.sessions[0].hasHydratedDetails
+            let compactedTop = compactMessages(
                 candidate.sessions[0].recentMessages,
                 maxCount: 1,
                 maxChars: 60
             )
-            candidate.sessions[0].hasHydratedDetails = false
-            if let data = encodeSnapshot(candidate), data.count <= maxBytes {
-                return (candidate, data)
+            let topChanged = hadSecondary || compactedTop != candidate.sessions[0].recentMessages
+            if topChanged {
+                candidate.sessions[0].artifactSummary = nil
+                candidate.sessions[0].changes = nil
+                candidate.sessions[0].recentMessages = compactedTop
+                candidate.sessions[0].hasHydratedDetails = false
+                if let data = encode(candidate), data.count <= maxBytes {
+                    return (candidate, data)
+                }
             }
-            candidate.sessions[0].recentMessages = []
-            if let data = encodeSnapshot(candidate), data.count <= maxBytes {
-                return (candidate, data)
+            if !candidate.sessions[0].recentMessages.isEmpty {
+                candidate.sessions[0].recentMessages = []
+                if let data = encode(candidate), data.count <= maxBytes {
+                    return (candidate, data)
+                }
             }
         }
 
@@ -2067,7 +2094,7 @@ public enum WatchConnectivityCodec {
             let mid = (low + high) / 2
             var trimmed = candidate
             trimmed.sessions = Array(candidate.sessions.prefix(mid))
-            if let data = encodeSnapshot(trimmed), data.count <= maxBytes {
+            if let data = encode(trimmed), data.count <= maxBytes {
                 best = (trimmed, data)
                 low = mid + 1
             } else {
@@ -2082,7 +2109,8 @@ public enum WatchConnectivityCodec {
         _ detail: WatchSessionSnapshot,
         maxBytes: Int = maxWirePayloadBytes - 2048
     ) -> WatchSessionSnapshot {
-        if let raw = try? encoder.encode(detail), raw.count <= maxBytes {
+        let enc = makeEncoder()
+        if let raw = try? enc.encode(detail), raw.count <= maxBytes {
             return detail
         }
         var candidate = detail
@@ -2096,20 +2124,20 @@ public enum WatchConnectivityCodec {
             }
             candidate.changes = changes
         }
-        if let raw = try? encoder.encode(candidate), raw.count <= maxBytes {
+        if let raw = try? enc.encode(candidate), raw.count <= maxBytes {
             return candidate
         }
         // The Watch can ask for the messages dropped here, so shorten the page before the text.
         while candidate.recentMessages.count > 4 {
             candidate = droppingOldestMessage(from: candidate)
-            if let raw = try? encoder.encode(candidate), raw.count <= maxBytes { return candidate }
+            if let raw = try? enc.encode(candidate), raw.count <= maxBytes { return candidate }
         }
         candidate.artifactSummary = nil
         candidate.changes = nil
-        while let raw = try? encoder.encode(candidate), raw.count > maxBytes, candidate.recentMessages.count > 1 {
+        while let raw = try? enc.encode(candidate), raw.count > maxBytes, candidate.recentMessages.count > 1 {
             candidate = droppingOldestMessage(from: candidate)
         }
-        if let raw = try? encoder.encode(candidate), raw.count > maxBytes {
+        if let raw = try? enc.encode(candidate), raw.count > maxBytes {
             candidate.recentMessages = compactMessages(candidate.recentMessages, maxCount: 1, maxChars: 80)
         }
         return candidate
@@ -2118,8 +2146,9 @@ public enum WatchConnectivityCodec {
     /// Shortens the page from its oldest end only. The Watch keeps what it already has above, so
     /// nothing is lost. Returns `nil` when it still does not fit with one message left.
     static func trimmingOldestMessages(of detail: WatchSessionSnapshot, toFit maxBytes: Int) -> WatchSessionSnapshot? {
+        let enc = makeEncoder()
         var candidate = detail
-        while let raw = try? encoder.encode(candidate) {
+        while let raw = try? enc.encode(candidate) {
             if raw.count <= maxBytes { return candidate }
             guard candidate.recentMessages.count > 1 else { return nil }
             candidate = droppingOldestMessage(from: candidate)
@@ -2793,9 +2822,15 @@ public enum WatchCompanionProjector {
     /// Remaining rows travel as lightweight metadata and hydrate on demand when tapped on Watch.
     public static let defaultPreloadedDetailCount = 6
 
+    /// Upper bound on sessions projected per Watch wire snapshot.
+    /// Apple's `WCSession` 48–60 KB payload cap fits at most ~60–120 lightweight rows, so projecting
+    /// 700–1000+ historical sessions wastes main-thread CPU and forces repeated JSON compaction passes
+    /// only to discard the tail rows.
+    public static let defaultMaxWireSessions = 140
+
     public static func project(
         from store: AntigravitySessionStore,
-        maxSessions: Int? = nil,
+        maxSessions: Int? = defaultMaxWireSessions,
         preloadDetailCount: Int = defaultPreloadedDetailCount,
         queuedMessageStatuses: [WatchQueuedMessageStatus] = []
     ) -> WatchCompanionSnapshot {
@@ -2914,17 +2949,19 @@ public enum WatchCompanionProjector {
         let isAllHostsView = (selectedScope == .allHosts && concreteDevices.count > 1)
 
         // 2. Project Sessions (`W01`, `W03`, `W04`, `W05`/`W06`, `W08`)
-        // Include all visible sessions of the current host choice (bounded only if `maxSessions` is set),
-        // plus up to 4 lightweight sessions per other host so switching hosts on Watch filters immediately
-        // without waiting on a round trip.
-        let sortedVisibleSummaries = store.summaries
-            .filter { !$0.isArchived && !store.isUnsentLocalNewConversation($0.cascadeId) }
-            .sorted { lhs, rhs in
-                let lp = statusPriority(watchStatus(of: lhs))
-                let rp = statusPriority(watchStatus(of: rhs))
-                if lp != rp { return lp < rp }
-                return lhs.updatedAt > rhs.updatedAt
-            }
+        // Include up to `maxSessions` (default `defaultMaxWireSessions`) visible sessions of the current
+        // host choice, plus up to 4 lightweight sessions per other host so switching hosts on Watch
+        // filters immediately without waiting on a round trip.
+        var rankedVisible: [(summary: CascadeSummary, status: WatchSessionStatus, priority: Int)] = []
+        rankedVisible.reserveCapacity(store.summaries.count)
+        for summary in store.summaries where !summary.isArchived && !store.isUnsentLocalNewConversation(summary.cascadeId) {
+            let status = watchStatus(of: summary)
+            rankedVisible.append((summary, status, statusPriority(status)))
+        }
+        rankedVisible.sort { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+            return lhs.summary.updatedAt > rhs.summary.updatedAt
+        }
 
         func resolvedHostId(for summary: CascadeSummary) -> String {
             if summary.isCloud { return "cloud" }
@@ -2938,44 +2975,62 @@ public enum WatchCompanionProjector {
             return activeDevice.kind == .allHosts ? (concreteDevices.first?.id ?? activeDevice.id) : activeDevice.id
         }
 
-        let primaryFiltered = sortedVisibleSummaries.filter { store.summaryMatchesHostScope($0) }
-        let primarySummaries: [CascadeSummary] = {
-            if let maxSessions {
-                return Array(primaryFiltered.prefix(max(0, maxSessions)))
-            }
-            return primaryFiltered
-        }()
-
-        var selectedEntries: [(summary: CascadeSummary, isPrimary: Bool)] = []
+        let primaryCap = maxSessions.map { max(0, $0) }
+        var selectedEntries: [(summary: CascadeSummary, status: WatchSessionStatus, isPrimary: Bool)] = []
+        selectedEntries.reserveCapacity(min(rankedVisible.count, (primaryCap ?? rankedVisible.count) + concreteDevices.count * 4))
         var seenCascadeIds: Set<String> = []
-        for summary in primarySummaries where seenCascadeIds.insert(summary.cascadeId).inserted {
-            selectedEntries.append((summary, true))
+        seenCascadeIds.reserveCapacity(selectedEntries.capacity)
+        var primaryCount = 0
+        for item in rankedVisible {
+            if let primaryCap, primaryCount >= primaryCap { break }
+            guard store.summaryMatchesHostScope(item.summary) else { continue }
+            guard seenCascadeIds.insert(item.summary.cascadeId).inserted else { continue }
+            selectedEntries.append((item.summary, item.status, true))
+            primaryCount += 1
         }
 
         let perOtherHostLimit = 4
         if !isAllHostsView && maxSessions != 0 {
-            var otherHostCounts: [String: Int] = [:]
-            for summary in sortedVisibleSummaries {
-                guard !seenCascadeIds.contains(summary.cascadeId) else { continue }
-                let hostKey = resolvedHostId(for: summary)
-                if hostKey == activeDevice.id {
-                    continue
+            let maxOtherHosts = max(0, concreteDevices.count - 1)
+            if maxOtherHosts > 0 {
+                var otherHostCounts: [String: Int] = [:]
+                var saturatedHosts = 0
+                for item in rankedVisible {
+                    guard !seenCascadeIds.contains(item.summary.cascadeId) else { continue }
+                    let hostKey = resolvedHostId(for: item.summary)
+                    if hostKey == activeDevice.id {
+                        continue
+                    }
+                    let count = otherHostCounts[hostKey, default: 0]
+                    guard count < perOtherHostLimit else { continue }
+                    let nextCount = count + 1
+                    otherHostCounts[hostKey] = nextCount
+                    if nextCount == perOtherHostLimit {
+                        saturatedHosts += 1
+                    }
+                    seenCascadeIds.insert(item.summary.cascadeId)
+                    selectedEntries.append((item.summary, item.status, false))
+                    if saturatedHosts >= maxOtherHosts {
+                        break
+                    }
                 }
-                let count = otherHostCounts[hostKey, default: 0]
-                guard count < perOtherHostLimit else { continue }
-                otherHostCounts[hostKey] = count + 1
-                seenCascadeIds.insert(summary.cascadeId)
-                selectedEntries.append((summary, false))
             }
         }
 
         var firstPendingApproval: WatchPendingApproval?
         var projectedSessions: [WatchSessionSnapshot] = []
+        projectedSessions.reserveCapacity(selectedEntries.count)
         let cloudDeviceOnline = concreteDevices.first(where: { $0.kind == .cloud })?.isOnline ?? false
+        let queuedMessageCascadeIds: Set<String> = store.queuedMessages.isEmpty
+            ? []
+            : Set(store.queuedMessages.map(\.cascadeId))
+        let queuedStatusCascadeIds: Set<String> = queuedMessageStatuses.isEmpty
+            ? []
+            : Set(queuedMessageStatuses.compactMap(\.cascadeId))
 
         for (index, entry) in selectedEntries.enumerated() {
             let summary = entry.summary
-            let status = watchStatus(of: summary)
+            let status = entry.status
             let isPrioritySession = preloadDetailCount > 0 && entry.isPrimary && (
                 (index < preloadDetailCount)
                     || status == .waitingApproval
@@ -2983,8 +3038,8 @@ public enum WatchCompanionProjector {
                     || summary.cascadeId == store.activeCascadeId
                     || store.lastFailedSendByCascadeId[summary.cascadeId] != nil
                     || store.retryingOutboxByCascadeId[summary.cascadeId] != nil
-                    || store.queuedMessages.contains(where: { $0.cascadeId == summary.cascadeId })
-                    || queuedMessageStatuses.contains(where: { $0.cascadeId == summary.cascadeId })
+                    || queuedMessageCascadeIds.contains(summary.cascadeId)
+                    || queuedStatusCascadeIds.contains(summary.cascadeId)
             )
 
             let session = makeSessionSnapshot(
@@ -3198,7 +3253,7 @@ public enum WatchCompanionProjector {
             updatedAt: PocketIonTime.isKnown(summary.updatedAt) ? summary.updatedAt : nil,
             need: waiting?.need,
             question: waiting?.question,
-            plan: status == .running ? WatchPlanProgress.ofLastTurn(in: store.stepsByCascadeId[summary.cascadeId] ?? []) : nil
+            plan: status == .running ? WatchPlanProgress.ofLastTurn(in: steps) : nil
         )
     }
 
