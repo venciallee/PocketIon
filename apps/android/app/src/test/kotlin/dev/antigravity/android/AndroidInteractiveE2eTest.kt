@@ -1217,7 +1217,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-scan-new-qr").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertIsDisplayed()
-            .assertTextContains("Ver 2.33.1", substring = true)
+            .assertTextContains("Online", substring = true)
+        assertEquals(0, composeRule.onAllNodesWithText("Ver 2.33.1", substring = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         composeRule.onNodeWithTag("row-settings-appearance").performClick()
@@ -1233,9 +1234,10 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("language-option-zh_hans").performClick()
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
 
-        // Verify localized version badge inside Hosts & Diagnostics subpage
+        // Verify localized online status without version badge inside Hosts & Diagnostics subpage
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
-        composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertTextContains("版本 2.33.1", substring = true)
+        composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertTextContains("在线", substring = true)
+        assertEquals(0, composeRule.onAllNodesWithText("版本 2.33.1", substring = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         // Open Notifications & Live Progress subpage — verify no duplicate Mid-turn messages section
@@ -13436,6 +13438,11 @@ class AndroidInteractiveE2eTest {
                 .getUnclippedBoundsInRoot()
             composeRule.onNodeWithTag("host-switcher-pill").performClick()
             composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("host-option-$macUuid")
+                .assertIsDisplayed()
+                .assertTextContains("Online", substring = true)
+            assertEquals(0, composeRule.onAllNodesWithText("2.39.0", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
 
             val initialMenuBounds = composeRule.onNodeWithTag("host-option-all")
                 .assertIsDisplayed()

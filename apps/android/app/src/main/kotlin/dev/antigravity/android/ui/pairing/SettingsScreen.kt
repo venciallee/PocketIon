@@ -1134,13 +1134,12 @@ fun SettingsAndCustomizationsScreen(
                                                 val isDeleting = host.instanceId in connectionState.deletingHostIds
                                                 val canRemove = !entry.isOnline && isGone && connectionState.canRemoveOfflineHost(host.instanceId)
                                                 val isSelected = selectedHostId == host.instanceId
-                                                val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
                                                 val subtitle = if (isDeleting) {
                                                     tr("Removing…", "正在移除…")
                                                 } else if (hostOnline && statusWord != null) {
                                                     statusWord
                                                 } else if (hostOnline) {
-                                                    listOfNotNull(UeWords.online(lang), versionBadge).joinToString(" · ")
+                                                    UeWords.online(lang)
                                                 } else {
                                                     UeWords.offlineConnect(lang)
                                                 }
