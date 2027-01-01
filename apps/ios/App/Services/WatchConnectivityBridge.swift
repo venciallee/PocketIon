@@ -79,6 +79,8 @@ public final class WatchConnectivityBridge: NSObject {
 
     /// Recordings from the Watch, each acted on once.
     private nonisolated static let voiceInbox = WatchVoiceInbox()
+    /// Thread-safe bridge & Watch-side performance/battery telemetry aggregator.
+    public nonisolated static let telemetry = WatchBridgeTelemetryRecorder()
 
     private override init() {
         super.init()
@@ -96,6 +98,33 @@ public final class WatchConnectivityBridge: NSObject {
             guard let self, let store else { return }
             self.sync(with: store, immediate: immediate)
         }
+        store.watchDiagnosticsLinesProvider = { [weak self] in
+            self?.formatWatchDiagnosticsLines() ?? []
+        }
+    }
+
+    /// Formats paired Watch bridge & Watch-side perf/battery telemetry for `connectionDiagnosticsReport()`.
+    public func formatWatchDiagnosticsLines(now: Date = Date()) -> [String] {
+        #if canImport(WatchConnectivity) && os(iOS)
+        let isSupported = WCSession.isSupported()
+        let session = isSupported ? WCSession.default : nil
+        let isPaired = session?.isPaired ?? false
+        let isInstalled = session?.isWatchAppInstalled ?? false
+        let isReachable = (session?.activationState == .activated) ? (session?.isReachable ?? false) : cachedSessionReachable
+        return Self.telemetry.formatDiagnosticLines(
+            isPaired: isPaired,
+            isWatchAppInstalled: isInstalled,
+            isReachable: isReachable,
+            now: now
+        )
+        #else
+        return Self.telemetry.formatDiagnosticLines(
+            isPaired: false,
+            isWatchAppInstalled: false,
+            isReachable: cachedSessionReachable,
+            now: now
+        )
+        #endif
     }
 
     /// Registers `WCSession.default.delegate` and starts asynchronous activation at app startup
@@ -339,7 +368,14 @@ public final class WatchConnectivityBridge: NSObject {
         _ snapshot: WatchCompanionSnapshot
     ) async -> (snapshot: WatchCompanionSnapshot, data: Data)? {
         await Task.detached(priority: .userInitiated) {
-            WatchConnectivityCodec.compactSnapshotForWire(snapshot)
+            let start = ContinuousClock.now
+            let packed = WatchConnectivityCodec.compactSnapshotForWire(snapshot)
+            if let packed {
+                let elapsed = start.duration(to: .now)
+                let compactMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                WatchConnectivityBridge.telemetry.recordWireCompact(byteCount: packed.data.count, durationMs: compactMs)
+            }
+            return packed
         }.value
     }
 
@@ -473,23 +509,32 @@ public final class WatchConnectivityBridge: NSObject {
 
     private nonisolated static func executeWirePushOffMain(_ job: PendingWireSnapshotPush) {
         guard WCSession.isSupported() else { return }
+        let pushSignpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchBridgeWirePush)
+        defer { WatchPerfSignpost.end(WatchPerfSignpost.watchBridgeWirePush, pushSignpost) }
         let session = WCSession.default
         let data: Data
         if let preencoded = job.preencodedData {
             data = preencoded
-        } else if let packed = WatchConnectivityCodec.compactSnapshotForWire(job.snapshot) {
-            data = packed.data
         } else {
-            return
+            let compactStart = ContinuousClock.now
+            guard let packed = WatchConnectivityCodec.compactSnapshotForWire(job.snapshot) else {
+                return
+            }
+            let elapsed = compactStart.duration(to: .now)
+            let compactMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+            Self.telemetry.recordWireCompact(byteCount: packed.data.count, durationMs: compactMs)
+            data = packed.data
         }
 
         if job.shouldSendLiveMessage {
+            Self.telemetry.recordLivePushSent()
             let byteCount = data.count
             let snapshot = job.snapshot
             session.sendMessageNonisolated(
                 [WatchConnectivityCodec.snapshotKey: data],
                 replyHandler: nil
             ) { error in
+                Self.telemetry.recordLivePushFailed()
                 #if canImport(os)
                 Self.logger.error("sendMessage snapshot failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
                 #endif
@@ -509,12 +554,14 @@ public final class WatchConnectivityBridge: NSObject {
         if job.shouldUpdateApplicationContext {
             do {
                 try session.updateApplicationContext([WatchConnectivityCodec.snapshotKey: data])
+                Self.telemetry.recordContextPush(succeeded: true)
                 let dispatchedAt = Date()
                 Task { @MainActor in
                     let bridge = WatchConnectivityBridge.shared
                     bridge.lastContextPushDispatchedAt = dispatchedAt
                 }
             } catch {
+                Self.telemetry.recordContextPush(succeeded: false)
                 let byteCount = data.count
                 #if canImport(os)
                 Self.logger.error("updateApplicationContext failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
@@ -550,6 +597,7 @@ public final class WatchConnectivityBridge: NSObject {
         replyWillDeliverSnapshot: Bool = false,
         now: Date = Date()
     ) async -> WatchCommandAck {
+        Self.telemetry.recordCommandReceived(watchTelemetry: command.watchTelemetry)
         #if canImport(UIKit) && os(iOS)
         LaunchMotion.appWorks()
         let bgTaskBox = BackgroundTaskBox()
@@ -1239,13 +1287,20 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         let command = WatchConnectivityCodec.decodeCommandPayload(message)
         if let command {
             let replyBox = WatchReplyHandlerBox(replyHandler)
-            Task { @MainActor in
+            Task.detached(priority: .userInitiated) {
                 let ack = await WatchConnectivityBridge.shared.handleIncomingCommandAsync(
                     command,
                     deliveredViaQueuedTransfer: false,
                     replyWillDeliverSnapshot: true
                 )
-                replyBox.send(WatchConnectivityCodec.encodeCommandAckPayload(ack))
+                let encodeStart = ContinuousClock.now
+                let token = WatchPerfSignpost.begin(WatchPerfSignpost.watchBridgeReplyEncode)
+                let payload = WatchConnectivityCodec.encodeCommandAckPayload(ack)
+                WatchPerfSignpost.end(WatchPerfSignpost.watchBridgeReplyEncode, token)
+                let elapsed = encodeStart.duration(to: .now)
+                let encodeMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                Self.telemetry.recordReplyEncoded(durationMs: encodeMs)
+                replyBox.send(payload)
             }
         } else {
             replyHandler(WatchConnectivityCodec.encodeCommandAckPayload(WatchCommandAck(accepted: false, reason: "Invalid command")))
@@ -1300,6 +1355,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         hear: @escaping WatchVoiceInbox.Hear,
         deliver: @Sendable (WatchVoiceTranscriptResponse) -> Void
     ) async {
+        Self.telemetry.recordVoiceTranscription()
         await LaunchMotion.appWorks()
         #if canImport(UIKit) && os(iOS)
         let box = BackgroundTaskBox()

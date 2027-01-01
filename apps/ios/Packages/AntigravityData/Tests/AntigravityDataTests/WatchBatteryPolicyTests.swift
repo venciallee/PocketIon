@@ -592,4 +592,200 @@ import Testing
         #expect(!timing.shouldFinish(at: 104, maxSilence: 1.85, maxDuration: 10))
         #expect(timing.shouldFinish(at: 105, maxSilence: 1.85, maxDuration: 10))
     }
+
+    // MARK: - Low-power / thermal adaptive polling & Watch telemetry
+
+    @Test("Low Power Mode and thermal throttling stretch Watch polling intervals while staying below reachability grace")
+    func lowPowerAndThermalPollingIntervals() {
+        #expect(WatchForegroundPolling.runningChat.effectiveInterval() == 4)
+        #expect(WatchForegroundPolling.active.effectiveInterval() == 8)
+        #expect(WatchForegroundPolling.idle.effectiveInterval() == 30)
+
+        #expect(WatchForegroundPolling.runningChat.effectiveInterval(isLowPowerMode: true) == 8)
+        #expect(WatchForegroundPolling.active.effectiveInterval(isLowPowerMode: true) == 16)
+        #expect(WatchForegroundPolling.idle.effectiveInterval(isLowPowerMode: true) == 38)
+        #expect(
+            WatchForegroundPolling.idle.effectiveInterval(isLowPowerMode: true)
+                < WatchSyncDeliveryPolicy.liveContactReachabilityGraceInterval,
+            "Low-power idle polling must stay strictly below live-contact reachability grace"
+        )
+
+        #expect(WatchForegroundPolling.runningChat.effectiveInterval(isThermalThrottled: true) == 8)
+        #expect(!WatchForegroundPolling.runningChat.isDue(
+            lastRequestAt: now.addingTimeInterval(-5),
+            lastSnapshotAt: .distantPast,
+            now: now,
+            isLowPowerMode: true
+        ))
+        #expect(WatchForegroundPolling.runningChat.isDue(
+            lastRequestAt: now.addingTimeInterval(-8),
+            lastSnapshotAt: .distantPast,
+            now: now,
+            isLowPowerMode: true
+        ))
+    }
+
+    @Test("WatchContextDecodeDeduplicator skips redundant JSON decodes when raw applicationContext bytes are unchanged")
+    func deduplicatesUnchangedApplicationContextBytes() throws {
+        let deduplicator = WatchContextDecodeDeduplicator()
+        let firstPayload = try #require(WatchConnectivityCodec.encodeSnapshotPayload(base))
+
+        if case .decoded(let decoded, let bytes, _) = deduplicator.decodeIfChanged(firstPayload) {
+            #expect(decoded.contentEquals(base))
+            #expect(bytes > 0)
+        } else {
+            Issue.record("Expected initial applicationContext payload to decode")
+        }
+
+        if case .unchanged = deduplicator.decodeIfChanged(firstPayload) {
+            // Expected fast-path skip
+        } else {
+            Issue.record("Expected identical raw applicationContext bytes to skip JSON decoding")
+        }
+
+        let updated = changed { $0.generatedAt = now.addingTimeInterval(60) }
+        let updatedPayload = try #require(WatchConnectivityCodec.encodeSnapshotPayload(updated))
+        if case .decoded(let decoded, _, _) = deduplicator.decodeIfChanged(updatedPayload) {
+            #expect(decoded.generatedAt == updated.generatedAt)
+        } else {
+            Issue.record("Expected modified applicationContext payload to decode")
+        }
+
+        deduplicator.reset()
+        if case .decoded = deduplicator.decodeIfChanged(updatedPayload) {
+            // Expected decode after explicit reset
+        } else {
+            Issue.record("Expected decode after reset")
+        }
+    }
+
+    @Test("WatchTelemetryRecorder computes unplugged battery drain, throttles piggyback snapshots, and tracks RTTs")
+    func watchTelemetryRecorderMetricsAndBatteryDrain() throws {
+        let recorder = WatchTelemetryRecorder(startedAt: now)
+        recorder.recordPowerSample(
+            WatchPowerSample(batteryLevelPercent: 90, batteryState: "unplugged", isLowPowerMode: false, thermalState: "nominal"),
+            now: now
+        )
+        // Too short (< 5 min): drain rate remains nil.
+        recorder.recordPowerSample(
+            WatchPowerSample(batteryLevelPercent: 89, batteryState: "unplugged", isLowPowerMode: false, thermalState: "nominal"),
+            now: now.addingTimeInterval(120)
+        )
+        #expect(recorder.snapshot(now: now.addingTimeInterval(120)).batteryDrainPercentPerHour == nil)
+
+        // 15 minutes later, 1% drop => 4.0%/h.
+        let t15m = now.addingTimeInterval(900)
+        recorder.recordPowerSample(
+            WatchPowerSample(batteryLevelPercent: 89, batteryState: "unplugged", isLowPowerMode: true, thermalState: "fair"),
+            now: t15m
+        )
+        recorder.recordRefreshDispatched(isUnreachableProbe: true)
+        recorder.recordRefreshCompleted(rttMs: 120)
+        recorder.recordRefreshDispatched(isUnreachableProbe: false)
+        recorder.recordRefreshCompleted(rttMs: 240)
+        recorder.recordCommandSent()
+        recorder.recordCommandCompleted(rttMs: 95)
+        recorder.recordCommandFailed()
+        recorder.recordUserInfoFallback()
+        recorder.recordVoiceSent(asFile: false)
+        recorder.recordVoiceSent(asFile: true)
+        recorder.recordBackgroundWake()
+        recorder.recordComplicationReload()
+        recorder.recordContextDecode(byteCount: 4096, durationMs: 3)
+        recorder.recordContextDecodeSkipped()
+        recorder.recordContextDecodeSkipped()
+
+        let piggybacked = try #require(recorder.takePiggybackSnapshotIfDue(minInterval: 30, now: t15m))
+        #expect(piggybacked.batteryLevelPercent == 89)
+        #expect(piggybacked.batteryState == "unplugged")
+        #expect(piggybacked.isLowPowerMode == true)
+        #expect(piggybacked.thermalState == "fair")
+        let drain = try #require(piggybacked.batteryDrainPercentPerHour)
+        #expect(abs(drain - 4.0) < 0.01)
+        #expect(piggybacked.foregroundRefreshSentCount == 2)
+        #expect(piggybacked.unreachableProbeCount == 1)
+        #expect(piggybacked.avgRefreshRttMs == 180)
+        #expect(piggybacked.maxRefreshRttMs == 240)
+        #expect(piggybacked.lastCommandRttMs == 95)
+        #expect(piggybacked.contextDecodeCount == 1)
+        #expect(piggybacked.contextDecodeSkippedCount == 2)
+        #expect(piggybacked.backgroundWakeCount == 1)
+        #expect(piggybacked.complicationReloadCount == 1)
+        #expect(piggybacked.voiceMessageSentCount == 1)
+        #expect(piggybacked.voiceFileSentCount == 1)
+
+        // Throttled within 30s window.
+        #expect(recorder.takePiggybackSnapshotIfDue(minInterval: 30, now: t15m.addingTimeInterval(15)) == nil)
+        #expect(recorder.takePiggybackSnapshotIfDue(minInterval: 30, now: t15m.addingTimeInterval(31)) != nil)
+
+        // Charging resets unplugged drain estimate.
+        recorder.recordPowerSample(
+            WatchPowerSample(batteryLevelPercent: 92, batteryState: "charging", isLowPowerMode: false, thermalState: "nominal"),
+            now: t15m.addingTimeInterval(60)
+        )
+        #expect(recorder.snapshot(now: t15m.addingTimeInterval(60)).batteryDrainPercentPerHour == nil)
+
+        // WatchRemoteCommand round-trip with piggybacked telemetry stays wire-compatible.
+        let command = WatchRemoteCommand(kind: .requestRefresh, watchTelemetry: piggybacked, createdAt: t15m)
+        let encoded = try #require(WatchConnectivityCodec.encodeCommand(command))
+        let decoded = try #require(WatchConnectivityCodec.decodeCommand(from: encoded))
+        #expect(decoded.watchTelemetry == piggybacked)
+    }
+
+    @Test("WatchBridgeTelemetryRecorder formats paired bridge & Watch telemetry into AntigravitySessionStore diagnostics")
+    @MainActor
+    func bridgeTelemetryFormatsIntoDiagnosticsReport() {
+        let bridgeTelemetry = WatchBridgeTelemetryRecorder()
+        #expect(bridgeTelemetry.formatDiagnosticLines(isPaired: false, isWatchAppInstalled: false, isReachable: false).isEmpty)
+
+        bridgeTelemetry.recordWireCompact(byteCount: 8192, durationMs: 2)
+        bridgeTelemetry.recordLivePushSent()
+        bridgeTelemetry.recordContextPush(succeeded: true)
+        bridgeTelemetry.recordReplyEncoded(durationMs: 4)
+        bridgeTelemetry.recordVoiceTranscription()
+        let watchSnap = WatchTelemetrySnapshot(
+            batteryLevelPercent: 78,
+            batteryState: "unplugged",
+            batteryDrainPercentPerHour: 3.2,
+            isLowPowerMode: false,
+            thermalState: "nominal",
+            foregroundRefreshSentCount: 10,
+            unreachableProbeCount: 1,
+            backgroundWakeCount: 2,
+            complicationReloadCount: 1,
+            contextDecodeCount: 2,
+            contextDecodeSkippedCount: 19,
+            commandSentCount: 4,
+            commandFailedCount: 0,
+            userInfoFallbackCount: 0,
+            voiceMessageSentCount: 1,
+            voiceFileSentCount: 0,
+            lastRefreshRttMs: 140,
+            avgRefreshRttMs: 155,
+            maxRefreshRttMs: 210,
+            lastCommandRttMs: 90,
+            maxCommandRttMs: 110,
+            lastSnapshotBytes: 8192,
+            maxSnapshotDecodeMs: 3,
+            capturedAt: now.addingTimeInterval(-12),
+            uptimeSeconds: 600
+        )
+        bridgeTelemetry.recordCommandReceived(watchTelemetry: watchSnap)
+
+        let store = AntigravitySessionStore()
+        store.watchDiagnosticsLinesProvider = {
+            bridgeTelemetry.formatDiagnosticLines(
+                isPaired: true,
+                isWatchAppInstalled: true,
+                isReachable: true,
+                now: self.now
+            )
+        }
+        let report = store.connectionDiagnosticsReport()
+        #expect(report.contains("Apple Watch Bridge: paired=true installed=true reachable=true"))
+        #expect(report.contains("wireB(last=8192,max=8192)"))
+        #expect(report.contains("replyEncMs(last=4,max=4)"))
+        #expect(report.contains("Apple Watch Telemetry (age=12s, up=600s): batt=78%(unplugged,drain=3.2%/h)"))
+        #expect(report.contains("ctxDec(run=2,skip=19)"))
+    }
 }

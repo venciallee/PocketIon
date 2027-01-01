@@ -37,10 +37,34 @@ public enum WatchForegroundPolling: Equatable, Sendable {
         }
     }
 
-    public func isDue(lastRequestAt: Date, lastSnapshotAt: Date, now: Date) -> Bool {
+    /// Stretches polling cadence under watchOS Low Power Mode or serious/critical thermal states
+    /// while keeping idle cadence strictly below `WatchSyncDeliveryPolicy.liveContactReachabilityGraceInterval` (45s).
+    public func effectiveInterval(
+        isLowPowerMode: Bool = false,
+        isThermalThrottled: Bool = false
+    ) -> TimeInterval {
+        guard isLowPowerMode || isThermalThrottled else { return interval }
+        switch self {
+        case .runningChat: return 8
+        case .active: return 16
+        case .idle: return 38
+        }
+    }
+
+    public func isDue(
+        lastRequestAt: Date,
+        lastSnapshotAt: Date,
+        now: Date,
+        isLowPowerMode: Bool = false,
+        isThermalThrottled: Bool = false
+    ) -> Bool {
         let lastNews = self == .runningChat ? lastRequestAt : max(lastRequestAt, lastSnapshotAt)
         let elapsed = now.timeIntervalSince(lastNews)
+        let dueInterval = effectiveInterval(
+            isLowPowerMode: isLowPowerMode,
+            isThermalThrottled: isThermalThrottled
+        )
         // A clock that was set back must not stop the requests.
-        return elapsed < 0 || elapsed >= interval
+        return elapsed < 0 || elapsed >= dueInterval
     }
 }

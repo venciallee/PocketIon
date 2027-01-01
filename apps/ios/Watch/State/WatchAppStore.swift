@@ -10,6 +10,9 @@ import WatchConnectivity
 #if canImport(WidgetKit) && os(watchOS)
 import WidgetKit
 #endif
+#if canImport(WatchKit) && os(watchOS)
+import WatchKit
+#endif
 
 /// Navigation routes pushed onto `NavigationStack` inside `PocketIonWatch`.
 public enum WatchNavigationDestination: Hashable, Sendable {
@@ -26,8 +29,20 @@ public enum WatchNavigationDestination: Hashable, Sendable {
 @MainActor
 @Observable
 public final class WatchAppStore {
-    public static let cachedSnapshotDefaultsKey = "pocketion.watch.cached_snapshot.v1"
-    public static let queuedMessagesDefaultsKey = "pocketion.watch.queued_messages.v1"
+    public nonisolated static let cachedSnapshotDefaultsKey = "pocketion.watch.cached_snapshot.v1"
+    public nonisolated static let queuedMessagesDefaultsKey = "pocketion.watch.queued_messages.v1"
+
+    /// Dedicated off-main serial queue for `WatchConnectivity` encoding, XPC send/transfer calls,
+    /// and received-context deduplication so UI interactions never block on JSON or WCSession IPC.
+    nonisolated static let transportQueue = DispatchQueue(
+        label: "com.pocketion.watch.transport",
+        qos: .userInitiated
+    )
+
+    /// Thread-safe Watch runtime performance & battery telemetry recorder.
+    public nonisolated let telemetry = WatchTelemetryRecorder()
+    /// Deduplicates `WCSession.receivedApplicationContext` raw bytes so unchanged ticks skip JSON decode.
+    nonisolated let contextDeduplicator = WatchContextDecodeDeduplicator()
 
     #if canImport(os)
     fileprivate nonisolated static let logger = Logger(
@@ -128,6 +143,16 @@ public final class WatchAppStore {
     private var refreshRetryTask: Task<Void, Never>?
     private var foregroundRefreshTask: Task<Void, Never>?
     private var snapshotPersistTask: Task<Void, Never>?
+    @ObservationIgnored private let queuedMessagesWriter = LatestWinsAsyncWriter<[WatchLocalQueuedMessage]>(
+        label: "com.pocketion.watch.queued-messages",
+        qos: .utility
+    ) { messages, _ in
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(messages) {
+            UserDefaults.standard.set(data, forKey: WatchAppStore.queuedMessagesDefaultsKey)
+        }
+    }
     private(set) var isSceneActive: Bool = false
     private var lastAutoRefreshAt: Date = .distantPast
     public private(set) var lastSnapshotAppliedAt: Date = .distantPast
@@ -204,6 +229,10 @@ public final class WatchAppStore {
                 self.hostControlState.syncHostState(hostKey: self.homeHostKey, isLinkBroken: true)
             }
         } else {
+            #if canImport(WatchKit) && os(watchOS)
+            WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+            #endif
+            telemetry.recordPowerSample(sampleWatchPowerState())
             sweepExpiredQueuedMessages()
             scheduleQueueExpiryCheckIfNeeded()
             activateWatchConnectivity()
@@ -213,6 +242,37 @@ public final class WatchAppStore {
            let url = URL(string: deepLinkStr) {
             handleDeepLinkURL(url)
         }
+    }
+
+    func sampleWatchPowerState() -> WatchPowerSample {
+        let processInfo = ProcessInfo.processInfo
+        let isLowPower = processInfo.isLowPowerModeEnabled
+        let thermal = WatchPowerSample.thermalStateLabel(processInfo.thermalState)
+        #if canImport(WatchKit) && os(watchOS)
+        let device = WKInterfaceDevice.current()
+        let rawLevel = device.batteryLevel
+        let pct = rawLevel >= 0 ? Int((rawLevel * 100.0).rounded()) : nil
+        let stateLabel: String = switch device.batteryState {
+        case .unplugged: "unplugged"
+        case .charging: "charging"
+        case .full: "full"
+        case .unknown: "unknown"
+        @unknown default: "unknown"
+        }
+        return WatchPowerSample(
+            batteryLevelPercent: pct,
+            batteryState: stateLabel,
+            isLowPowerMode: isLowPower,
+            thermalState: thermal
+        )
+        #else
+        return WatchPowerSample(
+            batteryLevelPercent: nil,
+            batteryState: "unknown",
+            isLowPowerMode: isLowPower,
+            thermalState: thermal
+        )
+        #endif
     }
 
     // MARK: - Launch Verification Detection (`--watch-verify` / `POCKETION_WATCH_VERIFY`)
@@ -1037,23 +1097,72 @@ public final class WatchAppStore {
         reloadStatusComplication()
     }
 
+    #if canImport(WatchConnectivity) && os(watchOS)
+    private nonisolated static func decodeReceivedApplicationContextOffMain(
+        deduplicator: WatchContextDecodeDeduplicator,
+        telemetry: WatchTelemetryRecorder
+    ) -> WatchCompanionSnapshot? {
+        guard WCSession.isSupported() else { return nil }
+        let session = WCSession.default
+        guard session.activationState == .activated else { return nil }
+        switch deduplicator.decodeIfChanged(session.receivedApplicationContext) {
+        case .empty:
+            return nil
+        case .unchanged:
+            telemetry.recordContextDecodeSkipped()
+            return nil
+        case .decoded(let decoded, let byteCount, let decodeMs):
+            telemetry.recordContextDecode(byteCount: byteCount, durationMs: decodeMs)
+            return decoded
+        }
+    }
+
+    private func scheduleReceivedContextCheckOffMain() {
+        let deduplicator = self.contextDeduplicator
+        let telemetry = self.telemetry
+        Self.transportQueue.async { [weak self] in
+            guard let existing = Self.decodeReceivedApplicationContextOffMain(
+                deduplicator: deduplicator,
+                telemetry: telemetry
+            ) else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !self.hasSyncedFromPhone || existing.generatedAt > self.snapshot.generatedAt || !existing.contentEquals(self.snapshot) {
+                    self.applyReceivedSnapshot(existing)
+                }
+            }
+        }
+    }
+    #endif
+
     /// watchOS woke the app to hand over what iPhone sent, and may suspend it as soon as this returns.
     /// Waits until everything has arrived and is saved, so the watch face shows it.
     public func finishBackgroundDelivery() async {
         guard !isVerificationMode else { return }
+        telemetry.recordBackgroundWake()
         #if canImport(WatchConnectivity) && os(watchOS)
-        let session = WCSession.default
-        let deadline = ContinuousClock.now + Self.longestBackgroundDelivery
-        while session.activationState != .activated || session.hasContentPending, ContinuousClock.now < deadline {
-            guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { break }
-        }
-        if let latest = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext),
-           !hasSyncedFromPhone || latest.generatedAt > snapshot.generatedAt {
+        let deduplicator = self.contextDeduplicator
+        let telemetry = self.telemetry
+        let longestWait = Self.longestBackgroundDelivery
+        let latest: WatchCompanionSnapshot? = await Task.detached(priority: .utility) {
+            guard WCSession.isSupported() else { return nil }
+            let session = WCSession.default
+            let deadline = ContinuousClock.now + longestWait
+            while session.activationState != .activated || session.hasContentPending, ContinuousClock.now < deadline {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { break }
+            }
+            return Self.decodeReceivedApplicationContextOffMain(
+                deduplicator: deduplicator,
+                telemetry: telemetry
+            )
+        }.value
+        if let latest, !hasSyncedFromPhone || latest.generatedAt > snapshot.generatedAt {
             applyReceivedSnapshot(latest)
         }
         #endif
         if !isSceneActive { finishWaitingComplicationReload() }
         await snapshotPersistTask?.value
+        await queuedMessagesWriter.drainAll()
     }
 
     /// Re-checks `WCSession` state and cached applicationContext whenever the Watch app becomes active
@@ -1062,6 +1171,7 @@ public final class WatchAppStore {
     public func handleWatchSceneDidBecomeActive() {
         guard !isVerificationMode else { return }
         isSceneActive = true
+        telemetry.recordPowerSample(sampleWatchPowerState())
         startWaitingVoice()
         markOpenConversationRead()
         startForegroundRefreshLoopIfNeeded()
@@ -1096,11 +1206,7 @@ public final class WatchAppStore {
             needsUnlockAfterReboot: session.iOSDeviceNeedsUnlockAfterRebootForReachability,
             expectingProbe: shouldAutoRefresh && !session.isReachable
         )
-        if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext) {
-            if !hasSyncedFromPhone || existing.generatedAt > snapshot.generatedAt || !existing.contentEquals(snapshot) {
-                applyReceivedSnapshot(existing)
-            }
-        }
+        scheduleReceivedContextCheckOffMain()
         if shouldAutoRefresh {
             lastAutoRefreshAt = Date()
             requestRefreshFromPhone(
@@ -1119,93 +1225,123 @@ public final class WatchAppStore {
             foregroundRefreshTask = nil
             return
         }
-        foregroundRefreshTask = Task { @MainActor [weak self] in
+        let deduplicator = self.contextDeduplicator
+        let telemetry = self.telemetry
+        // Run the polling/heartbeat timer, WCSession status check, and receivedApplicationContext
+        // deduplication/decoding off the main thread; hop to MainActor only for minimal state mutations.
+        foregroundRefreshTask = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
-                guard let self, self.isSceneActive, !self.isVerificationMode else { break }
                 try? await Task.sleep(for: .seconds(WatchForegroundPolling.tick))
-                guard !Task.isCancelled, self.isSceneActive, !self.isVerificationMode else { break }
+                guard !Task.isCancelled else { break }
+
+                let sampledFlags: (reachable: Bool, companionInstalled: Bool, needsUnlock: Bool)?
+                let decodedContext: WatchCompanionSnapshot?
                 #if canImport(WatchConnectivity) && os(watchOS)
-                var sessionReachable = self.isPhoneReachable
-                if WCSession.isSupported() {
+                if WCSession.isSupported(), WCSession.default.activationState == .activated {
                     let session = WCSession.default
-                    if session.activationState == .activated {
-                        let reachable = session.isReachable
-                        sessionReachable = reachable
-                        let companionInstalled = session.isCompanionAppInstalled
-                        let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
+                    sampledFlags = (
+                        reachable: session.isReachable,
+                        companionInstalled: session.isCompanionAppInstalled,
+                        needsUnlock: session.iOSDeviceNeedsUnlockAfterRebootForReachability
+                    )
+                    decodedContext = Self.decodeReceivedApplicationContextOffMain(
+                        deduplicator: deduplicator,
+                        telemetry: telemetry
+                    )
+                } else {
+                    sampledFlags = nil
+                    decodedContext = nil
+                }
+                #else
+                sampledFlags = nil
+                decodedContext = nil
+                #endif
+
+                let shouldContinue = await MainActor.run { [weak self] () -> Bool in
+                    guard let self, self.isSceneActive, !self.isVerificationMode else { return false }
+                    let powerSample = self.sampleWatchPowerState()
+                    telemetry.recordPowerSample(powerSample)
+
+                    var sessionReachable = self.isPhoneReachable
+                    if let flags = sampledFlags {
+                        sessionReachable = flags.reachable
                         let effectiveReachable = WatchSyncDeliveryPolicy.resolveEffectivePhoneReachable(
-                            sessionReachable: reachable,
-                            isCompanionAppInstalled: companionInstalled,
-                            needsUnlockAfterReboot: needsUnlock,
+                            sessionReachable: flags.reachable,
+                            isCompanionAppInstalled: flags.companionInstalled,
+                            needsUnlockAfterReboot: flags.needsUnlock,
                             lastLiveContactAt: self.lastLivePhoneContactAt,
                             isVerificationProbePending: self.isRefreshingFromPhone || self.isWatchSessionActivationInFlight,
                             hasConfirmedUnreachable: self.hasConfirmedPhoneUnreachable
                         )
                         if effectiveReachable != self.isPhoneReachable
-                            || companionInstalled != self.isCompanionAppInstalled
-                            || needsUnlock != self.phoneNeedsUnlockAfterReboot {
+                            || flags.companionInstalled != self.isCompanionAppInstalled
+                            || flags.needsUnlock != self.phoneNeedsUnlockAfterReboot {
                             self.syncWatchSessionFlags(
                                 activated: true,
-                                reachable: reachable,
-                                companionInstalled: companionInstalled,
-                                needsUnlockAfterReboot: needsUnlock
+                                reachable: flags.reachable,
+                                companionInstalled: flags.companionInstalled,
+                                needsUnlockAfterReboot: flags.needsUnlock
                             )
                         }
-                        if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext),
-                           !self.hasSyncedFromPhone || existing.generatedAt > self.snapshot.generatedAt {
-                            self.applyReceivedSnapshot(existing)
-                        }
                     }
-                }
-                #endif
-                guard !self.isRefreshingFromPhone,
-                      !self.isAuthorizingApproval,
-                      !self.voice.isSpeaking else {
-                    continue
-                }
-                if !self.isPhoneReachable {
-                    if WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
-                        isCompanionAppInstalled: self.isCompanionAppInstalled,
+                    if let existing = decodedContext,
+                       !self.hasSyncedFromPhone || existing.generatedAt > self.snapshot.generatedAt {
+                        self.applyReceivedSnapshot(existing)
+                    }
+
+                    guard !self.isRefreshingFromPhone,
+                          !self.isAuthorizingApproval,
+                          !self.voice.isSpeaking else {
+                        return true
+                    }
+                    if !self.isPhoneReachable {
+                        if WatchSyncDeliveryPolicy.shouldProbeWhenUnreachable(
+                            isCompanionAppInstalled: self.isCompanionAppInstalled,
+                            needsUnlockAfterReboot: self.phoneNeedsUnlockAfterReboot,
+                            lastProbeAt: self.lastUnreachableProbeAt,
+                            hasSyncedFromPhone: self.hasSyncedFromPhone,
+                            hasConfirmedCompanionMissing: self.hasConfirmedCompanionMissing
+                        ) {
+                            self.requestRefreshFromPhone(
+                                userInitiated: false,
+                                focusCascadeId: self.focusedCascadeId,
+                                allowUnreachableProbe: true
+                            )
+                        }
+                        return true
+                    }
+                    #if canImport(WatchConnectivity) && os(watchOS)
+                    if WatchSyncDeliveryPolicy.shouldRenewLiveContactProbe(
+                        sessionReachable: sessionReachable,
                         needsUnlockAfterReboot: self.phoneNeedsUnlockAfterReboot,
-                        lastProbeAt: self.lastUnreachableProbeAt,
-                        hasSyncedFromPhone: self.hasSyncedFromPhone,
-                        hasConfirmedCompanionMissing: self.hasConfirmedCompanionMissing
+                        lastLiveContactAt: self.lastLivePhoneContactAt,
+                        lastProbeAt: self.lastUnreachableProbeAt
                     ) {
                         self.requestRefreshFromPhone(
                             userInitiated: false,
                             focusCascadeId: self.focusedCascadeId,
                             allowUnreachableProbe: true
                         )
+                        return true
                     }
-                    continue
-                }
-                #if canImport(WatchConnectivity) && os(watchOS)
-                if WatchSyncDeliveryPolicy.shouldRenewLiveContactProbe(
-                    sessionReachable: sessionReachable,
-                    needsUnlockAfterReboot: self.phoneNeedsUnlockAfterReboot,
-                    lastLiveContactAt: self.lastLivePhoneContactAt,
-                    lastProbeAt: self.lastUnreachableProbeAt
-                ) {
-                    self.requestRefreshFromPhone(
-                        userInitiated: false,
-                        focusCascadeId: self.focusedCascadeId,
-                        allowUnreachableProbe: true
+                    #endif
+                    let openChatStatus = self.focusedCascadeId.map { self.session(for: $0)?.status ?? .idle }
+                    let polling = WatchForegroundPolling(
+                        openChatStatus: openChatStatus,
+                        hasActiveWork: self.snapshot.hasActiveWork,
+                        hasSyncedFromPhone: self.hasSyncedFromPhone
                     )
-                    continue
+                    guard polling.isDue(
+                        lastRequestAt: self.lastRefreshRequestedAt,
+                        lastSnapshotAt: self.lastSnapshotAppliedAt,
+                        now: Date(),
+                        isLowPowerMode: powerSample.isLowPowerMode,
+                        isThermalThrottled: powerSample.isThermalThrottled
+                    ) else { return true }
+                    self.requestRefreshFromPhone(userInitiated: false, focusCascadeId: self.focusedCascadeId)
+                    return true
                 }
-                #endif
-                let openChatStatus = self.focusedCascadeId.map { self.session(for: $0)?.status ?? .idle }
-                let polling = WatchForegroundPolling(
-                    openChatStatus: openChatStatus,
-                    hasActiveWork: self.snapshot.hasActiveWork,
-                    hasSyncedFromPhone: self.hasSyncedFromPhone
-                )
-                guard polling.isDue(
-                    lastRequestAt: self.lastRefreshRequestedAt,
-                    lastSnapshotAt: self.lastSnapshotAppliedAt,
-                    now: Date()
-                ) else { continue }
-                self.requestRefreshFromPhone(userInitiated: false, focusCascadeId: self.focusedCascadeId)
+                if !shouldContinue { break }
             }
         }
     }
@@ -1251,12 +1387,8 @@ public final class WatchAppStore {
             return
         }
 
-        // Pick up any background applicationContext snapshot that arrived while suspended.
-        if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext) {
-            if !hasSyncedFromPhone || existing.generatedAt > snapshot.generatedAt || !existing.contentEquals(snapshot) {
-                applyReceivedSnapshot(existing)
-            }
-        }
+        // Pick up any background applicationContext snapshot off the main thread.
+        scheduleReceivedContextCheckOffMain()
 
         let companionInstalled = session.isCompanionAppInstalled
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
@@ -1314,22 +1446,15 @@ public final class WatchAppStore {
         }
 
         let effectiveFocusId = focusCascadeId ?? focusedCascadeId
-        guard let data = WatchConnectivityCodec.encodeCommand(
-            WatchRemoteCommand(
-                kind: .requestRefresh,
-                cascadeId: effectiveFocusId,
-                knownDetailStamp: effectiveFocusId.flatMap { detailStamps[$0] }
-            )
-        ) else {
-            syncWatchSessionFlags(
-                activated: true,
-                reachable: sessionReachable,
-                companionInstalled: companionInstalled,
-                needsUnlockAfterReboot: needsUnlock
-            )
-            return
-        }
-        let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+        let knownDetailStamp = effectiveFocusId.flatMap { detailStamps[$0] }
+        let powerSample = sampleWatchPowerState()
+        let piggybackedTelemetry = telemetry.takePiggybackSnapshotIfDue(powerState: powerSample)
+        let command = WatchRemoteCommand(
+            kind: .requestRefresh,
+            cascadeId: effectiveFocusId,
+            knownDetailStamp: knownDetailStamp,
+            watchTelemetry: piggybackedTelemetry
+        )
         let shouldQueueFallback = decision.shouldQueueUserInfoFallbackOnFailure
         isRefreshingFromPhone = true
         lastRefreshRequestedAt = Date()
@@ -1343,66 +1468,101 @@ public final class WatchAppStore {
             showToast(snapshot.phoneOnline ? PocketIonWords.syncing(language) : PocketIonWords.iPhoneNoNetwork(language))
         }
 
-        // Always send with a `replyHandler` so watchOS keeps the iPhone companion wake-up alive
-        // and immediately returns the current projected snapshot without waiting on a slow Relay refresh.
-        session.sendMessageNonisolated(
-            payload,
-            replyHandler: { [weak self] reply in
-                let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
+        let telemetry = self.telemetry
+        let deduplicator = self.contextDeduplicator
+        let isUnreachableProbe = !sessionReachable
+        // Encode command JSON and dispatch WCSession XPC off the main thread.
+        Self.transportQueue.async { [weak self] in
+            guard let data = WatchConnectivityCodec.encodeCommand(command) else {
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.isRefreshingFromPhone = false
-                    self.recordLivePhoneContact()
-                    if ack.accepted { self.coldWakeRetries = 0 }
-                    if let updated = ack.updatedSnapshot {
-                        self.applyReceivedSnapshot(updated, refetchesOpenChat: ack.sessionDetail == nil)
-                        if let detail = ack.sessionDetail {
-                            self.applyHydratedSessionDetail(detail, stamp: ack.detailStamp)
-                        }
-                    } else if !ack.accepted && allowColdWakeRetry {
-                        self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
-                    }
-                    self.refreshInitialSyncRunningState()
+                    self?.isRefreshingFromPhone = false
+                    self?.refreshInitialSyncRunningState()
                 }
-            },
-            errorHandler: { [weak self] error in
-                let nsError = error as NSError
-                let activeSession = WCSession.default
-                let activated = (activeSession.activationState == .activated)
-                let reachable = activeSession.isReachable
-                let companionInstalled = activeSession.isCompanionAppInstalled
-                let needsUnlock = activeSession.iOSDeviceNeedsUnlockAfterRebootForReachability
-                let fallbackContext = WatchConnectivityCodec.decodeSnapshotPayload(activeSession.receivedApplicationContext)
-                #if canImport(os)
-                Self.logger.error(
-                    "Watch requestRefresh failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public)): \(nsError.localizedDescription, privacy: .public)"
-                )
-                #endif
-                if shouldQueueFallback && activated && companionInstalled {
-                    Self.enqueueCoalescedRefreshTransfer(commandData: data, on: activeSession)
-                }
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.isRefreshingFromPhone = false
-                    self.syncWatchSessionFlags(
-                        activated: activated,
-                        reachable: reachable,
-                        companionInstalled: companionInstalled,
-                        needsUnlockAfterReboot: needsUnlock,
-                        invalidateLiveContact: !reachable,
-                        confirmUnreachable: !reachable
-                    )
-                    if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
-                        self.applyReceivedSnapshot(fallbackContext)
-                    } else if !self.hasSyncedFromPhone && reachable && allowColdWakeRetry {
-                        self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
-                    } else if userInitiated {
-                        self.showToast(PocketIonWords.noIPhone(self.language))
-                    }
-                    self.refreshInitialSyncRunningState()
-                }
+                return
             }
-        )
+            let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+            telemetry.recordRefreshDispatched(isUnreachableProbe: isUnreachableProbe)
+            let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchSyncRefresh)
+            let startedAt = ContinuousClock.now
+
+            // Always send with a `replyHandler` so watchOS keeps the iPhone companion wake-up alive
+            // and immediately returns the current projected snapshot without waiting on a slow Relay refresh.
+            WCSession.default.sendMessageNonisolated(
+                payload,
+                replyHandler: { [weak self] reply in
+                    WatchPerfSignpost.end(WatchPerfSignpost.watchSyncRefresh, signpost)
+                    let elapsed = startedAt.duration(to: .now)
+                    let rttMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                    telemetry.recordRefreshCompleted(rttMs: rttMs)
+                    let decodeStart = ContinuousClock.now
+                    let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
+                    let decodeElapsed = decodeStart.duration(to: .now)
+                    let decodeMs = max(0, Int(decodeElapsed.components.seconds * 1000) + Int(decodeElapsed.components.attoseconds / 1_000_000_000_000_000))
+                    let replyBytes = (reply[WatchConnectivityCodec.commandAckKey] as? Data)?.count
+                    if ack.updatedSnapshot != nil {
+                        telemetry.recordSnapshotDecoded(byteCount: replyBytes, durationMs: decodeMs)
+                    }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.isRefreshingFromPhone = false
+                        self.recordLivePhoneContact()
+                        if ack.accepted { self.coldWakeRetries = 0 }
+                        if let updated = ack.updatedSnapshot {
+                            self.applyReceivedSnapshot(updated, refetchesOpenChat: ack.sessionDetail == nil)
+                            if let detail = ack.sessionDetail {
+                                self.applyHydratedSessionDetail(detail, stamp: ack.detailStamp)
+                            }
+                        } else if !ack.accepted && allowColdWakeRetry {
+                            self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
+                        }
+                        self.refreshInitialSyncRunningState()
+                    }
+                },
+                errorHandler: { [weak self] error in
+                    WatchPerfSignpost.end(WatchPerfSignpost.watchSyncRefresh, signpost)
+                    telemetry.recordCommandFailed()
+                    let nsError = error as NSError
+                    let activeSession = WCSession.default
+                    let activated = (activeSession.activationState == .activated)
+                    let reachable = activeSession.isReachable
+                    let companionInstalled = activeSession.isCompanionAppInstalled
+                    let needsUnlock = activeSession.iOSDeviceNeedsUnlockAfterRebootForReachability
+                    let fallbackContext = Self.decodeReceivedApplicationContextOffMain(
+                        deduplicator: deduplicator,
+                        telemetry: telemetry
+                    )
+                    #if canImport(os)
+                    Self.logger.error(
+                        "Watch requestRefresh failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public)): \(nsError.localizedDescription, privacy: .public)"
+                    )
+                    #endif
+                    if shouldQueueFallback && activated && companionInstalled {
+                        telemetry.recordUserInfoFallback()
+                        Self.enqueueCoalescedRefreshTransfer(commandData: data, on: activeSession)
+                    }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.isRefreshingFromPhone = false
+                        self.syncWatchSessionFlags(
+                            activated: activated,
+                            reachable: reachable,
+                            companionInstalled: companionInstalled,
+                            needsUnlockAfterReboot: needsUnlock,
+                            invalidateLiveContact: !reachable,
+                            confirmUnreachable: !reachable
+                        )
+                        if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
+                            self.applyReceivedSnapshot(fallbackContext)
+                        } else if !self.hasSyncedFromPhone && reachable && allowColdWakeRetry {
+                            self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
+                        } else if userInitiated {
+                            self.showToast(PocketIonWords.noIPhone(self.language))
+                        }
+                        self.refreshInitialSyncRunningState()
+                    }
+                }
+            )
+        }
         #else
         refreshInitialSyncRunningState()
         if userInitiated && hasSyncedFromPhone {
@@ -1551,9 +1711,7 @@ public final class WatchAppStore {
                 needsUnlockAfterReboot: session.iOSDeviceNeedsUnlockAfterRebootForReachability,
                 expectingProbe: !session.isReachable
             )
-            if let existing = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext) {
-                applyReceivedSnapshot(existing)
-            }
+            scheduleReceivedContextCheckOffMain()
             requestRefreshFromPhone(allowUnreachableProbe: true, ignoreProbeCooldown: true)
         } else {
             isWatchSessionActivationInFlight = true
@@ -1591,21 +1749,35 @@ public final class WatchAppStore {
         guard session.activationState == .activated, (session.isReachable || isPhoneReachable) else {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
-        guard let data = WatchConnectivityCodec.encodeCommand(command) else {
-            return WatchCommandAck(accepted: false, reason: notSent)
-        }
-        let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+        let telemetry = self.telemetry
         let outcome: (ack: WatchCommandAck, transportSucceeded: Bool) = await withCheckedContinuation { continuation in
-            session.sendMessageNonisolated(
-                payload,
-                replyHandler: { reply in
-                    let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
-                    continuation.resume(returning: (ack, true))
-                },
-                errorHandler: { _ in
+            Self.transportQueue.async {
+                guard let data = WatchConnectivityCodec.encodeCommand(command) else {
+                    telemetry.recordCommandFailed()
                     continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
+                    return
                 }
-            )
+                let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+                telemetry.recordCommandSent()
+                let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchCommandSend)
+                let startedAt = ContinuousClock.now
+                WCSession.default.sendMessageNonisolated(
+                    payload,
+                    replyHandler: { reply in
+                        WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                        let elapsed = startedAt.duration(to: .now)
+                        let rttMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                        telemetry.recordCommandCompleted(rttMs: rttMs)
+                        let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
+                        continuation.resume(returning: (ack, true))
+                    },
+                    errorHandler: { _ in
+                        WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                        telemetry.recordCommandFailed()
+                        continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
+                    }
+                )
+            }
         }
         if outcome.transportSucceeded {
             recordLivePhoneContact()
@@ -1633,27 +1805,45 @@ public final class WatchAppStore {
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
-        guard session.activationState == .activated,
-              let data = WatchConnectivityCodec.encodeCommand(command) else { return }
-        let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
-        if session.isReachable || isPhoneReachable {
-            session.sendMessageNonisolated(
-                payload,
-                replyHandler: { [weak self] reply in
-                    let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
-                    Task { @MainActor [weak self] in
-                        self?.recordLivePhoneContact()
-                        self?.handleMessageAck(ack, for: command)
+        guard session.activationState == .activated else { return }
+        let shouldTryLive = session.isReachable || isPhoneReachable
+        let telemetry = self.telemetry
+        Self.transportQueue.async { [weak self] in
+            guard let data = WatchConnectivityCodec.encodeCommand(command) else {
+                telemetry.recordCommandFailed()
+                return
+            }
+            let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+            telemetry.recordCommandSent()
+            if shouldTryLive {
+                let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchCommandSend)
+                let startedAt = ContinuousClock.now
+                WCSession.default.sendMessageNonisolated(
+                    payload,
+                    replyHandler: { [weak self] reply in
+                        WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                        let elapsed = startedAt.duration(to: .now)
+                        let rttMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
+                        telemetry.recordCommandCompleted(rttMs: rttMs)
+                        let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
+                        Task { @MainActor [weak self] in
+                            self?.recordLivePhoneContact()
+                            self?.handleMessageAck(ack, for: command)
+                        }
+                    },
+                    errorHandler: { [weak self] _ in
+                        WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                        telemetry.recordCommandFailed()
+                        telemetry.recordUserInfoFallback()
+                        // iPhone drops the second copy if this one did arrive.
+                        WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
+                        Task { @MainActor [weak self] in self?.keepUnsentMessage(command, as: .queued) }
                     }
-                },
-                errorHandler: { [weak self] _ in
-                    // iPhone drops the second copy if this one did arrive.
-                    WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
-                    Task { @MainActor [weak self] in self?.keepUnsentMessage(command, as: .queued) }
-                }
-            )
-        } else {
-            session.transferUserInfo(payload)
+                )
+            } else {
+                telemetry.recordUserInfoFallback()
+                WCSession.default.transferUserInfo(payload)
+            }
         }
         #endif
     }
@@ -1724,20 +1914,35 @@ public final class WatchAppStore {
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else { return false }
         let session = WCSession.default
-        guard session.activationState == .activated,
-              let data = WatchConnectivityCodec.encodeCommand(command) else { return false }
-        let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+        guard session.activationState == .activated else { return false }
+        let shouldTryLive = session.isReachable || isPhoneReachable
         let canWait = command.kind.allowsOfflineQueueing
-        if session.isReachable || isPhoneReachable {
-            session.sendMessageNonisolated(
-                payload,
-                replyHandler: nil,
-                errorHandler: { _ in
-                    if canWait { WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data]) }
-                }
-            )
-        } else if canWait {
-            session.transferUserInfo(payload)
+        let telemetry = self.telemetry
+        Self.transportQueue.async {
+            guard let data = WatchConnectivityCodec.encodeCommand(command) else {
+                telemetry.recordCommandFailed()
+                return
+            }
+            let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+            telemetry.recordCommandSent()
+            if shouldTryLive {
+                let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchCommandSend)
+                WCSession.default.sendMessageNonisolated(
+                    payload,
+                    replyHandler: nil,
+                    errorHandler: { _ in
+                        telemetry.recordCommandFailed()
+                        if canWait {
+                            telemetry.recordUserInfoFallback()
+                            WCSession.default.transferUserInfo([WatchConnectivityCodec.commandKey: data])
+                        }
+                    }
+                )
+                WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+            } else if canWait {
+                telemetry.recordUserInfoFallback()
+                WCSession.default.transferUserInfo(payload)
+            }
         }
         return true
         #else
@@ -1874,11 +2079,7 @@ public final class WatchAppStore {
 
     func persistQueuedMessages() {
         guard !isVerificationMode else { return }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(queuedMessages.worthKeeping) {
-            UserDefaults.standard.set(data, forKey: Self.queuedMessagesDefaultsKey)
-        }
+        queuedMessagesWriter.enqueue(queuedMessages.worthKeeping)
     }
 
     private static func loadQueuedMessages() -> [WatchLocalQueuedMessage] {
@@ -1901,6 +2102,8 @@ public final class WatchAppStore {
         let previousPersist = snapshotPersistTask
         snapshotPersistTask = Task.detached(priority: .utility) {
             await previousPersist?.value
+            let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchSnapshotPersist)
+            defer { WatchPerfSignpost.end(WatchPerfSignpost.watchSnapshotPersist, signpost) }
             guard let data = WatchConnectivityCodec.encodeSnapshot(saved) else { return }
             WatchComplicationSnapshotStore.saveEncoded(data)
         }
@@ -1935,8 +2138,10 @@ public final class WatchAppStore {
     private func reloadComplicationOnceSaved(kind: String) {
         #if canImport(WidgetKit) && os(watchOS)
         let previousPersist = snapshotPersistTask
+        let telemetry = self.telemetry
         snapshotPersistTask = Task.detached(priority: .utility) {
             await previousPersist?.value
+            telemetry.recordComplicationReload()
             WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
         #endif
@@ -1972,7 +2177,23 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         let reachable = session.isReachable
         let companionInstalled = session.isCompanionAppInstalled
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
-        let existingSnapshot = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
+        let weakStore = store
+        let existingSnapshot: WatchCompanionSnapshot? = {
+            guard let deduplicator = weakStore?.contextDeduplicator,
+                  let telemetry = weakStore?.telemetry else {
+                return WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
+            }
+            switch deduplicator.decodeIfChanged(session.receivedApplicationContext) {
+            case .empty:
+                return nil
+            case .unchanged:
+                telemetry.recordContextDecodeSkipped()
+                return nil
+            case .decoded(let decoded, let byteCount, let decodeMs):
+                telemetry.recordContextDecode(byteCount: byteCount, durationMs: decodeMs)
+                return decoded
+            }
+        }()
         #if canImport(os)
         let companionId = (Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") as? String) ?? "unknown"
         let errorDesc = error?.localizedDescription ?? "none"
@@ -1980,7 +2201,6 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
             "Watch WCSession activated (state=\(activationState.rawValue, privacy: .public), companionId=\(companionId, privacy: .public), reachable=\(reachable, privacy: .public), companionInstalled=\(companionInstalled, privacy: .public), needsUnlock=\(needsUnlock, privacy: .public), hasContext=\(existingSnapshot != nil, privacy: .public), error=\(errorDesc, privacy: .public))"
         )
         #endif
-        let weakStore = store
         Task { @MainActor in
             guard let weakStore else { return }
             let willProbe = activated && !reachable && !needsUnlock
@@ -2072,12 +2292,28 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        guard let decoded = WatchConnectivityCodec.decodeSnapshotPayload(applicationContext) else { return }
+        let weakStore = store
+        let decoded: WatchCompanionSnapshot? = {
+            guard let deduplicator = weakStore?.contextDeduplicator,
+                  let telemetry = weakStore?.telemetry else {
+                return WatchConnectivityCodec.decodeSnapshotPayload(applicationContext)
+            }
+            switch deduplicator.decodeIfChanged(applicationContext) {
+            case .empty:
+                return nil
+            case .unchanged:
+                telemetry.recordContextDecodeSkipped()
+                return nil
+            case .decoded(let snapshot, let byteCount, let decodeMs):
+                telemetry.recordContextDecode(byteCount: byteCount, durationMs: decodeMs)
+                return snapshot
+            }
+        }()
+        guard let decoded else { return }
         let activated = (session.activationState == .activated)
         let reachable = session.isReachable
         let companionInstalled = session.isCompanionAppInstalled
         let needsUnlock = session.iOSDeviceNeedsUnlockAfterRebootForReachability
-        let weakStore = store
         Task { @MainActor in
             guard let weakStore else { return }
             let shouldProbe = activated
@@ -2122,8 +2358,13 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
             }
             return
         }
+        let decodeStart = ContinuousClock.now
         guard let decoded = WatchConnectivityCodec.decodeSnapshotPayload(message) else { return }
+        let decodeElapsed = decodeStart.duration(to: .now)
+        let decodeMs = max(0, Int(decodeElapsed.components.seconds * 1000) + Int(decodeElapsed.components.attoseconds / 1_000_000_000_000_000))
+        let byteCount = (message[WatchConnectivityCodec.snapshotKey] as? Data)?.count
         let weakStore = store
+        weakStore?.telemetry.recordSnapshotDecoded(byteCount: byteCount, durationMs: decodeMs)
         Task { @MainActor in
             guard let weakStore else { return }
             weakStore.syncWatchSessionFlags(

@@ -127,17 +127,38 @@ extension WatchAppStore {
     func sendSpoken(_ sound: URL?, to target: WatchVoiceTarget) {
         var message = newMessage(for: target, stage: .transcribing)
         guard !isVerificationMode else { return sendSample(message) }
-        do {
-            guard let sound else { return showVoiceProblem(.unavailable) }
-            let name = "\(message.id).\(sound.pathExtension)"
-            try FileManager.default.createDirectory(at: Self.soundFolder, withIntermediateDirectories: true)
-            try FileManager.default.moveItem(at: sound, to: Self.soundFolder.appending(path: name))
-            message.soundName = name
-        } catch {
-            Self.logger.error("A recording could not be kept: \(error.localizedDescription, privacy: .public)")
-            return showVoiceProblem(.unavailable)
+        guard let sound else { return showVoiceProblem(.unavailable) }
+        let name = "\(message.id).\(sound.pathExtension)"
+        message.soundName = name
+        let link = link(for: message.target)
+        guard link.isOk || message.target.mayWait else {
+            keep(message.moved(to: .notSent))
+            WatchHaptics.failure()
+            return showToast(link.blockedAnswerWords(language) ?? PocketIonWords.notSent(language))
         }
-        deliver(message)
+        let queued = message.moved(to: link.isOk ? .transcribing : .queued, waitingFor: link.queuedReason(language))
+        keep(queued)
+        soundsOnTheWay.insert(queued.id)
+        let folder = Self.soundFolder
+        let destination = folder.appending(path: name)
+        Self.transportQueue.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: sound, to: destination)
+            } catch {
+                Self.logger.error("A recording could not be kept: \(error.localizedDescription, privacy: .public)")
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.soundsOnTheWay.remove(queued.id)
+                    self.keepMessages(self.queuedMessages.removing(queued.id))
+                    self.showVoiceProblem(.unavailable)
+                }
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.deliverSound(queued)
+            }
+        }
     }
 
     /// Words that need no writing down: from the system's dictation page, or a second try.
@@ -285,56 +306,88 @@ extension WatchAppStore {
 
     /// Recordings nothing waits for anymore.
     func removeOldSounds() {
-        guard !isVerificationMode,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: Self.soundFolder.path(percentEncoded: false))
-        else { return }
+        guard !isVerificationMode else { return }
         let waiting = Set(queuedMessages.compactMap(\.soundName))
-        for name in names where !waiting.contains(name) {
-            do {
-                try FileManager.default.removeItem(at: Self.soundFolder.appending(path: name))
-            } catch {
-                Self.logger.error("A recording could not be removed: \(error.localizedDescription, privacy: .public)")
+        let folder = Self.soundFolder
+        Self.transportQueue.async {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else {
+                return
+            }
+            for name in names where !waiting.contains(name) {
+                do {
+                    try FileManager.default.removeItem(at: folder.appending(path: name))
+                } catch {
+                    Self.logger.error("A recording could not be removed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
     }
 
     private func deliverSound(_ message: WatchLocalQueuedMessage) {
         #if canImport(WatchConnectivity) && os(watchOS)
-        guard let url = soundURL(of: message), let sound = try? Data(contentsOf: url) else {
+        guard let url = soundURL(of: message) else {
             Self.logger.error("A recording is gone before it was sent")
             return notHeard(message, .other)
         }
-        let session = WCSession.default
-        let isReachable = session.activationState == .activated && (session.isReachable || isPhoneReachable)
-        guard WatchVoiceDelivery.pick(byteCount: sound.count, isReachable: isReachable) == .message else {
-            return sendFile(message)
-        }
-        let request = WatchVoiceAudioRequest(
-            sessionId: message.id,
-            pcm16MonoData: sound,
-            localeHint: Locale.preferredLanguages.first,
-            command: message.target.command(id: message.id, createdAt: message.createdAt),
-            format: .aac
-        )
-        guard let payload = WatchConnectivityCodec.encodeVoiceAudioRequestPayload(request) else { return sendFile(message) }
         soundsOnTheWay.insert(message.id)
-        messagesOnTheWay.insert(message.id)
-        session.sendMessageNonisolated(
-            payload,
-            replyHandler: { [weak self] reply in
-                let response = WatchConnectivityCodec.decodeVoiceTranscriptResponsePayload(reply)
+        let isPhoneReachableSnapshot = isPhoneReachable
+        let localeHint = Locale.preferredLanguages.first
+        let command = message.target.command(id: message.id, createdAt: message.createdAt)
+        let telemetry = self.telemetry
+        Self.transportQueue.async { [weak self] in
+            let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchVoiceDeliver)
+            guard let sound = try? Data(contentsOf: url) else {
+                WatchPerfSignpost.end(WatchPerfSignpost.watchVoiceDeliver, signpost)
+                Self.logger.error("A recording is gone before it was sent")
                 Task { @MainActor [weak self] in
-                    self?.recordLivePhoneContact()
-                    self?.receive(response ?? WatchVoiceTranscriptResponse(
-                        sessionId: message.id, committedText: "", commandAck: WatchCommandAck(accepted: false), failure: .other
-                    ))
+                    self?.soundsOnTheWay.remove(message.id)
+                    self?.notHeard(message, .other)
                 }
-            },
-            errorHandler: { [weak self] error in
-                Self.logger.info("The recording goes as a file: \(error.localizedDescription, privacy: .public)")
-                Task { @MainActor [weak self] in self?.sendFile(message) }
+                return
             }
-        )
+            let session = WCSession.default
+            let isReachable = session.activationState == .activated && (session.isReachable || isPhoneReachableSnapshot)
+            guard WatchVoiceDelivery.pick(byteCount: sound.count, isReachable: isReachable) == .message else {
+                WatchPerfSignpost.end(WatchPerfSignpost.watchVoiceDeliver, signpost)
+                Task { @MainActor [weak self] in self?.sendFile(message) }
+                return
+            }
+            let request = WatchVoiceAudioRequest(
+                sessionId: message.id,
+                pcm16MonoData: sound,
+                localeHint: localeHint,
+                command: command,
+                format: .aac
+            )
+            guard let payload = WatchConnectivityCodec.encodeVoiceAudioRequestPayload(request) else {
+                WatchPerfSignpost.end(WatchPerfSignpost.watchVoiceDeliver, signpost)
+                Task { @MainActor [weak self] in self?.sendFile(message) }
+                return
+            }
+            telemetry.recordVoiceSent(asFile: false)
+            Task { @MainActor [weak self] in
+                self?.messagesOnTheWay.insert(message.id)
+            }
+            session.sendMessageNonisolated(
+                payload,
+                replyHandler: { [weak self] reply in
+                    WatchPerfSignpost.end(WatchPerfSignpost.watchVoiceDeliver, signpost)
+                    let response = WatchConnectivityCodec.decodeVoiceTranscriptResponsePayload(reply)
+                    Task { @MainActor [weak self] in
+                        self?.recordLivePhoneContact()
+                        self?.receive(response ?? WatchVoiceTranscriptResponse(
+                            sessionId: message.id, committedText: "", commandAck: WatchCommandAck(accepted: false), failure: .other
+                        ))
+                    }
+                },
+                errorHandler: { [weak self] error in
+                    WatchPerfSignpost.end(WatchPerfSignpost.watchVoiceDeliver, signpost)
+                    telemetry.recordCommandFailed()
+                    Self.logger.info("The recording goes as a file: \(error.localizedDescription, privacy: .public)")
+                    Task { @MainActor [weak self] in self?.sendFile(message) }
+                }
+            )
+        }
         #endif
     }
 
@@ -350,7 +403,14 @@ extension WatchAppStore {
         let command = message.target.mayWait ? message.target.command(id: message.id, createdAt: message.createdAt) : nil
         let note = WatchVoiceFileNote(sessionId: message.id, localeHint: Locale.preferredLanguages.first, command: command)
         soundsOnTheWay.insert(message.id)
-        WCSession.default.transferFile(url, metadata: note.metadata)
+        let telemetry = self.telemetry
+        Self.transportQueue.async {
+            let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchVoiceDeliver)
+            let metadata = note.metadata
+            WCSession.default.transferFile(url, metadata: metadata)
+            telemetry.recordVoiceSent(asFile: true)
+            WatchPerfSignpost.end(WatchPerfSignpost.watchVoiceDeliver, signpost)
+        }
         #endif
     }
 
@@ -365,14 +425,18 @@ extension WatchAppStore {
         soundsOnTheWay.remove(commandId)
         messagesOnTheWay.remove(commandId)
         #if canImport(WatchConnectivity) && os(watchOS)
-        guard !isVerificationMode, WCSession.default.activationState == .activated else { return }
-        for transfer in WCSession.default.outstandingUserInfoTransfers
-        where WatchConnectivityCodec.decodeCommandPayload(transfer.userInfo)?.id == commandId {
-            transfer.cancel()
-        }
-        for transfer in WCSession.default.outstandingFileTransfers
-        where transfer.file.metadata.flatMap(WatchVoiceFileNote.init)?.sessionId == commandId {
-            transfer.cancel()
+        guard !isVerificationMode else { return }
+        Self.transportQueue.async {
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            for transfer in session.outstandingUserInfoTransfers
+            where WatchConnectivityCodec.decodeCommandPayload(transfer.userInfo)?.id == commandId {
+                transfer.cancel()
+            }
+            for transfer in session.outstandingFileTransfers
+            where transfer.file.metadata.flatMap(WatchVoiceFileNote.init)?.sessionId == commandId {
+                transfer.cancel()
+            }
         }
         #endif
     }
