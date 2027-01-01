@@ -1,4 +1,4 @@
-name: Android Release Packaging (GitHub Releases APK + Google Play AAB)
+name: Android Release Packaging & Google Play Upload
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       publish_github_release:
-        description: "Also publish signed APK + SHA256SUMS.txt to GitHub Releases (requires ANDROID_KEYSTORE_* secrets)"
+        description: "Publish signed APK + SHA256SUMS.txt to GitHub Releases (requires android-production keystore secrets)"
         required: false
         type: boolean
         default: false
@@ -20,6 +20,29 @@ on:
         description: "GitHub Release tag when publish_github_release=true (e.g. v0.0.1 or release-android-v0.0.1)"
         required: false
         default: ""
+      upload_google_play:
+        description: "Upload signed AAB + R8 mapping to Google Play (requires android-production secrets)"
+        required: false
+        type: boolean
+        default: false
+      play_track:
+        description: "Google Play target track (internal = instant testing; alpha = Closed testing)"
+        required: false
+        type: choice
+        default: "internal"
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      play_release_status:
+        description: "Google Play release status (use draft while the app is still in initial Draft state)"
+        required: false
+        type: choice
+        default: "completed"
+        options:
+          - completed
+          - draft
       skip_e2e_gate:
         description: "Bypass pre-release full E2E green check (bootstrap / hotfix only)"
         required: false
@@ -53,6 +76,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           PUBLISH_RELEASE: ${{ inputs.publish_github_release || 'false' }}
+          UPLOAD_PLAY: ${{ inputs.upload_google_play || 'false' }}
           SKIP_E2E_GATE: ${{ inputs.skip_e2e_gate || 'false' }}
         run: |
           set -euo pipefail
@@ -61,7 +85,7 @@ jobs:
             exit 0
           fi
 
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${PUBLISH_RELEASE}" != "true" ]; then
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${PUBLISH_RELEASE}" != "true" ] && [ "${UPLOAD_PLAY}" != "true" ]; then
             echo "[INFO] Unsigned dry-run packaging requested; checking Batch/Release E2E status for ${TARGET_SHA} (non-blocking)."
           fi
 
@@ -85,7 +109,7 @@ jobs:
             exit 0
           fi
 
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${PUBLISH_RELEASE}" != "true" ]; then
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${PUBLISH_RELEASE}" != "true" ] && [ "${UPLOAD_PLAY}" != "true" ]; then
             echo "::warning::Commit ${TARGET_SHA} does not yet have a passing Batch/Release Full E2E run (allowed for unsigned dry-run only)."
             exit 0
           fi
@@ -143,9 +167,106 @@ jobs:
           echo "::error::Timed out waiting for Batch/Release Full E2E on ${TARGET_SHA}."
           exit 1
 
-  build-android-release:
-    name: Build Signed APK (GitHub Releases) & AAB (Google Play) + 16KB Check
+  unsigned-release-dry-run:
+    name: Unsigned Release Dry-Run (No Keystore Required)
     needs: verify-release-e2e-passed
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_github_release != true && inputs.upload_google_play != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Resolve version metadata
+        id: release_meta
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME="${INPUT_VERSION_NAME}"
+          if [ -z "${VERSION_NAME}" ] && [ -f VERSION ]; then
+            VERSION_NAME="$(tr -d '[:space:]' < VERSION)"
+          fi
+          VERSION_NAME="${VERSION_NAME:-0.0.1}"
+          VERSION_CODE="${INPUT_VERSION_CODE:-${GITHUB_RUN_NUMBER}}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run Lint, Unit Tests, Unsigned Release APK & AAB
+        env:
+          POCKETION_VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
+          POCKETION_VERSION_CODE: ${{ steps.release_meta.outputs.version_code }}
+          POCKETION_GITHUB_FEEDBACK_CLIENT_ID: ${{ vars.POCKETION_GITHUB_FEEDBACK_CLIENT_ID }}
+          POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID: ${{ vars.POCKETION_GOOGLE_NOTEBOOKLM_ANDROID_CLIENT_ID || vars.POCKETION_GOOGLE_NOTEBOOKLM_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew \
+            :apps:android:app:lintDebug \
+            :apps:android:app:testDebugUnitTest \
+            :apps:android:app:bundleRelease \
+            :apps:android:app:assembleRelease \
+            --no-daemon
+
+      - name: Verify 16 KB ELF Alignment & Stage Unsigned Artifacts
+        env:
+          VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release_meta.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="build/android-release-dist"
+          mkdir -p "${OUT_DIR}"
+
+          AAB_SRC="apps/android/app/build/outputs/bundle/release/app-release.aab"
+          APK_SRC=$(ls apps/android/app/build/outputs/apk/release/app-release*.apk | head -n 1)
+          MAPPING_SRC="apps/android/app/build/outputs/mapping/release/mapping.txt"
+
+          python3 scripts/verify-android-16kb.py "${AAB_SRC}" "${APK_SRC}"
+          python3 verification/verify_android_dex_limits.py \
+            --apk "${APK_SRC}" \
+            --mapping "${MAPPING_SRC}" \
+            --ui-limit 8500
+          python3 verification/perf_verify.py \
+            --mode ci \
+            --only static,kmp,android-jvm \
+            --report-out "${OUT_DIR}/android-release-perf.json"
+
+          BASE_NAME="pocketion-android-v${VERSION_NAME}-vc${VERSION_CODE}-unsigned"
+          cp "${AAB_SRC}" "${OUT_DIR}/${BASE_NAME}.aab"
+          cp "${APK_SRC}" "${OUT_DIR}/${BASE_NAME}.apk"
+          if [ -f "${MAPPING_SRC}" ]; then
+            cp "${MAPPING_SRC}" "${OUT_DIR}/${BASE_NAME}-mapping.txt"
+          fi
+          (cd "${OUT_DIR}" && sha256sum * > SHA256SUMS.txt)
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload Unsigned Dry-Run Artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pocketion-android-v${{ steps.release_meta.outputs.version_name }}-vc${{ steps.release_meta.outputs.version_code }}-unsigned
+          path: build/android-release-dist/
+          retention-days: 14
+
+  build-android-release:
+    name: Build Signed APK & AAB, Publish GitHub Release & Upload to Google Play
+    needs: verify-release-e2e-passed
+    if: github.event_name == 'push' || inputs.publish_github_release == true || inputs.upload_google_play == true
+    environment: android-production
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -158,27 +279,40 @@ jobs:
           persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
-      - name: Resolve version metadata & optional release keystore
+      - name: Resolve version metadata & validate android-production keystore secrets
         id: release_meta
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
           INPUT_PUBLISH_RELEASE: ${{ inputs.publish_github_release }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_UPLOAD_PLAY: ${{ inputs.upload_google_play }}
+          INPUT_PLAY_TRACK: ${{ inputs.play_track }}
+          INPUT_PLAY_STATUS: ${{ inputs.play_release_status }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "::error::Missing required android-production signing secret: ${var_name}. Configure it in GitHub Environment 'android-production' (or repository secrets)."
+              exit 1
+            fi
+          done
+
           VERSION_NAME="${INPUT_VERSION_NAME}"
           if [ -z "${VERSION_NAME}" ] && [[ "${GITHUB_REF_NAME}" =~ ^(release-android-|android-)?v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
             VERSION_NAME="${BASH_REMATCH[2]}"
@@ -186,44 +320,47 @@ jobs:
           if [ -z "${VERSION_NAME}" ] && [ -f VERSION ]; then
             VERSION_NAME="$(tr -d '[:space:]' < VERSION)"
           fi
-          if [ -z "${VERSION_NAME}" ]; then
-            VERSION_NAME="0.0.1"
-          fi
-          VERSION_CODE="${INPUT_VERSION_CODE}"
-          if [ -z "${VERSION_CODE}" ]; then
-            VERSION_CODE="${GITHUB_RUN_NUMBER}"
-          fi
+          VERSION_NAME="${VERSION_NAME:-0.0.1}"
+          VERSION_CODE="${INPUT_VERSION_CODE:-${GITHUB_RUN_NUMBER}}"
 
           PUBLISH_GH="false"
           RELEASE_TAG=""
+          UPLOAD_PLAY="false"
+          PLAY_TRACK="internal"
+          PLAY_STATUS="completed"
+
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             PUBLISH_GH="true"
             RELEASE_TAG="${GITHUB_REF_NAME}"
-          elif [ "${INPUT_PUBLISH_RELEASE}" = "true" ]; then
-            PUBLISH_GH="true"
-            RELEASE_TAG="${INPUT_RELEASE_TAG:-release-android-v${VERSION_NAME}}"
+            UPLOAD_PLAY="true"
+            PLAY_TRACK="internal"
+            PLAY_STATUS="completed"
+          else
+            if [ "${INPUT_PUBLISH_RELEASE}" = "true" ]; then
+              PUBLISH_GH="true"
+              RELEASE_TAG="${INPUT_RELEASE_TAG:-release-android-v${VERSION_NAME}}"
+            fi
+            if [ "${INPUT_UPLOAD_PLAY}" = "true" ]; then
+              UPLOAD_PLAY="true"
+              PLAY_TRACK="${INPUT_PLAY_TRACK:-internal}"
+              PLAY_STATUS="${INPUT_PLAY_STATUS:-completed}"
+            fi
           fi
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/pocketion-upload.jks"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+          chmod 600 "${KEYSTORE_FILE}"
 
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "publish_github_release=${PUBLISH_GH}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-
-          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/pocketion-upload.jks"
-            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing enabled via repository secrets."
-          else
-            if [ "${PUBLISH_GH}" = "true" ]; then
-              echo "::error::Cannot publish an unsigned APK to GitHub Releases. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD secrets first."
-              exit 1
-            fi
-            echo "keystore_path=" >> "$GITHUB_OUTPUT"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; building unsigned dry-run release artifacts."
-          fi
+          echo "upload_google_play=${UPLOAD_PLAY}" >> "$GITHUB_OUTPUT"
+          echo "play_track=${PLAY_TRACK}" >> "$GITHUB_OUTPUT"
+          echo "play_release_status=${PLAY_STATUS}" >> "$GITHUB_OUTPUT"
+          echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "Release signing enabled (v${VERSION_NAME}, vc${VERSION_CODE}, gh_release=${PUBLISH_GH}, google_play=${UPLOAD_PLAY}, track=${PLAY_TRACK}, status=${PLAY_STATUS})."
 
       - name: Run Lint, Unit Tests, R8 Release APK & Google Play AAB
         env:
@@ -247,13 +384,13 @@ jobs:
 
       - name: Verify 16 KB ELF Alignment & Stage Release Artifacts
         env:
-          IS_SIGNED: ${{ steps.release_meta.outputs.signed }}
           VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.release_meta.outputs.version_code }}
         run: |
           set -euo pipefail
           OUT_DIR="build/android-release-dist"
-          mkdir -p "${OUT_DIR}"
+          WHATSNEW_DIR="build/play-whatsnew"
+          mkdir -p "${OUT_DIR}" "${WHATSNEW_DIR}"
 
           AAB_SRC="apps/android/app/build/outputs/bundle/release/app-release.aab"
           APK_SRC=$(ls apps/android/app/build/outputs/apk/release/app-release*.apk | head -n 1)
@@ -269,18 +406,15 @@ jobs:
             --only static,kmp,android-jvm \
             --report-out "${OUT_DIR}/android-release-perf.json"
 
-          SUFFIX="unsigned"
-          if [ "${IS_SIGNED}" = "true" ]; then
-            SUFFIX="signed"
-          fi
-
-          BASE_NAME="pocketion-android-v${VERSION_NAME}-vc${VERSION_CODE}-${SUFFIX}"
+          BASE_NAME="pocketion-android-v${VERSION_NAME}-vc${VERSION_CODE}-signed"
           cp "${AAB_SRC}" "${OUT_DIR}/${BASE_NAME}.aab"
           cp "${APK_SRC}" "${OUT_DIR}/${BASE_NAME}.apk"
           if [ -f "${MAPPING_SRC}" ]; then
             cp "${MAPPING_SRC}" "${OUT_DIR}/${BASE_NAME}-mapping.txt"
           fi
           (cd "${OUT_DIR}" && sha256sum * > SHA256SUMS.txt)
+          printf 'PocketIon v%s (Build %s) — sync reliability, stability, and UI improvements.\n' \
+            "${VERSION_NAME}" "${VERSION_CODE}" > "${WHATSNEW_DIR}/whatsnew-en-US"
           ls -lh "${OUT_DIR}"
 
       - name: Cleanup temporary keystore
@@ -288,30 +422,37 @@ jobs:
         run: rm -f "${RUNNER_TEMP}/pocketion-upload.jks"
 
       - name: Upload Play Store AAB, APK & R8 Mapping Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pocketion-android-v${{ steps.release_meta.outputs.version_name }}-vc${{ steps.release_meta.outputs.version_code }}
           path: build/android-release-dist/
           retention-days: 30
 
       - name: Publish Signed APK & Checksums to GitHub Releases
-        if: steps.release_meta.outputs.publish_github_release == 'true' && steps.release_meta.outputs.signed == 'true'
+        if: steps.release_meta.outputs.publish_github_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release_meta.outputs.release_tag }}
           VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.release_meta.outputs.version_code }}
+          UPLOAD_PLAY: ${{ steps.release_meta.outputs.upload_google_play }}
+          PLAY_TRACK: ${{ steps.release_meta.outputs.play_track }}
         run: |
           set -euo pipefail
           OUT_DIR="build/android-release-dist"
           APK_ASSET="${OUT_DIR}/pocketion-android-v${VERSION_NAME}-vc${VERSION_CODE}-signed.apk"
           SUMS_ASSET="${OUT_DIR}/SHA256SUMS.txt"
 
+          PLAY_LINE="The signed \`.aab\` bundle and R8 \`mapping.txt\` are attached to the corresponding GitHub Actions workflow artifact."
+          if [ "${UPLOAD_PLAY}" = "true" ]; then
+            PLAY_LINE="Automatically uploaded signed \`.aab\` + R8 \`mapping.txt\` to Google Play \`${PLAY_TRACK}\` track (and attached to the workflow artifact)."
+          fi
+
           NOTES=$(cat <<EOF
           ## PocketIon for Android v${VERSION_NAME} (Build ${VERSION_CODE})
 
           - **Direct Sideload / Obtainium:** Download \`$(basename "${APK_ASSET}")\` below.
-          - **Google Play Closed Testing:** The signed \`.aab\` bundle and R8 \`mapping.txt\` are attached to the corresponding GitHub Actions workflow artifact.
+          - **Google Play:** ${PLAY_LINE}
           - **Compliance:** Targets Android 16 (API 36), R8 minified, 16 KB ELF page-size verified.
           - **Privacy Policy:** https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md
           EOF
@@ -324,3 +465,28 @@ jobs:
               --title "PocketIon Android v${VERSION_NAME} (Build ${VERSION_CODE})" \
               --notes "${NOTES}"
           fi
+
+      - name: Validate Google Play Service Account Secret
+        if: steps.release_meta.outputs.upload_google_play == 'true'
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON}" ]; then
+            echo "::error::Missing GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret in 'android-production' environment (or repository secrets). See docs/ANDROID_PLAY_RELEASE.md."
+            exit 1
+          fi
+
+      - name: Upload Signed AAB & R8 Mapping to Google Play
+        if: steps.release_meta.outputs.upload_google_play == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.thousandtimes.pocketion
+          releaseFiles: apps/android/app/build/outputs/bundle/release/app-release.aab
+          releaseName: v${{ steps.release_meta.outputs.version_name }} (${{ steps.release_meta.outputs.version_code }})
+          tracks: ${{ steps.release_meta.outputs.play_track }}
+          status: ${{ steps.release_meta.outputs.play_release_status }}
+          mappingFile: apps/android/app/build/outputs/mapping/release/mapping.txt
+          whatsNewDirectory: build/play-whatsnew
+
