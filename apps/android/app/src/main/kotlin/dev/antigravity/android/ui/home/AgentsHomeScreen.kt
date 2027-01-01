@@ -1942,54 +1942,6 @@ fun AgentsHomeScreen(
                                                     )
                                                 }
                                             }
-                                        } else if (!syncState.errorText.isNullOrBlank() &&
-                                            syncState.errorText!!.contains("Cloud state sync failed")
-                                        ) {
-                                            Surface(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(bottom = spacing.s6)
-                                                    .testTag("home-cloud-sync-error-banner"),
-                                                shape = RoundedCornerShape(style.radii.card),
-                                                color = colors.surfaceCard,
-                                                border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.35f)),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = spacing.s16, vertical = spacing.s12),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                                                ) {
-                                                    StatusDot(color = colors.statusError, size = 7.dp, glow = false)
-                                                    Text(
-                                                        text = UeWords.couldnt(tr("refresh Cloud", "刷新云端"), lang),
-                                                        style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                                        color = colors.inkReading,
-                                                        maxLines = 3,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    PocketIonTextActionButton(
-                                                        text = UeWords.retry(LocalAppLanguage.current),
-                                                        onClick = {
-                                                            scope.launch {
-                                                                try {
-                                                                    coordinator.refreshWorkspacesAndSummaries(
-                                                                        skipRelayListRefresh = true,
-                                                                        userInitiated = true,
-                                                                    )
-                                                                } catch (e: CancellationException) {
-                                                                    throw e
-                                                                } catch (_: Throwable) {
-                                                                    // Error state remains visible in syncState.errorText.
-                                                                }
-                                                            }
-                                                        },
-                                                        modifier = Modifier.testTag("btn-home-cloud-sync-retry"),
-                                                    )
-                                                }
-                                            }
                                         }
 
                                     }

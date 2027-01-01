@@ -3878,21 +3878,33 @@ class CoreDomainStoreTest {
             )
 
             // 1. Cloud state sync (`AntigravityCloud` scope) retries 3 times (4 total attempts),
-            //    makes 0 Desktop Relay calls, surfaces sync error text, and recovers on user pull-to-refresh!
+            //    makes 0 Desktop Relay calls, retries silently without a persistent Home banner,
+            //    surfaces the standard Couldn’t refresh toast on user pull-to-refresh, and recovers cleanly!
             coordinator.selectHostScope(AgentsHostFilterScope.AntigravityCloud)
-            // Deterministically join post-connect hydration & selectHostScope's async refresh before measuring isolated pull-to-refresh
+            // Deterministically join post-connect hydration & selectHostScope's async refresh before measuring isolated sync
             coordinator.awaitBackgroundSyncJobsForTesting()
             stateLock.withLock { listAttempts = 0 }
             coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
             assertEquals(4, stateLock.withLock { listAttempts }, "ListConversations must run 1 initial + 3 retries = 4 attempts")
-            assertTrue(
-                coordinator.syncState.value.errorText?.contains("Cloud state sync failed") == true,
-                "Exhausted Cloud state sync must surface retryable error text, got: ${coordinator.syncState.value.errorText}",
-            )
+            assertEquals(null, coordinator.syncState.value.errorText, "Background Cloud sync failure must not set a persistent banner error")
+            assertTrue(coordinator.syncState.value.hasIncompleteSummarySync, "Background Cloud sync failure must keep incomplete sync flag for silent retry")
+
+            coordinator.refreshFromPull(PulledList.HOME)
+            assertEquals("Couldn’t refresh", coordinator.currentActionFeedback.value?.textEn)
+            assertEquals("Retry", coordinator.currentActionFeedback.value?.action?.labelEn)
+            assertEquals(null, coordinator.syncState.value.errorText)
 
             stateLock.withLock { failListConversations = false }
-            coordinator.refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
-            assertEquals(null, coordinator.syncState.value.errorText, "Pull-to-refresh recovery must clear Cloud sync errorText")
+            val attemptsBeforeRetry = stateLock.withLock { listAttempts }
+            coordinator.invokeCurrentActionFeedbackAction()
+            withTimeout(5_000L) {
+                while (stateLock.withLock { listAttempts } <= attemptsBeforeRetry || coordinator.syncState.value.hasIncompleteSummarySync) {
+                    delay(10L)
+                }
+            }
+            assertEquals(null, coordinator.syncState.value.errorText)
+            assertFalse(coordinator.syncState.value.hasIncompleteSummarySync, "Pull-to-refresh recovery must clear incomplete sync flag")
+            assertEquals(null, coordinator.currentActionFeedback.value, "Retrying from the toast must dismiss it and show no success toast")
 
             // 2. Cloud send message fails 4 times (1 + 3 retries), NEVER queues in Outbox while phone has network,
             //    NEVER falls back to online Desktop MacBook Pro, surfaces Retry banner, and manual retry succeeds!
