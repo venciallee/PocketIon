@@ -428,3 +428,80 @@ public enum TurnChangesFormatting {
         return parts.joined(separator: language.t(", ", "，"))
     }
 }
+
+/// Quantized top/bottom fade edge visibility for the expanded Changed Files list so scroll
+/// callbacks only invalidate SwiftUI state when an edge crosses its visibility threshold.
+public struct TurnChangesScrollFadeEdges: Equatable, Sendable {
+    public let showTop: Bool
+    public let showBottom: Bool
+
+    public static let none = TurnChangesScrollFadeEdges(showTop: false, showBottom: false)
+
+    public init(showTop: Bool, showBottom: Bool) {
+        self.showTop = showTop
+        self.showBottom = showBottom
+    }
+}
+
+/// Deterministic height and fade calculations for the inline expanded Changed Files list.
+/// Prevents two-pass `nil -> maxHeight -> actualHeight` ScrollView overshoots inside UIKit
+/// self-sizing `UIHostingConfiguration` cells.
+public enum TurnChangesListLayoutMetrics {
+    /// Matches `MarkdownSurfaceRow`'s `60pt` minimum row height.
+    public static let standardRowMinHeight: Double = 60
+    /// Conservative single-row estimate at Accessibility Dynamic Type sizes.
+    public static let accessibilityRowEstimatedHeight: Double = 96
+    /// Hairline divider allowance between rows (`0` for a single file).
+    public static let dividerHeight: Double = 1
+    /// At `5+` rows (`5 * 60 = 300pt > 274pt`), the list is guaranteed to fill `Changes.list`.
+    public static let scrollThresholdCount: Int = 5
+
+    public static func initialViewportHeight(
+        fileCount: Int,
+        isAccessibilityText: Bool,
+        maxHeight: Double
+    ) -> Double {
+        guard fileCount > 0, maxHeight > 0 else { return 0 }
+        if fileCount >= scrollThresholdCount {
+            return maxHeight
+        }
+        let rowHeight = isAccessibilityText ? accessibilityRowEstimatedHeight : standardRowMinHeight
+        let dividers = Double(max(0, fileCount - 1)) * dividerHeight
+        return min(maxHeight, Double(fileCount) * rowHeight + dividers)
+    }
+
+    public static func resolvedViewportHeight(
+        fileCount: Int,
+        measuredContentHeight: Double,
+        isAccessibilityText: Bool,
+        maxHeight: Double
+    ) -> Double {
+        guard fileCount > 0, maxHeight > 0 else { return 0 }
+        if fileCount >= scrollThresholdCount {
+            return maxHeight
+        }
+        if measuredContentHeight > 0.5 {
+            return min(measuredContentHeight, maxHeight)
+        }
+        return initialViewportHeight(
+            fileCount: fileCount,
+            isAccessibilityText: isAccessibilityText,
+            maxHeight: maxHeight
+        )
+    }
+
+    public static func fadeEdges(
+        contentHeight: Double,
+        viewportHeight: Double,
+        scrollOffsetY: Double,
+        maxHeight: Double
+    ) -> TurnChangesScrollFadeEdges {
+        let hasOverflow = contentHeight > maxHeight + 1
+        guard hasOverflow else { return .none }
+        let effectiveViewport = viewportHeight > 0 ? viewportHeight : maxHeight
+        let showTop = scrollOffsetY > 2
+        let showBottom = (contentHeight - scrollOffsetY - effectiveViewport) > 2
+        return TurnChangesScrollFadeEdges(showTop: showTop, showBottom: showBottom)
+    }
+}
+

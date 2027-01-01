@@ -172,17 +172,28 @@ extension AntigravitySessionStore {
     /// the computer comes back online or the conversation is reopened.
     public func allowTurnChangesRetry(for cascadeId: String? = nil) {
         let scopeKey = cascadeId.map { turnChangesScopeKey(for: $0) }
-        turnChangesSummaries = turnChangesSummaries.filter { key, entry in
+        let filteredSummaries = turnChangesSummaries.filter { key, entry in
             guard case .failed = entry else { return true }
             let scopeMatches = scopeKey == nil || key.scopeKey == scopeKey
             let cidMatches = cascadeId == nil || key.cascadeId == cascadeId
             return !(scopeMatches && cidMatches)
         }
+        if filteredSummaries.count != turnChangesSummaries.count {
+            turnChangesSummaries = filteredSummaries
+        }
         if let cascadeId {
-            turnChangesOfflineNoticeByKey = turnChangesOfflineNoticeByKey.filter { $0.key.cascadeId != cascadeId }
-        } else {
+            let filteredNotices = turnChangesOfflineNoticeByKey.filter { $0.key.cascadeId != cascadeId }
+            if filteredNotices.count != turnChangesOfflineNoticeByKey.count {
+                turnChangesOfflineNoticeByKey = filteredNotices
+            }
+        } else if !turnChangesOfflineNoticeByKey.isEmpty {
             turnChangesOfflineNoticeByKey.removeAll()
         }
+    }
+
+    private func clearTurnChangesOfflineNotice(for key: TurnChangesKey) {
+        guard turnChangesOfflineNoticeByKey[key] != nil else { return }
+        turnChangesOfflineNoticeByKey.removeValue(forKey: key)
     }
 
     /// Enqueues a lightweight `GetTurnDiff(stats_only = true)` fetch for one ended turn.
@@ -233,7 +244,7 @@ extension AntigravitySessionStore {
                         isCloudHint: item.isCloud
                     )
                     self.storeTurnChangesEntry(.loaded(summary), for: item.key)
-                    self.turnChangesOfflineNoticeByKey.removeValue(forKey: item.key)
+                    self.clearTurnChangesOfflineNotice(for: item.key)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -259,7 +270,9 @@ extension AntigravitySessionStore {
         let hasCached = !(scopedTurnDiffs[reviewKey]?.diffs.isEmpty ?? true)
         if !hasCached && isConversationHostKnownOffline(for: summary.cascadeId) {
             let computer = openConversationComputerName(appearancePreferences.language)
-            turnChangesOfflineNoticeByKey[summaryKey] = computer
+            if turnChangesOfflineNoticeByKey[summaryKey] != computer {
+                turnChangesOfflineNoticeByKey[summaryKey] = computer
+            }
             return false
         }
         let scope = TurnDiffReviewScope(
@@ -267,7 +280,7 @@ extension AntigravitySessionStore {
             summary: summary,
             initialFocusFileUri: focusFileUri
         )
-        turnChangesOfflineNoticeByKey.removeValue(forKey: summaryKey)
+        clearTurnChangesOfflineNotice(for: summaryKey)
         activeTurnDiffReviewScope = scope
         activeRoute = .turnDiffReview
         if !isVerificationMode {
@@ -297,7 +310,7 @@ extension AntigravitySessionStore {
         let summaryKey = TurnChangesKey(scopeKey: scopeKey, cascadeId: scope.cascadeId, stepIndex: scope.summary.requestStepIndex)
         let existing = scopedTurnDiffs[reviewKey]
         if !forceRefresh, let existing, existing.loadedFullTurn, !existing.diffs.isEmpty {
-            turnChangesOfflineNoticeByKey.removeValue(forKey: summaryKey)
+            clearTurnChangesOfflineNotice(for: summaryKey)
             return
         }
         guard let client = rpcClient else { return }
@@ -335,7 +348,7 @@ extension AntigravitySessionStore {
                     partial.isLoading = true
                     partial.failure = nil
                     storeScopedTurnDiff(partial, for: reviewKey)
-                    turnChangesOfflineNoticeByKey.removeValue(forKey: summaryKey)
+                    clearTurnChangesOfflineNotice(for: summaryKey)
                 }
             }
 
@@ -353,7 +366,7 @@ extension AntigravitySessionStore {
                 ScopedTurnDiffState(diffs: fullDiffs, isLoading: false, loadedFullTurn: true, failure: nil),
                 for: reviewKey
             )
-            turnChangesOfflineNoticeByKey.removeValue(forKey: summaryKey)
+            clearTurnChangesOfflineNotice(for: summaryKey)
         } catch is CancellationError {
             if var prev = scopedTurnDiffs[reviewKey] {
                 prev.isLoading = false

@@ -22,9 +22,8 @@ internal struct TurnChangedFilesCardView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var scrollOffsetY: CGFloat = 0
-    @State private var contentHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
+    @State private var measuredContent: (fileCount: Int, height: CGFloat)? = nil
+    @State private var fadeEdges: TurnChangesScrollFadeEdges = .none
 
     private var fileCountText: String {
         TurnChangesFormatting.formatFilesChanged(summary.fileCount, lang)
@@ -49,19 +48,6 @@ internal struct TurnChangedFilesCardView: View {
 
     private var headerAccessibilityValue: String {
         TurnChangesFormatting.formatAccessibilityExpandState(isExpanded, lang)
-    }
-
-    private var hasVerticalOverflow: Bool {
-        contentHeight > PocketIonSpec.Changes.list + 1
-    }
-
-    private var showTopFade: Bool {
-        hasVerticalOverflow && scrollOffsetY > 2
-    }
-
-    private var showBottomFade: Bool {
-        let effectiveViewport = viewportHeight > 0 ? viewportHeight : PocketIonSpec.Changes.list
-        return hasVerticalOverflow && (contentHeight - scrollOffsetY - effectiveViewport) > 2
     }
 
     private var reviewButtonTitle: String {
@@ -90,15 +76,9 @@ internal struct TurnChangedFilesCardView: View {
             }
             if isExpanded {
                 expandedFileList
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .scale(scale: 1, anchor: .top))
-                    )
             }
         }
         .markdownSurface()
-        .animation(expandAnimation, value: isExpanded)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("turn-changes-card-\(summary.requestStepIndex)")
     }
@@ -202,42 +182,67 @@ internal struct TurnChangedFilesCardView: View {
     }
 
     private func handleToggle() {
-        withAnimation(expandAnimation) {
-            onToggleExpand()
-        }
+        // Toggle directly without wrapping in a SwiftUI `withAnimation` transaction: the chat
+        // timeline is backed by UIKit `UICollectionView` (`selfSizingInvalidation`), and leaking
+        // a SwiftUI spring transaction across `UIHostingConfiguration` causes sibling cards
+        // (such as Pull Request deliverable cards in the same slot) to bounce/jitter against
+        // UIKit's immediate cell resize and bottom-pinning contentOffset adjustment.
+        onToggleExpand()
     }
 
     // MARK: - Expandable Lazy File List
 
     private var expandedFileList: some View {
         let listMaxHeight = PocketIonSpec.Changes.list
-        let resolvedHeight: CGFloat? = contentHeight > 0 ? min(contentHeight, listMaxHeight) : nil
+        let fileCount = summary.files.count
+        let isGuaranteedScrollable = fileCount >= TurnChangesListLayoutMetrics.scrollThresholdCount
+        let currentMeasuredHeight: CGFloat = (measuredContent?.fileCount == fileCount)
+            ? (measuredContent?.height ?? 0)
+            : 0
+        let resolvedHeight = CGFloat(
+            TurnChangesListLayoutMetrics.resolvedViewportHeight(
+                fileCount: fileCount,
+                measuredContentHeight: Double(currentMeasuredHeight),
+                isAccessibilityText: textSize.isAccessibilitySize,
+                maxHeight: Double(listMaxHeight)
+            )
+        )
+
         return ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(summary.files.enumerated()), id: \.element.uri) { index, file in
-                    if index > 0 {
-                        Divider()
-                            .padding(.leading, MarkdownSurfaceMetrics.separatorInset)
+            Group {
+                if isGuaranteedScrollable {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        fileRows
                     }
-                    fileRow(file)
+                } else {
+                    // At most 4 rows: eager VStack measures exact natural height in a single pass.
+                    VStack(alignment: .leading, spacing: 0) {
+                        fileRows
+                    }
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { newHeight in
+                        guard newHeight > 0.5 else { return }
+                        if measuredContent?.fileCount != fileCount || abs((measuredContent?.height ?? 0) - newHeight) > 0.5 {
+                            measuredContent = (fileCount: fileCount, height: newHeight)
+                        }
+                    }
                 }
-            }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { newHeight in
-                contentHeight = newHeight
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            max(0, geo.contentOffset.y + geo.contentInsets.top)
-        } action: { _, newOffset in
-            scrollOffsetY = newOffset
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { newHeight in
-            viewportHeight = newHeight
+        .onScrollGeometryChange(for: TurnChangesScrollFadeEdges.self) { geo in
+            let offsetY = max(0, geo.contentOffset.y + geo.contentInsets.top)
+            return TurnChangesListLayoutMetrics.fadeEdges(
+                contentHeight: Double(geo.contentSize.height),
+                viewportHeight: Double(geo.containerSize.height),
+                scrollOffsetY: Double(offsetY),
+                maxHeight: Double(listMaxHeight)
+            )
+        } action: { _, newEdges in
+            if fadeEdges != newEdges {
+                fadeEdges = newEdges
+            }
         }
         .frame(height: resolvedHeight)
         .frame(maxHeight: listMaxHeight)
@@ -247,9 +252,20 @@ internal struct TurnChangedFilesCardView: View {
         .accessibilityIdentifier("turn-changes-list-\(summary.requestStepIndex)")
     }
 
+    @ViewBuilder
+    private var fileRows: some View {
+        ForEach(Array(summary.files.enumerated()), id: \.element.uri) { index, file in
+            if index > 0 {
+                Divider()
+                    .padding(.leading, MarkdownSurfaceMetrics.separatorInset)
+            }
+            fileRow(file)
+        }
+    }
+
     private var fadeMask: some View {
         VStack(spacing: 0) {
-            if showTopFade {
+            if fadeEdges.showTop {
                 LinearGradient(
                     colors: [.clear, .black],
                     startPoint: .top,
@@ -258,7 +274,7 @@ internal struct TurnChangedFilesCardView: View {
                 .frame(height: PocketIonSpec.Changes.fade)
             }
             Color.black
-            if showBottomFade {
+            if fadeEdges.showBottom {
                 LinearGradient(
                     colors: [.black, .clear],
                     startPoint: .top,
