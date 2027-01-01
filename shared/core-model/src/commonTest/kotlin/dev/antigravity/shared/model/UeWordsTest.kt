@@ -24,4 +24,10 @@ class UeWordsTest {
         assertEquals("1.2.3 (45) copied", UeWords.copied("1.2.3 (45)", en))
         assertEquals("No Swarm yet", UeWords.noneYet("Swarm", en))
     }
+
+    @Test
+    fun selectTextMatchesBilingualSpec() {
+        assertEquals("Select text", UeWords.selectText(en))
+        assertEquals("选择文本", UeWords.selectText(zh))
+    }
 }
