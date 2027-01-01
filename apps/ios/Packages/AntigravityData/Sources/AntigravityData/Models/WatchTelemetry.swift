@@ -431,7 +431,7 @@ public final class WatchTelemetryRecorder: @unchecked Sendable {
             voiceMessageSentCount: voiceMessageSentCount,
             voiceFileSentCount: voiceFileSentCount,
             lastRefreshRttMs: lastRefreshRttMs,
-            avgRefreshRttMs: avgRefreshRttMs,
+            avgRefreshRttMs: avgRefresh,
             maxRefreshRttMs: maxRefreshRttMs,
             lastCommandRttMs: lastCommandRttMs,
             maxCommandRttMs: maxCommandRttMs,
