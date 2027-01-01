@@ -135,4 +135,9 @@ final class ChatMessageContextPreviewFormatterTests: XCTestCase {
         XCTAssertFalse(ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(commandStep.type))
         XCTAssertFalse(ChatMessageContextPreviewFormatter.hasContextMenuActions(for: commandStep, isRevertible: false))
     }
+
+    func testSelectTextWordMatchesBilingualSpec() {
+        XCTAssertEqual(PocketIonWords.selectText(.english), "Select text")
+        XCTAssertEqual(PocketIonWords.selectText(.zhHans), "选择文本")
+    }
 }

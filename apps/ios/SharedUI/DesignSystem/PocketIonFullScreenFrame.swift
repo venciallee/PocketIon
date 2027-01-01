@@ -293,7 +293,7 @@ public struct PocketIonFullScreenFrame<Extra: View, MoreMenu: View, BottomBar: V
     }
 }
 
-/// The floating buttons at the bottom right of a full-screen text: Edit, if it can be edited, and Copy.
+/// The floating buttons at the bottom right of a full-screen text: Quote/Edit when available, and Copy.
 public struct PocketIonFullScreenTextActions: View {
     private let language: AppLanguage
     private let didCopy: Bool
@@ -301,6 +301,8 @@ public struct PocketIonFullScreenTextActions: View {
     private let onCopy: () -> Void
     private let editIdentifier: String
     private let onEdit: (() -> Void)?
+    private let quoteIdentifier: String
+    private let onQuote: (() -> Void)?
 
     public init(
         language: AppLanguage,
@@ -308,7 +310,9 @@ public struct PocketIonFullScreenTextActions: View {
         copyIdentifier: String,
         onCopy: @escaping () -> Void,
         editIdentifier: String = "",
-        onEdit: (() -> Void)? = nil
+        onEdit: (() -> Void)? = nil,
+        quoteIdentifier: String = "",
+        onQuote: (() -> Void)? = nil
     ) {
         self.language = language
         self.didCopy = didCopy
@@ -316,10 +320,15 @@ public struct PocketIonFullScreenTextActions: View {
         self.onCopy = onCopy
         self.editIdentifier = editIdentifier
         self.onEdit = onEdit
+        self.quoteIdentifier = quoteIdentifier
+        self.onQuote = onQuote
     }
 
     public var body: some View {
         HStack(spacing: PocketIonSpacing.s4) {
+            if let onQuote {
+                button("text.quote", label: PocketIonWords.quote(language), identifier: quoteIdentifier, action: onQuote)
+            }
             if let onEdit {
                 button("pencil", label: PocketIonWords.edit(language), identifier: editIdentifier, action: onEdit)
             }

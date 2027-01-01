@@ -808,6 +808,9 @@ fun CascadeChatScreen(
             LocalOpenLongTextViewer provides { presentation ->
                 dialogState.activeLongTextPresentation = presentation
             },
+            LocalOpenMessageTextSelection provides { presentation ->
+                dialogState.activeMessageTextSelection = presentation
+            },
         ) {
             val topBarHeight = remember { mutableIntStateOf(0) }
             val chatLoadRetry = rememberChatLoadRetry(coordinator.chatState, activeCascadeId)
