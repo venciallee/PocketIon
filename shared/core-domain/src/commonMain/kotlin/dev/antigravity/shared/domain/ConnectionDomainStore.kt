@@ -35,6 +35,7 @@ import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.HostSyncHealth
 import dev.antigravity.shared.protocol.HostSyncHealthTracker
 import dev.antigravity.shared.protocol.HostTransportState
+import dev.antigravity.shared.protocol.NetworkTransferDiagnostics
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProbeStrength
@@ -901,6 +902,10 @@ public class ConnectionDomainStore(
             }
             val relayTrace = client?.relayNetworkTrace ?: RelayNetworkTrace.shared
             for (line in relayTrace.formatReportLines(nowMs)) {
+                appendLine(line)
+            }
+            val transferTrace = client?.transferDiagnostics ?: NetworkTransferDiagnostics.shared
+            for (line in transferTrace.formatReportLines(nowMs)) {
                 appendLine(line)
             }
             val protocolTrace = client?.recentProtocolDiagnosticsSnapshot(nowMs).orEmpty()
