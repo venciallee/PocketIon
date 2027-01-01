@@ -1,3 +1,5 @@
+import Observation
+import os
 import XCTest
 @testable import AntigravityData
 
@@ -278,5 +280,118 @@ final class TurnChangesTests: XCTestCase {
         XCTAssertTrue(first)
         XCTAssertFalse(second, "Double tap on Proceed must be ignored after first submission")
     }
+
+    func testTurnChangesListLayoutMetricsAvoidsTwoPassOvershootAndQuantizesFadeEdges() {
+        let maxHeight = Double(PocketIonSpec.Changes.list) // 274
+
+        // 0..4 standard rows compute exact natural height before measurement (no nil -> 274pt jump)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 0, isAccessibilityText: false, maxHeight: maxHeight), 0)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 1, isAccessibilityText: false, maxHeight: maxHeight), 60)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 2, isAccessibilityText: false, maxHeight: maxHeight), 121)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 3, isAccessibilityText: false, maxHeight: maxHeight), 182)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 4, isAccessibilityText: false, maxHeight: maxHeight), 243)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 5, isAccessibilityText: false, maxHeight: maxHeight), maxHeight)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 21, isAccessibilityText: false, maxHeight: maxHeight), maxHeight)
+
+        // Accessibility Dynamic Type clamps smoothly at maxHeight
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 1, isAccessibilityText: true, maxHeight: maxHeight), 96)
+        XCTAssertEqual(TurnChangesListLayoutMetrics.initialViewportHeight(fileCount: 3, isAccessibilityText: true, maxHeight: maxHeight), maxHeight)
+
+        // Resolved viewport height:
+        // - 1 file unmeasured -> 60pt (matches standard 60pt row with zero jump)
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.resolvedViewportHeight(fileCount: 1, measuredContentHeight: 0, isAccessibilityText: false, maxHeight: maxHeight),
+            60
+        )
+        // - 1 file wrapped to 78pt -> uses measured 78pt
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.resolvedViewportHeight(fileCount: 1, measuredContentHeight: 78, isAccessibilityText: false, maxHeight: maxHeight),
+            78
+        )
+        // - 5+ files always stay locked at maxHeight even if LazyVStack reports partial height
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.resolvedViewportHeight(fileCount: 5, measuredContentHeight: 120, isAccessibilityText: false, maxHeight: maxHeight),
+            maxHeight
+        )
+
+        // Fade edges: non-overflowing list never shows fade masks
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.fadeEdges(contentHeight: 60, viewportHeight: 60, scrollOffsetY: 0, maxHeight: maxHeight),
+            .none
+        )
+        // Overflowing list transitions cleanly across top, middle, and bottom
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.fadeEdges(contentHeight: 420, viewportHeight: maxHeight, scrollOffsetY: 0, maxHeight: maxHeight),
+            TurnChangesScrollFadeEdges(showTop: false, showBottom: true)
+        )
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.fadeEdges(contentHeight: 420, viewportHeight: maxHeight, scrollOffsetY: 40, maxHeight: maxHeight),
+            TurnChangesScrollFadeEdges(showTop: true, showBottom: true)
+        )
+        XCTAssertEqual(
+            TurnChangesListLayoutMetrics.fadeEdges(contentHeight: 420, viewportHeight: maxHeight, scrollOffsetY: 420 - maxHeight, maxHeight: maxHeight),
+            TurnChangesScrollFadeEdges(showTop: true, showBottom: false)
+        )
+    }
+
+    @MainActor
+    func testOpenTurnDiffReviewAndAllowRetryDoNotEmitSpuriousOfflineNoticeMutations() {
+        let store = AntigravitySessionStore(
+            activeHost: RemoteHostInstance(
+                instanceId: "test-host-review-obs",
+                hostname: "Dev Mac",
+                channel: .cloudRelay,
+                endpointURL: URL(string: "https://example.invalid/r/test-host-review-obs")!,
+                isOnline: true
+            ),
+            createInitialRPCClient: false
+        )
+        store.isDeviceNetworkReachable = true
+        store.isLiveBackendConnected = true
+        let summary = TurnChangesSummary(
+            cascadeId: "cas-obs",
+            requestStepIndex: 3,
+            turnStartIndex: 3,
+            files: [
+                TurnChangeFileSummary(uri: "file:///workspace/app.swift", additions: 8, deletions: 5)
+            ]
+        )
+        let diff = FilePatchDiff(
+            turnNumber: 1,
+            filePath: "file:///workspace/app.swift",
+            additions: 8,
+            deletions: 5,
+            compareScope: .turn,
+            lines: []
+        )
+        store.seedTurnChangesSummary(summary, diffs: [diff])
+
+        let offlineNoticeMutated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.turnChangesOfflineNoticeComputer(for: "cas-obs", stepIndex: 3)
+        } onChange: {
+            offlineNoticeMutated.withLock { $0 = true }
+        }
+
+        let opened = store.openTurnDiffReview(summary: summary, focusFileUri: nil)
+        XCTAssertTrue(opened)
+        XCTAssertFalse(
+            offlineNoticeMutated.withLock { $0 },
+            "Opening Review when no offline notice exists must not emit an @Observable mutation on turnChangesOfflineNoticeByKey"
+        )
+
+        let retryMutated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.turnChangesOfflineNoticeComputer(for: "cas-obs", stepIndex: 3)
+        } onChange: {
+            retryMutated.withLock { $0 = true }
+        }
+        store.allowTurnChangesRetry(for: "cas-obs")
+        XCTAssertFalse(
+            retryMutated.withLock { $0 },
+            "No-op allowTurnChangesRetry must not emit an @Observable mutation on turnChangesOfflineNoticeByKey"
+        )
+    }
 }
+
 

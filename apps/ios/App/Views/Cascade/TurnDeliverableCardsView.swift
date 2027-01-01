@@ -157,7 +157,9 @@ internal struct TurnDeliverableCardView: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in
-            cardWidth = newWidth
+            if abs(newWidth - cardWidth) > 0.5 {
+                cardWidth = newWidth
+            }
         }
         .markdownSurface()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: card.planState)
@@ -462,29 +464,10 @@ internal struct TurnBottomCardsSlotView: View {
                     }
 
                     if let changesSummary {
-                        TurnChangedFilesCardView(
-                            summary: changesSummary,
-                            projectRoot: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
-                            isExpanded: store.isTurnChangesExpanded(
-                                cascadeId: cascadeId,
-                                stepIndex: changesSummary.requestStepIndex
-                            ),
-                            offlineComputerName: store.turnChangesOfflineNoticeComputer(
-                                for: cascadeId,
-                                stepIndex: changesSummary.requestStepIndex
-                            ),
-                            onToggleExpand: {
-                                store.toggleTurnChangesExpanded(
-                                    cascadeId: cascadeId,
-                                    stepIndex: changesSummary.requestStepIndex
-                                )
-                            },
-                            onReview: {
-                                store.openTurnDiffReview(summary: changesSummary, focusFileUri: nil)
-                            },
-                            onSelectFile: { uri in
-                                store.openTurnDiffReview(summary: changesSummary, focusFileUri: uri)
-                            }
+                        TurnChangedFilesSlotRowView(
+                            store: store,
+                            cascadeId: cascadeId,
+                            summary: changesSummary
                         )
                     }
                 }
@@ -533,3 +516,40 @@ internal struct TurnBottomCardsSlotView: View {
         store.approveArtifactPlan(artifactPath: path, navigateBackToChat: false)
     }
 }
+
+/// Isolates per-turn Changed Files expand/offline `@Observable` reads from sibling deliverable
+/// cards (such as Pull Request cards) in `TurnBottomCardsSlotView` so toggling or tapping Review
+/// never invalidates or re-resolves deliverable cards above it.
+private struct TurnChangedFilesSlotRowView: View {
+    @Bindable var store: AntigravitySessionStore
+    let cascadeId: String
+    let summary: TurnChangesSummary
+
+    var body: some View {
+        TurnChangedFilesCardView(
+            summary: summary,
+            projectRoot: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
+            isExpanded: store.isTurnChangesExpanded(
+                cascadeId: cascadeId,
+                stepIndex: summary.requestStepIndex
+            ),
+            offlineComputerName: store.turnChangesOfflineNoticeComputer(
+                for: cascadeId,
+                stepIndex: summary.requestStepIndex
+            ),
+            onToggleExpand: {
+                store.toggleTurnChangesExpanded(
+                    cascadeId: cascadeId,
+                    stepIndex: summary.requestStepIndex
+                )
+            },
+            onReview: {
+                store.openTurnDiffReview(summary: summary, focusFileUri: nil)
+            },
+            onSelectFile: { uri in
+                store.openTurnDiffReview(summary: summary, focusFileUri: uri)
+            }
+        )
+    }
+}
+

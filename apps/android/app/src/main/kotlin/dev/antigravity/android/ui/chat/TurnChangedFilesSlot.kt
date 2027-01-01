@@ -34,6 +34,7 @@ import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.TurnChangesAnchor
+import dev.antigravity.shared.model.TurnChangesSummary
 import dev.antigravity.shared.model.TurnDeliverableCard
 import dev.antigravity.shared.model.TurnDeliverableKind
 import dev.antigravity.shared.model.TurnDeliverablesSlot
@@ -41,6 +42,9 @@ import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -78,7 +82,32 @@ internal fun TurnBottomCardsSlot(
 
     val cascadeId = step.cascadeId.ifBlank { coordinator.chatState.value.activeCascadeId }
     val scopeKey = remember(coordinator, cascadeId) { coordinator.turnChangesScopeKey(cascadeId) }
-    val turnChangesState by coordinator.turnChangesState.collectAsStateWithLifecycle()
+    val queryStepIndex = changesAnchor?.queryStepIndex
+    val initialSummary = remember(coordinator, scopeKey, cascadeId, queryStepIndex) {
+        queryStepIndex?.let { idx ->
+            coordinator.turnChangesState.value.summaryFor(
+                scopeKey = scopeKey,
+                cascadeId = cascadeId,
+                stepIndex = idx,
+            )?.takeUnless { it.isEmpty }
+        }
+    }
+    val summaryFlow = remember(coordinator, scopeKey, cascadeId, queryStepIndex) {
+        if (queryStepIndex == null) {
+            flowOf(null)
+        } else {
+            coordinator.turnChangesState
+                .map { state ->
+                    state.summaryFor(
+                        scopeKey = scopeKey,
+                        cascadeId = cascadeId,
+                        stepIndex = queryStepIndex,
+                    )?.takeUnless { it.isEmpty }
+                }
+                .distinctUntilChanged()
+        }
+    }
+    val summary by summaryFlow.collectAsStateWithLifecycle(initialValue = initialSummary)
 
     LaunchedEffect(changesAnchor?.turnKey, cascadeId, isTimelineScrolling) {
         if (changesAnchor != null && !isTimelineScrolling && changesAnchor.hasEditOrCommand) {
@@ -89,13 +118,6 @@ internal fun TurnBottomCardsSlot(
         }
     }
 
-    val summary = changesAnchor?.let { anchor ->
-        turnChangesState.summaryFor(
-            scopeKey = scopeKey,
-            cascadeId = cascadeId,
-            stepIndex = anchor.queryStepIndex,
-        )?.takeUnless { it.isEmpty }
-    }
     val hasDeliverables = deliverablesSlot != null && !deliverablesSlot.isEmpty
     val hasAnyCard = hasDeliverables || summary != null
 
@@ -187,33 +209,73 @@ internal fun TurnBottomCardsSlot(
                 }
             }
 
-            if (summary != null) {
-                val key = remember(scopeKey, cascadeId, summary.requestStepIndex) {
-                    TurnChangesKey(scopeKey, cascadeId, summary.requestStepIndex)
-                }
-                val isExpanded = key in turnChangesState.expandedKeys
-                val offlineComputer = turnChangesState.offlineNoticeComputerByKey[key]
-
-                PocketIonTurnChangedFilesCard(
-                    summary = summary,
+            summary?.let { activeSummary ->
+                TurnChangedFilesRowSlot(
+                    coordinator = coordinator,
+                    scopeKey = scopeKey,
+                    cascadeId = cascadeId,
+                    summary = activeSummary,
                     projectRoot = projectRoot,
-                    isExpanded = isExpanded,
-                    offlineComputerName = offlineComputer,
-                    onToggleExpand = { coordinator.turnChangesStore.toggleExpanded(key) },
-                    onReview = {
-                        if (coordinator.openTurnDiffReview(summary = summary, focusFileUri = null)) {
-                            onOpenDiffReview()
-                        }
-                    },
-                    onSelectFile = { uri ->
-                        if (coordinator.openTurnDiffReview(summary = summary, focusFileUri = uri)) {
-                            onOpenDiffReview()
-                        }
-                    },
+                    onOpenDiffReview = onOpenDiffReview,
                 )
             }
         }
     }
+}
+
+private data class TurnChangedFilesRowUiState(
+    val isExpanded: Boolean,
+    val offlineComputer: String?,
+)
+
+@Composable
+private fun TurnChangedFilesRowSlot(
+    coordinator: AntigravityCoreCoordinator,
+    scopeKey: String,
+    cascadeId: String,
+    summary: TurnChangesSummary,
+    projectRoot: String?,
+    onOpenDiffReview: () -> Unit,
+) {
+    val key = remember(scopeKey, cascadeId, summary.requestStepIndex) {
+        TurnChangesKey(scopeKey, cascadeId, summary.requestStepIndex)
+    }
+    val initialRowState = remember(coordinator, key) {
+        val current = coordinator.turnChangesState.value
+        TurnChangedFilesRowUiState(
+            isExpanded = key in current.expandedKeys,
+            offlineComputer = current.offlineNoticeComputerByKey[key],
+        )
+    }
+    val rowStateFlow = remember(coordinator, key) {
+        coordinator.turnChangesState
+            .map { state ->
+                TurnChangedFilesRowUiState(
+                    isExpanded = key in state.expandedKeys,
+                    offlineComputer = state.offlineNoticeComputerByKey[key],
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val rowState by rowStateFlow.collectAsStateWithLifecycle(initialValue = initialRowState)
+
+    PocketIonTurnChangedFilesCard(
+        summary = summary,
+        projectRoot = projectRoot,
+        isExpanded = rowState.isExpanded,
+        offlineComputerName = rowState.offlineComputer,
+        onToggleExpand = { coordinator.turnChangesStore.toggleExpanded(key) },
+        onReview = {
+            if (coordinator.openTurnDiffReview(summary = summary, focusFileUri = null)) {
+                onOpenDiffReview()
+            }
+        },
+        onSelectFile = { uri ->
+            if (coordinator.openTurnDiffReview(summary = summary, focusFileUri = uri)) {
+                onOpenDiffReview()
+            }
+        },
+    )
 }
 
 private fun openDeliverableCard(

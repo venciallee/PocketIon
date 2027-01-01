@@ -18,14 +18,25 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.components.PocketIonTurnChangedFilesCard
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.TurnBottomCardsSlot
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.TurnChangesKey
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
+import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.TurnChangeFileSummary
+import dev.antigravity.shared.model.TurnChangesAnchor
 import dev.antigravity.shared.model.TurnChangesSummary
+import dev.antigravity.shared.model.TurnDeliverableCard
+import dev.antigravity.shared.model.TurnDeliverableGlyph
+import dev.antigravity.shared.model.TurnDeliverableKind
+import dev.antigravity.shared.model.TurnDeliverablesSlot
+import dev.antigravity.shared.model.TurnPlanActionState
 import dev.antigravity.shared.model.UeWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -248,5 +259,109 @@ class TurnChangedFilesCardUiTest {
         composeRule.waitForIdle()
         assertTrue(backCalled)
         assertNull(coordinator.turnChangesState.value.activeReviewScope)
+    }
+
+    @Test
+    fun bottomCardsSlotKeepsPullRequestCardStableAcrossExpandAndReview() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        coordinator.settingsStore.setAppLanguage(AppLanguage.ENGLISH)
+        val summary = sampleSummary(1).copy(totalAdditions = 8, totalDeletions = 5)
+        val scopeKey = coordinator.turnChangesScopeKey(summary.cascadeId)
+        coordinator.turnChangesStore.seedSummary(
+            scopeKey = scopeKey,
+            summary = summary,
+            diffs = listOf(
+                FilePatchDiff(
+                    turnNumber = summary.reviewStepIndex,
+                    filePath = "internal/limiter/ratelimit.go",
+                    additions = 8,
+                    deletions = 5,
+                    lines = emptyList(),
+                ),
+            ),
+        )
+        val step = CascadeStep(
+            cascadeId = summary.cascadeId,
+            stepIndex = summary.requestStepIndex,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+        )
+        val anchor = TurnChangesAnchor(
+            turnStartStepIndex = summary.turnStartIndex,
+            turnLastStepIndex = summary.requestStepIndex,
+            queryStepIndex = summary.requestStepIndex,
+            anchorStepId = step.id,
+            anchorStepIndex = step.stepIndex,
+            hasEditOrCommand = true,
+            isLatestTurn = true,
+            turnKey = "${summary.cascadeId}:${summary.requestStepIndex}",
+        )
+        val prCard = TurnDeliverableCard(
+            id = "pr-954",
+            kind = TurnDeliverableKind.LINK,
+            glyph = TurnDeliverableGlyph.PULL_REQUEST,
+            title = "Pull request #954",
+            secondLine = SheetRowLine("Pull request #954 · github.com"),
+            isPathSecondLine = false,
+            artifactPath = null,
+            url = "https://github.com/example/repo/pull/954",
+            artifactKind = null,
+            planState = TurnPlanActionState.NONE,
+            opensPlanReview = false,
+            actionLabel = "Open",
+            showsTitleChevron = false,
+            accessibilityLabel = "Pull request #954",
+            proceedAccessibilityLabel = null,
+        )
+        val deliverablesSlot = TurnDeliverablesSlot(
+            anchorStepId = step.id,
+            anchorStepIndex = step.stepIndex,
+            visibleCards = listOf(prCard),
+            overflowCount = 0,
+            allCards = listOf(prCard),
+        )
+        var openedReviewCount = 0
+
+        composeRule.setContent {
+            AntigravityTheme(language = AppLanguage.ENGLISH) {
+                TurnBottomCardsSlot(
+                    coordinator = coordinator,
+                    step = step,
+                    deliverablesSlot = deliverablesSlot,
+                    changesAnchor = anchor,
+                    projectRoot = "file:///Users/dev/ledger-svc",
+                    computerName = "Dev Mac",
+                    isTimelineScrolling = false,
+                    hasFooterActionsBelow = true,
+                    onOpenDiffReview = { openedReviewCount += 1 },
+                    onOpenPlanReview = {},
+                    onOpenOverview = {},
+                    onOpenArtifact = {},
+                    onOpenLink = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("turn-card-pr-954").assertIsDisplayed()
+        composeRule.onNodeWithTag("turn-changes-card-8").assertIsDisplayed()
+        composeRule.onNodeWithTag("turn-changes-list-8").assertDoesNotExist()
+
+        // Expanding and collapsing changed files keeps PR deliverable card visible and intact
+        composeRule.onNodeWithTag("turn-changes-header-8").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("turn-card-pr-954").assertIsDisplayed()
+        composeRule.onNodeWithTag("turn-changes-list-8").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("turn-changes-header-8").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("turn-card-pr-954").assertIsDisplayed()
+        composeRule.onNodeWithTag("turn-changes-list-8").assertDoesNotExist()
+
+        // Opening Review dispatches cleanly while keeping PR card displayed
+        composeRule.onNodeWithTag("turn-changes-review-8").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, openedReviewCount)
+        composeRule.onNodeWithTag("turn-card-pr-954").assertIsDisplayed()
     }
 }
