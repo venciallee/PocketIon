@@ -1397,9 +1397,17 @@ extension AntigravitySessionStore {
                         : (AntigravityCloudDetector.nonSentinelCloudProjectId(remote.cloudProjectId)
                             ?? AntigravityCloudDetector.nonSentinelCloudProjectId(existing.cloudProjectId))
                     copy.localProjectId = copy.isCloud ? nil : (remote.localProjectId ?? existing.localProjectId)
-                    copy.lastUserViewTime = remote.hasAuthoritativeAnnotations
+                    let activeGuard = resolveActiveConfirmedReadGuard(
+                        cascadeId: copy.cascadeId,
+                        incoming: remote,
+                        now: now
+                    )
+                    let rawLatestViewed: Date? = remote.hasAuthoritativeAnnotations
                         ? remote.lastUserViewTime
                         : [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
+                    copy.lastUserViewTime = activeGuard.map { guardRec in
+                        max(rawLatestViewed ?? .distantPast, guardRec.confirmedViewedAt)
+                    } ?? rawLatestViewed
                     if copy.originInstanceUuid == nil {
                         copy.originInstanceUuid = existing.originInstanceUuid
                         copy.originHostName = copy.originHostName ?? existing.originHostName
@@ -1510,12 +1518,26 @@ extension AntigravitySessionStore {
                 } else if remote.hasAuthoritativeAnnotations && remote.isUnread {
                     locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
                 }
+                let finalGuard = resolveActiveConfirmedReadGuard(
+                    cascadeId: copy.cascadeId,
+                    incoming: remote,
+                    now: now
+                )
+                if let finalGuard {
+                    copy.lastUserViewTime = max(copy.lastUserViewTime ?? .distantPast, finalGuard.confirmedViewedAt)
+                }
                 copy.isUnread = resolveMergedUnreadState(
                     cascadeId: copy.cascadeId,
                     fallbackUnread: copy.isUnread,
                     incoming: remote,
-                    now: now
+                    now: now,
+                    activeGuard: finalGuard
                 )
+                if !copy.isUnread {
+                    copy.isMarkedAsUnread = false
+                } else if !remote.hasAuthoritativeAnnotations, let existing = matchedExisting {
+                    copy.isMarkedAsUnread = existing.isMarkedAsUnread || remote.isMarkedAsUnread
+                }
                 if copy.isUnread != remote.isUnread
                     || copy.status != remote.status
                     || copy.stepCount != remote.stepCount {

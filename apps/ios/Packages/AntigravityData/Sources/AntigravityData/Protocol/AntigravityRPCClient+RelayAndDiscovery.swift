@@ -3157,7 +3157,18 @@ extension AntigravityRPCClient {
                     knownTrackedBuckets: knownViewTimeTrackedBuckets
                 )
                 let ms = Int(Date().timeIntervalSince(startTs) * 1000)
-                Self.logStepSyncDiagnostic("CloudList(directCloud) OK count=\(combined.count) pages=1 more=\(hasMorePages) t=\(ms)ms")
+                let unreadSummaries = combined.values.filter(\.isUnread)
+                let unreadSample: String = {
+                    guard !unreadSummaries.isEmpty else { return "" }
+                    let parts = unreadSummaries.prefix(3).map { s -> String in
+                        let shortId = String((s.cascadeId.split(separator: "/").last ?? Substring(s.cascadeId)).prefix(8))
+                        let modSec = Int64(s.updatedAt.timeIntervalSince1970)
+                        let viewStr = s.lastUserViewTime.map { String(Int64($0.timeIntervalSince1970)) } ?? "nil"
+                        return "\(shortId):m=\(modSec),v=\(viewStr),mu=\(s.isMarkedAsUnread ? 1 : 0),st=\(s.stepCount)"
+                    }
+                    return " sample=[\(parts.joined(separator: ", "))]"
+                }()
+                Self.logStepSyncDiagnostic("CloudList(directCloud) OK count=\(combined.count) unread=\(unreadSummaries.count) pages=1 more=\(hasMorePages) t=\(ms)ms\(unreadSample)")
                 return (Array(combined.values), true)
             } else if !fallbackReason.isEmpty && fallbackReason != "cancelled" {
                 let ms = Int(Date().timeIntervalSince(startTs) * 1000)
@@ -3551,6 +3562,13 @@ extension AntigravityRPCClient {
             merged.isUnread = merged.updatedAt.timeIntervalSince(latestViewed) > 0.5
         } else {
             merged.isUnread = existing.isUnread || resolved.isUnread
+        }
+        if !merged.isUnread {
+            merged.isMarkedAsUnread = false
+        } else if resolved.hasAuthoritativeAnnotations || existing.hasAuthoritativeAnnotations {
+            merged.isMarkedAsUnread = preferResolvedAnnotations ? resolved.isMarkedAsUnread : existing.isMarkedAsUnread
+        } else {
+            merged.isMarkedAsUnread = existing.isMarkedAsUnread || resolved.isMarkedAsUnread
         }
 
         merged.statusSubtitle = Self.buildLiveStatusSubtitle(

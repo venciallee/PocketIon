@@ -4923,9 +4923,18 @@ extension AntigravitySessionStore {
                    !AntigravityCloudDetector.isNoProjectSlug(copy.projectSlug) {
                     copy.branchName = existing.branchName
                 }
-                copy.lastUserViewTime = remote.hasAuthoritativeAnnotations
+                let handshakeNow = Date()
+                let activeGuard = resolveActiveConfirmedReadGuard(
+                    cascadeId: copy.cascadeId,
+                    incoming: remote,
+                    now: handshakeNow
+                )
+                let rawLatestViewed: Date? = remote.hasAuthoritativeAnnotations
                     ? remote.lastUserViewTime
                     : [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
+                copy.lastUserViewTime = activeGuard.map { guardRec in
+                    max(rawLatestViewed ?? .distantPast, guardRec.confirmedViewedAt)
+                } ?? rawLatestViewed
                 if copy.originInstanceUuid == nil {
                     copy.originInstanceUuid = existing.originInstanceUuid
                     copy.originHostName = copy.originHostName ?? existing.originHostName
@@ -4956,7 +4965,6 @@ extension AntigravitySessionStore {
                         hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : updatedHost.instanceId)
                     )
                 }
-                let handshakeNow = Date()
                 let isForegroundViewingHandshake = activeRoute == .cascadeChat(copy.cascadeId)
                     || (activeRoute == .cascadeChat(activeCascadeId)
                         && AntigravityCloudDetector.matchesCascadeIdentifier(copy.cascadeId, activeCascadeId))
@@ -4996,8 +5004,12 @@ extension AntigravitySessionStore {
                     cascadeId: copy.cascadeId,
                     fallbackUnread: copy.isUnread,
                     incoming: remote,
-                    now: handshakeNow
+                    now: handshakeNow,
+                    activeGuard: activeGuard
                 )
+                copy.isMarkedAsUnread = !copy.isUnread
+                    ? false
+                    : (remote.hasAuthoritativeAnnotations ? remote.isMarkedAsUnread : (existing.isMarkedAsUnread || remote.isMarkedAsUnread))
                 if copy.isUnread != remote.isUnread
                     || copy.status != remote.status
                     || copy.stepCount != remote.stepCount
@@ -5015,6 +5027,14 @@ extension AntigravitySessionStore {
                 }
             } else {
                 let handshakeNow = Date()
+                let freshGuard = resolveActiveConfirmedReadGuard(
+                    cascadeId: copy.cascadeId,
+                    incoming: remote,
+                    now: handshakeNow
+                )
+                if let freshGuard {
+                    copy.lastUserViewTime = max(copy.lastUserViewTime ?? .distantPast, freshGuard.confirmedViewedAt)
+                }
                 if !remote.hasAuthoritativeAnnotations,
                    let localViewed = locallyViewedAtByCascadeId[copy.cascadeId],
                    copy.updatedAt <= localViewed {
@@ -5026,8 +5046,12 @@ extension AntigravitySessionStore {
                     cascadeId: copy.cascadeId,
                     fallbackUnread: copy.isUnread,
                     incoming: remote,
-                    now: handshakeNow
+                    now: handshakeNow,
+                    activeGuard: freshGuard
                 )
+                if !copy.isUnread {
+                    copy.isMarkedAsUnread = false
+                }
                 if copy.isUnread != remote.isUnread {
                     copy.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
                         status: copy.status,

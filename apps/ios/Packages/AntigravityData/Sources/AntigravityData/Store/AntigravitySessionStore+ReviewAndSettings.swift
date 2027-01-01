@@ -339,7 +339,10 @@ extension AntigravitySessionStore {
         for cid in targetIds {
             recordPendingUnreadOverride(cascadeId: cid, isUnread: isUnread)
             // It would mark the conversation as read again with the next list.
-            if isUnread { clearPendingMarkRead(cascadeId: cid) }
+            if isUnread {
+                clearPendingMarkRead(cascadeId: cid)
+                clearConfirmedReadGuard(cascadeId: cid)
+            }
         }
         // A refreshed list can name a cloud conversation by its full id where the tap still had the short one.
         let bareTargetIds = Set(targetIds.filter { $0.contains("/") }.map(AntigravityCloudDetector.bareCascadeIdentifier))
@@ -360,6 +363,9 @@ extension AntigravitySessionStore {
                 }
             }
             summaries[idx].isUnread = isUnread
+            if isUnread {
+                summaries[idx].isMarkedAsUnread = true
+            }
             summaries[idx].hasAuthoritativeAnnotations = true
             if hasPairedBackend || isLiveBackendConnected {
                 summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
@@ -435,6 +441,13 @@ extension AntigravitySessionStore {
                             isUnread: isUnread,
                             instanceUuidOverride: hostUuid
                         )
+                        if !isUnread, let self {
+                            let confirmedNow = Date()
+                            let confirmedMap = Dictionary(uniqueKeysWithValues: items.map {
+                                ($0.cascadeId, max(confirmedNow, $0.updatedAt))
+                            })
+                            self.confirmServerViewedTimes(confirmedMap, now: confirmedNow)
+                        }
                     } else if let activeClient = self?.rpcClient ?? clientRef {
                         let confirmedById = try await activeClient.setCascadesUnreadBatch(
                             cascadeIds: ids,

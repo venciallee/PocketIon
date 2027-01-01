@@ -1200,6 +1200,7 @@ struct LiveQueueAndMarkReadParityTests {
         #expect(pageMap[unknownTime.cascadeId]?.isUnread == false)
     }
 
+    @MainActor
     @Test("Cloud UpsertConversationConfig encodes marked_as_unread and selectCascade syncs missing server view time")
     func cloudUpsertMarkedAsUnreadAndSelectCascadeSyncsMissingServerViewTime() async throws {
         // 1. DirectOnePlatformCodec.encodeUpsertConversationConfigRequest parity with live boq-jetski
@@ -1260,8 +1261,8 @@ struct LiveQueueAndMarkReadParityTests {
         let host = RemoteHostInstance(
             instanceId: "host-cloud-view",
             hostname: "Mac-View",
-            endpointUrl: "https://antigravity.google.com",
             channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com")!,
             isOnline: true
         )
         let settledNoServerView = CascadeSummary(
@@ -1316,6 +1317,7 @@ struct LiveQueueAndMarkReadParityTests {
         #expect(settledSynced)
     }
 
+    @MainActor
     @Test("Cloud unread matches live boq-jetski _.rBc, decodes server view timestamp, and recovers from stale local view time")
     func cloudReadStateMatchesBoqJetskiAndRecoversFromStaleLocalViewTime() async throws {
         func pbVarint(_ field: Int, _ value: UInt64) -> Data {
@@ -1421,8 +1423,8 @@ struct LiveQueueAndMarkReadParityTests {
         let host = RemoteHostInstance(
             instanceId: "host-cloud-stale",
             hostname: "Mac-Stale",
-            endpointUrl: "https://antigravity.google.com",
             channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com")!,
             isOnline: true
         )
         let cidUnviewed = "v1/default/jetski_remote_agents_3p/stale-local-view"
@@ -1503,6 +1505,116 @@ struct LiveQueueAndMarkReadParityTests {
         }
         #expect(leaveSynced)
     }
+
+    @MainActor
+    @Test("ConfirmedReadGuard prevents Cloud stale-poll, write-echo, and post-restart bounce while yielding to real unread")
+    func confirmedReadGuardPreventsCloudBounceAcrossStalePollsWriteEchoAndRestart() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-confirmed-read-guard-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let prefs = InMemoryPrefsForMarkReadTests()
+        let host = RemoteHostInstance(
+            instanceId: "host-cloud-guard",
+            hostname: "Mac-Guard",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com")!,
+            isOnline: true
+        )
+        let now = Date()
+        let fourHoursAgo = now.addingTimeInterval(-4 * 3600)
+        let cid = "v1/default/jetski_remote_agents_3p/cloud-guard-1"
+        let initialUnread = CascadeSummary(
+            cascadeId: cid,
+            title: "Explain Cloud read sync",
+            projectSlug: "PocketIon",
+            workspaceUri: "cloud://owner/PocketIon",
+            branchName: "main",
+            status: .done,
+            stepCount: 20,
+            currentStepIndex: 20,
+            totalSteps: 20,
+            updatedAt: fourHoursAgo,
+            isUnread: true,
+            isCloud: true,
+            originInstanceUuid: nil,
+            originHostName: "Antigravity",
+            lastUserViewTime: nil,
+            hasAuthoritativeAnnotations: true,
+            isMarkedAsUnread: false
+        )
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [initialUnread],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: prefs,
+            kmpEngine: MockKmpMarkReadEngine(),
+            createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isDeviceNetworkReachable = true
+        store.activeRoute = .tabRoot
+
+        _ = store.applyPendingMarkReadLocally(cascadeId: cid, now: now)
+        store.confirmServerViewedTime(cascadeId: cid, viewedAt: now)
+        store.clearPendingMarkRead(cascadeId: cid)
+        #expect(store.pendingMarkReadSnapshot().isEmpty)
+        #expect(store.confirmedReadGuardSnapshot().count == 1)
+
+        // 1. Stale in-flight poll with lastUserViewTime=nil, isUnread=true stays read
+        await store.applyKmpSummaryUpdatesBatch([initialUnread], generation: store.summaryStreamGeneration)
+        let afterStale = try #require(store.summaries.first(where: { $0.cascadeId == cid }))
+        #expect(afterStale.isUnread == false)
+        #expect(afterStale.lastUserViewTime != nil)
+        #expect(store.isServerViewBehind(afterStale) == false)
+
+        // 2. Write-echo updatedAt bump (+2s, same stepCount=20) stays read
+        var writeEcho = initialUnread
+        writeEcho.updatedAt = now.addingTimeInterval(2.0)
+        writeEcho.lastUserViewTime = nil
+        await store.applyKmpSummaryUpdatesBatch([writeEcho], generation: store.summaryStreamGeneration)
+        let afterEcho = try #require(store.summaries.first(where: { $0.cascadeId == cid }))
+        #expect(afterEcho.isUnread == false)
+        #expect(store.isServerViewBehind(writeEcho) == false)
+
+        // 3. Restart sharing preferencesStore preserves ConfirmedReadGuard
+        let restarted = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [],
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            preferencesStore: prefs,
+            kmpEngine: MockKmpMarkReadEngine(),
+            createInitialRPCClient: false
+        )
+        restarted.activeRoute = .tabRoot
+        restarted.reloadPendingMarkReadsFromPreferences()
+        await restarted.applyKmpSummaryUpdatesBatch([writeEcho], generation: restarted.summaryStreamGeneration)
+        let afterRestart = try #require(restarted.summaries.first(where: { $0.cascadeId == cid }))
+        #expect(afterRestart.isUnread == false)
+
+        // 4. Explicit remote markedAsUnread=true immediately recovers to unread
+        var remoteMarked = writeEcho
+        remoteMarked.isMarkedAsUnread = true
+        await restarted.applyKmpSummaryUpdatesBatch([remoteMarked], generation: restarted.summaryStreamGeneration)
+        let afterRemote = try #require(restarted.summaries.first(where: { $0.cascadeId == cid }))
+        #expect(afterRemote.isUnread == true)
+        #expect(restarted.confirmedReadGuardSnapshot().isEmpty)
+
+        // 5. Genuine new reply (stepCount advances) immediately supersedes ConfirmedReadGuard
+        restarted.confirmServerViewedTime(cascadeId: cid, viewedAt: now)
+        #expect(restarted.confirmedReadGuardSnapshot().count == 1)
+        var newReply = writeEcho
+        newReply.stepCount = 21
+        newReply.updatedAt = now.addingTimeInterval(3.0)
+        await restarted.applyKmpSummaryUpdatesBatch([newReply], generation: restarted.summaryStreamGeneration)
+        let afterReply = try #require(restarted.summaries.first(where: { $0.cascadeId == cid }))
+        #expect(afterReply.isUnread == true)
+        #expect(restarted.confirmedReadGuardSnapshot().isEmpty)
+    }
 }
+
 
 

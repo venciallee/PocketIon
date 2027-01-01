@@ -663,7 +663,8 @@ public enum DirectOnePlatformCodec: Sendable {
                 hasRunningSubagents: hasRunningSubagents,
                 backgroundTaskCount: backgroundTaskCount,
                 hasAuthoritativeAnnotations: true,
-                hasAuthoritativeActivityState: true
+                hasAuthoritativeActivityState: true,
+                isMarkedAsUnread: markedAsUnread
             )
         )
     }

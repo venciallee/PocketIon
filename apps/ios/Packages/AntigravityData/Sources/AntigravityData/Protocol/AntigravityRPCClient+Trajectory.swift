@@ -1853,7 +1853,13 @@ extension AntigravityRPCClient {
                     recordDirectCloudConversationMatch(bareOrRawId: cascadeId, matchedId: candidate)
                     let serverViewedAt = DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(payload)
                     let ms = Int(Date().timeIntervalSince(startTs) * 1000)
-                    Self.logStepSyncDiagnostic("CloudConfig(directCloud) OK cid=\(String(cascadeId.prefix(28))) t=\(ms)ms")
+                    let viewDiag: String = {
+                        guard markedAsUnread != nil || updateLastUserViewTime || lastUserViewTime != nil else { return "" }
+                        let markedStr = markedAsUnread.map { $0 ? "true" : "false" } ?? "-"
+                        let respViewStr = serverViewedAt.map { String(Int64($0.timeIntervalSince1970)) } ?? "nil"
+                        return " marked=\(markedStr) updView=\(updateLastUserViewTime) respView=\(respViewStr) respB=\(payload.count)"
+                    }()
+                    Self.logStepSyncDiagnostic("CloudConfig(directCloud) OK cid=\(String(cascadeId.prefix(28)))\(viewDiag) t=\(ms)ms")
                     return .ok(serverLastUserViewTime: serverViewedAt)
                 case .notFound(let detail):
                     lastReason = detail

@@ -672,3 +672,68 @@ public struct PendingMarkReadRecord: Codable, Sendable, Equatable, Hashable {
         return false
     }
 }
+
+/// Post-confirmation read guard recorded after a remote mark-read / viewed write succeeds.
+///
+/// Prevents already-read conversations from bouncing back to unread when:
+/// 1. An in-flight or eventually-consistent `ListConversations` / summary poll returns a stale
+///    `lastUserViewTime` (`nil` or older than the confirmed write), or
+/// 2. The backend bumps `last_modified_time` within a few seconds of `UpsertConversationConfig` /
+///    `UpdateConversationAnnotations` without any new steps (`stepCount` unchanged).
+///
+/// Immediately yields when a genuine new reply arrives (`stepCount` advances, `updatedAt` moves
+/// past the write-echo tolerance, or status becomes `.waiting`/`.blocked`), or when another device
+/// explicitly marks the conversation unread (`isMarkedAsUnread == true`).
+public struct ConfirmedReadGuard: Codable, Sendable, Equatable, Hashable {
+    public static let markedUnreadPropagationGraceSeconds: TimeInterval = 15.0
+    public static let writeEchoUpdatedAtToleranceSeconds: TimeInterval = 10.0
+    public static let maxAgeSeconds: TimeInterval = 7 * 86_400
+    public static let maxEntries: Int = 100
+
+    public var cascadeId: String
+    public var confirmedViewedAt: Date
+    public var confirmedWallClock: Date
+    public var baselineUpdatedAt: Date
+    public var baselineStepCount: Int
+    public var initialServerMarkedAsUnread: Bool
+
+    public init(
+        cascadeId: String,
+        confirmedViewedAt: Date,
+        confirmedWallClock: Date,
+        baselineUpdatedAt: Date = Date(timeIntervalSince1970: 0),
+        baselineStepCount: Int = 0,
+        initialServerMarkedAsUnread: Bool = false
+    ) {
+        self.cascadeId = cascadeId
+        self.confirmedViewedAt = confirmedViewedAt
+        self.confirmedWallClock = confirmedWallClock
+        self.baselineUpdatedAt = baselineUpdatedAt
+        self.baselineStepCount = baselineStepCount
+        self.initialServerMarkedAsUnread = initialServerMarkedAsUnread
+    }
+
+    public func isSuperseded(by incoming: CascadeSummary, now: Date = Date()) -> Bool {
+        if incoming.status == .waiting || incoming.status == .blocked {
+            return true
+        }
+        if baselineStepCount > 0 && incoming.stepCount > baselineStepCount {
+            return true
+        }
+        let effectiveAnchor = max(baselineUpdatedAt, confirmedViewedAt)
+        if effectiveAnchor.timeIntervalSince1970 > 0
+            && incoming.updatedAt.timeIntervalSince(effectiveAnchor) > Self.writeEchoUpdatedAtToleranceSeconds {
+            return true
+        }
+        if incoming.isMarkedAsUnread {
+            let withinPropagationGrace = initialServerMarkedAsUnread
+                && confirmedWallClock.timeIntervalSince1970 > 0
+                && now.timeIntervalSince(confirmedWallClock) < Self.markedUnreadPropagationGraceSeconds
+            if !withinPropagationGrace {
+                return true
+            }
+        }
+        return false
+    }
+}
+

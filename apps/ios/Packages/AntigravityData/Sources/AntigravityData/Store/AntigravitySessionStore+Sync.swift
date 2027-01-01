@@ -2856,9 +2856,17 @@ extension AntigravitySessionStore {
                         merged.status = .inProgress
                     }
 
-                    let latestViewed: Date? = decoded.hasAuthoritativeAnnotations
+                    let activeGuard = resolveActiveConfirmedReadGuard(
+                        cascadeId: cid,
+                        incoming: decoded,
+                        now: now
+                    )
+                    let rawLatestViewed: Date? = decoded.hasAuthoritativeAnnotations
                         ? decoded.lastUserViewTime
                         : [existing.lastUserViewTime, decoded.lastUserViewTime].compactMap { $0 }.max()
+                    let latestViewed: Date? = activeGuard.map { guardRec in
+                        max(rawLatestViewed ?? .distantPast, guardRec.confirmedViewedAt)
+                    } ?? rawLatestViewed
                     merged.lastUserViewTime = latestViewed
 
                     let rawLeftActiveRun = (existing.status == .inProgress || existing.status == .pending)
@@ -2935,8 +2943,12 @@ extension AntigravitySessionStore {
                         cascadeId: cid,
                         fallbackUnread: merged.isUnread,
                         incoming: decoded,
-                        now: now
+                        now: now,
+                        activeGuard: activeGuard
                     )
+                    merged.isMarkedAsUnread = !merged.isUnread
+                        ? false
+                        : (decoded.hasAuthoritativeAnnotations ? decoded.isMarkedAsUnread : (existing.isMarkedAsUnread || decoded.isMarkedAsUnread))
 
                     merged = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
                         merged,
@@ -2988,6 +3000,14 @@ extension AntigravitySessionStore {
                     }
                 } else {
                     var fresh = decoded
+                    let freshGuard = resolveActiveConfirmedReadGuard(
+                        cascadeId: cid,
+                        incoming: decoded,
+                        now: now
+                    )
+                    if let freshGuard {
+                        fresh.lastUserViewTime = max(fresh.lastUserViewTime ?? .distantPast, freshGuard.confirmedViewedAt)
+                    }
                     let isFreshForegroundViewing = activeRoute == .cascadeChat(cid)
                         || (activeRoute == .cascadeChat(activeCascadeId) && AntigravityCloudDetector.matchesCascadeIdentifier(cid, activeCascadeId))
                     if isFreshForegroundViewing && !fresh.isEffectivelyRunning && fresh.status != .waiting && fresh.status != .blocked {
@@ -3007,8 +3027,12 @@ extension AntigravitySessionStore {
                             cascadeId: cid,
                             fallbackUnread: fresh.isUnread,
                             incoming: decoded,
-                            now: now
+                            now: now,
+                            activeGuard: freshGuard
                         )
+                    }
+                    if !fresh.isUnread {
+                        fresh.isMarkedAsUnread = false
                     }
                     if fresh.isUnread != decoded.isUnread {
                         fresh.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
