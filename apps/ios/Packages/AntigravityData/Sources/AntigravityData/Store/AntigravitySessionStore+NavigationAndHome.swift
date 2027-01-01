@@ -4166,14 +4166,16 @@ extension AntigravitySessionStore {
                 locallyViewedAtByCascadeId[cascadeId] = viewedNow
                 locallyViewedAtByCascadeId[canonicalCascadeIdForViewSync] = viewedNow
                 if wasUnread {
-                    summaries[idx].isUnread = false
+                    var updated = summaries[idx]
+                    updated.isUnread = false
                     if hasPairedBackend || isLiveBackendConnected {
-                        summaries[idx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
-                            status: summaries[idx].status,
-                            stepCount: summaries[idx].stepCount,
+                        updated.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                            status: updated.status,
+                            stepCount: updated.stepCount,
                             isUnread: false
                         )
                     }
+                    summaries[idx] = updated
                 }
             }
         }

@@ -43,9 +43,12 @@ public final class WatchConnectivityBridge: NSObject {
     private var lastCheckedAt: Date = .distantPast
     private var lastContextPushDispatchedAt: Date = .distantPast
     private var debounceTask: Task<Void, Never>?
+    private var isDebounceTaskImmediate: Bool = false
     /// Sends a change that was held back, in case nothing else happens that would send it.
     private var contextRetryTask: Task<Void, Never>?
+    private var pendingImmediatePush: Bool = false
     private var pendingForcePush: Bool = false
+    private var cachedSessionReachable: Bool = false
     private var isAttached: Bool = false
     private var isActivated: Bool = false
     /// An app that has just been started has no lists and no computer yet. Told to the Watch, that reads as "nothing
@@ -54,6 +57,25 @@ public final class WatchConnectivityBridge: NSObject {
     private var storeWait: Task<Void, Never>?
     private var hasLoggedUninstalledWatchWarning: Bool = false
     private var trackedWatchMessages: [String: TrackedWatchMessage] = [:]
+
+    #if canImport(WatchConnectivity) && os(iOS)
+    private struct PendingWireSnapshotPush: Sendable {
+        let snapshot: WatchCompanionSnapshot
+        let preencodedData: Data?
+        let shouldSendLiveMessage: Bool
+        let shouldUpdateApplicationContext: Bool
+        let isWatchAppInstalled: Bool
+    }
+
+    /// Serializes Watch wire compaction (`JSONEncoder` + 48 KB budget trimming) and `WCSession` XPC
+    /// delivery off the main thread while collapsing rapid bursts into the newest snapshot.
+    private let wireWriter = LatestWinsAsyncWriter<PendingWireSnapshotPush>(
+        label: "com.pocketion.watch-snapshot.wire",
+        qos: .utility
+    ) { job, _ in
+        WatchConnectivityBridge.executeWirePushOffMain(job)
+    }
+    #endif
 
     /// Recordings from the Watch, each acted on once.
     private nonisolated static let voiceInbox = WatchVoiceInbox()
@@ -141,7 +163,8 @@ public final class WatchConnectivityBridge: NSObject {
     /// - While the Watch app is open (`isReachable`), checks for changes at most once a second.
     /// - While it is closed, checks every 2s, ignores streamed text (`backgroundContextEquals`), sends
     ///   urgent changes (approvals, completion, connectivity) at once and the rest at most every 30s.
-    /// - `immediate` skips the wait for either.
+    /// - `immediate` skips the throttle wait, but ALWAYS yields asynchronously off the synchronous
+    ///   `didSet` / navigation call stack so store mutations and chat opens never stall the UI frame.
     public func sync(with store: AntigravitySessionStore, immediate: Bool = false, force: Bool = false) {
         self.attachedStore = store
         guard !store.isVerificationMode, isAttached else { return }
@@ -151,45 +174,58 @@ public final class WatchConnectivityBridge: NSObject {
             return
         }
 
+        pendingForcePush = pendingForcePush || force
         if immediate {
-            debounceTask?.cancel()
-            debounceTask = nil
-            pendingForcePush = false
-            pushSnapshotNow(from: store, immediate: true, force: force)
+            pendingImmediatePush = true
+            if !isDebounceTaskImmediate {
+                debounceTask?.cancel()
+                debounceTask = nil
+            }
+            if debounceTask == nil {
+                isDebounceTaskImmediate = true
+                debounceTask = Task { @MainActor [weak self, weak store] in
+                    await Task.yield()
+                    guard !Task.isCancelled, let self, let store else { return }
+                    let shouldImmediate = self.pendingImmediatePush
+                    let shouldForce = self.pendingForcePush
+                    self.pendingImmediatePush = false
+                    self.pendingForcePush = false
+                    self.isDebounceTaskImmediate = false
+                    self.debounceTask = nil
+                    self.pushSnapshotNow(from: store, immediate: shouldImmediate, force: shouldForce)
+                }
+            }
             return
         }
 
-        let isReachable: Bool
-        #if canImport(WatchConnectivity) && os(iOS)
-        isReachable = WCSession.isSupported()
-            && WCSession.default.activationState == .activated
-            && WCSession.default.isReachable
-        #else
-        isReachable = true
-        #endif
-
-        let delay = WatchSyncDeliveryPolicy.checkDelay(
-            isReachable: isReachable,
+        let rawDelay = WatchSyncDeliveryPolicy.checkDelay(
+            isReachable: cachedSessionReachable,
             lastCheckedAt: lastCheckedAt,
             now: Date()
         )
-        if delay <= 0 {
-            debounceTask?.cancel()
-            debounceTask = nil
-            pendingForcePush = false
-            pushSnapshotNow(from: store, immediate: false, force: force)
-            return
-        }
+        let scrollDeferral: TimeInterval = store.isUiBusyForPreload ? 0.25 : 0
+        let effectiveDelay = max(rawDelay, scrollDeferral)
 
-        pendingForcePush = pendingForcePush || force
         if debounceTask == nil {
+            isDebounceTaskImmediate = false
             debounceTask = Task { @MainActor [weak self, weak store] in
-                try? await Task.sleep(for: .seconds(max(0.05, delay)))
+                if effectiveDelay > 0 {
+                    try? await Task.sleep(for: .seconds(max(0.05, effectiveDelay)))
+                } else {
+                    await Task.yield()
+                }
                 guard !Task.isCancelled, let self, let store else { return }
+                if !self.pendingImmediatePush && !self.pendingForcePush && store.isUiBusyForPreload {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled else { return }
+                }
+                let shouldImmediate = self.pendingImmediatePush
                 let shouldForce = self.pendingForcePush
+                self.pendingImmediatePush = false
                 self.pendingForcePush = false
+                self.isDebounceTaskImmediate = false
                 self.debounceTask = nil
-                self.pushSnapshotNow(from: store, immediate: false, force: shouldForce)
+                self.pushSnapshotNow(from: store, immediate: shouldImmediate, force: shouldForce)
             }
         }
     }
@@ -197,10 +233,33 @@ public final class WatchConnectivityBridge: NSObject {
     /// Sends what still waits for its turn. Call it before iOS suspends the app: the wait would only go on
     /// after the next launch, and the Watch would show the old state until then.
     public func flushHeldBackPush() {
+        defer { protectBackgroundWireWrite() }
         guard debounceTask != nil || contextRetryTask != nil, let store = attachedStore else { return }
+        debounceTask?.cancel()
+        debounceTask = nil
+        isDebounceTaskImmediate = false
         contextRetryTask?.cancel()
         contextRetryTask = nil
-        sync(with: store, immediate: true, force: pendingForcePush)
+        let shouldForce = pendingForcePush
+        pendingImmediatePush = false
+        pendingForcePush = false
+        pushSnapshotNow(from: store, immediate: true, force: shouldForce)
+    }
+
+    private func protectBackgroundWireWrite() {
+        #if canImport(WatchConnectivity) && canImport(UIKit) && os(iOS)
+        let bgTaskBox = BackgroundTaskBox()
+        let startedId = UIApplication.shared.beginBackgroundTask(withName: "PocketIonWatchSnapshotWrite") {
+            bgTaskBox.endIfNeeded()
+        }
+        guard startedId != .invalid else { return }
+        bgTaskBox.set(startedId)
+        let writer = wireWriter
+        Task { @MainActor in
+            await writer.drainAll()
+            bgTaskBox.endIfNeeded()
+        }
+        #endif
     }
 
     private func scheduleContextRetry(after delay: TimeInterval, from store: AntigravitySessionStore) {
@@ -276,11 +335,20 @@ public final class WatchConnectivityBridge: NSObject {
         )
     }
 
+    private func compactSnapshotOffMain(
+        _ snapshot: WatchCompanionSnapshot
+    ) async -> (snapshot: WatchCompanionSnapshot, data: Data)? {
+        await Task.detached(priority: .userInitiated) {
+            WatchConnectivityCodec.compactSnapshotForWire(snapshot)
+        }.value
+    }
+
     private func pushSnapshotNow(
         from store: AntigravitySessionStore,
         immediate: Bool = false,
         force: Bool = false,
         prebuiltSnapshot: WatchCompanionSnapshot? = nil,
+        preencodedData: Data? = nil,
         suppressLiveMessage: Bool = false
     ) {
         guard isStoreReady else { return }
@@ -289,11 +357,13 @@ public final class WatchConnectivityBridge: NSObject {
         #if canImport(WatchConnectivity) && os(iOS)
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
+        let isReachable = session.activationState == .activated && session.isReachable
+        cachedSessionReachable = isReachable
         // Allow live `sendMessage` delivery even when `isWatchAppInstalled` lags behind on standalone
         // Xcode watchOS installs (`WKRunsIndependentlyOfCompanionApp = true`) as long as the Watch is reachable.
         guard session.activationState == .activated,
               session.isPaired,
-              (session.isWatchAppInstalled || session.isReachable) else {
+              (session.isWatchAppInstalled || isReachable) else {
             if session.activationState == .activated && session.isPaired && !hasLoggedUninstalledWatchWarning {
                 hasLoggedUninstalledWatchWarning = true
                 #if canImport(os)
@@ -306,7 +376,7 @@ public final class WatchConnectivityBridge: NSObject {
                 #if canImport(os)
                 let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
                 Self.logger.info(
-                    "Skipped Watch snapshot push (bundle=\(bundleId, privacy: .public), state=\(session.activationState.rawValue, privacy: .public), paired=\(session.isPaired, privacy: .public), watchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), reachable=\(session.isReachable, privacy: .public))"
+                    "Skipped Watch snapshot push (bundle=\(bundleId, privacy: .public), state=\(session.activationState.rawValue, privacy: .public), paired=\(session.isPaired, privacy: .public), watchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), reachable=\(isReachable, privacy: .public))"
                 )
                 #endif
             }
@@ -314,7 +384,7 @@ public final class WatchConnectivityBridge: NSObject {
         }
         hasLoggedUninstalledWatchWarning = false
 
-        let isReachable = session.isReachable
+        let isWatchAppInstalled = session.isWatchAppInstalled
         // When Watch is not actively open, project lightweight metadata only (zero streaming chat
         // or diff triage CPU work, tiny context payloads) while preserving pending approvals.
         let snapshot: WatchCompanionSnapshot = {
@@ -334,7 +404,7 @@ public final class WatchConnectivityBridge: NSObject {
             lastContextDispatchedAt: lastContextPushDispatchedAt,
             now: now,
             isReachable: isReachable,
-            isWatchAppInstalled: session.isWatchAppInstalled,
+            isWatchAppInstalled: isWatchAppInstalled,
             suppressLiveMessage: suppressLiveMessage,
             immediate: immediate,
             force: force
@@ -348,12 +418,29 @@ public final class WatchConnectivityBridge: NSObject {
             scheduleContextRetry(after: delay, from: store)
         }
 
+        guard decision.shouldSendLiveMessage || decision.shouldUpdateApplicationContext else { return }
+
         if decision.shouldSendLiveMessage {
-            sendLive(snapshot, over: session)
+            lastPushedLiveSnapshot = snapshot
         }
         if decision.shouldUpdateApplicationContext {
-            updateContext(with: snapshot, over: session)
+            lastContextPushDispatchedAt = now
+            lastPushedContextSnapshot = snapshot
+            contextRetryTask?.cancel()
+            contextRetryTask = nil
         }
+
+        // Only reuse pre-encoded bytes when the snapshot was not stripped for background context.
+        let reusableData: Data? = (isReachable && prebuiltSnapshot != nil) ? preencodedData : nil
+        wireWriter.enqueue(
+            PendingWireSnapshotPush(
+                snapshot: snapshot,
+                preencodedData: reusableData,
+                shouldSendLiveMessage: decision.shouldSendLiveMessage,
+                shouldUpdateApplicationContext: decision.shouldUpdateApplicationContext,
+                isWatchAppInstalled: isWatchAppInstalled
+            )
+        )
         #else
         let snapshot = prebuiltSnapshot ?? projectSnapshot(from: store)
         if !force, let previous = lastPushedLiveSnapshot, previous.contentEquals(snapshot) {
@@ -367,44 +454,79 @@ public final class WatchConnectivityBridge: NSObject {
     // one, the next check would always see a change and send again.
 
     #if canImport(WatchConnectivity) && os(iOS)
-    private func sendLive(_ snapshot: WatchCompanionSnapshot, over session: WCSession) {
-        guard let packed = WatchConnectivityCodec.compactSnapshotForWire(snapshot) else { return }
-        let byteCount = packed.data.count
-        lastPushedLiveSnapshot = snapshot
-        session.sendMessageNonisolated(
-            [WatchConnectivityCodec.snapshotKey: packed.data],
-            replyHandler: nil
-        ) { error in
-            #if canImport(os)
-            Self.logger.error("sendMessage snapshot failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
-            #endif
-            Task { @MainActor in
-                let bridge = WatchConnectivityBridge.shared
-                bridge.lastPushedLiveSnapshot = nil
-                // The Watch app has probably just closed. The background copy still gets through.
-                let isNews = bridge.lastPushedContextSnapshot.map {
-                    $0.generatedAt < snapshot.generatedAt && !$0.backgroundContextEquals(snapshot)
-                } ?? true
-                guard isNews, WCSession.default.isWatchAppInstalled else { return }
-                bridge.updateContext(with: snapshot.strippedForBackgroundContext(), over: .default)
-            }
-        }
+    private func enqueueBackgroundContextFallback(with snapshot: WatchCompanionSnapshot) {
+        let now = Date()
+        lastContextPushDispatchedAt = now
+        lastPushedContextSnapshot = snapshot
+        contextRetryTask?.cancel()
+        contextRetryTask = nil
+        wireWriter.enqueue(
+            PendingWireSnapshotPush(
+                snapshot: snapshot,
+                preencodedData: nil,
+                shouldSendLiveMessage: false,
+                shouldUpdateApplicationContext: true,
+                isWatchAppInstalled: true
+            )
+        )
     }
 
-    private func updateContext(with snapshot: WatchCompanionSnapshot, over session: WCSession) {
-        guard let packed = WatchConnectivityCodec.compactSnapshotForWire(snapshot) else { return }
-        do {
-            try session.updateApplicationContext([WatchConnectivityCodec.snapshotKey: packed.data])
-            lastContextPushDispatchedAt = Date()
-            lastPushedContextSnapshot = snapshot
-            contextRetryTask?.cancel()
-            contextRetryTask = nil
-        } catch {
-            #if canImport(os)
-            Self.logger.error("updateApplicationContext failed (bytes=\(packed.data.count, privacy: .public)): \(error.localizedDescription, privacy: .public)")
-            #endif
-            if session.isWatchAppInstalled, let store = attachedStore {
-                scheduleContextRetry(after: 5.0, from: store)
+    private nonisolated static func executeWirePushOffMain(_ job: PendingWireSnapshotPush) {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        let data: Data
+        if let preencoded = job.preencodedData {
+            data = preencoded
+        } else if let packed = WatchConnectivityCodec.compactSnapshotForWire(job.snapshot) {
+            data = packed.data
+        } else {
+            return
+        }
+
+        if job.shouldSendLiveMessage {
+            let byteCount = data.count
+            let snapshot = job.snapshot
+            session.sendMessageNonisolated(
+                [WatchConnectivityCodec.snapshotKey: data],
+                replyHandler: nil
+            ) { error in
+                #if canImport(os)
+                Self.logger.error("sendMessage snapshot failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                #endif
+                Task { @MainActor in
+                    let bridge = WatchConnectivityBridge.shared
+                    bridge.lastPushedLiveSnapshot = nil
+                    // The Watch app has probably just closed. The background copy still gets through.
+                    let isNews = bridge.lastPushedContextSnapshot.map {
+                        $0.generatedAt < snapshot.generatedAt && !$0.backgroundContextEquals(snapshot)
+                    } ?? true
+                    guard isNews, WCSession.default.isWatchAppInstalled else { return }
+                    bridge.enqueueBackgroundContextFallback(with: snapshot.strippedForBackgroundContext())
+                }
+            }
+        }
+
+        if job.shouldUpdateApplicationContext {
+            do {
+                try session.updateApplicationContext([WatchConnectivityCodec.snapshotKey: data])
+                let dispatchedAt = Date()
+                Task { @MainActor in
+                    let bridge = WatchConnectivityBridge.shared
+                    bridge.lastContextPushDispatchedAt = dispatchedAt
+                }
+            } catch {
+                let byteCount = data.count
+                #if canImport(os)
+                Self.logger.error("updateApplicationContext failed (bytes=\(byteCount, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                #endif
+                let isWatchAppInstalled = job.isWatchAppInstalled
+                Task { @MainActor in
+                    let bridge = WatchConnectivityBridge.shared
+                    bridge.lastPushedContextSnapshot = nil
+                    if isWatchAppInstalled, let store = bridge.attachedStore {
+                        bridge.scheduleContextRetry(after: 5.0, from: store)
+                    }
+                }
             }
         }
     }
@@ -478,13 +600,15 @@ public final class WatchConnectivityBridge: NSObject {
             )
             guard validation.isAllowed else {
                 let projected = projectSnapshot(from: store)
-                let latestSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+                let packed = await compactSnapshotOffMain(projected)
+                let latestSnapshot = packed?.snapshot ?? projected
                 lastPushedLiveSnapshot = nil
                 pushSnapshotNow(
                     from: store,
                     immediate: true,
                     force: true,
                     prebuiltSnapshot: latestSnapshot,
+                    preencodedData: packed?.data,
                     suppressLiveMessage: replyWillDeliverSnapshot
                 )
                 return .refused(validation.refusal ?? .notSent, language, updatedSnapshot: latestSnapshot)
@@ -530,13 +654,15 @@ public final class WatchConnectivityBridge: NSObject {
                 decision: decision
             )
             let projected = projectSnapshot(from: store)
-            let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            let packed = await compactSnapshotOffMain(projected)
+            let updatedSnapshot = packed?.snapshot ?? projected
             lastPushedLiveSnapshot = nil
             pushSnapshotNow(
                 from: store,
                 immediate: true,
                 force: true,
                 prebuiltSnapshot: updatedSnapshot,
+                preencodedData: packed?.data,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
             if let refusal = outcome.refusal {
@@ -556,13 +682,15 @@ public final class WatchConnectivityBridge: NSObject {
                 decision: .reject
             )
             let projected = projectSnapshot(from: store)
-            let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            let packed = await compactSnapshotOffMain(projected)
+            let updatedSnapshot = packed?.snapshot ?? projected
             lastPushedLiveSnapshot = nil
             pushSnapshotNow(
                 from: store,
                 immediate: true,
                 force: true,
                 prebuiltSnapshot: updatedSnapshot,
+                preencodedData: packed?.data,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
             if let refusal = outcome.refusal {
@@ -580,13 +708,15 @@ public final class WatchConnectivityBridge: NSObject {
                 }
                 let outcome = await store.proceedPlanFromWatch(targetCid, preferredStepIndex: command.stepIndex)
                 let projected = projectSnapshot(from: store)
-                let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+                let packed = await compactSnapshotOffMain(projected)
+                let updatedSnapshot = packed?.snapshot ?? projected
                 lastPushedLiveSnapshot = nil
                 pushSnapshotNow(
                     from: store,
                     immediate: true,
                     force: true,
                     prebuiltSnapshot: updatedSnapshot,
+                    preencodedData: packed?.data,
                     suppressLiveMessage: replyWillDeliverSnapshot
                 )
                 if let refusal = outcome.refusal {
@@ -613,13 +743,15 @@ public final class WatchConnectivityBridge: NSObject {
                 ownWords: command.text
             )
             let projected = projectSnapshot(from: store)
-            let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            let packed = await compactSnapshotOffMain(projected)
+            let updatedSnapshot = packed?.snapshot ?? projected
             lastPushedLiveSnapshot = nil
             pushSnapshotNow(
                 from: store,
                 immediate: true,
                 force: true,
                 prebuiltSnapshot: updatedSnapshot,
+                preencodedData: packed?.data,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
             return WatchCommandAck(
@@ -657,13 +789,14 @@ public final class WatchConnectivityBridge: NSObject {
             }
 
             let projected = projectSnapshot(from: store)
-            let packed = WatchConnectivityCodec.compactSnapshotForWire(projected)
+            let packed = await compactSnapshotOffMain(projected)
             let freshSnapshot = packed?.snapshot ?? projected
             pushSnapshotNow(
                 from: store,
                 immediate: true,
                 force: !replyWillDeliverSnapshot,
                 prebuiltSnapshot: freshSnapshot,
+                preencodedData: packed?.data,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
             let open = store.refreshedWatchDetail(
@@ -834,12 +967,14 @@ public final class WatchConnectivityBridge: NSObject {
 
         case .requestRefresh:
             let projected = projectSnapshot(from: store)
-            let immediateSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+            let packed = WatchConnectivityCodec.compactSnapshotForWire(projected)
+            let immediateSnapshot = packed?.snapshot ?? projected
             pushSnapshotNow(
                 from: store,
                 immediate: true,
                 force: !replyWillDeliverSnapshot,
                 prebuiltSnapshot: immediateSnapshot,
+                preencodedData: packed?.data,
                 suppressLiveMessage: replyWillDeliverSnapshot
             )
             let focusCascadeId = command.cascadeId
@@ -864,13 +999,15 @@ public final class WatchConnectivityBridge: NSObject {
 
         // Push updated state back to Apple Watch immediately after applying mutation.
         let projected = projectSnapshot(from: store)
-        let updatedSnapshot = WatchConnectivityCodec.compactSnapshotForWire(projected)?.snapshot ?? projected
+        let packed = WatchConnectivityCodec.compactSnapshotForWire(projected)
+        let updatedSnapshot = packed?.snapshot ?? projected
         lastPushedLiveSnapshot = nil
         pushSnapshotNow(
             from: store,
             immediate: true,
             force: true,
             prebuiltSnapshot: updatedSnapshot,
+            preencodedData: packed?.data,
             suppressLiveMessage: replyWillDeliverSnapshot
         )
         // Also reported in the snapshot, for messages that came through the queue and get no answer.
@@ -987,16 +1124,21 @@ extension WatchConnectivityBridge: WCSessionDelegate {
             Self.logger.error("The Watch connection did not start: \(error?.localizedDescription ?? "no reason", privacy: .public)")
             #endif
             // The next change tries again.
-            Task { @MainActor in WatchConnectivityBridge.shared.isActivated = false }
+            Task { @MainActor in
+                WatchConnectivityBridge.shared.isActivated = false
+                WatchConnectivityBridge.shared.cachedSessionReachable = false
+            }
             return
         }
+        let isNowReachable = session.isReachable
         #if canImport(os)
         let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
         Self.logger.info(
-            "iOS WCSession activated (bundle=\(bundleId, privacy: .public), isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
+            "iOS WCSession activated (bundle=\(bundleId, privacy: .public), isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(isNowReachable, privacy: .public))"
         )
         #endif
         Task { @MainActor in
+            WatchConnectivityBridge.shared.cachedSessionReachable = isNowReachable
             if let store = WatchConnectivityBridge.shared.attachedStore {
                 WatchConnectivityBridge.shared.lastPushedLiveSnapshot = nil
                 WatchConnectivityBridge.shared.lastPushedContextSnapshot = nil
@@ -1012,20 +1154,21 @@ extension WatchConnectivityBridge: WCSessionDelegate {
     }
 
     public nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        let isNowReachable = session.activationState == .activated && session.isReachable
         #if canImport(os)
         Self.logger.info(
-            "iOS WCSession watch state changed (state=\(session.activationState.rawValue, privacy: .public), isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(session.isReachable, privacy: .public))"
+            "iOS WCSession watch state changed (state=\(session.activationState.rawValue, privacy: .public), isPaired=\(session.isPaired, privacy: .public), isWatchAppInstalled=\(session.isWatchAppInstalled, privacy: .public), isReachable=\(isNowReachable, privacy: .public))"
         )
         #endif
-        guard session.activationState == .activated,
-              session.isPaired,
-              (session.isWatchAppInstalled || session.isReachable) else { return }
+        let shouldPush = session.activationState == .activated
+            && session.isPaired
+            && (session.isWatchAppInstalled || isNowReachable)
         Task { @MainActor in
-            if let store = WatchConnectivityBridge.shared.attachedStore {
-                WatchConnectivityBridge.shared.lastPushedLiveSnapshot = nil
-                WatchConnectivityBridge.shared.lastPushedContextSnapshot = nil
-                WatchConnectivityBridge.shared.sync(with: store, immediate: true, force: true)
-            }
+            WatchConnectivityBridge.shared.cachedSessionReachable = isNowReachable
+            guard shouldPush, let store = WatchConnectivityBridge.shared.attachedStore else { return }
+            WatchConnectivityBridge.shared.lastPushedLiveSnapshot = nil
+            WatchConnectivityBridge.shared.lastPushedContextSnapshot = nil
+            WatchConnectivityBridge.shared.sync(with: store, immediate: true, force: true)
         }
     }
 
@@ -1037,6 +1180,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         )
         #endif
         Task { @MainActor in
+            WatchConnectivityBridge.shared.cachedSessionReachable = isNowReachable
             guard let store = WatchConnectivityBridge.shared.attachedStore else { return }
             if isNowReachable {
                 WatchConnectivityBridge.shared.lastPushedLiveSnapshot = nil

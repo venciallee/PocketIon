@@ -290,6 +290,7 @@ public final class AntigravitySessionStore {
     /// Non-observing snapshot of `activeSummary?.workspaceUri` so inline embed cards inside chat
     /// cells can format workspace-relative paths without subscribing every cell to store mutations.
     @ObservationIgnored public internal(set) var nonTrackingActiveWorkspaceURI: String? = nil
+    @ObservationIgnored private var lastWatchWaitingApprovalSignature: [String]? = nil
     private static func watchWaitingApprovalSignature(for list: [CascadeSummary]) -> [String] {
         list.compactMap { s -> String? in
             guard s.status == .waiting || s.status == .blocked else { return nil }
@@ -306,9 +307,12 @@ public final class AntigravitySessionStore {
             syncSubagentWaitingStepsFromSummaries(summaries)
             reconcileStreamingIdleHysteresis()
             if let onWatchCompanionStateDidChange {
-                let oldWaiting = Self.watchWaitingApprovalSignature(for: oldValue)
+                let oldWaiting = lastWatchWaitingApprovalSignature ?? Self.watchWaitingApprovalSignature(for: oldValue)
                 let newWaiting = Self.watchWaitingApprovalSignature(for: summaries)
+                lastWatchWaitingApprovalSignature = newWaiting
                 onWatchCompanionStateDidChange(oldWaiting != newWaiting)
+            } else {
+                lastWatchWaitingApprovalSignature = nil
             }
         }
     }
@@ -608,6 +612,18 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var lastPersistedHomeDraft: ComposerDraft? = nil
     @ObservationIgnored internal var composerDraftPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var hasPendingComposerDraftPersist: Bool = false
+    @ObservationIgnored private let composerDraftsPrefWriter = LatestWinsAsyncWriter<ComposerDraftPrefWrite>(
+        label: "com.pocketion.composer-drafts.prefs",
+        qos: .utility
+    ) { write, _ in
+        Self.writeComposerDraftsToPreferences(write.payload, key: write.key, preferencesStore: write.preferencesStore)
+    }
+    @ObservationIgnored private let pendingMarkReadsPrefWriter = LatestWinsAsyncWriter<PendingMarkReadPrefWrite>(
+        label: "com.pocketion.pending-mark-reads.prefs",
+        qos: .utility
+    ) { write, _ in
+        Self.writePendingMarkReadsToPreferences(write.records, key: write.key, preferencesStore: write.preferencesStore)
+    }
     public var composerAttachments: [ComposerAttachmentChip] = []
     /// `knownCommands`, with what it was made of.
     @ObservationIgnored internal var knownCommandsMade: (skills: [SkillSummary], live: [SlashCommandItem]?, names: KnownCommands)?
@@ -5690,6 +5706,27 @@ public final class AntigravitySessionStore {
         }
     }
 
+    private struct ComposerDraftPrefWrite: Sendable {
+        let key: String
+        let payload: PersistedComposerDraftsPayload?
+        let preferencesStore: any KeyValuePreferencesStore
+    }
+
+    private nonisolated static func writeComposerDraftsToPreferences(
+        _ payload: PersistedComposerDraftsPayload?,
+        key: String,
+        preferencesStore: any KeyValuePreferencesStore
+    ) {
+        guard let payload else {
+            preferencesStore.set(nil, forKey: key)
+            return
+        }
+        if let data = try? JSONEncoder().encode(payload),
+           let json = String(data: data, encoding: .utf8) {
+            preferencesStore.set(json, forKey: key)
+        }
+    }
+
     internal func clearAllComposerDrafts(clearPersisted: Bool) {
         composerDraftPersistDebounceTask?.cancel()
         composerDraftPersistDebounceTask = nil
@@ -5702,7 +5739,17 @@ public final class AntigravitySessionStore {
             draftCascadeOrder = []
         }
         if clearPersisted && !isVerificationMode {
-            preferencesStore.set(nil, forKey: Self.composerDraftsDefaultsKey)
+            if preferencesStore is UserDefaultsPreferencesStore && isAppInForeground {
+                composerDraftsPrefWriter.enqueue(
+                    ComposerDraftPrefWrite(
+                        key: Self.composerDraftsDefaultsKey,
+                        payload: nil,
+                        preferencesStore: preferencesStore
+                    )
+                )
+            } else {
+                preferencesStore.set(nil, forKey: Self.composerDraftsDefaultsKey)
+            }
         }
     }
 
@@ -5716,17 +5763,19 @@ public final class AntigravitySessionStore {
         }
     }
 
-    /// Synchronously flushes any debounced composer draft edits to `preferencesStore`
+    /// Flushes any debounced composer draft edits to `preferencesStore`
     /// (called on conversation switch, view disappear, stream stop, or backgrounding).
+    /// Offloads `JSONEncoder` + `UserDefaults` writes off the main thread while foregrounded;
+    /// writes synchronously on background suspension (`force && !isAppInForeground`) or in-memory test stores.
     public func flushPendingComposerDraftPersistence(force: Bool = false) {
         composerDraftPersistDebounceTask?.cancel()
         composerDraftPersistDebounceTask = nil
         guard !isVerificationMode, (force || hasPendingComposerDraftPersist) else { return }
         hasPendingComposerDraftPersist = false
-        persistComposerDraftsToPreferences()
+        persistComposerDraftsToPreferences(forceSynchronous: force && !isAppInForeground)
     }
 
-    private func persistComposerDraftsToPreferences() {
+    private func persistComposerDraftsToPreferences(forceSynchronous: Bool = false) {
         let normalizedHome = Self.normalizePersistedDraftObject(homeDraft)
         lastPersistedHomeDraft = normalizedHome
         let orderedEntries: [PersistedConversationDraft] = draftCascadeOrder.compactMap { key in
@@ -5740,19 +5789,25 @@ public final class AntigravitySessionStore {
                 parts: normalized.hasNames ? normalized.parts : nil
             )
         }
-        if normalizedHome == nil && orderedEntries.isEmpty {
-            preferencesStore.set(nil, forKey: Self.composerDraftsDefaultsKey)
+        let payload: PersistedComposerDraftsPayload? = (normalizedHome == nil && orderedEntries.isEmpty)
+            ? nil
+            : PersistedComposerDraftsPayload(
+                home: normalizedHome?.plainText,
+                homeParts: normalizedHome?.hasNames == true ? normalizedHome?.parts : nil,
+                conversations: Array(orderedEntries.suffix(Self.maxPersistedDraftConversations))
+            )
+        let key = Self.composerDraftsDefaultsKey
+        if !forceSynchronous && preferencesStore is UserDefaultsPreferencesStore {
+            composerDraftsPrefWriter.enqueue(
+                ComposerDraftPrefWrite(
+                    key: key,
+                    payload: payload,
+                    preferencesStore: preferencesStore
+                )
+            )
             return
         }
-        let payload = PersistedComposerDraftsPayload(
-            home: normalizedHome?.plainText,
-            homeParts: normalizedHome?.hasNames == true ? normalizedHome?.parts : nil,
-            conversations: Array(orderedEntries.suffix(Self.maxPersistedDraftConversations))
-        )
-        if let data = try? JSONEncoder().encode(payload),
-           let json = String(data: data, encoding: .utf8) {
-            preferencesStore.set(json, forKey: Self.composerDraftsDefaultsKey)
-        }
+        Self.writeComposerDraftsToPreferences(payload, key: key, preferencesStore: preferencesStore)
     }
 
     internal func recordPendingPinOverride(
@@ -5897,13 +5952,38 @@ public final class AntigravitySessionStore {
         pendingMarkReadByCascadeId = map
     }
 
-    private func persistPendingMarkReads() {
-        let records = Array(pendingMarkReadByCascadeId.values)
+    private struct PendingMarkReadPrefWrite: Sendable {
+        let key: String
+        let records: [PendingMarkReadRecord]
+        let preferencesStore: any KeyValuePreferencesStore
+    }
+
+    private nonisolated static func writePendingMarkReadsToPreferences(
+        _ records: [PendingMarkReadRecord],
+        key: String,
+        preferencesStore: any KeyValuePreferencesStore
+    ) {
         if records.isEmpty {
-            preferencesStore.set(nil, forKey: Self.pendingMarkReadPrefKey)
+            preferencesStore.set(nil, forKey: key)
         } else if let data = try? JSONEncoder().encode(records),
                   let encoded = String(data: data, encoding: .utf8) {
-            preferencesStore.set(encoded, forKey: Self.pendingMarkReadPrefKey)
+            preferencesStore.set(encoded, forKey: key)
+        }
+    }
+
+    private func persistPendingMarkReads() {
+        let records = Array(pendingMarkReadByCascadeId.values)
+        let key = Self.pendingMarkReadPrefKey
+        if preferencesStore is UserDefaultsPreferencesStore {
+            pendingMarkReadsPrefWriter.enqueue(
+                PendingMarkReadPrefWrite(
+                    key: key,
+                    records: records,
+                    preferencesStore: preferencesStore
+                )
+            )
+        } else {
+            Self.writePendingMarkReadsToPreferences(records, key: key, preferencesStore: preferencesStore)
         }
         let storeRef = projectionStore
         Task { await storeRef.savePendingMarkReadRecords(records) }
@@ -5929,7 +6009,18 @@ public final class AntigravitySessionStore {
         pendingMarkReadByCascadeId.removeAll()
         lastSyncedViewedMarkerByCascadeId.removeAll()
         openedWhileRunningCascadeIds.removeAll()
-        preferencesStore.set(nil, forKey: Self.pendingMarkReadPrefKey)
+        let key = Self.pendingMarkReadPrefKey
+        if preferencesStore is UserDefaultsPreferencesStore {
+            pendingMarkReadsPrefWriter.enqueue(
+                PendingMarkReadPrefWrite(
+                    key: key,
+                    records: [],
+                    preferencesStore: preferencesStore
+                )
+            )
+        } else {
+            preferencesStore.set(nil, forKey: key)
+        }
     }
 
     internal func clearPendingMarkRead(cascadeId: String) {

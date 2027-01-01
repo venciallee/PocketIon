@@ -50,7 +50,7 @@ public final class LiveActivityCoordinator {
     /// Only starts that are known. Without one a card shows no clock.
     private var runStartTimes: [String: Date] = [:]
     private var lastAlertedWaitingKey: String? = nil
-    private var lastWidgetSnapshot: PocketIonWidgetSnapshot? = PocketIonWidgetSnapshotStore.load()
+    private var lastWidgetSnapshot: PocketIonWidgetSnapshot? = nil
     private var widgetReloadPlan = WidgetReloadPlan()
     private var foregroundWidgetSyncTask: Task<Void, Never>? = nil
     private let widgetSnapshotWriter = LatestWinsAsyncWriter<PocketIonWidgetSnapshot>(
@@ -65,7 +65,9 @@ public final class LiveActivityCoordinator {
         #endif
     }
 
-    private var lastQueueState: LiveQueueState = LiveQueueSnapshotStore.load() ?? LiveQueueState()
+    private var lastQueueState: LiveQueueState = LiveQueueState()
+    private var hasHydratedDiskSnapshots: Bool = false
+    private var hasClearedForegroundActivities: Bool = false
     private var programmaticallyEndedActivityIds: Set<String> = []
     private var observedActivityIds: Set<String> = []
     private var activityObservationTasks: [String: Task<Void, Never>] = [:]
@@ -95,11 +97,30 @@ public final class LiveActivityCoordinator {
 
     private init() {}
 
+    private func hydrateDiskSnapshotsIfNeeded() {
+        guard !hasHydratedDiskSnapshots else { return }
+        hasHydratedDiskSnapshots = true
+        Task.detached(priority: .utility) {
+            let loadedWidget = PocketIonWidgetSnapshotStore.load()
+            let loadedQueue = LiveQueueSnapshotStore.load()
+            await MainActor.run {
+                let coordinator = LiveActivityCoordinator.shared
+                if coordinator.lastWidgetSnapshot == nil, let loadedWidget {
+                    coordinator.lastWidgetSnapshot = loadedWidget
+                }
+                if coordinator.lastQueueState.items.isEmpty, let loadedQueue {
+                    coordinator.lastQueueState = loadedQueue
+                }
+            }
+        }
+    }
+
     /// Attaches the live `AntigravitySessionStore` on launch (zero I/O, Frame-0 safe) so
     /// `LiveActivityIntent` actions (Allow / Deny / Stop / Next / MarkRead) can reuse the live session.
     public func attach(store: AntigravitySessionStore) {
         guard !store.isVerificationMode else { return }
         attachedStore = store
+        hydrateDiskSnapshotsIfNeeded()
     }
 
     /// True when at least one reachable non-archived task is currently running or awaiting confirmation.
@@ -111,6 +132,7 @@ public final class LiveActivityCoordinator {
     public func setAppForeground(_ isForeground: Bool, store: AntigravitySessionStore) {
         guard !store.isVerificationMode else { return }
         attachedStore = store
+        hydrateDiskSnapshotsIfNeeded()
         isAppInForeground = isForeground
         foregroundWidgetSyncTask?.cancel()
         foregroundWidgetSyncTask = nil
@@ -131,14 +153,17 @@ public final class LiveActivityCoordinator {
             decisions = decisions.filter { $0.value.isSending }
             cancelScheduledExpiryRefreshTask()
             endAllActivities(preserveRunStartTimes: true)
+            hasClearedForegroundActivities = true
             refreshRunStartTimes(from: store)
         } else if !hasActiveLiveActivity() {
+            hasClearedForegroundActivities = false
             // Request the initial Live Activity synchronously without the 250ms coalescing delay
             // so Activity.request(...) executes while still in the foreground/.inactive transition window.
             coalescedSyncTask?.cancel()
             coalescedSyncTask = nil
             performBackgroundSyncNow(with: store)
         } else {
+            hasClearedForegroundActivities = false
             sync(with: store)
         }
     }
@@ -302,6 +327,10 @@ public final class LiveActivityCoordinator {
         foregroundWidgetSyncTask = Task { @MainActor [weak self, weak store] in
             try? await Task.sleep(for: .milliseconds(500))
             guard let self, !Task.isCancelled else { return }
+            if store?.isUiBusyForPreload == true {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
             self.foregroundWidgetSyncTask = nil
             guard let store else { return }
             self.publishWidgetSnapshot(from: store, forceReload: false)
@@ -342,13 +371,17 @@ public final class LiveActivityCoordinator {
             publishWidgetSnapshot(from: store, forceReload: false)
         }
 
-        // Fast-path when app is actively in the foreground: skip ActivityKit IPCs on startup/scroll.
+        // Fast-path when app is actively in the foreground: skip ActivityKit IPCs on startup/scroll
+        // once foreground clearance has run.
         if isAppInForeground {
             coalescedSyncTask?.cancel()
             coalescedSyncTask = nil
             #if canImport(ActivityKit) && os(iOS)
-            if !Activity<AntigravityActivityAttributes>.activities.isEmpty {
-                endAllActivities(preserveRunStartTimes: true)
+            if !hasClearedForegroundActivities {
+                if !Activity<AntigravityActivityAttributes>.activities.isEmpty {
+                    endAllActivities(preserveRunStartTimes: true)
+                }
+                hasClearedForegroundActivities = true
             }
             #endif
             return
@@ -1340,12 +1373,8 @@ public final class LiveActivityCoordinator {
             now: now
         )
 
-        let nonArchived = store.summaries.filter {
-            !$0.isArchived && !store.isUnsentLocalNewConversation($0.cascadeId)
-        }
-
-        func urgencyRank(_ summary: CascadeSummary) -> Int {
-            switch AntigravityActivityAttributes.Phase(of: summary) {
+        func urgencyRank(_ phase: AntigravityActivityAttributes.Phase) -> Int {
+            switch phase {
             case .waitingApproval: return 0
             case .running: return 1
             case .failed: return 2
@@ -1354,14 +1383,48 @@ public final class LiveActivityCoordinator {
             }
         }
 
-        let sorted = nonArchived.sorted { lhs, rhs in
-            let lr = urgencyRank(lhs)
-            let rr = urgencyRank(rhs)
-            if lr != rr { return lr < rr }
-            return lhs.updatedAt > rhs.updatedAt
+        // Single O(N) pass: maintain the top 3 items by `(urgencyRank, updatedAt desc)` and count
+        // online running/waiting sessions without sorting all 700+ summaries on the main thread.
+        var topThree: [(summary: CascadeSummary, phase: AntigravityActivityAttributes.Phase, rank: Int)] = []
+        topThree.reserveCapacity(4)
+        var runningCount = 0
+        var waitingCount = 0
+        for summary in store.summaries {
+            guard !summary.isArchived && !store.isUnsentLocalNewConversation(summary.cascadeId) else { continue }
+            let phase = AntigravityActivityAttributes.Phase(of: summary)
+            if phase == .running || phase == .waitingApproval {
+                if store.isHostOnline(for: summary) {
+                    if phase == .running {
+                        runningCount += 1
+                    } else {
+                        waitingCount += 1
+                    }
+                }
+            }
+            let rank = urgencyRank(phase)
+            if topThree.count == 3 {
+                let tail = topThree[2]
+                if rank > tail.rank || (rank == tail.rank && summary.updatedAt <= tail.summary.updatedAt) {
+                    continue
+                }
+            }
+            var insertAt = topThree.count
+            while insertAt > 0 {
+                let prev = topThree[insertAt - 1]
+                if rank < prev.rank || (rank == prev.rank && summary.updatedAt > prev.summary.updatedAt) {
+                    insertAt -= 1
+                } else {
+                    break
+                }
+            }
+            topThree.insert((summary, phase, rank), at: insertAt)
+            if topThree.count > 3 {
+                topThree.removeLast()
+            }
         }
 
-        let widgetItems: [PocketIonWidgetConversationItem] = sorted.prefix(3).map { summary in
+        let widgetItems: [PocketIonWidgetConversationItem] = topThree.map { entry in
+            let summary = entry.summary
             let progress = resolveStepProgress(for: summary, in: store)
             let hostLabel = summary.isCloud
                 ? "Cloud"
@@ -1370,7 +1433,7 @@ public final class LiveActivityCoordinator {
                 id: summary.cascadeId,
                 title: summary.title,
                 shortTitle: compactShortTitle(summary.title),
-                phase: AntigravityActivityAttributes.Phase(of: summary),
+                phase: entry.phase,
                 hasFailed: summary.status == .error,
                 currentStepIndex: progress.current,
                 totalSteps: progress.total,
@@ -1415,12 +1478,6 @@ public final class LiveActivityCoordinator {
             }
             return Array(result.prefix(6))
         }()
-
-        let livePhases = nonArchived
-            .filter { store.isHostOnline(for: $0) }
-            .map { AntigravityActivityAttributes.Phase(of: $0) }
-        let runningCount = livePhases.filter { $0 == .running }.count
-        let waitingCount = livePhases.filter { $0 == .waitingApproval }.count
 
         let snapshot = PocketIonWidgetSnapshot(
             generatedAt: now,
