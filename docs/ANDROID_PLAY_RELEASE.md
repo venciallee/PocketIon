@@ -45,26 +45,35 @@ keytool -genkeypair -v \
    - Direct/GitHub APK: `apps/android/app/build/outputs/apk/release/app-release.apk`
    - R8 deobfuscation mapping (upload to Play Console for crash symbolication): `apps/android/app/build/outputs/mapping/release/mapping.txt`
 
-### Option B: GitHub Actions Dual Release Workflow (`.github/workflows/android-release.yml`)
+### Option B: GitHub Actions Dual Release & Google Play Auto-Upload (`.github/workflows/android-release.yml`)
 
-One release pipeline produces **both** your **GitHub Releases sideload APK** (Obtainium-compatible) and your **Google Play Console `.aab`** bundle + R8 `mapping.txt`:
+One release pipeline produces **both** your **GitHub Releases sideload APK** (Obtainium-compatible) and automatically uploads your signed **Google Play `.aab`** + R8 `mapping.txt` via pinned `r0adkll/upload-google-play`:
 
 1. Encode your `.jks` to Base64:
    ```bash
-   base64 -i apps/android/pocketion-upload.jks | pbcopy
+   base64 -i apps/android/pocketion-upload.jks | pbcopy   # Linux: base64 -w 0 apps/android/pocketion-upload.jks
    ```
-2. Add four **Repository Secrets** in GitHub (`Settings → Secrets and variables → Actions`):
+2. Create a Google Play Service Account (one-time):
+   - In **Google Cloud Console**, enable **Google Play Android Developer API**.
+   - Under **IAM & Admin → Service Accounts**, create a service account (no GCP IAM roles needed) and generate a **JSON key**.
+   - In **Google Play Console → Users and permissions → Invite new users**, add the service account email, restrict **App permissions** strictly to **PocketIon** (`com.thousandtimes.pocketion`), and grant `View app information and download bulk reports`, `Release to testing tracks`, `Manage testing tracks and edit tester lists`, and (when ready for production) `Release apps to production, exclude devices, and use Play App Signing`.
+3. Create a GitHub Environment named **`android-production`** (`Settings → Environments`, matching `ios-production`) and add five secrets (repository secrets also work as fallback):
    - `ANDROID_KEYSTORE_BASE64` — Base64 string of `pocketion-upload.jks`
    - `ANDROID_KEYSTORE_PASSWORD` — Keystore password
    - `ANDROID_KEY_ALIAS` — `pocketion-upload`
    - `ANDROID_KEY_PASSWORD` — Key password
-3. Trigger a release in either way:
-   - **Tag Push (Recommended for GitHub Releases + Play):**
+   - `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` — Full JSON contents of the Google Play service account key
+4. **One-time Play Console bootstrap:** Before the very first API upload, Google Play requires uploading the initial signed `.aab` manually once in Play Console (for example to **Internal testing**) to initialize **Play App Signing**. You can build that first signed `.aab` locally (Option A) or via `workflow_dispatch` with `publish_github_release = true` and `upload_google_play = false`.
+5. Trigger a release in either way:
+   - **Tag Push (Default — GitHub Releases + Google Play `internal`):**
      ```bash
      git tag v0.0.1 && git push origin v0.0.1
      ```
-     Automatically publishes `pocketion-android-v0.0.1-vc<N>-signed.apk` + `SHA256SUMS.txt` to **GitHub Releases**, and uploads the matching `.aab` + `mapping.txt` to the workflow artifacts for Play Console upload.
-   - **Manual Run (`Actions → Android Release Packaging → Run workflow`):** Optionally toggle `publish_github_release = true` (or leave `false` for a Play-only / dry-run `.aab` build).
+     Publishes `pocketion-android-v0.0.1-vc<N>-signed.apk` + `SHA256SUMS.txt` to **GitHub Releases**, uploads the `.aab` + `mapping.txt` to workflow artifacts, and automatically uploads to Google Play **`internal`** track for instant smoke testing without queuing Play Review.
+   - **Manual Run (`Actions → Android Release Packaging & Google Play Upload → Run workflow`):**
+     - Leave `publish_github_release = false` and `upload_google_play = false` for an unsigned dry-run build (no `android-production` secrets required).
+     - Toggle `upload_google_play = true` and pick `play_track` (`internal` / `alpha` / `beta` / `production`) plus `play_release_status` (`completed`, or `draft` while the Play Console app is still in initial Draft state).
+     - To start or update the 14-day Closed Testing gate, either dispatch with `play_track = alpha` or click **Promote release → Closed testing** on a verified `internal` build directly inside Google Play Console.
 
 > **Seamless GitHub Releases ↔ Google Play Upgrade Tip (Play App Signing):**
 > When enrolling in **Google Play App Signing** for the first time, if you want users who sideloaded from GitHub Releases to upgrade in-place from Google Play without uninstalling first, choose **"Export and upload a key from Java keystore"** (using Google's `pepk.jar`) to upload your existing keystore as the App Signing Key, or note in GitHub Releases that switching to Play Store requires a one-time reinstall. Also remember: once your Google Play Console personal account is verified, registering `com.thousandtimes.pocketion` there covers Google's 2027 global Android Developer Verification requirement for sideloaded APKs too.
