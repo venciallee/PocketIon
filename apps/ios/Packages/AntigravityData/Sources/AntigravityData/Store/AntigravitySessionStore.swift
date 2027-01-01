@@ -616,13 +616,13 @@ public final class AntigravitySessionStore {
         label: "com.pocketion.composer-drafts.prefs",
         qos: .utility
     ) { write, _ in
-        Self.writeComposerDraftsToPreferences(write.payload, key: write.key, preferencesStore: write.preferencesStore)
+        AntigravitySessionStore.writeComposerDraftsToPreferences(write.payload, key: write.key, preferencesStore: write.preferencesStore)
     }
     @ObservationIgnored private let pendingMarkReadsPrefWriter = LatestWinsAsyncWriter<PendingMarkReadPrefWrite>(
         label: "com.pocketion.pending-mark-reads.prefs",
         qos: .utility
     ) { write, _ in
-        Self.writePendingMarkReadsToPreferences(write.records, key: write.key, preferencesStore: write.preferencesStore)
+        AntigravitySessionStore.writePendingMarkReadsToPreferences(write.records, key: write.key, preferencesStore: write.preferencesStore)
     }
     public var composerAttachments: [ComposerAttachmentChip] = []
     /// `knownCommands`, with what it was made of.
