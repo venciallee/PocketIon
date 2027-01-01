@@ -140,7 +140,7 @@ jobs:
     needs: verify-release-e2e-passed
     if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight != true
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -211,7 +211,7 @@ jobs:
     if: github.event_name == 'push' || inputs.upload_testflight == true
     environment: ios-production
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 90
     permissions:
       contents: read
     outputs:
@@ -330,6 +330,8 @@ jobs:
             run_archive
           fi
 
+          python3 scripts/xcode_cloud.py verify-archive "${ARCHIVE_PATH}" --build-number "${BUILD_NUM}"
+
           xcodebuild -exportArchive \
             -archivePath "${ARCHIVE_PATH}" \
             -exportPath "${EXPORT_DIR}" \
@@ -344,6 +346,8 @@ jobs:
             echo "::error::Exported IPA not found in ${EXPORT_DIR}"
             exit 1
           fi
+          IPA_BYTES="$(stat -f%z "${IPA_PATH}")"
+          python3 -c 'import sys; b=int(sys.argv[1]); print(f"[SIZE] Exported IPA ({sys.argv[2]}): {b/(1024*1024):.2f} MB ({b} bytes)")' "${IPA_BYTES}" "$(basename "${IPA_PATH}")"
 
           xcrun altool --upload-app \
             --type ios \
