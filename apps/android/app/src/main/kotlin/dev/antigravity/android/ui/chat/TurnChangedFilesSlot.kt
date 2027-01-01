@@ -209,12 +209,12 @@ internal fun TurnBottomCardsSlot(
                 }
             }
 
-            if (summary != null) {
+            summary?.let { activeSummary ->
                 TurnChangedFilesRowSlot(
                     coordinator = coordinator,
                     scopeKey = scopeKey,
                     cascadeId = cascadeId,
-                    summary = summary,
+                    summary = activeSummary,
                     projectRoot = projectRoot,
                     onOpenDiffReview = onOpenDiffReview,
                 )
