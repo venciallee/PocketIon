@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -282,12 +283,14 @@ internal fun ChatAssistantMarkdownBlockItem(
     entry: ChatVirtualTimelineEntry.AssistantMarkdownBlock,
     openLinkInText: (String) -> Unit,
     onQuoteReply: (String) -> Unit = {},
+    onSelectText: ((String) -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val openMessageSelection = LocalOpenMessageTextSelection.current
     val step = entry.step
     val fullResponse = step.plannerResponse?.response.orEmpty()
     val allowLongPress = !entry.isStepActivelyStreaming && fullResponse.isNotBlank()
@@ -345,6 +348,24 @@ internal fun ChatAssistantMarkdownBlockItem(
                             mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", fullResponse))
                         },
                         modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(UeWords.selectText(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                        leadingIcon = { Icon(Icons.Rounded.SelectAll, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            if (onSelectText != null) {
+                                onSelectText(fullResponse)
+                            } else {
+                                openMessageSelection?.invoke(
+                                    MessageTextSelectionPresentation(
+                                        text = fullResponse,
+                                        allowsQuote = true,
+                                    ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("menu-assistant-select-${step.stepIndex}"),
                     )
                     DropdownMenuItem(
                         text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },

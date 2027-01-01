@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
@@ -1126,6 +1127,34 @@ internal fun UserInputStepView(
                                         mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Message", copyableText))
                                     },
                                     modifier = Modifier.testTag("menu-user-copy-${step.stepIndex}"),
+                                )
+                                val openMessageSelection = LocalOpenMessageTextSelection.current
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = UeWords.selectText(LocalAppLanguage.current),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkReading,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SelectAll,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        userMenuExpanded = false
+                                        openMessageSelection?.invoke(
+                                            MessageTextSelectionPresentation(
+                                                text = copyableText,
+                                                allowsQuote = false,
+                                            ),
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("menu-user-select-${step.stepIndex}"),
                                 )
                                 DropdownMenuItem(
                                     text = {
@@ -3868,6 +3897,21 @@ private fun PlannerResponseStepView(
                                         mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
                                     },
                                     modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
+                                )
+                                val openMessageSelection = LocalOpenMessageTextSelection.current
+                                DropdownMenuItem(
+                                    text = { Text(UeWords.selectText(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                    leadingIcon = { Icon(Icons.Rounded.SelectAll, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        replyMenuExpanded = false
+                                        openMessageSelection?.invoke(
+                                            MessageTextSelectionPresentation(
+                                                text = planner.response,
+                                                allowsQuote = true,
+                                            ),
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("menu-assistant-select-${step.stepIndex}"),
                                 )
                                 DropdownMenuItem(
                                     text = { Text(UeWords.quote(lang), style = style.typography.bodyMedium, color = colors.inkReading) },

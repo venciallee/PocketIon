@@ -269,6 +269,22 @@ internal fun ChatLongTextOverlays(
             onDismiss = { dialogState.activeLongTextPresentation = null },
         )
     }
+    dialogState.activeMessageTextSelection?.let { presentation ->
+        MessageTextSelectionOverlay(
+            presentation = presentation,
+            onDismiss = { dialogState.activeMessageTextSelection = null },
+            onQuote = if (presentation.allowsQuote) {
+                { passage ->
+                    coordinator.workspaceStore.quoteReplyToComposer(
+                        passage = passage,
+                        chipId = "quote-${java.util.UUID.randomUUID().toString().lowercase()}",
+                    )
+                }
+            } else {
+                null
+            },
+        )
+    }
     dialogState.activeComposerPastedTextChip?.let { chip ->
         val decoded = chip.decodedPastedText() ?: chip.decodedReplyQuote().orEmpty()
         val card = LongTextCard(

@@ -185,6 +185,7 @@ public struct CascadeChatViewController: View {
     @State private var embedFullScreenPresentation: EmbedFullScreenPresentation? = nil
     @State private var toolDetails: CascadeStep? = nil
     @State private var longTextPresentation: LongTextPresentation? = nil
+    @State private var messageTextSelectionPresentation: MessageTextSelectionPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
     @State private var isDeleteAlertPresented: Bool = false
@@ -1723,6 +1724,82 @@ public struct CascadeChatViewController: View {
         return (entries, inlineSubagentWaitings.count, assistantReplyContextsByStepId)
     }
 
+    private func resolveTimelineMenuContext(
+        for entry: ChatTimelineEntry,
+        assistantReplyContextsByStepId: [String: AssistantReplyMenuContext]
+    ) -> AssistantReplyMenuContext? {
+        switch entry {
+        case .singleStep(
+            let step, _, _, _, _, let isCloudConversation,
+            _, _, _, _, _, _, _, _
+        ):
+            guard ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) else {
+                return nil
+            }
+            return AssistantReplyMenuContext(
+                step: step,
+                isCloudConversation: isCloudConversation
+            )
+        case .assistantMarkdownBlock(_, let stepId, _, _, _, _, _, _, _, _):
+            return assistantReplyContextsByStepId[stepId]
+        case .assistantReplyTrailing(
+            let step, _, _, _, let isCloudConversation, _,
+            _, _, _, _, _
+        ):
+            return AssistantReplyMenuContext(
+                step: step,
+                isCloudConversation: isCloudConversation
+            )
+        default:
+            return nil
+        }
+    }
+
+    private func fullUserMessageText(for step: CascadeStep) -> String {
+        let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !step.userInputItems.isEmpty {
+            let parsed = UserPromptCapsuleParser.parse(
+                promptText: direct.isEmpty ? nil : direct,
+                attachedMentions: step.attachedMentions,
+                userInputItems: step.userInputItems,
+                known: store.knownCommands
+            )
+            if parsed.hasInlineCapsules {
+                let copied = parsed.copyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !copied.isEmpty { return copied }
+            }
+        }
+        if !direct.isEmpty { return direct }
+        return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func openMessageTextSelection(
+        for entry: ChatTimelineEntry,
+        assistantReplyContextsByStepId: [String: AssistantReplyMenuContext]
+    ) {
+        guard let context = resolveTimelineMenuContext(
+            for: entry,
+            assistantReplyContextsByStepId: assistantReplyContextsByStepId
+        ) else {
+            return
+        }
+        let step = context.step
+        if step.type == .userInput {
+            let fullUserText = fullUserMessageText(for: step)
+            guard !fullUserText.isEmpty else { return }
+            messageTextSelectionPresentation = MessageTextSelectionPresentation(
+                text: fullUserText,
+                allowsQuote: false
+            )
+        } else if let responseText = step.plannerResponse?.response,
+                  !responseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messageTextSelectionPresentation = MessageTextSelectionPresentation(
+                text: responseText,
+                allowsQuote: true
+            )
+        }
+    }
+
     /// Lazily builds UIKit `UIContextMenuConfiguration` ONLY on long-press so scrolling through
     /// messages never invokes `ChatMessageContextPreviewFormatter.assistantExcerpt` / regex scrubbing
     /// or allocates per-cell SwiftUI `.contextMenu` interactions. Works uniformly across monolithic
@@ -1732,31 +1809,10 @@ public struct CascadeChatViewController: View {
         for entry: ChatTimelineEntry,
         assistantReplyContextsByStepId: [String: AssistantReplyMenuContext]
     ) -> UIContextMenuConfiguration? {
-        let context: AssistantReplyMenuContext
-        switch entry {
-        case .singleStep(
-            let step, _, _, _, _, let isCloudConversation,
-            _, _, _, _, _, _, _, _
-        ):
-            guard ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) else {
-                return nil
-            }
-            context = AssistantReplyMenuContext(
-                step: step,
-                isCloudConversation: isCloudConversation
-            )
-        case .assistantMarkdownBlock(_, let stepId, _, _, _, _, _, _, _, _):
-            guard let resolved = assistantReplyContextsByStepId[stepId] else { return nil }
-            context = resolved
-        case .assistantReplyTrailing(
-            let step, _, _, _, let isCloudConversation, _,
-            _, _, _, _, _
-        ):
-            context = AssistantReplyMenuContext(
-                step: step,
-                isCloudConversation: isCloudConversation
-            )
-        default:
+        guard let context = resolveTimelineMenuContext(
+            for: entry,
+            assistantReplyContextsByStepId: assistantReplyContextsByStepId
+        ) else {
             return nil
         }
 
@@ -1810,23 +1866,7 @@ public struct CascadeChatViewController: View {
             actionProvider: { [self] _ in
                 var elements: [UIMenuElement] = []
                 if step.type == .userInput {
-                    let fullUserText: String = {
-                        let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        if !step.userInputItems.isEmpty {
-                            let parsed = UserPromptCapsuleParser.parse(
-                                promptText: direct.isEmpty ? nil : direct,
-                                attachedMentions: step.attachedMentions,
-                                userInputItems: step.userInputItems,
-                                known: store.knownCommands
-                            )
-                            if parsed.hasInlineCapsules {
-                                let copied = parsed.copyText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if !copied.isEmpty { return copied }
-                            }
-                        }
-                        if !direct.isEmpty { return direct }
-                        return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-                    }()
+                    let fullUserText = fullUserMessageText(for: step)
                     if !fullUserText.isEmpty {
                         elements.append(
                             UIAction(
@@ -1834,6 +1874,17 @@ public struct CascadeChatViewController: View {
                                 image: UIImage(systemName: "doc.on.doc")
                             ) { _ in
                                 MarkdownClipboardHelper.copyText(fullUserText)
+                            }
+                        )
+                        elements.append(
+                            UIAction(
+                                title: PocketIonWords.selectText(lang),
+                                image: UIImage(systemName: "selection.pin.in.out")
+                            ) { _ in
+                                messageTextSelectionPresentation = MessageTextSelectionPresentation(
+                                    text: fullUserText,
+                                    allowsQuote: false
+                                )
                             }
                         )
                         elements.append(
@@ -1867,6 +1918,17 @@ public struct CascadeChatViewController: View {
                             image: UIImage(systemName: "doc.on.doc")
                         ) { _ in
                             MarkdownClipboardHelper.copyText(responseText)
+                        }
+                    )
+                    elements.append(
+                        UIAction(
+                            title: PocketIonWords.selectText(lang),
+                            image: UIImage(systemName: "selection.pin.in.out")
+                        ) { _ in
+                            messageTextSelectionPresentation = MessageTextSelectionPresentation(
+                                text: responseText,
+                                allowsQuote: true
+                            )
                         }
                     )
                     elements.append(
@@ -2263,6 +2325,12 @@ public struct CascadeChatViewController: View {
             },
             onContextMenuConfiguration: { entry in
                 makeTimelineContextMenuConfiguration(
+                    for: entry,
+                    assistantReplyContextsByStepId: assistantReplyContextsByStepId
+                )
+            },
+            onContextMenuPreviewAction: { entry in
+                openMessageTextSelection(
                     for: entry,
                     assistantReplyContextsByStepId: assistantReplyContextsByStepId
                 )
@@ -4298,6 +4366,20 @@ public struct CascadeChatViewController: View {
                     }
                 Color.clear
                     .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $messageTextSelectionPresentation) { presentation in
+                        MessageTextSelectionView(
+                            text: presentation.text,
+                            onClose: { messageTextSelectionPresentation = nil },
+                            onQuote: presentation.allowsQuote ? { passage in
+                                store.quoteReplyToComposer(passage)
+                            } : nil
+                        )
+                        .environment(\.appLanguage, lang)
+                        .environment(\.pocketIonToastStore, store)
+                    }
+                    .pocketIonCoverFadesUnderReduceMotion(value: messageTextSelectionPresentation?.id)
+                Color.clear
+                    .frame(width: 0, height: 0)
                     .fullScreenCover(item: $mermaidFullScreenPresentation) { presentation in
                         MermaidFullScreenModalView(
                             source: presentation.source,
@@ -4361,6 +4443,19 @@ public struct CascadeChatViewController: View {
                             store: store,
                             onClose: { longTextPresentation = nil }
                         )
+                    }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(item: $messageTextSelectionPresentation) { presentation in
+                        MessageTextSelectionView(
+                            text: presentation.text,
+                            onClose: { messageTextSelectionPresentation = nil },
+                            onQuote: presentation.allowsQuote ? { passage in
+                                store.quoteReplyToComposer(passage)
+                            } : nil
+                        )
+                        .environment(\.appLanguage, lang)
+                        .environment(\.pocketIonToastStore, store)
                     }
                 #endif
             }
@@ -6588,6 +6683,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     var onRecordAnchorDrift: (@MainActor (_ driftPts: Double) -> Void)?
     var onTopStallStateChanged: (@MainActor (_ isStalled: Bool) -> Void)?
     var onContextMenuConfiguration: (@MainActor (ChatTimelineEntry) -> UIContextMenuConfiguration?)?
+    var onContextMenuPreviewAction: (@MainActor (ChatTimelineEntry) -> Void)?
     var configureCell: (@MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void)?
 
     override func viewDidLoad() {
@@ -8243,6 +8339,25 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
         return onContextMenuConfiguration?(entry)
     }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+        animator: UIContextMenuInteractionCommitAnimating
+    ) {
+        guard let itemId = configuration.identifier as? String,
+              entriesById[itemId] != nil,
+              onContextMenuPreviewAction != nil else {
+            return
+        }
+        animator.preferredCommitStyle = .dismiss
+        animator.addCompletion { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let entry = self.entriesById[itemId] else { return }
+                self.onContextMenuPreviewAction?(entry)
+            }
+        }
+    }
 }
 
 private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRepresentable {
@@ -8277,6 +8392,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let onRecordAnchorDrift: @MainActor (_ driftPts: Double) -> Void
     let onTopStallStateChanged: @MainActor (_ isStalled: Bool) -> Void
     let onContextMenuConfiguration: @MainActor (ChatTimelineEntry) -> UIContextMenuConfiguration?
+    let onContextMenuPreviewAction: @MainActor (ChatTimelineEntry) -> Void
     @ViewBuilder let cellContent: @MainActor (ChatTimelineEntry) -> CellContent
 
     private func makeCellConfigurator() -> @MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void {
@@ -8323,6 +8439,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         controller.onRecordAnchorDrift = onRecordAnchorDrift
         controller.onTopStallStateChanged = onTopStallStateChanged
         controller.onContextMenuConfiguration = onContextMenuConfiguration
+        controller.onContextMenuPreviewAction = onContextMenuPreviewAction
         controller.configureCell = makeCellConfigurator()
         onAttachController(controller)
         return controller
@@ -8339,6 +8456,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onRecordAnchorDrift = onRecordAnchorDrift
         uiViewController.onTopStallStateChanged = onTopStallStateChanged
         uiViewController.onContextMenuConfiguration = onContextMenuConfiguration
+        uiViewController.onContextMenuPreviewAction = onContextMenuPreviewAction
         uiViewController.refreshLanguage = AppLanguage.fromTag(context.environment.locale.identifier)
         uiViewController.configureCell = makeCellConfigurator()
         onAttachController(uiViewController)
@@ -8380,6 +8498,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onRecordAnchorDrift = nil
         uiViewController.onTopStallStateChanged = nil
         uiViewController.onContextMenuConfiguration = nil
+        uiViewController.onContextMenuPreviewAction = nil
         uiViewController.configureCell = nil
     }
 }

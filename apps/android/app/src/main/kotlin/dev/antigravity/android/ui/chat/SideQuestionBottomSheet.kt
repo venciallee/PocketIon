@@ -1,13 +1,16 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -19,6 +22,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,11 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -55,7 +67,9 @@ import dev.antigravity.android.ui.review.rememberConversationComputerName
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.SideQuestionMessage
+import dev.antigravity.shared.model.UeWords
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private const val FIELD_LINES = 6
 
@@ -76,6 +90,7 @@ fun SideQuestionBottomSheet(
     LaunchedEffect(cascadeId) { coordinator.orchestrationStore.openSideQuestion(cascadeId) }
 
     var draft by remember { mutableStateOf("") }
+    var activeSelectionText by remember { mutableStateOf<String?>(null) }
     val messages = orchestration.sideQuestionThread.messages
     val activeSummary = remember(coordinator, chat.activeCascadeId, sync.summaries) {
         coordinator.routingSummary(chat.activeCascadeId)
@@ -145,13 +160,33 @@ fun SideQuestionBottomSheet(
         },
     ) {
         // One item: the last message can only be scrolled to when it is composed.
-        item(key = "messages") { Messages(messages, onAddToChat = ::addToChat) }
+        item(key = "messages") {
+            Messages(
+                messages = messages,
+                onAddToChat = ::addToChat,
+                onSelectText = { text -> activeSelectionText = text },
+            )
+        }
+    }
+
+    activeSelectionText?.let { selectedSource ->
+        MessageTextSelectionOverlay(
+            presentation = MessageTextSelectionPresentation(
+                text = selectedSource,
+                allowsQuote = false,
+            ),
+            onDismiss = { activeSelectionText = null },
+        )
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Messages(messages: List<SideQuestionMessage>, onAddToChat: (SideQuestionMessage) -> Unit) {
+private fun Messages(
+    messages: List<SideQuestionMessage>,
+    onAddToChat: (SideQuestionMessage) -> Unit,
+    onSelectText: (String) -> Unit,
+) {
     val end = remember { BringIntoViewRequester() }
     LaunchedEffect(messages.size) {
         withFrameNanos { }
@@ -162,29 +197,65 @@ private fun Messages(messages: List<SideQuestionMessage>, onAddToChat: (SideQues
         messages.forEachIndexed { index, message ->
             val place = if (index == messages.lastIndex) Modifier.bringIntoViewRequester(end) else Modifier
             if (message.isUser) {
-                Question(message.text, place)
+                Question(message.text, place, onSelectText = onSelectText)
             } else {
-                Answer(message, place, onAddToChat = onAddToChat.takeIf { index == lastAnswer })
+                Answer(
+                    message = message,
+                    modifier = place,
+                    onAddToChat = onAddToChat.takeIf { index == lastAnswer },
+                    onSelectText = onSelectText,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Question(text: String, modifier: Modifier) {
+private fun Question(
+    text: String,
+    modifier: Modifier,
+    onSelectText: (String) -> Unit,
+) {
     val style = LocalPocketIonStyle.current
     val radii = style.radii
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val lang = LocalAppLanguage.current
+    var menuExpanded by remember(text) { mutableStateOf(false) }
+    var menuAnchorOffset by remember(text) { mutableStateOf(Offset.Zero) }
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Surface(
-            shape = RoundedCornerShape(topStart = radii.card, topEnd = radii.card, bottomStart = radii.card, bottomEnd = BubbleTail),
-            color = style.colors.surfaceBubble,
-        ) {
-            Text(
-                text = text,
-                style = style.typography.bodyLarge,
-                color = style.colors.inkReading,
-                modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
-            )
+        Box {
+            Surface(
+                shape = RoundedCornerShape(topStart = radii.card, topEnd = radii.card, bottomStart = radii.card, bottomEnd = BubbleTail),
+                color = style.colors.surfaceBubble,
+                modifier = Modifier.pointerInput(text) {
+                    detectTapGestures(
+                        onLongPress = { offset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuAnchorOffset = offset
+                            menuExpanded = true
+                        },
+                    )
+                },
+            ) {
+                Text(
+                    text = text,
+                    style = style.typography.bodyLarge,
+                    color = style.colors.inkReading,
+                    modifier = Modifier.padding(horizontal = style.spacing.s16, vertical = style.spacing.s12),
+                )
+            }
+            if (menuExpanded) {
+                SideQuestionMessageMenu(
+                    expanded = menuExpanded,
+                    anchorOffset = menuAnchorOffset,
+                    text = text,
+                    lang = lang,
+                    context = context,
+                    onDismiss = { menuExpanded = false },
+                    onSelectText = onSelectText,
+                )
+            }
         }
     }
 }
@@ -193,12 +264,47 @@ private val BubbleTail = 4.dp
 
 /** @param onAddToChat only for the latest one. */
 @Composable
-private fun Answer(message: SideQuestionMessage, modifier: Modifier, onAddToChat: ((SideQuestionMessage) -> Unit)?) {
+private fun Answer(
+    message: SideQuestionMessage,
+    modifier: Modifier,
+    onAddToChat: ((SideQuestionMessage) -> Unit)?,
+    onSelectText: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val lang = LocalAppLanguage.current
+    var menuExpanded by remember(message.id) { mutableStateOf(false) }
+    var menuAnchorOffset by remember(message.id) { mutableStateOf(Offset.Zero) }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(LocalPocketIonStyle.current.spacing.s12),
     ) {
-        PocketIonMarkdownContentView(markdown = message.text, modifier = Modifier.fillMaxWidth())
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(message.id) {
+                    detectTapGestures(
+                        onLongPress = { offset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuAnchorOffset = offset
+                            menuExpanded = true
+                        },
+                    )
+                },
+        ) {
+            PocketIonMarkdownContentView(markdown = message.text, modifier = Modifier.fillMaxWidth())
+            if (menuExpanded) {
+                SideQuestionMessageMenu(
+                    expanded = menuExpanded,
+                    anchorOffset = menuAnchorOffset,
+                    text = message.text,
+                    lang = lang,
+                    context = context,
+                    onDismiss = { menuExpanded = false },
+                    onSelectText = onSelectText,
+                )
+            }
+        }
         if (onAddToChat != null) {
             PocketIonSecondaryButton(
                 text = tr("Add to conversation", "添加到对话"),
@@ -206,6 +312,51 @@ private fun Answer(message: SideQuestionMessage, modifier: Modifier, onAddToChat
                 size = PocketIonButtonSize.SMALL_40,
                 leadingIcon = Icons.Rounded.ArrowUpward,
                 modifier = Modifier.testTag("btn-insert-btw-into-main"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SideQuestionMessageMenu(
+    expanded: Boolean,
+    anchorOffset: Offset,
+    text: String,
+    lang: dev.antigravity.shared.model.AppLanguage,
+    context: android.content.Context,
+    onDismiss: () -> Unit,
+    onSelectText: (String) -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Box(
+        modifier = Modifier.offset {
+            IntOffset(anchorOffset.x.roundToInt(), anchorOffset.y.roundToInt())
+        },
+    ) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            containerColor = colors.surfaceMenu,
+            shape = RoundedCornerShape(style.radii.card),
+            border = BorderStroke(1.dp, colors.cardBorder),
+        ) {
+            DropdownMenuItem(
+                text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                leadingIcon = { Icon(ChatGlyphs.Copy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    onDismiss()
+                    val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Message", text))
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(UeWords.selectText(lang), style = style.typography.bodyMedium, color = colors.inkReading) },
+                leadingIcon = { Icon(Icons.Rounded.SelectAll, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    onDismiss()
+                    onSelectText(text)
+                },
             )
         }
     }

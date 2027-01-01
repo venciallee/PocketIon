@@ -1045,6 +1045,7 @@ That is iPhone. Android has the ripple.
 | The microphone is temporarily unavailable. Retry in a moment. | 麦克风暂不可用，请稍后重试。 | The same, when there is no sound | Microphone audio input |
 | Update app | 更新应用 | In Settings, when this app is behind the computer | 更新 App |
 | Quote | 引用 | Quotes a reply above the composer | Quote in reply · 引用回复 |
+| Select text | 选择文本 | Opens a message full screen to scroll and pick part of it | Select · Free select · 自由选择 |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

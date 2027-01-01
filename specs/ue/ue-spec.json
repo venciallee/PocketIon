@@ -984,7 +984,8 @@
       "speechUnavailable": ["Speech recognition is temporarily unavailable on this phone.", "这部手机的语音识别服务暂不可用。", "Speaking didn’t start", "Recognizer unavailable"],
       "microphoneUnavailable": ["The microphone is temporarily unavailable. Retry in a moment.", "麦克风暂不可用，请稍后重试。", "The same, when there is no sound", "Microphone audio input"],
       "updateApp": ["Update app", "更新应用", "In Settings, when this app is behind the computer", "更新 App"],
-      "quote": ["Quote", "引用", "Quotes a reply above the composer", "Quote in reply · 引用回复"]
+      "quote": ["Quote", "引用", "Quotes a reply above the composer", "Quote in reply · 引用回复"],
+      "selectText": ["Select text", "选择文本", "Opens a message full screen to scroll and pick part of it", "Select · Free select · 自由选择"]
     },
     "counts": {
       "needYou": ["{n} needs you", "{n} need you", "{n} 项等你处理"],

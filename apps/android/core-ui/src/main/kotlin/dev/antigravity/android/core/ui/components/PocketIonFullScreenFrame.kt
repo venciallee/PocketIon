@@ -104,6 +104,7 @@ fun PocketIonFullScreenFrame(
     isShareEnabled: Boolean = true,
     sourceBoundsInRoot: Rect? = null,
     dark: Boolean = false,
+    pullDownFromContent: Boolean = true,
     containerColor: Color = if (dark) Color.Black else LocalPocketIonStyle.current.colors.canvasObsidian,
     actions: (@Composable RowScope.() -> Unit)? = null,
     menu: (@Composable () -> Unit)? = null,
@@ -126,7 +127,7 @@ fun PocketIonFullScreenFrame(
                 modifier = modifier
                     .fillMaxSize()
                     .graphicsLayer { translationY = pull.offset }
-                    .pullDownFromTheTop(pull)
+                    .then(if (pullDownFromContent) Modifier.pullDownFromTheTop(pull) else Modifier)
                     .testTagIfAny(containerTag),
                 containerColor = containerColor,
                 contentColor = if (dark) Color.White else style.colors.inkReading,

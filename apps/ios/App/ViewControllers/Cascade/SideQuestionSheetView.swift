@@ -6,6 +6,7 @@ public struct SideQuestionSheetView: View {
     @Bindable private var store: AntigravitySessionStore
     @State private var draftText: String = ""
     @State private var voiceManager = VoiceInputManager()
+    @State private var messageTextSelectionPresentation: MessageTextSelectionPresentation? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -33,6 +34,25 @@ public struct SideQuestionSheetView: View {
                     }
                 }
         }
+        #if os(iOS)
+        .fullScreenCover(item: $messageTextSelectionPresentation) { presentation in
+            MessageTextSelectionView(
+                text: presentation.text,
+                onClose: { messageTextSelectionPresentation = nil }
+            )
+            .environment(\.appLanguage, lang)
+            .environment(\.pocketIonToastStore, store)
+        }
+        #else
+        .sheet(item: $messageTextSelectionPresentation) { presentation in
+            MessageTextSelectionView(
+                text: presentation.text,
+                onClose: { messageTextSelectionPresentation = nil }
+            )
+            .environment(\.appLanguage, lang)
+            .environment(\.pocketIonToastStore, store)
+        }
+        #endif
         .onDisappear {
             voiceManager.stopRecording()
         }
@@ -111,6 +131,33 @@ public struct SideQuestionSheetView: View {
                     style: .continuous
                 )
             )
+            .contentShape(
+                .contextMenuPreview,
+                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+            )
+            .contextMenu {
+                Button {
+                    MarkdownClipboardHelper.copyText(message.text)
+                } label: {
+                    Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                }
+                Button {
+                    messageTextSelectionPresentation = MessageTextSelectionPresentation(
+                        text: message.text,
+                        allowsQuote: false
+                    )
+                } label: {
+                    Label(PocketIonWords.selectText(lang), systemImage: "selection.pin.in.out")
+                }
+            } preview: {
+                ChatMessageContextPreviewCard(
+                    style: .user,
+                    text: ChatMessageContextPreviewFormatter.userExcerpt(
+                        promptText: message.text,
+                        isChinese: lang == .zhHans
+                    )
+                )
+            }
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -125,6 +172,14 @@ public struct SideQuestionSheetView: View {
                     MarkdownClipboardHelper.copyText(message.text)
                 } label: {
                     Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                }
+                Button {
+                    messageTextSelectionPresentation = MessageTextSelectionPresentation(
+                        text: message.text,
+                        allowsQuote: false
+                    )
+                } label: {
+                    Label(PocketIonWords.selectText(lang), systemImage: "selection.pin.in.out")
                 }
             } preview: {
                 ChatMessageContextPreviewCard(

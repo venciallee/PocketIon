@@ -1471,6 +1471,8 @@ public enum PocketIonWords {
     public static func updateApp(_ language: AppLanguage) -> String { language.t("Update app", "更新应用") }
     /// Quotes a reply above the composer. Not: Quote in reply · 引用回复
     public static func quote(_ language: AppLanguage) -> String { language.t("Quote", "引用") }
+    /// Opens a message full screen to scroll and pick part of it. Not: Select · Free select · 自由选择
+    public static func selectText(_ language: AppLanguage) -> String { language.t("Select text", "选择文本") }
     public static func needYou(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) needs you" : "\(count) need you", "\(count) 项等你处理") }
     public static func unread(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) unread", "\(count) 项未读") }
     public static func running(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) running", "\(count) 项运行中") }
