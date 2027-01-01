@@ -259,7 +259,7 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
         guard let targetWidth = ComposerInlineSizingPolicy.resolvedContainerWidth(
             boundsWidth: Double(bounds.width),
             horizontalInsets: Double(horizontalInsets)
-        ).map(CGFloat.init) else {
+        ).map { CGFloat($0) } else {
             return
         }
         if !textContainer.widthTracksTextView {
@@ -456,8 +456,8 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         context: Context
     ) -> CGSize? {
         guard let safeWidth = ComposerInlineSizingPolicy.resolvedProposalWidth(
-            proposal.width.map(Double.init)
-        ).map(CGFloat.init) else {
+            proposal.width.map { Double($0) }
+        ).map { CGFloat($0) } else {
             return nil
         }
         let layout = context.coordinator.measuredLayout(
@@ -636,7 +636,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
                 let boundsContainerWidth = ComposerInlineSizingPolicy.resolvedContainerWidth(
                     boundsWidth: Double(tv.bounds.width),
                     horizontalInsets: Double(horizontalInsets)
-                ).map(CGFloat.init)
+                ).map { CGFloat($0) }
                 let isSpeculativeWidth = ComposerInlineSizingPolicy.isSpeculativeWidthProbe(
                     probeWidth: Double(width),
                     boundsWidth: Double(tv.bounds.width)
