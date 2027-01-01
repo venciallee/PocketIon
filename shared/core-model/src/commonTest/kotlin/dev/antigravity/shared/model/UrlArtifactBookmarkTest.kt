@@ -55,7 +55,7 @@ class UrlArtifactBookmarkTest {
     }
 
     @Test
-    fun actionableUrlArtifactPromotesToStandaloneCardAndNeverCountsAsCodeEdit() {
+    fun actionableUrlArtifactFoldsIntoWorkedGroupAndSurfacesBelowReply() {
         val steps = listOf(
             CascadeStep(
                 cascadeId = "c1",
@@ -89,7 +89,7 @@ class UrlArtifactBookmarkTest {
                     additions = 5,
                     deletions = 0,
                     isArtifactFile = true,
-                    fileContent = """{"url":"https://github.com/demo/repo/pull/916","title":"PR #916"}""",
+                    fileContent = """{"url":"https://github.com/demo/repo/pull/916","title":"Fix header jump (#916)"}""",
                     isUserFacingArtifact = true,
                 ),
                 createdAtEpochMs = 1_750_000_010_000L,
@@ -104,24 +104,38 @@ class UrlArtifactBookmarkTest {
             ),
         )
 
+        // Must stay inside the single Worked group before the reply (never rendered between Worked and prose).
         val raw = CascadeDisplayItem.buildDisplayItems(steps)
-        assertEquals(4, raw.size)
+        assertEquals(3, raw.size)
         val work = raw[1] as CascadeDisplayItem.EvidenceGroup
         assertEquals(0, work.filesChangedCount)
         assertEquals(1, work.commandsCount)
-
-        val card = raw[2] as CascadeDisplayItem.Single
-        assertEquals(2, card.step.stepIndex)
-        assertTrue(card.step.isStandaloneUrlArtifactCard)
+        assertEquals(listOf(1, 2), work.steps.map { it.stepIndex })
 
         val folded = TurnFoldPolicy.fold(raw, isTrailingTurnActive = false)
-        assertEquals(4, folded.size)
-        assertTrue(folded[2] is CascadeDisplayItem.Single)
-        assertEquals(2, (folded[2] as CascadeDisplayItem.Single).step.stepIndex)
+        assertEquals(3, folded.size)
+        assertTrue(folded[1] is CascadeDisplayItem.EvidenceGroup)
+        assertEquals(3, (folded[2] as CascadeDisplayItem.Single).step.stepIndex)
+
+        // TurnDeliverableResolver surfaces the PR card below the reply step with `#` preserved in filename.
+        val slots = TurnDeliverableResolver.resolve(
+            steps = steps,
+            remoteArtifacts = emptyList(),
+            isConversationRunning = false,
+            language = AppLanguage.ENGLISH,
+        )
+        val slot = assertNotNull(slots[steps[3].id])
+        assertEquals(1, slot.visibleCards.size)
+        val prCard = slot.visibleCards[0]
+        assertEquals(TurnDeliverableKind.LINK, prCard.kind)
+        assertEquals(TurnDeliverableGlyph.PULL_REQUEST, prCard.glyph)
+        assertEquals("Fix header jump (#916)", prCard.title)
+        assertEquals("Pull request #916 · github.com", prCard.secondLine.text)
+        assertEquals("https://github.com/demo/repo/pull/916", prCard.url)
     }
 
     @Test
-    fun passiveUrlArtifactStaysFoldedAndNeverCountsAsEdit() {
+    fun passiveUrlArtifactStaysFoldedAndNeverSurfacesAsTurnDeliverable() {
         val steps = listOf(
             CascadeStep(
                 cascadeId = "c1",
@@ -161,11 +175,18 @@ class UrlArtifactBookmarkTest {
         assertEquals(3, items.size)
         val group = items[1] as CascadeDisplayItem.EvidenceGroup
         assertEquals(0, group.filesChangedCount)
-        assertFalse(steps[1].isStandaloneUrlArtifactCard)
+
+        val slots = TurnDeliverableResolver.resolve(
+            steps = steps,
+            remoteArtifacts = emptyList(),
+            isConversationRunning = false,
+            language = AppLanguage.ENGLISH,
+        )
+        assertTrue(slots.isEmpty())
     }
 
     @Test
-    fun repeatedWritesToSameUrlArtifactInTurnDeduplicateInPlace() {
+    fun repeatedWritesToSameUrlArtifactAndHashFilenamesResolveCleanlyBelowReply() {
         val steps = listOf(
             CascadeStep(
                 cascadeId = "c1",
@@ -181,7 +202,7 @@ class UrlArtifactBookmarkTest {
                 type = CortexStepType.CODE_ACTION,
                 status = CortexStepStatus.DONE,
                 codeAction = CodeActionPayload(
-                    targetFileUri = "/home/user/.gemini/brain/c1/PR.url.json",
+                    targetFileUri = "/home/user/.gemini/brain/c1/PR #916.url.json",
                     description = "Initial",
                     additions = 3,
                     deletions = 0,
@@ -197,7 +218,7 @@ class UrlArtifactBookmarkTest {
                 type = CortexStepType.CODE_ACTION,
                 status = CortexStepStatus.DONE,
                 codeAction = CodeActionPayload(
-                    targetFileUri = "/home/user/.gemini/brain/c1/PR.url.json",
+                    targetFileUri = "/home/user/.gemini/brain/c1/PR #916.url.json",
                     description = "Updated",
                     additions = 3,
                     deletions = 0,
@@ -207,13 +228,49 @@ class UrlArtifactBookmarkTest {
                 ),
                 createdAtEpochMs = 1_750_000_010_000L,
             ),
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 3,
+                type = CortexStepType.CODE_ACTION,
+                status = CortexStepStatus.DONE,
+                codeAction = CodeActionPayload(
+                    targetFileUri = "/home/user/.gemini/brain/c1/PR #971.url.json",
+                    description = "Second PR",
+                    additions = 3,
+                    deletions = 0,
+                    isArtifactFile = true,
+                    fileContent = """{"url":"https://github.com/demo/repo/pull/971","title":"Follow-up PR #971"}""",
+                    isUserFacingArtifact = true,
+                ),
+                createdAtEpochMs = 1_750_000_012_000L,
+            ),
+            CascadeStep(
+                cascadeId = "c1",
+                stepIndex = 4,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "Both PRs are ready."),
+                createdAtEpochMs = 1_750_000_015_000L,
+            ),
         )
 
         val items = CascadeDisplayItem.buildDisplayItems(steps)
-        assertEquals(2, items.size)
-        val single = items[1] as CascadeDisplayItem.Single
-        assertEquals(2, single.step.stepIndex)
-        assertEquals("Ready PR #916", single.step.codeAction?.parsedUrlArtifact?.title)
+        assertEquals(3, items.size)
+        assertTrue(items[1] is CascadeDisplayItem.EvidenceGroup)
+        assertEquals(0, (items[1] as CascadeDisplayItem.EvidenceGroup).filesChangedCount)
+
+        // Two distinct `#` filenames (`PR #916.url.json` and `PR #971.url.json`) must not collide.
+        val slot = assertNotNull(
+            TurnDeliverableResolver.resolve(
+                steps = steps,
+                remoteArtifacts = emptyList(),
+                isConversationRunning = false,
+                language = AppLanguage.ENGLISH,
+            )[steps[4].id],
+        )
+        assertEquals(2, slot.visibleCards.size)
+        assertEquals("Ready PR #916", slot.visibleCards[0].title)
+        assertEquals("Follow-up PR #971", slot.visibleCards[1].title)
     }
 
     @Test

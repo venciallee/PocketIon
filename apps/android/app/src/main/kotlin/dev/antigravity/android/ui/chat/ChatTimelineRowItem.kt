@@ -569,26 +569,6 @@ private fun ChatSingleStepTimelineRow(
                 coordinator.markPullRequestOpenedExternally(pr)
             },
             onOpenExternalUrl = openLinkInText,
-            resolvePullRequest = run {
-                val livePrs = if (step.isStandaloneUrlArtifactCard) {
-                    coordinator.orchestrationStore.state.collectAsStateWithLifecycle().value.resolvedPullRequests
-                } else {
-                    emptyMap()
-                }
-                { pr ->
-                    val live = livePrs[pr.canonicalKey]
-                    if (live != null && live.normalizedState != "UNKNOWN") live else pr
-                }
-            },
-            onRequestPullRequestStatus = { pr ->
-                if (!coordinator.isVerificationMode) {
-                    scope.launch {
-                        runCatching {
-                            coordinator.resolveGitHubPullRequests(listOf(pr), forceRefresh = false)
-                        }
-                    }
-                }
-            },
             showFooterActions = showFooterActions,
             selectedFeedback = selectedFeedback,
             onSelectFeedback = { feedbackKind ->

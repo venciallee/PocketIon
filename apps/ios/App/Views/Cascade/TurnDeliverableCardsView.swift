@@ -507,6 +507,9 @@ internal struct TurnBottomCardsSlotView: View {
         switch card.kind {
         case .link:
             if let rawUrl = card.url, let parsed = URL(string: rawUrl) {
+                if let pr = AntigravityMarkdownParser.extractGitHubPRLinks(from: rawUrl).first {
+                    store.markPullRequestOpenedExternally(store.resolvedPullRequest(pr))
+                }
                 openURL(parsed)
             }
         case .page:

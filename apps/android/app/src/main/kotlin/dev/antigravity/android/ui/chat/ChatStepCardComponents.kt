@@ -140,7 +140,6 @@ import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonMarkdownContentView
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.PocketIonUrlBookmarkCard
 import dev.antigravity.android.core.ui.components.PocketIonWorkingContent
 import dev.antigravity.android.core.ui.components.RemoteArtifactPreviewDialog
 import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
@@ -250,8 +249,6 @@ internal fun CascadeStepItemView(
     onFlushQueuedOutbox: () -> Unit = {},
     onOpenPullRequest: (GitHubPullRequestInfo) -> Unit = {},
     onOpenExternalUrl: ((String) -> Unit)? = null,
-    resolvePullRequest: (GitHubPullRequestInfo) -> GitHubPullRequestInfo = { it },
-    onRequestPullRequestStatus: (GitHubPullRequestInfo) -> Unit = {},
     showFooterActions: Boolean = false,
     selectedFeedback: MessageFeedbackKind? = null,
     onSelectFeedback: (MessageFeedbackKind) -> Unit = {},
@@ -509,20 +506,9 @@ internal fun CascadeStepItemView(
             TaskBoundaryProgressCard(taskBoundary = requireNotNull(step.taskBoundary))
         }
 
-        // 5c. Standalone Code Action Edited File Card / Actionable URL Artifact Card (Board 087)
+        // 5c. Standalone Code Action Edited File Card (Board 087)
         step.type == CortexStepType.CODE_ACTION && step.codeAction != null -> {
             val ca = requireNotNull(step.codeAction)
-            if (ca.isUrlArtifact) {
-                UrlArtifactConversationStepCard(
-                    stepIndex = step.stepIndex,
-                    codeAction = ca,
-                    onOpenExternalUrl = onOpenExternalUrl,
-                    onOpenPullRequest = onOpenPullRequest,
-                    resolvePullRequest = resolvePullRequest,
-                    onRequestPullRequestStatus = onRequestPullRequestStatus,
-                    onOpenArtifactPreview = onOpenArtifactPreview,
-                )
-            } else {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -614,7 +600,6 @@ internal fun CascadeStepItemView(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-            }
             }
         }
 
@@ -5101,113 +5086,3 @@ private fun formatForwardStepTitle(rawName: String?): String {
         }
         .ifEmpty { "Upstream Step" }
 }
-
-@Composable
-private fun UrlArtifactConversationStepCard(
-    stepIndex: Int,
-    codeAction: CodeActionPayload,
-    onOpenExternalUrl: ((String) -> Unit)?,
-    onOpenPullRequest: (GitHubPullRequestInfo) -> Unit,
-    resolvePullRequest: (GitHubPullRequestInfo) -> GitHubPullRequestInfo,
-    onRequestPullRequestStatus: (GitHubPullRequestInfo) -> Unit,
-    onOpenArtifactPreview: ((String) -> Unit)?,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val uriHandler = LocalUriHandler.current
-    val embedResolver = LocalEmbedResourceResolver.current
-
-    val directBookmark = remember(codeAction.targetFileUri, codeAction.fileContent) {
-        codeAction.parsedUrlArtifact
-    }
-    var remoteBookmark by remember(codeAction.targetFileUri) {
-        mutableStateOf<dev.antigravity.shared.model.UrlArtifactBookmark?>(null)
-    }
-    LaunchedEffect(codeAction.targetFileUri, directBookmark, embedResolver) {
-        if (directBookmark != null || remoteBookmark != null) return@LaunchedEffect
-        val loaded = embedResolver?.invoke(codeAction.targetFileUri) ?: return@LaunchedEffect
-        val parsed = dev.antigravity.shared.model.UrlArtifactBookmark.parse(
-            content = loaded.textContent,
-            artifactPath = codeAction.targetFileUri,
-        )
-        if (parsed != null) {
-            remoteBookmark = parsed
-        }
-    }
-
-    val bookmark = directBookmark ?: remoteBookmark
-    val extractedPr = remember(bookmark?.url) {
-        bookmark?.url?.let { AntigravityMarkdownParser.extractGitHubPRLinks(it).firstOrNull() }
-    }
-    val pullRequest = extractedPr?.let(resolvePullRequest)
-    LaunchedEffect(pullRequest?.canonicalKey, pullRequest?.normalizedState) {
-        if (pullRequest != null && pullRequest.normalizedState == "UNKNOWN") {
-            onRequestPullRequestStatus(pullRequest)
-        }
-    }
-
-    val title = bookmark?.title?.trim()?.takeIf { it.isNotEmpty() }
-        ?: dev.antigravity.shared.model.UrlArtifactBookmark.fallbackTitle(codeAction.targetFileUri)
-    val subtitle = when {
-        pullRequest != null -> {
-            val stateLabel = when (pullRequest.normalizedState) {
-                "OPEN" -> tr("Open", "已打开")
-                "MERGED" -> tr("Merged", "已合并")
-                "CLOSED" -> tr("Closed", "已关闭")
-                "DRAFT" -> tr("Draft", "草稿")
-                else -> null
-            }
-            val prRef = listOf(pullRequest.resolvedOwnerRepo, "#${pullRequest.number}")
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-            val checks = pullRequest.checksStatus.takeIf { it.isNotBlank() }
-            listOfNotNull(stateLabel, prRef.takeIf { it.isNotBlank() }, checks)
-                .joinToString(" · ")
-                .ifBlank { bookmark?.host ?: tr("Link", "链接") }
-        }
-        !bookmark?.description.isNullOrBlank() -> bookmark?.description.orEmpty()
-        !bookmark?.host.isNullOrBlank() -> bookmark?.host.orEmpty()
-        else -> tr("Link", "链接")
-    }
-
-    val leadingIcon = when {
-        pullRequest != null -> Icons.Rounded.DeviceHub
-        bookmark?.url?.contains("docs.google.com/document", ignoreCase = true) == true -> Icons.Rounded.Description
-        else -> Icons.Rounded.Public
-    }
-    val leadingTint = when {
-        pullRequest != null -> when (pullRequest.normalizedState) {
-            "OPEN" -> PocketIonAccentSlot.EMERALD.textColor(colors)
-            "MERGED" -> PocketIonAccentSlot.VIOLET.textColor(colors)
-            "CLOSED" -> PocketIonAccentSlot.CORAL.textColor(colors)
-            else -> colors.inkSecondary
-        }
-        else -> colors.inkSecondary
-    }
-    val validUrl = bookmark?.url?.takeIf { dev.antigravity.shared.model.UrlArtifactBookmark.isValidHttpUrl(it) }
-
-    PocketIonUrlBookmarkCard(
-        title = title,
-        subtitle = subtitle,
-        url = validUrl,
-        leadingIcon = leadingIcon,
-        leadingTint = leadingTint,
-        trailingIcon = if (validUrl != null) Icons.Rounded.NorthEast else LineGlyphs.ChevronRight,
-        onClick = {
-            if (validUrl != null) {
-                if (pullRequest != null) {
-                    onOpenPullRequest(pullRequest)
-                }
-                if (onOpenExternalUrl != null) {
-                    onOpenExternalUrl(validUrl)
-                } else {
-                    runCatching { uriHandler.openUri(validUrl) }
-                }
-            } else {
-                onOpenArtifactPreview?.invoke(codeAction.targetFileUri)
-            }
-        },
-        modifier = Modifier.testTag("step-url-artifact-$stepIndex"),
-    )
-}
-
