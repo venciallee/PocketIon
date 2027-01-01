@@ -894,11 +894,6 @@ public class ConversationSyncStore(
                     }
                 }
             }
-            val cloudSyncError = if (isRelay && includeCloud && !result.cloudSucceeded && !result.cloudWarmingUp && (!includeLocal || result.succeededInstanceUuids.isEmpty())) {
-                "Antigravity Cloud state sync failed after retrying. Pull to refresh to retry."
-            } else {
-                null
-            }
             val finished = refreshTracker.updateAndGet { cur ->
                 cur.copy(activeCount = (cur.activeCount - 1).coerceAtLeast(0))
             }
@@ -918,7 +913,7 @@ public class ConversationSyncStore(
                 cur.copy(
                     isRefreshing = finished.activeCount > 0,
                     refreshingScopeKeys = cur.refreshingScopeKeys - scopeKey,
-                    errorText = if (isLatest) cloudSyncError else cur.errorText,
+                    errorText = if (isLatest) null else cur.errorText,
                     lastSyncedAtEpochMs = if (!incompleteSync) syncedNow else cur.lastSyncedAtEpochMs,
                     hasIncompleteSummarySync = if (isLatest) incompleteSync else cur.hasIncompleteSummarySync,
                     summaryRevisionByHostKey = nextSummaryRevs,

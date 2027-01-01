@@ -792,10 +792,6 @@ public struct AgentsHomeViewController: View {
 
         if store.shouldShowHomeCloudReauthBanner {
             googleSessionExpiredBanner
-        } else if usesLiveStoreData,
-                  let syncErr = store.connectionErrorText,
-                  syncErr.contains("Cloud state sync failed") {
-            cloudSyncErrorBanner
         }
     }
 
@@ -1526,45 +1522,6 @@ public struct AgentsHomeViewController: View {
                 .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.32), lineWidth: 1)
         )
         .accessibilityIdentifier("home-google-auth-expired-banner")
-    }
-
-    private var cloudSyncErrorBanner: some View {
-        HStack(spacing: PocketIonSpacing.s8) {
-            Circle()
-                .fill(AntigravityTheme.statusError)
-                .frame(width: 7, height: 7)
-            Text(
-                PocketIonWords.couldnt(lang.t("refresh Cloud", "刷新云端"), lang)
-            )
-            .pocketIonFont(.footnoteSemibold)
-            .foregroundStyle(AntigravityTheme.textPrimary)
-            .lineLimit(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                store.connectionErrorText = nil
-                Task {
-                    _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true, isUserInitiated: true)
-                }
-            } label: {
-                Text(PocketIonWords.retry(lang))
-                    .pocketIonFont(.footnoteSemibold)
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(minHeight: PocketIonSpec.Button.chip)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("btn-home-cloud-sync-retry")
-        }
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.vertical, PocketIonSpacing.s12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
-        )
-        .accessibilityIdentifier("home-cloud-sync-error-banner")
     }
 
     private func triggerOpenConversation(_ id: String) {

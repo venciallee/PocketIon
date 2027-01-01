@@ -1105,9 +1105,6 @@ extension AntigravitySessionStore {
                     }
                 }
             } else if isRelay && federated.succeededInstanceUuids.isEmpty && !federated.cloudSucceeded {
-                if effectiveScope == .antigravityCloud || (!federated.cloudWarmingUp && isDeviceNetworkReachable) {
-                    connectionErrorText = "Antigravity Cloud state sync failed after retrying. Pull to refresh to retry."
-                }
                 if effectiveScope != .antigravityCloud,
                    !federated.availableRelayInstances.isEmpty,
                    federated.availableRelayInstances.allSatisfy({ !$0.status.isReachable }) {
@@ -1180,8 +1177,6 @@ extension AntigravitySessionStore {
                 if isCloudOnlyConnected {
                     connectionErrorText = nil
                     connectionStatusText = "Cloud Online · Local hosts offline"
-                } else if connectionErrorText == "Antigravity Cloud state sync failed after retrying. Pull to refresh to retry." {
-                    connectionErrorText = nil
                 }
             }
 

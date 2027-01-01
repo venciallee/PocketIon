@@ -94,6 +94,31 @@ final class AllHostsBackgroundSyncTests: XCTestCase {
         XCTAssertFalse(store.hasIncompleteSummarySync)
     }
 
+    func testCloudSyncFailureStaysSilentInBackgroundAndToastsOnPull() async {
+        let failedCloud = KmpFederatedSyncResult(
+            workspaces: [],
+            summaries: [],
+            availableRelayInstances: [
+                RelayInstanceInfo(uuid: Self.activeId, name: "demo-active", version: "2.38.0", status: .connected)
+            ],
+            succeededInstanceUuids: [],
+            cloudSucceeded: false,
+            latencyMs: 25
+        )
+        let store = makeStore(result: failedCloud)
+        store.selectedHostScope = .antigravityCloud
+        store.isCloudOnline = true
+
+        await store.refreshWorkspacesAndSummaries(forceFullSync: true, skipRelayMetadataProbe: true, silent: true)
+        XCTAssertNil(store.connectionErrorText, "Background Cloud sync failure must not show a persistent Home banner")
+        XCTAssertNil(store.currentActionFeedback)
+
+        await store.refreshFromHomePull()
+        XCTAssertNil(store.connectionErrorText)
+        XCTAssertEqual(store.currentActionFeedback?.textEn, "Couldn’t refresh")
+        XCTAssertEqual(store.currentActionFeedback?.action?.labelEn, "Retry")
+    }
+
     func testIncompleteSyncRetriesBackOffToOneMinute() {
         let waits = (0..<6).map(ConnectionPowerPolicy.incompleteSyncRetryInterval(attempt:))
         XCTAssertEqual(waits, [10, 20, 40, 60, 60, 60])
