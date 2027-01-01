@@ -4418,6 +4418,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public var hasAuthoritativeAnnotations: Bool
     public var hasExplicitStatus: Bool
     public var hasAuthoritativeActivityState: Bool
+    public var isMarkedAsUnread: Bool
     /// It ran when its computer was lost, and the computer has not said since whether it still does.
     /// Home keeps such a row, everything else sees an idle conversation. Any new status ends it, and it is not saved.
     public internal(set) var wasRunningWhenHostWasLost = false
@@ -4521,7 +4522,8 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         backgroundTaskCount: Int = 0,
         hasAuthoritativeAnnotations: Bool = false,
         hasExplicitStatus: Bool = true,
-        hasAuthoritativeActivityState: Bool = false
+        hasAuthoritativeActivityState: Bool = false,
+        isMarkedAsUnread: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -4560,6 +4562,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.hasAuthoritativeAnnotations = hasAuthoritativeAnnotations
         self.hasExplicitStatus = hasExplicitStatus
         self.hasAuthoritativeActivityState = hasAuthoritativeActivityState
+        self.isMarkedAsUnread = isMarkedAsUnread
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -4646,6 +4649,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.hasAuthoritativeAnnotations = false
         self.hasExplicitStatus = true
         self.hasAuthoritativeActivityState = false
+        self.isMarkedAsUnread = false
     }
 }
 

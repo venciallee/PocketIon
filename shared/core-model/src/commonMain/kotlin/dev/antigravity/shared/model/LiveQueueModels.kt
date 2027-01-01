@@ -533,3 +533,66 @@ public data class PendingMarkReadRecord(
         return false
     }
 }
+
+/**
+ * Post-confirmation read guard recorded after a remote mark-read / viewed write succeeds.
+ *
+ * Prevents already-read conversations from bouncing back to unread when:
+ * 1. An in-flight or eventually-consistent `ListConversations` / summary poll returns a stale
+ *    `lastUserViewTime` (`null` or older than the confirmed write), or
+ * 2. The backend bumps `last_modified_time` within a few seconds of `UpsertConversationConfig` /
+ *    `UpdateConversationAnnotations` without any new steps (`stepCount` unchanged).
+ *
+ * Immediately yields when a genuine new reply arrives (`stepCount` advances, `updatedAt` moves
+ * past the write-echo tolerance, or status becomes `WAITING`/`BLOCKED`), or when another device
+ * explicitly marks the conversation unread (`isMarkedAsUnread == true`).
+ */
+@Serializable
+public data class ConfirmedReadGuard(
+    public val cascadeId: String,
+    public val confirmedViewedAtEpochMs: Long,
+    public val confirmedWallClockMs: Long,
+    public val baselineUpdatedAtEpochMs: Long = 0L,
+    public val baselineStepCount: Int = 0,
+    public val initialServerMarkedAsUnread: Boolean = false,
+) {
+    public companion object {
+        /** Grace window (15s) for an explicit `marked_as_unread = false` write to propagate on Cloud. */
+        public const val MARKED_UNREAD_PROPAGATION_GRACE_MS: Long = 15_000L
+
+        /** Tolerance (10s) for config/annotation writes bumping `last_modified_time` with no new steps. */
+        public const val WRITE_ECHO_UPDATED_AT_TOLERANCE_MS: Long = 10_000L
+
+        /** Max age (7 days) before a persisted confirmed-read guard is pruned. */
+        public const val MAX_AGE_MS: Long = 7L * 86_400_000L
+
+        /** Max persisted entries to keep preferences compact. */
+        public const val MAX_ENTRIES: Int = 100
+    }
+
+    public fun isSupersededBy(
+        incoming: CascadeSummary,
+        nowMs: Long,
+    ): Boolean {
+        if (incoming.status == CortexStepStatus.WAITING || incoming.status == CortexStepStatus.BLOCKED) {
+            return true
+        }
+        if (baselineStepCount > 0 && incoming.stepCount > baselineStepCount) {
+            return true
+        }
+        val effectiveAnchorMs = maxOf(baselineUpdatedAtEpochMs, confirmedViewedAtEpochMs)
+        if (effectiveAnchorMs > 0L && incoming.updatedAtEpochMs > effectiveAnchorMs + WRITE_ECHO_UPDATED_AT_TOLERANCE_MS) {
+            return true
+        }
+        if (incoming.isMarkedAsUnread) {
+            val withinPropagationGrace = initialServerMarkedAsUnread &&
+                confirmedWallClockMs > 0L &&
+                (nowMs - confirmedWallClockMs) < MARKED_UNREAD_PROPAGATION_GRACE_MS
+            if (!withinPropagationGrace) {
+                return true
+            }
+        }
+        return false
+    }
+}
+

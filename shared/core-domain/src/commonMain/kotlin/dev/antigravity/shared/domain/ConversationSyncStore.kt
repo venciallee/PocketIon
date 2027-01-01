@@ -7,6 +7,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
+import dev.antigravity.shared.model.ConfirmedReadGuard
 import dev.antigravity.shared.model.ConversationSearchMatcher
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -212,12 +213,14 @@ public class ConversationSyncStore(
     private val pendingArchiveOverrides = MutableStateFlow<Map<String, PendingArchiveOverride>>(emptyMap())
     private val pendingUnreadOverrides = MutableStateFlow<Map<String, PendingUnreadOverride>>(emptyMap())
     private val pendingMarkReadPrefKey: String = "antigravity.pending_mark_read.v1"
+    private val confirmedReadGuardPrefKey: String = "antigravity.confirmed_read_guards.v1"
     private val pendingMarkReadJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         isLenient = true
     }
     private val pendingMarkReadRecords = MutableStateFlow<Map<String, PendingMarkReadRecord>>(loadPersistedPendingMarkReads())
+    private val confirmedReadGuards = MutableStateFlow<Map<String, ConfirmedReadGuard>>(loadPersistedConfirmedReadGuards())
     private val activeViewedCascadeId = MutableStateFlow("")
     private val foregroundViewedCascadeId = MutableStateFlow<String?>(null)
     internal var onForegroundViewedActivitySettled: ((CascadeSummary) -> Unit)? = null
@@ -2186,12 +2189,59 @@ public class ConversationSyncStore(
         }
     }
 
+    private fun loadPersistedConfirmedReadGuards(): Map<String, ConfirmedReadGuard> {
+        val raw = preferencesStore.getString(confirmedReadGuardPrefKey)?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyMap()
+        val nowMs = clockMsProvider()
+        return runCatching {
+            pendingMarkReadJson.decodeFromString<List<ConfirmedReadGuard>>(raw)
+                .filter {
+                    it.cascadeId.isNotBlank() &&
+                        it.confirmedViewedAtEpochMs > 0L &&
+                        (it.confirmedWallClockMs <= 0L || (nowMs - it.confirmedWallClockMs) <= ConfirmedReadGuard.MAX_AGE_MS)
+                }
+                .sortedByDescending { it.confirmedWallClockMs }
+                .take(ConfirmedReadGuard.MAX_ENTRIES)
+                .associateBy { it.cascadeId }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistConfirmedReadGuards(guards: Map<String, ConfirmedReadGuard>) {
+        if (guards.isEmpty()) {
+            preferencesStore.putString(confirmedReadGuardPrefKey, null)
+        } else {
+            val nowMs = clockMsProvider()
+            val bounded = guards.values
+                .filter {
+                    it.cascadeId.isNotBlank() &&
+                        it.confirmedViewedAtEpochMs > 0L &&
+                        (it.confirmedWallClockMs <= 0L || (nowMs - it.confirmedWallClockMs) <= ConfirmedReadGuard.MAX_AGE_MS)
+                }
+                .sortedByDescending { it.confirmedWallClockMs }
+                .take(ConfirmedReadGuard.MAX_ENTRIES)
+            runCatching {
+                if (bounded.isEmpty()) {
+                    preferencesStore.putString(confirmedReadGuardPrefKey, null)
+                } else {
+                    preferencesStore.putString(
+                        confirmedReadGuardPrefKey,
+                        pendingMarkReadJson.encodeToString(bounded),
+                    )
+                }
+            }
+        }
+    }
+
     public fun reloadPendingMarkReadsFromPreferences() {
         pendingMarkReadRecords.value = loadPersistedPendingMarkReads()
+        confirmedReadGuards.value = loadPersistedConfirmedReadGuards()
     }
 
     public fun pendingMarkReadSnapshot(): List<PendingMarkReadRecord> =
         pendingMarkReadRecords.value.values.toList()
+
+    public fun confirmedReadGuardSnapshot(): List<ConfirmedReadGuard> =
+        confirmedReadGuards.value.values.toList()
 
     public fun recordPendingMarkRead(record: PendingMarkReadRecord) {
         if (record.cascadeId.isBlank()) return
@@ -2212,6 +2262,77 @@ public class ConversationSyncStore(
             }
         }
         persistPendingMarkReads(updated)
+    }
+
+    internal fun recordConfirmedReadGuard(guard: ConfirmedReadGuard) {
+        if (guard.cascadeId.isBlank() || guard.confirmedViewedAtEpochMs <= 0L) return
+        val nowMs = clockMsProvider()
+        val updated = confirmedReadGuards.updateAndGet { prev ->
+            val filtered = prev.filterKeys { key ->
+                key != guard.cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(key, guard.cascadeId)
+            }
+            val merged = filtered + (guard.cascadeId to guard)
+            if (merged.size <= ConfirmedReadGuard.MAX_ENTRIES) {
+                merged
+            } else {
+                merged.values
+                    .filter { it.confirmedWallClockMs <= 0L || (nowMs - it.confirmedWallClockMs) <= ConfirmedReadGuard.MAX_AGE_MS }
+                    .sortedByDescending { it.confirmedWallClockMs }
+                    .take(ConfirmedReadGuard.MAX_ENTRIES)
+                    .associateBy { it.cascadeId }
+            }
+        }
+        persistConfirmedReadGuards(updated)
+    }
+
+    public fun clearConfirmedReadGuard(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        var removed = false
+        val updated = confirmedReadGuards.updateAndGet { prev ->
+            val next = prev.filterKeys { key ->
+                val matches = key == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId)
+                if (matches) removed = true
+                !matches
+            }
+            if (removed) next else prev
+        }
+        if (removed) {
+            persistConfirmedReadGuards(updated)
+        }
+    }
+
+    private fun resolveActiveConfirmedReadGuard(
+        cascadeId: String,
+        incoming: CascadeSummary,
+        nowMs: Long = clockMsProvider(),
+        mutateOnConvergence: Boolean = true,
+    ): ConfirmedReadGuard? {
+        val current = confirmedReadGuards.value
+        if (current.isEmpty()) return null
+        val matched = current[cascadeId]?.let { cascadeId to it }
+            ?: current.entries.firstOrNull { (k, _) ->
+                AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId)
+            }?.let { it.key to it.value }
+            ?: return null
+        val (key, guard) = matched
+        if (guard.confirmedWallClockMs > 0L && (nowMs - guard.confirmedWallClockMs) > ConfirmedReadGuard.MAX_AGE_MS) {
+            if (mutateOnConvergence) clearConfirmedReadGuard(key)
+            return null
+        }
+        if (guard.isSupersededBy(incoming = incoming, nowMs = nowMs)) {
+            if (mutateOnConvergence) clearConfirmedReadGuard(key)
+            return null
+        }
+        if (mutateOnConvergence &&
+            guard.initialServerMarkedAsUnread &&
+            incoming.hasAuthoritativeAnnotations &&
+            !incoming.isMarkedAsUnread
+        ) {
+            val settled = guard.copy(initialServerMarkedAsUnread = false)
+            recordConfirmedReadGuard(settled)
+            return settled
+        }
+        return guard
     }
 
     public fun applyPendingMarkReadLocally(
@@ -2245,6 +2366,7 @@ public class ConversationSyncStore(
         if (cascadeId.isBlank()) return
         clearPendingMarkRead(cascadeId)
         clearPendingUnreadOverride(cascadeId)
+        clearConfirmedReadGuard(cascadeId)
         setUnread(cascadeId = cascadeId, isUnread = true, recordOverride = false)
     }
 
@@ -2252,7 +2374,8 @@ public class ConversationSyncStore(
         cascadeId: String,
         fallbackUnread: Boolean,
         incoming: CascadeSummary,
-        nowMs: Long = currentTimeMillis(),
+        nowMs: Long = clockMsProvider(),
+        activeGuard: ConfirmedReadGuard? = null,
     ): Boolean {
         val pendingMarkReads = pendingMarkReadRecords.value
         if (pendingMarkReads.isNotEmpty()) {
@@ -2292,11 +2415,27 @@ public class ConversationSyncStore(
                 }
             }
         }
+        val effectiveGuard = activeGuard ?: resolveActiveConfirmedReadGuard(
+            cascadeId = cascadeId,
+            incoming = incoming,
+            nowMs = nowMs,
+        )
+        if (effectiveGuard != null) {
+            return false
+        }
         return fallbackUnread
     }
 
     public fun isServerViewBehind(summary: CascadeSummary): Boolean {
         if (summary.isArchived) return false
+        if (resolveActiveConfirmedReadGuard(
+                cascadeId = summary.cascadeId,
+                incoming = summary,
+                mutateOnConvergence = false,
+            ) != null
+        ) {
+            return false
+        }
         val serverViewedMs = summary.lastUserViewTimeEpochMs ?: return summary.updatedAtEpochMs > 0L || summary.stepCount > 0
         if (summary.updatedAtEpochMs <= 0L) return false
         return if (summary.isCloud) {
@@ -2310,6 +2449,12 @@ public class ConversationSyncStore(
         existing: CascadeSummary?,
         incoming: CascadeSummary,
     ): CascadeSummary {
+        val nowMs = clockMsProvider()
+        val activeGuard = resolveActiveConfirmedReadGuard(
+            cascadeId = incoming.cascadeId,
+            incoming = incoming,
+            nowMs = nowMs,
+        )
         if (existing == null) {
             var resolved = incoming
             if (resolved.branchName.isBlank() && !AntigravityCloudDetector.isNoProjectSlug(resolved.projectSlug)) {
@@ -2329,24 +2474,33 @@ public class ConversationSyncStore(
                     cascadeId = resolved.cascadeId,
                     fallbackUnread = resolved.isUnread,
                     incoming = resolved,
+                    nowMs = nowMs,
+                    activeGuard = activeGuard,
                 )
             }
-            if (effectiveUnread != resolved.isUnread) {
+            val guardedViewedMs = activeGuard?.let { guard ->
+                maxOf(resolved.lastUserViewTimeEpochMs ?: 0L, guard.confirmedViewedAtEpochMs)
+            } ?: resolved.lastUserViewTimeEpochMs
+            if (effectiveUnread != resolved.isUnread || guardedViewedMs != resolved.lastUserViewTimeEpochMs) {
                 resolved = resolved.copy(
                     isUnread = effectiveUnread,
-                    statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
-                        status = resolved.status,
-                        stepCount = resolved.stepCount,
-                        isUnread = effectiveUnread,
-                        isBackgroundWorking = resolved.isBackgroundWorking,
-                        backgroundTaskCount = resolved.effectiveRunningBackgroundTaskCount,
-                        hasRunningSubagents = resolved.hasRunningSubagents,
-                    ),
+                    lastUserViewTimeEpochMs = guardedViewedMs,
+                    statusSubtitle = if (effectiveUnread != resolved.isUnread) {
+                        JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                            status = resolved.status,
+                            stepCount = resolved.stepCount,
+                            isUnread = effectiveUnread,
+                            isBackgroundWorking = resolved.isBackgroundWorking,
+                            backgroundTaskCount = resolved.effectiveRunningBackgroundTaskCount,
+                            hasRunningSubagents = resolved.hasRunningSubagents,
+                        )
+                    } else {
+                        resolved.statusSubtitle
+                    },
                 )
             }
             return resolved
         }
-        val nowMs = currentTimeMillis()
         val mergedStepCount = maxOf(existing.stepCount, incoming.stepCount)
         val cameWithoutTime = incoming.updatedAtEpochMs <= 0L
         // A row that came without a time keeps the time that is known.
@@ -2360,12 +2514,16 @@ public class ConversationSyncStore(
         val hasNewActivity = incoming.stepCount > existing.stepCount || isLater
         // Authoritative incoming summaries (e.g. Direct Cloud ListConversations) carry the server's real
         // `lastUserViewTime` (including `null` when never viewed on Cloud). Never let a stale local or
-        // cached `existing.lastUserViewTime` mask the server's authoritative view state.
-        val latestViewed = if (incoming.hasAuthoritativeAnnotations) {
+        // cached `existing.lastUserViewTime` mask the server's authoritative view state — EXCEPT while an
+        // active server-confirmed read guard protects against in-flight / lagging read-after-write snapshots.
+        val rawLatestViewed = if (incoming.hasAuthoritativeAnnotations) {
             incoming.lastUserViewTimeEpochMs
         } else {
             listOfNotNull(existing.lastUserViewTimeEpochMs, incoming.lastUserViewTimeEpochMs).maxOrNull()
         }
+        val latestViewed = activeGuard?.let { guard ->
+            maxOf(rawLatestViewed ?: 0L, guard.confirmedViewedAtEpochMs)
+        } ?: rawLatestViewed
         val trackedByCoordinator = approvalSyncCoordinator?.hasPendingApproval(
             cascadeId = incoming.cascadeId,
             hostId = incoming.originInstanceUuid?.takeIf { it.isNotBlank() }
@@ -2517,6 +2675,7 @@ public class ConversationSyncStore(
                 fallbackUnread = computedUnread,
                 incoming = incoming,
                 nowMs = nowMs,
+                activeGuard = activeGuard,
             )
         }
         val effectiveLastViewed = latestViewed
@@ -2647,6 +2806,13 @@ public class ConversationSyncStore(
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || incoming.hasAuthoritativeAnnotations,
             hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus,
             hasAuthoritativeActivityState = resolvedHasAuthActivity,
+            isMarkedAsUnread = if (!effectiveUnread) {
+                false
+            } else if (incoming.hasAuthoritativeAnnotations) {
+                incoming.isMarkedAsUnread
+            } else {
+                existing.isMarkedAsUnread || incoming.isMarkedAsUnread
+            },
         ).let { merged ->
             approvalSyncCoordinator?.projectSummaryWithTrackedApprovals(
                 summary = merged,
@@ -3393,6 +3559,8 @@ public class ConversationSyncStore(
             clearPendingPinOverride(it)
             clearPendingArchiveOverride(it)
             clearPendingUnreadOverride(it)
+            clearPendingMarkRead(it)
+            clearConfirmedReadGuard(it)
         }
         _state.update { prev ->
             prev.copy(
@@ -3434,6 +3602,46 @@ public class ConversationSyncStore(
 
     public fun confirmServerViewedTimes(viewedAtByCascadeId: Map<String, Long>) {
         if (viewedAtByCascadeId.isEmpty()) return
+        val nowMs = clockMsProvider()
+        val currentSummaries = _state.value.summaries
+        val pendingById = pendingMarkReadRecords.value
+        val existingGuards = confirmedReadGuards.value
+        for ((rawCid, confirmedMs) in viewedAtByCascadeId) {
+            if (rawCid.isBlank() || confirmedMs <= 0L) continue
+            val matchedSummary = currentSummaries.firstOrNull {
+                it.cascadeId == rawCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, rawCid)
+            }
+            val canonicalId = matchedSummary?.cascadeId ?: rawCid
+            val priorPending = pendingById[canonicalId]
+                ?: pendingById.entries.firstOrNull { (k, _) ->
+                    AntigravityCloudDetector.matchesCascadeIdentifier(k, canonicalId)
+                }?.value
+            val priorGuard = existingGuards[canonicalId]
+                ?: existingGuards.entries.firstOrNull { (k, _) ->
+                    AntigravityCloudDetector.matchesCascadeIdentifier(k, canonicalId)
+                }?.value
+            val baselineUpdatedAt = maxOf(
+                matchedSummary?.updatedAtEpochMs ?: 0L,
+                priorPending?.baselineUpdatedAtEpochMs ?: 0L,
+                priorGuard?.baselineUpdatedAtEpochMs ?: 0L,
+            )
+            val baselineStepCount = maxOf(
+                matchedSummary?.stepCount ?: 0,
+                priorPending?.baselineStepCount ?: 0,
+                priorGuard?.baselineStepCount ?: 0,
+            )
+            recordConfirmedReadGuard(
+                ConfirmedReadGuard(
+                    cascadeId = canonicalId,
+                    confirmedViewedAtEpochMs = maxOf(confirmedMs, priorGuard?.confirmedViewedAtEpochMs ?: 0L),
+                    confirmedWallClockMs = maxOf(nowMs, priorGuard?.confirmedWallClockMs ?: 0L),
+                    baselineUpdatedAtEpochMs = baselineUpdatedAt,
+                    baselineStepCount = baselineStepCount,
+                    initialServerMarkedAsUnread = (matchedSummary?.isMarkedAsUnread == true) ||
+                        (priorGuard?.initialServerMarkedAsUnread == true),
+                ),
+            )
+        }
         _state.update { prev ->
             var mutated = false
             val updated = prev.summaries.map { summary ->
@@ -3445,11 +3653,15 @@ public class ConversationSyncStore(
                     summary
                 } else {
                     val nextViewed = maxOf(summary.lastUserViewTimeEpochMs ?: 0L, confirmedMs)
-                    if (nextViewed == summary.lastUserViewTimeEpochMs) {
+                    if (nextViewed == summary.lastUserViewTimeEpochMs && !summary.isUnread && !summary.isMarkedAsUnread) {
                         summary
                     } else {
                         mutated = true
-                        summary.copy(lastUserViewTimeEpochMs = nextViewed)
+                        summary.copy(
+                            lastUserViewTimeEpochMs = nextViewed,
+                            isUnread = false,
+                            isMarkedAsUnread = false,
+                        )
                     }
                 }
             }
@@ -3507,8 +3719,13 @@ public class ConversationSyncStore(
     ) {
         val cleanIds = cascadeIds.map { it.trim() }.filterTo(LinkedHashSet()) { it.isNotEmpty() }
         if (cleanIds.isEmpty()) return
-        // One that still waits to be sent would turn the rows read again.
-        if (isUnread) cleanIds.forEach(::clearPendingMarkRead)
+        // One that still waits to be sent (or a prior confirmed read guard) would turn the rows read again.
+        if (isUnread) {
+            cleanIds.forEach { cid ->
+                clearPendingMarkRead(cid)
+                clearConfirmedReadGuard(cid)
+            }
+        }
         if (recordOverride) {
             for (cid in cleanIds) {
                 recordPendingUnreadOverride(cascadeId = cid, isUnread = isUnread)
@@ -3524,6 +3741,7 @@ public class ConversationSyncStore(
                     } else {
                         summary.copy(
                             isUnread = isUnread,
+                            isMarkedAsUnread = if (isUnread) true else summary.isMarkedAsUnread,
                             hasAuthoritativeAnnotations = true,
                             statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                                 status = summary.status,
@@ -3602,8 +3820,11 @@ public class ConversationSyncStore(
         recordOverride: Boolean = true,
     ) {
         if (cascadeId.isBlank()) return
-        // One that still waits to be sent would turn the row read again.
-        if (isUnread) clearPendingMarkRead(cascadeId)
+        // One that still waits to be sent (or a prior confirmed read guard) would turn the row read again.
+        if (isUnread) {
+            clearPendingMarkRead(cascadeId)
+            clearConfirmedReadGuard(cascadeId)
+        }
         if (recordOverride) {
             recordPendingUnreadOverride(cascadeId = cascadeId, isUnread = isUnread)
         }
@@ -3613,6 +3834,7 @@ public class ConversationSyncStore(
                     if (summary.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(summary.cascadeId, cascadeId)) {
                         summary.copy(
                             isUnread = isUnread,
+                            isMarkedAsUnread = if (isUnread) true else summary.isMarkedAsUnread,
                             statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                                 status = summary.status,
                                 stepCount = summary.stepCount,
@@ -3876,6 +4098,8 @@ public class ConversationSyncStore(
         pendingUnreadOverrides.value = emptyMap()
         pendingMarkReadRecords.value = emptyMap()
         persistPendingMarkReads(emptyMap())
+        confirmedReadGuards.value = emptyMap()
+        persistConfirmedReadGuards(emptyMap())
         activeViewedCascadeId.value = ""
         foregroundViewedCascadeId.value = null
         _state.value = ConversationSyncState()
@@ -4808,6 +5032,8 @@ public class ConversationSyncStore(
             pendingUnreadOverrides.update { it - purgedCascadeIds }
             val remainingMarkReads = pendingMarkReadRecords.updateAndGet { it - purgedCascadeIds }
             persistPendingMarkReads(remainingMarkReads)
+            val remainingGuards = confirmedReadGuards.updateAndGet { it - purgedCascadeIds }
+            persistConfirmedReadGuards(remainingGuards)
             childWaitingByParentId.update { it - purgedCascadeIds }
             stepConfirmedWaitingCascadeIds.update { it - purgedCascadeIds }
             sentConversationRuntimes.update { it - purgedCascadeIds }

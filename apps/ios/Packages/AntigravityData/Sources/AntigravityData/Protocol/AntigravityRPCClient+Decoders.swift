@@ -2110,7 +2110,8 @@ extension AntigravityRPCClient {
             hasExplicitStatus: hasRawStatusField || status != .unspecified,
             // Only Jetbox (authoritativeActivityState == true) is authoritative for proto3 omitted
             // default activity fields (notFullyIdle == false, backgroundTaskCount == 0).
-            hasAuthoritativeActivityState: authoritativeActivityState
+            hasAuthoritativeActivityState: authoritativeActivityState,
+            isMarkedAsUnread: explicitMarkedAsUnread
         )
     }
 

@@ -254,7 +254,8 @@ enum KmpModelConverters {
             backgroundTaskCount: Int(kmp.backgroundTaskCount),
             hasAuthoritativeAnnotations: kmp.hasAuthoritativeAnnotations,
             hasExplicitStatus: kmp.hasExplicitStatus,
-            hasAuthoritativeActivityState: kmp.hasAuthoritativeActivityState
+            hasAuthoritativeActivityState: kmp.hasAuthoritativeActivityState,
+            isMarkedAsUnread: kmp.isMarkedAsUnread
         )
     }
 

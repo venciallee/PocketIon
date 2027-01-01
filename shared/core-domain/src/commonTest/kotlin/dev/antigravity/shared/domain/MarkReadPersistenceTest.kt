@@ -882,6 +882,148 @@ class MarkReadPersistenceTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun confirmedReadGuardPreventsStalePollWriteEchoAndRestartBounceWhileYieldingToRealUnread() = runTest {
+        val prefs = InMemoryPreferencesStore()
+        val storage = InMemoryProjectionStorage()
+        var fakeClockMs = baseNowMs
+        val cid = "v1/default/jetski_remote_agents_3p/cloud-bounce-guard"
+        val fourHoursAgoMs = baseNowMs - 4L * 3_600_000L
+
+        val coordinator = makeCoordinator(preferencesStore = prefs, projectionStorage = storage)
+        try {
+            val store = coordinator.conversationSyncStore
+            store.clockMsProvider = { fakeClockMs }
+
+            val initialCloudUnread = makeUnreadSummary(
+                id = cid,
+                updatedAtMs = fourHoursAgoMs,
+                stepCount = 20,
+                isUnread = true,
+                hasAuthoritativeAnnotations = true,
+            ).copy(
+                isCloud = true,
+                originInstanceUuid = null,
+                lastUserViewTimeEpochMs = null,
+            )
+            store.upsertSummary(initialCloudUnread)
+
+            // Mark read locally and simulate server 200 OK confirmation at baseNowMs
+            store.applyPendingMarkReadLocally(cid, nowMs = fakeClockMs)
+            store.confirmServerViewedTime(cid, fakeClockMs)
+            store.clearPendingMarkRead(cid)
+            assertTrue(store.pendingMarkReadSnapshot().isEmpty())
+            assertEquals(1, store.confirmedReadGuardSnapshot().size)
+
+            // 1. Stale in-flight ListConversations poll returns lastUserViewTime=null, isUnread=true
+            val stalePoll = initialCloudUnread.copy(isUnread = true, lastUserViewTimeEpochMs = null)
+            val afterStalePoll = store.mergeIncomingSummary(
+                existing = store.state.value.summaries.first(),
+                incoming = stalePoll,
+            )
+            assertFalse(afterStalePoll.isUnread, "Stale in-flight Cloud poll must not flip confirmed-read chat back to unread")
+            assertEquals(fakeClockMs, afterStalePoll.lastUserViewTimeEpochMs)
+            assertFalse(store.isServerViewBehind(afterStalePoll))
+
+            // 2. Backend write-echo bumps last_modified_time by +2s with same stepCount=20; 3 minutes later still read
+            fakeClockMs = baseNowMs + 180_000L
+            val writeEchoSummary = initialCloudUnread.copy(
+                updatedAtEpochMs = baseNowMs + 2_000L,
+                stepCount = 20,
+                isUnread = true,
+                lastUserViewTimeEpochMs = null,
+                isMarkedAsUnread = false,
+            )
+            val afterWriteEcho = store.mergeIncomingSummary(
+                existing = afterStalePoll,
+                incoming = writeEchoSummary,
+            )
+            assertFalse(afterWriteEcho.isUnread, "Write-echo updatedAt bump without new steps must stay read even 3m later")
+            assertFalse(store.isServerViewBehind(writeEchoSummary))
+
+            // 3. Simulated app restart sharing preferencesStore preserves ConfirmedReadGuard
+            val restarted = makeCoordinator(preferencesStore = prefs, projectionStorage = storage)
+            try {
+                restarted.conversationSyncStore.clockMsProvider = { fakeClockMs }
+                restarted.conversationSyncStore.reloadPendingMarkReadsFromPreferences()
+                val afterRestart = restarted.conversationSyncStore.mergeIncomingSummary(
+                    existing = null,
+                    incoming = writeEchoSummary,
+                )
+                assertFalse(afterRestart.isUnread, "Persisted ConfirmedReadGuard must prevent bounce after app restart")
+
+                // 4. Remote explicit "Mark as unread" (isMarkedAsUnread=true) immediately recovers to unread
+                val remoteMarkedUnread = writeEchoSummary.copy(
+                    isUnread = true,
+                    isMarkedAsUnread = true,
+                )
+                val afterRemoteUnread = restarted.conversationSyncStore.mergeIncomingSummary(
+                    existing = afterRestart,
+                    incoming = remoteMarkedUnread,
+                )
+                assertTrue(afterRemoteUnread.isUnread, "Explicit remote markedAsUnread=true must recover to unread")
+                assertTrue(restarted.conversationSyncStore.confirmedReadGuardSnapshot().isEmpty())
+
+                // Re-confirm read, then verify genuine new reply (stepCount advances) immediately supersedes guard
+                restarted.conversationSyncStore.upsertSummary(afterRestart)
+                restarted.conversationSyncStore.confirmServerViewedTime(cid, fakeClockMs)
+                assertEquals(1, restarted.conversationSyncStore.confirmedReadGuardSnapshot().size)
+                val newReply = writeEchoSummary.copy(
+                    stepCount = 21,
+                    updatedAtEpochMs = fakeClockMs + 3_000L,
+                    isUnread = true,
+                    isMarkedAsUnread = false,
+                )
+                val afterNewReply = restarted.conversationSyncStore.mergeIncomingSummary(
+                    existing = afterRestart,
+                    incoming = newReply,
+                )
+                assertTrue(afterNewReply.isUnread, "New reply advancing stepCount must immediately supersede ConfirmedReadGuard")
+                assertTrue(restarted.conversationSyncStore.confirmedReadGuardSnapshot().isEmpty())
+
+                // Re-confirm read, then verify explicit Undo / setUnread(true) clears guard
+                restarted.conversationSyncStore.upsertSummary(afterRestart)
+                restarted.conversationSyncStore.confirmServerViewedTime(cid, fakeClockMs)
+                assertEquals(1, restarted.conversationSyncStore.confirmedReadGuardSnapshot().size)
+                restarted.conversationSyncStore.setUnread(cid, isUnread = true, recordOverride = true)
+                assertTrue(restarted.conversationSyncStore.confirmedReadGuardSnapshot().isEmpty())
+            } finally {
+                restarted.close()
+            }
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun setConversationsUnreadBatchThrowsTransient503WhenOfflineInsteadOfSilentlyReturning() = runTest {
+        val prefs = InMemoryPreferencesStore()
+        val coordinator = makeCoordinator(preferencesStore = prefs)
+        try {
+            val cid = "v1/default/jetski_remote_agents_3p/batch-offline"
+            coordinator.conversationSyncStore.upsertSummary(
+                makeUnreadSummary(id = cid, isUnread = true).copy(isCloud = true, originInstanceUuid = null),
+            )
+
+            var caught: Throwable? = null
+            try {
+                coordinator.setConversationsUnreadBatch(cascadeIds = listOf(cid), isUnread = false)
+            } catch (t: Throwable) {
+                caught = t
+            }
+            val httpErr = caught as? AntigravityRpcError.HttpError
+            assertEquals(503, httpErr?.statusCode, "Offline batch mark-read must throw transient 503 instead of returning silently")
+            assertEquals(
+                1,
+                coordinator.conversationSyncStore.pendingMarkReadSnapshot().size,
+                "PendingMarkReadRecord must stay persisted when batch write cannot reach a client",
+            )
+        } finally {
+            coordinator.close()
+        }
+    }
 }
+
 
 

@@ -712,6 +712,7 @@ public object JsonStepAndSummaryDecoder {
             // true/positive values lock hasAuthoritativeActivityState=true, while subsequent
             // GetAllCascadeTrajectories responses omit false/0 and can never clear them.
             hasAuthoritativeActivityState = authoritativeActivityState,
+            isMarkedAsUnread = explicitMarkedAsUnread,
         )
         if (!forceCloud) return decoded
         // Ignore echoed local `file://` workspaces from servers that do not filter by `backend`,

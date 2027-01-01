@@ -15457,9 +15457,9 @@ public class AntigravityCoreCoordinator(
 
         val markerUpdatedAt = existing.updatedAtEpochMs
         val markerStepCount = existing.stepCount
+        val previousSyncedMarker = lastSyncedViewedMarkerByCascadeId.value[canonicalId]
         if (!existing.isUnread) {
-            val prevSynced = lastSyncedViewedMarkerByCascadeId.value[canonicalId]
-            if (prevSynced != null && prevSynced.first >= markerUpdatedAt && prevSynced.second >= markerStepCount) {
+            if (previousSyncedMarker != null && previousSyncedMarker.first >= markerUpdatedAt && previousSyncedMarker.second >= markerStepCount) {
                 return
             }
         }
@@ -15469,6 +15469,16 @@ public class AntigravityCoreCoordinator(
             conversationSyncStore.clearPendingMarkRead(canonicalId)
             return
         }
+        val optimisticMarker = maxOf(markerUpdatedAt, record.baselineUpdatedAtEpochMs) to maxOf(markerStepCount, record.baselineStepCount)
+        lastSyncedViewedMarkerByCascadeId.update { prev ->
+            val current = prev[canonicalId]
+            val merged = if (current != null) {
+                maxOf(current.first, optimisticMarker.first) to maxOf(current.second, optimisticMarker.second)
+            } else {
+                optimisticMarker
+            }
+            prev + (canonicalId to merged)
+        }
         scope.launch {
             try {
                 dispatchViewedReadRemoteSync(
@@ -15477,11 +15487,31 @@ public class AntigravityCoreCoordinator(
                     record = record,
                     markerUpdatedAt = markerUpdatedAt,
                     markerStepCount = markerStepCount,
+                    optimisticMarker = optimisticMarker,
+                    previousSyncedMarker = previousSyncedMarker,
                 )
             } catch (e: CancellationException) {
+                rollbackOptimisticViewedMarker(canonicalId, optimisticMarker, previousSyncedMarker)
                 throw e
             } catch (_: Throwable) {
                 // Handled inside dispatchViewedReadRemoteSync; guard background coroutine boundary.
+            }
+        }
+    }
+
+    private fun rollbackOptimisticViewedMarker(
+        canonicalId: String,
+        optimisticMarker: Pair<Long, Int>?,
+        previousSyncedMarker: Pair<Long, Int>?,
+    ) {
+        if (optimisticMarker == null) return
+        lastSyncedViewedMarkerByCascadeId.update { prev ->
+            if (prev[canonicalId] != optimisticMarker) {
+                prev
+            } else if (previousSyncedMarker != null) {
+                prev + (canonicalId to previousSyncedMarker)
+            } else {
+                prev - canonicalId
             }
         }
     }
@@ -15557,6 +15587,8 @@ public class AntigravityCoreCoordinator(
         record: PendingMarkReadRecord,
         markerUpdatedAt: Long,
         markerStepCount: Int,
+        optimisticMarker: Pair<Long, Int>? = null,
+        previousSyncedMarker: Pair<Long, Int>? = null,
     ): MarkReadOutcome {
         val conn = connectionStore.state.value
         val isCloudTarget = existing?.isCloud == true ||
@@ -15567,9 +15599,15 @@ public class AntigravityCoreCoordinator(
             !conn.isNetworkingSuspended &&
             hostOnline &&
             (conn.isConnected || (isCloudTarget && conn.isCloudOnline))
-        if (!canReach) return MarkReadOutcome.QUEUED_PENDING
+        if (!canReach) {
+            rollbackOptimisticViewedMarker(canonicalId, optimisticMarker, previousSyncedMarker)
+            return MarkReadOutcome.QUEUED_PENDING
+        }
         return try {
-            val client = awaitActiveClientIfConnecting() ?: return MarkReadOutcome.QUEUED_PENDING
+            val client = awaitActiveClientIfConnecting() ?: run {
+                rollbackOptimisticViewedMarker(canonicalId, optimisticMarker, previousSyncedMarker)
+                return MarkReadOutcome.QUEUED_PENDING
+            }
             val confirmedViewedMs = client.setCascadeUnread(
                 cascadeId = canonicalId,
                 isUnread = false,
@@ -15586,6 +15624,7 @@ public class AntigravityCoreCoordinator(
             }
             MarkReadOutcome.CONFIRMED
         } catch (e: CancellationException) {
+            rollbackOptimisticViewedMarker(canonicalId, optimisticMarker, previousSyncedMarker)
             throw e
         } catch (e: Throwable) {
             if (isExplicitHostRefusalForMarkRead(e)) {
@@ -15595,6 +15634,7 @@ public class AntigravityCoreCoordinator(
                 MarkReadOutcome.REFUSED
             } else {
                 // Transient/offline/timeout errors leave the persisted PendingMarkReadRecord for flushPendingMarkReadRecords().
+                rollbackOptimisticViewedMarker(canonicalId, optimisticMarker, previousSyncedMarker)
                 MarkReadOutcome.QUEUED_PENDING
             }
         }
@@ -15709,7 +15749,8 @@ public class AntigravityCoreCoordinator(
             clearDeliveredNotificationsForRead(cleanIds)
         }
         if (isVerificationMode) return
-        val client = awaitActiveClientIfConnecting() ?: return
+        val client = awaitActiveClientIfConnecting()
+            ?: throw AntigravityRpcError.HttpError(503, "No active backend connection")
         try {
             val confirmedById = client.setCascadesUnreadBatch(
                 cascadeIds = cleanIds,

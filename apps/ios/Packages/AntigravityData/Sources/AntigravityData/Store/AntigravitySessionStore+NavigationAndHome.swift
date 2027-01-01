@@ -3148,12 +3148,26 @@ extension AntigravitySessionStore {
             } else if remote.hasAuthoritativeAnnotations && remote.isUnread {
                 locallyViewedAtByCascadeId.removeValue(forKey: copy.cascadeId)
             }
+            let finalGuard = resolveActiveConfirmedReadGuard(
+                cascadeId: copy.cascadeId,
+                incoming: remote,
+                now: now
+            )
+            if let finalGuard {
+                copy.lastUserViewTime = max(copy.lastUserViewTime ?? .distantPast, finalGuard.confirmedViewedAt)
+            }
             copy.isUnread = resolveMergedUnreadState(
                 cascadeId: copy.cascadeId,
                 fallbackUnread: copy.isUnread,
                 incoming: remote,
-                now: now
+                now: now,
+                activeGuard: finalGuard
             )
+            if !copy.isUnread {
+                copy.isMarkedAsUnread = false
+            } else if !remote.hasAuthoritativeAnnotations, let existing = matchedExisting {
+                copy.isMarkedAsUnread = existing.isMarkedAsUnread || remote.isMarkedAsUnread
+            }
             if copy.isUnread != remote.isUnread
                 || copy.status != remote.status
                 || copy.stepCount != remote.stepCount
@@ -4426,6 +4440,12 @@ extension AntigravitySessionStore {
                         isUnread: isUnread,
                         instanceUuidOverride: existing.originInstanceUuid
                     )
+                    if !isUnread {
+                        self?.confirmServerViewedTime(
+                            cascadeId: existing.cascadeId,
+                            viewedAt: max(Date(), existing.updatedAt)
+                        )
+                    }
                 } else if let activeClient = self?.rpcClient ?? clientRef {
                     let confirmedViewed = try await activeClient.setCascadeUnread(
                         cascadeId: cascadeId,
@@ -4445,6 +4465,9 @@ extension AntigravitySessionStore {
                 guard let self, isLive else { return }
                 self.applyUnreadBatchLocally(targets: [existing], isUnread: !isUnread)
                 self.clearPendingUnreadOverride(cascadeId: cascadeId)
+                if !isUnread {
+                    self.clearConfirmedReadGuard(cascadeId: existing.cascadeId)
+                }
                 self.locallyViewedAtByCascadeId[existing.cascadeId] = previousViewedLocal
                 if let idx = self.listedIndex(of: cascadeId) {
                     self.summaries[idx].lastUserViewTime = existing.lastUserViewTime
@@ -4671,6 +4694,8 @@ extension AntigravitySessionStore {
         clearPendingPinOverride(cascadeId: cascadeId)
         clearPendingArchiveOverride(cascadeId: cascadeId)
         clearPendingUnreadOverride(cascadeId: cascadeId)
+        clearPendingMarkRead(cascadeId: cascadeId)
+        clearConfirmedReadGuard(cascadeId: cascadeId)
         removeDraft(forCascadeId: cascadeId)
         retryingOutboxByCascadeId.removeValue(forKey: cascadeId)
         clearResolvedFailedSend(for: cascadeId)

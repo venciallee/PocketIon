@@ -9246,6 +9246,11 @@ public class AntigravityKmpRpcClient(
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || resolvedIncoming.hasAuthoritativeAnnotations,
             hasExplicitStatus = existing.hasExplicitStatus || resolvedIncoming.hasExplicitStatus,
             hasAuthoritativeActivityState = mergedHasAuthActivity,
+            isMarkedAsUnread = when {
+                resolvedIncoming.hasAuthoritativeAnnotations || existing.hasAuthoritativeAnnotations ->
+                    if (preferIncomingAnnotations) resolvedIncoming.isMarkedAsUnread else existing.isMarkedAsUnread
+                else -> existing.isMarkedAsUnread || resolvedIncoming.isMarkedAsUnread
+            },
         )
     }
 
@@ -9638,7 +9643,18 @@ public class AntigravityKmpRpcClient(
 
             if (succeededDirect) {
                 reconcileBatchUnreadStatesWithTrackedBuckets(combined)
-                logStepSyncDiag("CloudList(directCloud) OK count=${combined.size} pages=1 more=$hasMorePages t=${currentTimeMillis() - startMs}ms")
+                val unreadSummaries = combined.values.filter { it.isUnread }
+                val unreadSample = if (unreadSummaries.isEmpty()) {
+                    ""
+                } else {
+                    unreadSummaries.take(3).joinToString(prefix = " sample=[", postfix = "]") { s ->
+                        val shortId = s.cascadeId.substringAfterLast('/').take(8)
+                        val modSec = s.updatedAtEpochMs / 1000L
+                        val viewSec = s.lastUserViewTimeEpochMs?.div(1000L)
+                        "$shortId:m=$modSec,v=${viewSec ?: "nil"},mu=${if (s.isMarkedAsUnread) 1 else 0},st=${s.stepCount}"
+                    }
+                }
+                logStepSyncDiag("CloudList(directCloud) OK count=${combined.size} unread=${unreadSummaries.size} pages=1 more=$hasMorePages t=${currentTimeMillis() - startMs}ms$unreadSample")
                 return Triple(combined.values.toList(), true, hasMorePages)
             } else if (fallbackReason.isNotEmpty()) {
                 logStepSyncDiag("CloudList(directCloud) failed reason=$fallbackReason t=${currentTimeMillis() - startMs}ms")
@@ -12718,7 +12734,13 @@ public class AntigravityKmpRpcClient(
                     is DirectOnePlatformUnaryResult.Ok -> {
                         recordDirectCloudConversationMatch(cascadeId, candidate)
                         val serverViewedAtMs = DirectOnePlatformCodec.decodeUpsertConversationConfigResponse(res.payload)
-                        logStepSyncDiag("CloudConfig(directCloud) OK cid=${cascadeId.take(28)} t=${currentTimeMillis() - startMs}ms")
+                        val respViewSec = serverViewedAtMs?.div(1000L)
+                        val viewDiag = if (markedAsUnread != null || updateLastUserViewTime || lastUserViewTimeEpochMs != null) {
+                            " marked=${markedAsUnread ?: "-"} updView=$updateLastUserViewTime respView=${respViewSec ?: "nil"} respB=${res.payload.size}"
+                        } else {
+                            ""
+                        }
+                        logStepSyncDiag("CloudConfig(directCloud) OK cid=${cascadeId.take(28)}$viewDiag t=${currentTimeMillis() - startMs}ms")
                         return DirectCloudConfigUpsertResult.Ok(serverViewedAtMs)
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> lastReason = res.detail

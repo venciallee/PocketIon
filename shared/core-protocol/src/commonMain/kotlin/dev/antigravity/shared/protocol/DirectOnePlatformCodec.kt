@@ -666,6 +666,7 @@ public object DirectOnePlatformCodec {
                 backgroundTaskCount = backgroundTaskCount,
                 hasAuthoritativeAnnotations = true,
                 hasAuthoritativeActivityState = true,
+                isMarkedAsUnread = markedAsUnread,
             ),
         )
     }

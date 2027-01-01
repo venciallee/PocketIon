@@ -624,6 +624,12 @@ public final class AntigravitySessionStore {
     ) { write, _ in
         AntigravitySessionStore.writePendingMarkReadsToPreferences(write.records, key: write.key, preferencesStore: write.preferencesStore)
     }
+    @ObservationIgnored private let confirmedReadGuardsPrefWriter = LatestWinsAsyncWriter<ConfirmedReadGuardPrefWrite>(
+        label: "com.pocketion.confirmed-read-guards.prefs",
+        qos: .utility
+    ) { write, _ in
+        AntigravitySessionStore.writeConfirmedReadGuardsToPreferences(write.guards, key: write.key, preferencesStore: write.preferencesStore)
+    }
     public var composerAttachments: [ComposerAttachmentChip] = []
     /// `knownCommands`, with what it was made of.
     @ObservationIgnored internal var knownCommandsMade: (skills: [SkillSummary], live: [SlashCommandItem]?, names: KnownCommands)?
@@ -2038,6 +2044,7 @@ public final class AntigravitySessionStore {
     internal var pendingArchiveOverrideByCascadeId: [String: PendingArchiveOverride] = [:]
     internal var pendingUnreadOverrideByCascadeId: [String: PendingUnreadOverride] = [:]
     internal var pendingMarkReadByCascadeId: [String: PendingMarkReadRecord] = [:]
+    internal var confirmedReadGuardByCascadeId: [String: ConfirmedReadGuard] = [:]
     @ObservationIgnored public var onMarkReadNotificationClear: (@MainActor (String) -> Void)? = nil
     @ObservationIgnored internal var unreadBatchWriteGeneration: Int = 0
     internal var kmpSummaryStreamTask: Task<Void, Never>? = nil
@@ -4987,9 +4994,17 @@ public final class AntigravitySessionStore {
                             merged.status = .inProgress
                         }
 
-                        let latestViewed: Date? = incoming.hasAuthoritativeAnnotations
+                        let activeGuard = self.resolveActiveConfirmedReadGuard(
+                            cascadeId: preferredCid,
+                            incoming: incoming,
+                            now: now
+                        )
+                        let rawLatestViewed: Date? = incoming.hasAuthoritativeAnnotations
                             ? incoming.lastUserViewTime
                             : [existing.lastUserViewTime, incoming.lastUserViewTime].compactMap { $0 }.max()
+                        let latestViewed: Date? = activeGuard.map { guardRec in
+                            max(rawLatestViewed ?? .distantPast, guardRec.confirmedViewedAt)
+                        } ?? rawLatestViewed
                         merged.lastUserViewTime = latestViewed
 
                         let isActivelyRunningOrWaiting = merged.status == .inProgress
@@ -5081,8 +5096,12 @@ public final class AntigravitySessionStore {
                             cascadeId: preferredCid,
                             fallbackUnread: merged.isUnread,
                             incoming: incoming,
-                            now: now
+                            now: now,
+                            activeGuard: activeGuard
                         )
+                        merged.isMarkedAsUnread = !merged.isUnread
+                            ? false
+                            : (incoming.hasAuthoritativeAnnotations ? incoming.isMarkedAsUnread : (existing.isMarkedAsUnread || incoming.isMarkedAsUnread))
 
                         merged = self.approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
                             merged,
@@ -5134,6 +5153,14 @@ public final class AntigravitySessionStore {
                         }
                     } else {
                         var fresh = incoming
+                        let freshGuard = self.resolveActiveConfirmedReadGuard(
+                            cascadeId: cid,
+                            incoming: incoming,
+                            now: now
+                        )
+                        if let freshGuard {
+                            fresh.lastUserViewTime = max(fresh.lastUserViewTime ?? .distantPast, freshGuard.confirmedViewedAt)
+                        }
                         let isFreshForegroundViewing = (self.activeCascadeId == cid
                             || AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId))
                             && self.activeRoute == .cascadeChat(self.activeCascadeId)
@@ -5154,8 +5181,12 @@ public final class AntigravitySessionStore {
                                 cascadeId: cid,
                                 fallbackUnread: fresh.isUnread,
                                 incoming: incoming,
-                                now: now
+                                now: now,
+                                activeGuard: freshGuard
                             )
+                        }
+                        if !fresh.isUnread {
+                            fresh.isMarkedAsUnread = false
                         }
                         if fresh.isUnread != incoming.isUnread {
                             fresh.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
@@ -5939,25 +5970,57 @@ public final class AntigravitySessionStore {
     }
 
     private static let pendingMarkReadPrefKey = "antigravity.pending_mark_read.v1"
+    private static let confirmedReadGuardPrefKey = "antigravity.confirmed_read_guards.v1"
 
     internal func reloadPendingMarkReadsFromPreferences() {
-        guard let raw = preferencesStore.string(forKey: Self.pendingMarkReadPrefKey),
+        if let raw = preferencesStore.string(forKey: Self.pendingMarkReadPrefKey),
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let data = raw.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([PendingMarkReadRecord].self, from: data) {
+            var map: [String: PendingMarkReadRecord] = [:]
+            for record in decoded where !record.cascadeId.isEmpty {
+                map[record.cascadeId] = record
+            }
+            pendingMarkReadByCascadeId = map
+        } else {
+            pendingMarkReadByCascadeId = [:]
+        }
+        reloadConfirmedReadGuardsFromPreferences()
+    }
+
+    internal func reloadConfirmedReadGuardsFromPreferences(now: Date = Date()) {
+        guard let raw = preferencesStore.string(forKey: Self.confirmedReadGuardPrefKey),
               !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([PendingMarkReadRecord].self, from: data) else {
-            pendingMarkReadByCascadeId = [:]
+              let decoded = try? JSONDecoder().decode([ConfirmedReadGuard].self, from: data) else {
+            confirmedReadGuardByCascadeId = [:]
             return
         }
-        var map: [String: PendingMarkReadRecord] = [:]
-        for record in decoded where !record.cascadeId.isEmpty {
-            map[record.cascadeId] = record
+        let filtered = decoded
+            .filter {
+                !$0.cascadeId.isEmpty
+                    && $0.confirmedViewedAt.timeIntervalSince1970 > 0
+                    && ($0.confirmedWallClock.timeIntervalSince1970 <= 0
+                        || now.timeIntervalSince($0.confirmedWallClock) <= ConfirmedReadGuard.maxAgeSeconds)
+            }
+            .sorted { $0.confirmedWallClock > $1.confirmedWallClock }
+            .prefix(ConfirmedReadGuard.maxEntries)
+        var map: [String: ConfirmedReadGuard] = [:]
+        for guardRec in filtered {
+            map[guardRec.cascadeId] = guardRec
         }
-        pendingMarkReadByCascadeId = map
+        confirmedReadGuardByCascadeId = map
     }
 
     private struct PendingMarkReadPrefWrite: Sendable {
         let key: String
         let records: [PendingMarkReadRecord]
+        let preferencesStore: any KeyValuePreferencesStore
+    }
+
+    private struct ConfirmedReadGuardPrefWrite: Sendable {
+        let key: String
+        let guards: [ConfirmedReadGuard]
         let preferencesStore: any KeyValuePreferencesStore
     }
 
@@ -5969,6 +6032,19 @@ public final class AntigravitySessionStore {
         if records.isEmpty {
             preferencesStore.set(nil, forKey: key)
         } else if let data = try? JSONEncoder().encode(records),
+                  let encoded = String(data: data, encoding: .utf8) {
+            preferencesStore.set(encoded, forKey: key)
+        }
+    }
+
+    private nonisolated static func writeConfirmedReadGuardsToPreferences(
+        _ guards: [ConfirmedReadGuard],
+        key: String,
+        preferencesStore: any KeyValuePreferencesStore
+    ) {
+        if guards.isEmpty {
+            preferencesStore.set(nil, forKey: key)
+        } else if let data = try? JSONEncoder().encode(guards),
                   let encoded = String(data: data, encoding: .utf8) {
             preferencesStore.set(encoded, forKey: key)
         }
@@ -5992,8 +6068,38 @@ public final class AntigravitySessionStore {
         Task { await storeRef.savePendingMarkReadRecords(records) }
     }
 
+    private func persistConfirmedReadGuards(now: Date = Date()) {
+        let bounded = Array(
+            confirmedReadGuardByCascadeId.values
+                .filter {
+                    !$0.cascadeId.isEmpty
+                        && $0.confirmedViewedAt.timeIntervalSince1970 > 0
+                        && ($0.confirmedWallClock.timeIntervalSince1970 <= 0
+                            || now.timeIntervalSince($0.confirmedWallClock) <= ConfirmedReadGuard.maxAgeSeconds)
+                }
+                .sorted { $0.confirmedWallClock > $1.confirmedWallClock }
+                .prefix(ConfirmedReadGuard.maxEntries)
+        )
+        let key = Self.confirmedReadGuardPrefKey
+        if preferencesStore is UserDefaultsPreferencesStore {
+            confirmedReadGuardsPrefWriter.enqueue(
+                ConfirmedReadGuardPrefWrite(
+                    key: key,
+                    guards: bounded,
+                    preferencesStore: preferencesStore
+                )
+            )
+        } else {
+            Self.writeConfirmedReadGuardsToPreferences(bounded, key: key, preferencesStore: preferencesStore)
+        }
+    }
+
     public func pendingMarkReadSnapshot() -> [PendingMarkReadRecord] {
         Array(pendingMarkReadByCascadeId.values)
+    }
+
+    public func confirmedReadGuardSnapshot() -> [ConfirmedReadGuard] {
+        Array(confirmedReadGuardByCascadeId.values)
     }
 
     internal func recordPendingMarkRead(_ record: PendingMarkReadRecord) {
@@ -6008,11 +6114,81 @@ public final class AntigravitySessionStore {
         persistPendingMarkReads()
     }
 
+    internal func recordConfirmedReadGuard(_ guardRec: ConfirmedReadGuard, now: Date = Date()) {
+        guard !guardRec.cascadeId.isEmpty, guardRec.confirmedViewedAt.timeIntervalSince1970 > 0 else { return }
+        let existingKeys = confirmedReadGuardByCascadeId.keys.filter {
+            $0 == guardRec.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0, guardRec.cascadeId)
+        }
+        for key in existingKeys {
+            confirmedReadGuardByCascadeId.removeValue(forKey: key)
+        }
+        confirmedReadGuardByCascadeId[guardRec.cascadeId] = guardRec
+        if confirmedReadGuardByCascadeId.count > ConfirmedReadGuard.maxEntries {
+            let trimmed = confirmedReadGuardByCascadeId.values
+                .filter {
+                    $0.confirmedWallClock.timeIntervalSince1970 <= 0
+                        || now.timeIntervalSince($0.confirmedWallClock) <= ConfirmedReadGuard.maxAgeSeconds
+                }
+                .sorted { $0.confirmedWallClock > $1.confirmedWallClock }
+                .prefix(ConfirmedReadGuard.maxEntries)
+            confirmedReadGuardByCascadeId = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.cascadeId, $0) })
+        }
+        persistConfirmedReadGuards(now: now)
+    }
+
+    internal func clearConfirmedReadGuard(cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        let keysToRemove = confirmedReadGuardByCascadeId.keys.filter {
+            $0 == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+        }
+        guard !keysToRemove.isEmpty else { return }
+        for key in keysToRemove {
+            confirmedReadGuardByCascadeId.removeValue(forKey: key)
+        }
+        persistConfirmedReadGuards()
+    }
+
+    internal func resolveActiveConfirmedReadGuard(
+        cascadeId: String,
+        incoming: CascadeSummary,
+        now: Date = Date(),
+        mutateOnConvergence: Bool = true
+    ) -> ConfirmedReadGuard? {
+        guard !confirmedReadGuardByCascadeId.isEmpty else { return nil }
+        let matchedKey: String? = confirmedReadGuardByCascadeId[cascadeId] != nil
+            ? cascadeId
+            : confirmedReadGuardByCascadeId.keys.first(where: {
+                AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+            })
+        guard let matchedKey, let guardRec = confirmedReadGuardByCascadeId[matchedKey] else { return nil }
+        if guardRec.confirmedWallClock.timeIntervalSince1970 > 0
+            && now.timeIntervalSince(guardRec.confirmedWallClock) > ConfirmedReadGuard.maxAgeSeconds {
+            if mutateOnConvergence { clearConfirmedReadGuard(cascadeId: matchedKey) }
+            return nil
+        }
+        if guardRec.isSuperseded(by: incoming, now: now) {
+            if mutateOnConvergence { clearConfirmedReadGuard(cascadeId: matchedKey) }
+            return nil
+        }
+        if mutateOnConvergence
+            && guardRec.initialServerMarkedAsUnread
+            && incoming.hasAuthoritativeAnnotations
+            && !incoming.isMarkedAsUnread {
+            var settled = guardRec
+            settled.initialServerMarkedAsUnread = false
+            recordConfirmedReadGuard(settled, now: now)
+            return settled
+        }
+        return guardRec
+    }
+
     internal func clearAllPendingMarkReadsOnDisconnect() {
         pendingMarkReadByCascadeId.removeAll()
+        confirmedReadGuardByCascadeId.removeAll()
         lastSyncedViewedMarkerByCascadeId.removeAll()
         openedWhileRunningCascadeIds.removeAll()
         let key = Self.pendingMarkReadPrefKey
+        let guardKey = Self.confirmedReadGuardPrefKey
         if preferencesStore is UserDefaultsPreferencesStore {
             pendingMarkReadsPrefWriter.enqueue(
                 PendingMarkReadPrefWrite(
@@ -6021,8 +6197,16 @@ public final class AntigravitySessionStore {
                     preferencesStore: preferencesStore
                 )
             )
+            confirmedReadGuardsPrefWriter.enqueue(
+                ConfirmedReadGuardPrefWrite(
+                    key: guardKey,
+                    guards: [],
+                    preferencesStore: preferencesStore
+                )
+            )
         } else {
             preferencesStore.set(nil, forKey: key)
+            preferencesStore.set(nil, forKey: guardKey)
         }
     }
 
@@ -6109,6 +6293,13 @@ public final class AntigravitySessionStore {
 
     internal func isServerViewBehind(_ summary: CascadeSummary) -> Bool {
         if summary.isArchived { return false }
+        if resolveActiveConfirmedReadGuard(
+            cascadeId: summary.cascadeId,
+            incoming: summary,
+            mutateOnConvergence: false
+        ) != nil {
+            return false
+        }
         guard let serverViewed = summary.lastUserViewTime else {
             return summary.hasKnownTime || summary.stepCount > 0
         }
@@ -6124,8 +6315,46 @@ public final class AntigravitySessionStore {
         confirmServerViewedTimes([cascadeId: viewedAt])
     }
 
-    internal func confirmServerViewedTimes(_ viewedAtByCascadeId: [String: Date]) {
+    internal func confirmServerViewedTimes(_ viewedAtByCascadeId: [String: Date], now: Date = Date()) {
         guard !viewedAtByCascadeId.isEmpty else { return }
+        for (rawCid, confirmed) in viewedAtByCascadeId {
+            guard !rawCid.isEmpty, confirmed.timeIntervalSince1970 > 0 else { continue }
+            let matchedSummary = summaries.first(where: {
+                $0.cascadeId == rawCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, rawCid)
+            })
+            let canonicalId = matchedSummary?.cascadeId ?? rawCid
+            let priorPending = pendingMarkReadByCascadeId[canonicalId]
+                ?? pendingMarkReadByCascadeId.first(where: {
+                    AntigravityCloudDetector.matchesCascadeIdentifier($0.key, canonicalId)
+                })?.value
+            let priorGuard = confirmedReadGuardByCascadeId[canonicalId]
+                ?? confirmedReadGuardByCascadeId.first(where: {
+                    AntigravityCloudDetector.matchesCascadeIdentifier($0.key, canonicalId)
+                })?.value
+            let baselineUpdatedAt = max(
+                matchedSummary?.updatedAt ?? Date(timeIntervalSince1970: 0),
+                max(
+                    priorPending?.baselineUpdatedAt ?? Date(timeIntervalSince1970: 0),
+                    priorGuard?.baselineUpdatedAt ?? Date(timeIntervalSince1970: 0)
+                )
+            )
+            let baselineStepCount = max(
+                matchedSummary?.stepCount ?? 0,
+                max(priorPending?.baselineStepCount ?? 0, priorGuard?.baselineStepCount ?? 0)
+            )
+            recordConfirmedReadGuard(
+                ConfirmedReadGuard(
+                    cascadeId: canonicalId,
+                    confirmedViewedAt: max(confirmed, priorGuard?.confirmedViewedAt ?? Date(timeIntervalSince1970: 0)),
+                    confirmedWallClock: max(now, priorGuard?.confirmedWallClock ?? Date(timeIntervalSince1970: 0)),
+                    baselineUpdatedAt: baselineUpdatedAt,
+                    baselineStepCount: baselineStepCount,
+                    initialServerMarkedAsUnread: (matchedSummary?.isMarkedAsUnread == true)
+                        || (priorGuard?.initialServerMarkedAsUnread == true)
+                ),
+                now: now
+            )
+        }
         for idx in summaries.indices {
             let cid = summaries[idx].cascadeId
             let confirmed = viewedAtByCascadeId[cid]
@@ -6137,6 +6366,12 @@ public final class AntigravitySessionStore {
             if summaries[idx].lastUserViewTime != nextViewed {
                 summaries[idx].lastUserViewTime = nextViewed
             }
+            if summaries[idx].isUnread {
+                summaries[idx].isUnread = false
+            }
+            if summaries[idx].isMarkedAsUnread {
+                summaries[idx].isMarkedAsUnread = false
+            }
         }
     }
 
@@ -6144,6 +6379,7 @@ public final class AntigravitySessionStore {
         guard !cascadeId.isEmpty else { return }
         clearPendingMarkRead(cascadeId: cascadeId)
         clearPendingUnreadOverride(cascadeId: cascadeId)
+        clearConfirmedReadGuard(cascadeId: cascadeId)
         locallyViewedAtByCascadeId.removeValue(forKey: cascadeId)
         if let idx = summaries.firstIndex(where: {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
@@ -6210,6 +6446,10 @@ public final class AntigravitySessionStore {
                 )
                 switch outcome {
                 case .confirmed:
+                    confirmServerViewedTime(
+                        cascadeId: record.cascadeId,
+                        viewedAt: max(Date(), record.baselineUpdatedAt)
+                    )
                     clearPendingMarkRead(cascadeId: record.cascadeId)
                     return true
                 case .queuedPending:
@@ -6304,6 +6544,10 @@ public final class AntigravitySessionStore {
                     )
                     switch outcome {
                     case .confirmed:
+                        confirmServerViewedTime(
+                            cascadeId: record.cascadeId,
+                            viewedAt: max(Date(), record.baselineUpdatedAt)
+                        )
                         clearPendingMarkRead(cascadeId: record.cascadeId)
                         flushedCount += 1
                     case .queuedPending:
@@ -6361,7 +6605,8 @@ public final class AntigravitySessionStore {
         cascadeId: String,
         fallbackUnread: Bool,
         incoming: CascadeSummary,
-        now: Date = Date()
+        now: Date = Date(),
+        activeGuard: ConfirmedReadGuard? = nil
     ) -> Bool {
         if !pendingMarkReadByCascadeId.isEmpty {
             let matchedKey: String? = pendingMarkReadByCascadeId[cascadeId] != nil
@@ -6398,6 +6643,9 @@ public final class AntigravitySessionStore {
                     return override.isUnread
                 }
             }
+        }
+        if (activeGuard ?? resolveActiveConfirmedReadGuard(cascadeId: cascadeId, incoming: incoming, now: now)) != nil {
+            return false
         }
         return fallbackUnread
     }
@@ -6574,6 +6822,10 @@ public final class AntigravitySessionStore {
                     guard let self else { return }
                     switch outcome {
                     case .confirmed:
+                        self.confirmServerViewedTime(
+                            cascadeId: canonicalId,
+                            viewedAt: max(Date(), updatedAtForSync)
+                        )
                         self.clearPendingMarkRead(cascadeId: canonicalId)
                         self.lastSyncedViewedMarkerByCascadeId[canonicalId] = (updatedAt: updatedAtForSync, stepCount: max(markerStepCount, record.baselineStepCount))
                     case .refused:

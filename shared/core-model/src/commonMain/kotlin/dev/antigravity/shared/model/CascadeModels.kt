@@ -4560,6 +4560,7 @@ public data class CascadeSummary(
     @Transient public val hasAuthoritativeAnnotations: Boolean = false,
     @Transient public val hasExplicitStatus: Boolean = true,
     @Transient public val hasAuthoritativeActivityState: Boolean = false,
+    @Transient public val isMarkedAsUnread: Boolean = false,
 ) {
     public val id: String get() = cascadeId
 
