@@ -123,13 +123,30 @@ def archive_problems(archive: Path, build_number: str = "") -> list[str]:
     return problems
 
 
+def _dir_size_bytes(path: Path) -> int:
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file() and not p.is_symlink())
+
+
 def run_verify_archive(archive: Path, build_number: str = "") -> int:
     problems = archive_problems(archive, build_number)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         return 1
+    app = archive / "Products/Applications/PocketIon.app"
+    watch_app = app / "Watch/PocketIonWatch.app"
+    watch_widgets = watch_app / "PlugIns/PocketIonWatchWidgets.appex"
     print("[PASS] Archive structure, 5 bundles (including Apple Watch & WatchWidgets), privacy manifests, versions and export compliance.")
+    for label, target in (
+        ("PocketIon.app (total)", app),
+        ("  PlugIns/PocketIonLiveActivity.appex", app / "PlugIns/PocketIonLiveActivity.appex"),
+        ("  PlugIns/PocketIonShare.appex", app / "PlugIns/PocketIonShare.appex"),
+        ("  Watch/PocketIonWatch.app (incl. widgets)", watch_app),
+        ("    PlugIns/PocketIonWatchWidgets.appex", watch_widgets),
+    ):
+        if target.exists():
+            size_bytes = _dir_size_bytes(target)
+            print(f"[SIZE] {label}: {size_bytes / (1024 * 1024):.2f} MB ({size_bytes} bytes)")
     return 0
 
 
@@ -180,6 +197,7 @@ def run_self_test() -> int:
             (bundle / "Info.plist").write_bytes(plistlib.dumps(plist))
             (bundle / "PrivacyInfo.xcprivacy").touch()
         assert archive_problems(archive, "42") == []
+        assert run_verify_archive(archive, "42") == 0
         assert archive_problems(archive, "43"), "a wrong build number must fail"
         share = app / "PlugIns/PocketIonShare.appex"
         (share / "Info.plist").write_bytes(plistlib.dumps({**good, "CFBundleVersion": "1"}))
