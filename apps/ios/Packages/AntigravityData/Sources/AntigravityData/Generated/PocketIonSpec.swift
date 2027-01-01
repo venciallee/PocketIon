@@ -288,8 +288,6 @@ public enum PocketIonSpec {
         public static let pinnedFade: CGFloat = 28
         /// A grey section title while a list comes, its length
         public static let greyTitle: CGFloat = 92
-        /// A list opens as high as its rows up to here, else half. Android: half, from Material
-        public static let fittedMax: CGFloat = 440
         /// Tabs over its list: one track, on Android filter chips
         public static let tabs: CGFloat = 36
     }

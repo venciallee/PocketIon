@@ -373,7 +373,6 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Under what stays at the bottom | 16 | 24 | `Sheet.pinnedBottom` |
 | The list fades out above it over | 28 | 28 | `Sheet.pinnedFade` |
 | A grey section title while a list comes, its length | 92 | 92 | `Sheet.greyTitle` |
-| A list opens as high as its rows up to here, else half. Android: half, from Material | 440 | the system’s | `Sheet.fittedMax` |
 | Tabs over its list: one track, on Android filter chips | 36 | 32 | `Sheet.tabs` |
 
 Allowed distances: 2, 4, 6, 8, 12, 16, 20, 24, 32.

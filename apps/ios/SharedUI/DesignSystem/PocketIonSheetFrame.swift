@@ -289,7 +289,7 @@ struct PocketIonSheetPresentation: ViewModifier {
                 if !isKeyboardUp { height.homeIndicatorInset = inset }
             }
             .background {
-                if height.kind != .form {
+                if height.kind == .short {
                     PocketIonSheetRoomReader { height.room = $0 }
                         .accessibilityHidden(true)
                 }

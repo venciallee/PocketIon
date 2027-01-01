@@ -40,8 +40,6 @@ public enum PocketIonPopupSpec {
     /// The list fades out above it over this much.
     public static let pinnedFade = PocketIonSpec.Sheet.pinnedFade
 
-    /// A list opens as high as its rows up to here, else half.
-    public static let fittedMax = PocketIonSpec.Sheet.fittedMax
     /// Grey rows while a list comes.
     public static let skeletonRows = PocketIonSpec.Limit.skeletonRows
 
