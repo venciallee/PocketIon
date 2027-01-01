@@ -1858,14 +1858,12 @@ private struct HomeHostSwitcherMenuView: View {
         let target = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
         let shown = store.shownHostStatus(for: target)
         let statusLabel = shown.hostStatusText(lang)
-        let versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, language: lang)
-        let versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, language: lang)
         return .init(
             id: host.instanceId,
             target: target,
             title: host.hostname,
-            subtitle: versionBadge.map { "\(statusLabel) · \($0)" } ?? statusLabel,
-            accessibilityLabel: [host.hostname, statusLabel, versionA11y].compactMap { $0 }.joined(separator: ", "),
+            subtitle: statusLabel,
+            accessibilityLabel: "\(host.hostname), \(statusLabel)",
             isOnline: shown.state != .offline,
             isSyncDelayed: shown.state == .delayed,
             isSelected: isHostSelected(target)

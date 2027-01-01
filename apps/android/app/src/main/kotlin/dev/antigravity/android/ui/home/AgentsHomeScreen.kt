@@ -54,7 +54,6 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Edit
@@ -131,7 +130,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -1678,44 +1676,12 @@ fun AgentsHomeScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             val stateLabel = status.hostStatusText(lang)
-                                            val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                                            ) {
-                                                Text(
-                                                    text = stateLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = status.hostStatusSlot().fillColor(colors),
-                                                    maxLines = 1,
-                                                )
-                                                if (versionBadge != null) {
-                                                    Text(
-                                                        text = "·",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = colors.inkMuted,
-                                                    )
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s2),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Sell,
-                                                            contentDescription = null,
-                                                            tint = colors.inkMuted,
-                                                            modifier = Modifier.size(11.dp),
-                                                        )
-                                                        Text(
-                                                            text = versionBadge,
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontFamily = FontFamily.Monospace,
-                                                            ),
-                                                            color = colors.inkSecondary,
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            Text(
+                                                text = stateLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = status.hostStatusSlot().fillColor(colors),
+                                                maxLines = 1,
+                                            )
                                         }
                                     },
                                     leadingIcon = {
