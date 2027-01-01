@@ -16,34 +16,25 @@ final class PocketIonSheetRestTests: XCTestCase {
         return rest.height
     }
 
-    func testAListOpensHalfUntilItKnowsItsRows() {
+    func testAListAlwaysOpensAndStaysAtHalf() {
         XCTAssertEqual(rest(.list), .half)
         XCTAssertEqual(rest(.list, .loading), .half)
         XCTAssertEqual(rest(.list, .keep), .half)
+        XCTAssertEqual(rest(.list, .content(140)), .half, "Few rows or a collapsed section still opens half")
+        XCTAssertEqual(rest(.list, .content(300)), .half)
+        XCTAssertEqual(rest(.list, strip: 0, .content(300)), .half)
+        XCTAssertEqual(rest(.list, room: 1_000, .content(439)), .half)
+        XCTAssertEqual(rest(.list, room: 1_000, .content(440)), .half)
+        XCTAssertEqual(rest(.list, room: 647, .content(323)), .half, "A small phone")
+        XCTAssertEqual(rest(.list, room: nil, .content(200)), .half, "Not in its window yet")
     }
 
-    func testAListThatOpensWithFewRowsIsAsHighAsTheyAre() {
-        XCTAssertEqual(rest(.list, .content(300)), .points(266), "The system adds the home indicator's strip")
-        XCTAssertEqual(rest(.list, strip: 0, .content(300)), .points(300))
-        XCTAssertEqual(rest(.list, .content(299.2)), .points(266), "Never a hair too low")
-    }
-
-    func testAListNeverOpensAboveHalf() {
-        XCTAssertEqual(rest(.list, room: 1_000, .content(439)), .points(405))
-        XCTAssertEqual(rest(.list, room: 1_000, .content(440)), .half, "`fittedMax`")
-        XCTAssertEqual(rest(.list, room: 647, .content(323)), .points(289), "A small phone")
-        XCTAssertEqual(rest(.list, room: 647, .content(330)), .half, "330 is more than half of a small phone")
-        XCTAssertEqual(rest(.list, room: nil, .content(430)), .points(396), "Not in its window yet")
-    }
-
-    func testAListKeepsItsHeightWhenItsGreyRowsGo() {
+    func testAListNeverShrinksWhenSectionsCollapseOrRowsChange() {
+        XCTAssertEqual(rest(.list, .content(600), .content(140)), .half, "Collapsing a section keeps half")
         XCTAssertEqual(rest(.list, .loading, .content(200)), .half, "Two rows came")
         XCTAssertEqual(rest(.list, .loading, .keep), .half, "None came, or it failed")
         XCTAssertEqual(rest(.list, .loading, .content(200), .content(180)), .half)
-    }
-
-    func testAnEmptySearchKeepsTheHeightOfTheRowsBefore() {
-        XCTAssertEqual(rest(.list, .content(300), .keep), .points(266))
+        XCTAssertEqual(rest(.list, .content(300), .keep), .half, "Empty search keeps half")
     }
 
     func testAShortSheetIsAsTallAsItsContent() {

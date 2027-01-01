@@ -167,7 +167,6 @@
       "pinnedBottom": ["Under what stays at the bottom", 16, 24],
       "pinnedFade": ["The list fades out above it over", 28, 28],
       "greyTitle": ["A grey section title while a list comes, its length", 92, 92],
-      "fittedMax": ["A list opens as high as its rows up to here, else half. Android: half, from Material", 440, null],
       "tabs": ["Tabs over its list: one track, on Android filter chips", 36, 32]
     }
   },

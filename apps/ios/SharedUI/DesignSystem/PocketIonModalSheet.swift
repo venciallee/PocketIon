@@ -44,7 +44,6 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
 
     @State private var ownHeight: PocketIonSheetHeight
     @State private var measured = PocketIonSheetMeasuresBox()
-    @State private var latestRows = PocketIonSheetLatestRows()
     @State private var wait = LoadingWait()
     /// What the sheet showed before it had to wait.
     @State private var before: PocketIonSheetBefore
@@ -117,12 +116,6 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                 if place.isFirstPage { height.setKind(kind) }
                 applyFittingHeight()
             }
-            .onChange(of: height.isFull) {
-                if needsRowsHeight, latestRows.height > 0, abs(measured.rows - latestRows.height) > 0.5 {
-                    measured.rows = latestRows.height
-                    applyFittingHeight()
-                }
-            }
             .onChange(of: isDirty, initial: true) { _, isDirty in
                 height.setDirty(isDirty, page: place.page)
             }
@@ -147,27 +140,19 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
     }
 
     private func applyFittingHeight() {
-        guard place.isFirstPage, kind != .form else { return }
+        guard place.isFirstPage, kind == .short else { return }
         height.fit(to: fittingHeight)
     }
 
-    /// A list whose rows aren't there opens half, also while nothing shows yet. Empty and failed keep the height the sheet
-    /// has.
+    /// Empty and failed keep the height a `.short` sheet had.
     private var fittingHeight: PocketIonSheetRest.Fit {
         if rowsPlace == .asBefore, !before.isNothing { return .keep }
         let isWithoutRows = rowsPlace != .content
-        if isWithoutRows && kind != .short { return .loading }
         let rows = isWithoutRows ? measured.skeleton : measured.rows
         guard isWithoutRows || message == nil, rows > 0 else { return .keep }
         // Not `height.underPinned`: that grows when the sheet goes full, and this is about the height before.
         let pinned = hasPinned ? measured.pinned + PocketIonPopupSpec.pinnedBottom : 0
         return .content(measured.header + PocketIonPopupSpec.underHeader + rows + bottomMargin + pinned)
-    }
-
-    /// A long list makes its rows while it scrolls, so its height changes all the way. Once the sheet is full nobody asks
-    /// for it.
-    private var needsRowsHeight: Bool {
-        kind == .short || (kind == .list && !height.isFull)
     }
 
     /// Under the last row: the sheet's own margin, or room to scroll clear of what is pinned.
@@ -219,7 +204,7 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
             isFull: height.isFull,
             isNativeSheet: place.isNativeSheet ?? isPresented,
             underPinned: hasPinned ? height.underPinned : nil,
-            measuresHeight: place.isFirstPage && kind != .form,
+            measuresHeight: place.isFirstPage && kind == .short,
             onHeaderHeightChange: { newHeight in
                 guard abs(measured.header - newHeight) > 0.5 else { return }
                 measured.header = newHeight
@@ -305,14 +290,12 @@ public struct PocketIonModalSheet<Content: View, Pinned: View>: View {
                             .opacity(rowsPlace == .bars ? 1 : 0)
                             .accessibilityHidden(rowsPlace != .bars)
                             .transition(.opacity)
-                    } else if place.isFirstPage && kind != .form {
+                    } else if place.isFirstPage && kind == .short {
                         rows
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                                latestRows.height = newHeight
-                                if needsRowsHeight, abs(measured.rows - newHeight) > 0.5 {
-                                    measured.rows = newHeight
-                                    applyFittingHeight()
-                                }
+                                guard abs(measured.rows - newHeight) > 0.5 else { return }
+                                measured.rows = newHeight
+                                applyFittingHeight()
                             }
                             .transition(.opacity)
                     } else {
@@ -417,11 +400,6 @@ private final class PocketIonSheetMeasuresBox {
     var rows: CGFloat = 0
     var skeleton: CGFloat = 0
     var pinned: CGFloat = 0
-}
-
-/// The height the rows have now. It draws nothing, so a change of it draws nothing again.
-private final class PocketIonSheetLatestRows {
-    var height: CGFloat = 0
 }
 
 private struct PocketIonSheetShown: Equatable {

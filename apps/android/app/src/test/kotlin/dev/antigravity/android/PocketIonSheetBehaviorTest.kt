@@ -238,10 +238,39 @@ class PocketIonSheetBehaviorTest {
     }
 
     @Test
-    fun `a short list is as high as its rows and never higher than half`() {
+    fun `a short list still opens at half and keeps what is pinned in sight`() {
         open { SampleBranchesSheet(onDismiss = close, branches = sampleBranches.take(2)) }
-        assertTrue(bounds("sheet-handle").top > PocketIonSheetFrameTest.ScreenHeight / 2)
+        assertDp(PocketIonSheetFrameTest.ScreenHeight / 2, bounds("sheet-handle").top, "top of a short list sheet")
         assertDp(PocketIonSheetFrameTest.ScreenHeight, bounds("sheet-pinned").bottom, "end of what is pinned")
+    }
+
+    @Test
+    fun `collapsing a section in a list sheet does not shrink it below half`() {
+        var expanded by mutableStateOf(true)
+        open {
+            PocketIonModalSheet(
+                kind = SheetKind.List,
+                header = SheetHeader.Title("Background tasks"),
+                onDismiss = close,
+            ) {
+                section(
+                    title = "Finished · 37",
+                    isOpen = expanded,
+                    onToggle = { expanded = !expanded },
+                    tag = "activity-section-finished",
+                ) {
+                    items((1..10).toList(), key = { "task-$it" }) { idx ->
+                        PocketIonListRow(title = "Task $idx", onClick = {})
+                    }
+                }
+            }
+        }
+        val opened = bounds("sheet-handle").top
+        assertDp(PocketIonSheetFrameTest.ScreenHeight / 2, opened, "initial half height")
+
+        node("activity-section-finished").performClick()
+        composeRule.waitForIdle()
+        assertDp(opened, bounds("sheet-handle").top, "height after collapsing section")
     }
 
     @Test

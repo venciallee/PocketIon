@@ -7,10 +7,8 @@ import XCTest
 extension AntigravityInteractiveUITests {
     struct SheetCase {
         enum Kind {
-            /// Opens half: more rows than fit.
+            /// Always opens half.
             case list
-            /// A list that needs less than half.
-            case few
             case short
             case form
         }
@@ -47,7 +45,7 @@ extension AntigravityInteractiveUITests {
         branches,
         projects,
         models,
-        SheetCase(showcase: "ue20-few", root: "sheet_showcase_few", kind: .few, row: "ledger-svc-wt"),
+        SheetCase(showcase: "ue20-few", root: "sheet_showcase_few", kind: .list, row: "ledger-svc-wt"),
         SheetCase(showcase: "ue20-short", root: "sheet_showcase_short", kind: .short, row: "feat/ratelimit"),
         SheetCase(
             showcase: "ue20-short-pinned",
@@ -120,12 +118,12 @@ extension AntigravityInteractiveUITests {
         SheetCase(
             showcase: "UE22_SIDE_QUESTION",
             root: "sheet_side_question",
-            kind: .few,
+            kind: .list,
             wayOut: "btn_close_side_question",
             hasPinned: true,
             box: "btn_insert_btw_into_main"
         ),
-        SheetCase(showcase: "UE22_AGENT_QUESTION", root: "sheet-agent-question", kind: .few),
+        SheetCase(showcase: "UE22_AGENT_QUESTION", root: "sheet-agent-question", kind: .list),
         SheetCase(
             showcase: "UE22_NEW_QUESTION",
             root: "sheet-agent-question",
@@ -157,7 +155,7 @@ extension AntigravityInteractiveUITests {
         SheetCase(
             showcase: "UE22_APP_UPDATE",
             root: "sheet-app-update",
-            kind: .few,
+            kind: .list,
             hasPinned: true,
             opener: "row-about-check-update"
         ),
@@ -166,7 +164,7 @@ extension AntigravityInteractiveUITests {
             showcase: "UE12_TURN_DIFF_REVIEW",
             argument: "--ui-verify",
             root: "diff-file-switcher",
-            kind: .few,
+            kind: .list,
             wayOut: "btn-close-go-to-file",
             opener: "diff-summary-pill"
         ),
@@ -294,10 +292,6 @@ extension AntigravityInteractiveUITests {
                 assertLowerEnd(in: app, of: root, sheet, at: 16)
                 scrollToFull(app, root, sheet)
                 if sheet.hasPinned { assertLowerEnd(in: app, of: root, sheet, at: Self.homeIndicator) }
-            case .few:
-                XCTAssertGreaterThan(root.frame.minY, screen.height / 2 + 20, "\(sheet.showcase): as high as its rows")
-                assertLowerEnd(in: app, of: root, sheet, at: 16)
-                scrollToFull(app, root, sheet)
             case .short:
                 XCTAssertGreaterThan(root.frame.minY, screen.height * 0.15, "\(sheet.showcase): as tall as its content")
                 assertLowerEnd(in: app, of: root, sheet, at: 16)

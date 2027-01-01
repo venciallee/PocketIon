@@ -2,8 +2,8 @@ import CoreGraphics
 
 /// How high a sheet opens.
 public enum PocketIonSheetKind: Sendable, Hashable {
-    /// Something to pick or look up. Opens half, or as high as its rows if they need less, and goes full when the list
-    /// is scrolled, the grabber is pulled or the search field is tapped.
+    /// Something to pick or look up. Always opens half, and goes full when the list is scrolled, the grabber is pulled
+    /// or the search field is tapped.
     case list
     /// As tall as its content. It doesn't grow, so it has no grabber.
     case short
@@ -40,7 +40,6 @@ public struct PocketIonSheetRest: Equatable, Sendable {
     public var room: CGFloat?
 
     private var content: CGFloat?
-    private var hadGreyRows = false
     private var isOpenedUp = false
 
     public init(kind: PocketIonSheetKind) {
@@ -49,9 +48,8 @@ public struct PocketIonSheetRest: Equatable, Sendable {
 
     public mutating func fit(to fit: Fit) {
         switch fit {
-        case .loading: hadGreyRows = true
+        case .loading, .keep: break
         case .content(let height): content = height
-        case .keep: break
         }
     }
 
@@ -69,16 +67,8 @@ public struct PocketIonSheetRest: Equatable, Sendable {
             guard let content else { return .half }
             return Self.short(content: content, homeIndicatorInset: homeIndicatorInset, room: room)
         case .list:
-            // A list that came up half stays there: what replaces the grey rows must not move the sheet.
-            guard !hadGreyRows, let content, content < lowEnough else { return .half }
-            return Self.points(content, homeIndicatorInset)
+            return .half
         }
-    }
-
-    /// On a small phone half the screen is less than `fittedMax`, and a list never opens above half.
-    private var lowEnough: CGFloat {
-        guard let room, room > 0 else { return PocketIonSpec.Sheet.fittedMax }
-        return min(PocketIonSpec.Sheet.fittedMax, room / 2)
     }
 
     /// As tall as its content, up to the whole page.

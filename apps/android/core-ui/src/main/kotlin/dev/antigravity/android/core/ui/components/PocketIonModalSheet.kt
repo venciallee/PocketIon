@@ -25,7 +25,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 
 /** What a sheet is for. It decides how high it opens and whether it has a handle. */
 enum class SheetKind {
-    /** Things people made. Opens at half, or at its own height when that is less; full once it is scrolled, pulled or searched. */
+    /** Things people made. Always opens at half; full once it is scrolled, pulled or searched. */
     List,
 
     /** A few fixed things. As tall as its content. */
@@ -275,18 +275,15 @@ private class SheetHeight(val modifier: Modifier, val bodyFills: Boolean)
 /**
  * How high the content is made; [PocketIonSheetFrame] does the rest.
  *
- * A list keeps the full height behind grey rows, a message and a search, and while nothing shows yet, so it stands at
- * half, can be pulled up, and doesn't move when one takes the place of the other. With few rows it is only as high as they
- * are, but doesn't fall under the half it stood at, also when a section of it closes. A short sheet shows a message as high
- * as its grey rows were, and at least half the screen.
+ * A list always fills the sheet frame so it opens at half, can be pulled up to full, and never shrinks below half when
+ * it has few rows, a section closes, or its state changes between grey rows, a message, and content. A short sheet shows
+ * a message as high as its grey rows were, and at least half the screen.
  */
 @Composable
 private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: SheetContentState?, isFull: Boolean): SheetHeight {
     val hasMessage = shown is SheetContentState.Empty || shown is SheetContentState.Failed
-    val fills = isFull || kind == SheetKind.Form ||
-        (kind == SheetKind.List && shown !is SheetContentState.Content)
+    val fills = isFull || kind == SheetKind.Form || kind == SheetKind.List
     val memory = remember { SheetHeightMemory() }
-    if (fills) memory.tallest = Int.MAX_VALUE
     val handle = with(LocalDensity.current) { sheetHandleRoom().roundToPx() }
     return when {
         fills -> SheetHeight(Modifier.fillMaxHeight(), bodyFills = true)
@@ -296,20 +293,12 @@ private fun rememberSheetHeight(place: SheetPlace, kind: SheetKind, shown: Sheet
         )
         kind == SheetKind.Short && (shown == null || shown is SheetContentState.Loading) ->
             SheetHeight(Modifier.onSizeChanged { memory.loadingHeight = it.height }, bodyFills = false)
-        kind == SheetKind.List -> SheetHeight(
-            Modifier.standsAt(isExact = false, onMeasured = { memory.tallest = maxOf(memory.tallest, it) }) {
-                minOf(memory.tallest, place.fullHeightPx / 2 - handle)
-            },
-            bodyFills = false,
-        )
         else -> SheetHeight(Modifier, bodyFills = false)
     }
 }
 
 /** Not state: what it remembers only matters for the next height. */
 private class SheetHeightMemory {
-    /** A list's. Behind grey rows and in a search it had all there is. */
-    var tallest = 0
     var loadingHeight = 0
 }
 
