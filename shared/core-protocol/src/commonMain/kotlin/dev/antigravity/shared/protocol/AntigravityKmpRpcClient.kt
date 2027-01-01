@@ -781,7 +781,7 @@ public class AntigravityKmpRpcClient(
         public const val MAX_LIVE_NON_TERMINAL_BACKTRACK: Int = 100
         private const val MAX_LEGACY_PROTO_PAGE_SPAN_RELAY: Int = 160
         private const val MAX_LEGACY_PROTO_PAGE_SPAN_LAN: Int = 400
-        private const val MAX_PROTOCOL_DIAGNOSTIC_TRACE_ENTRIES: Int = 40
+        private const val MAX_PROTOCOL_DIAGNOSTIC_TRACE_ENTRIES: Int = 64
         private const val RELAY_SEGMENT_PROBE_RELAY_TIMEOUT_MS: Long = 4_000L
         private const val RELAY_SEGMENT_PROBE_HOST_TIMEOUT_MS: Long = 6_000L
         private const val RELAY_SEGMENT_PROBE_HOST_METHOD: String = "GetWorkspaceInfos"
@@ -1991,6 +1991,63 @@ public class AntigravityKmpRpcClient(
     public var relayNetworkTrace: RelayNetworkTrace = RelayNetworkTrace.shared
     @kotlin.concurrent.Volatile
     public var operationTrace: OperationDiagnosticTrace = OperationDiagnosticTrace.shared
+    @kotlin.concurrent.Volatile
+    public var transferDiagnostics: NetworkTransferDiagnostics = NetworkTransferDiagnostics.shared
+
+    private fun createTransferProgressTracker(
+        channel: DiagnosticChannel,
+        method: String,
+        isStreaming: Boolean = false,
+        targetRaw: String? = null,
+        cascadeIdRaw: String? = null,
+    ): LargeTransferProgressTracker = LargeTransferProgressTracker(
+        startedAtMs = monotonicClockMs(),
+        clockMs = monotonicClockMs,
+        stepBytes = transferDiagnostics.thresholdBytes,
+    ) { totalBytes, elapsedMs, rateKBps ->
+        logStepSyncDiag(
+            NetworkTransferDiagnostics.formatProgressLine(
+                channel = channel,
+                method = method,
+                isStreaming = isStreaming,
+                targetRaw = targetRaw,
+                cascadeIdRaw = cascadeIdRaw,
+                totalBytes = totalBytes,
+                elapsedMs = elapsedMs,
+                rateKBps = rateKBps,
+            ),
+        )
+    }
+
+    private fun recordLargeTransferIfNeeded(
+        channel: DiagnosticChannel,
+        method: String,
+        isStreaming: Boolean = false,
+        targetRaw: String? = null,
+        cascadeIdRaw: String? = null,
+        requestBytes: Long = 0L,
+        responseBytes: Long = 0L,
+        durationMs: Long = 0L,
+        httpStatus: Int? = null,
+        outcome: String = "ok",
+    ) {
+        val summaryLine = transferDiagnostics.recordIfLarge(
+            channel = channel,
+            method = method,
+            isStreaming = isStreaming,
+            targetRaw = targetRaw,
+            cascadeIdRaw = cascadeIdRaw,
+            requestBytes = requestBytes,
+            responseBytes = responseBytes,
+            durationMs = durationMs,
+            httpStatus = httpStatus,
+            outcome = outcome,
+            nowMs = currentTimeMillis(),
+        )
+        if (summaryLine != null) {
+            logStepSyncDiag(summaryLine)
+        }
+    }
     private val relaySegmentProbeScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
             logProtocolDiagnostic("Relay segment probe failed: ${relayTransportFailure(error)}")
@@ -6372,9 +6429,17 @@ public class AntigravityKmpRpcClient(
                         execPost()
                     }
                 }
-                val rawBytes = response.bodyAsBytes()
+                val progressTracker = createTransferProgressTracker(
+                    channel = DiagnosticChannel.DIRECT_HOST,
+                    method = method,
+                    targetRaw = lanHostKey,
+                )
+                val rawBytes = response.bodyAsChannel().readAllBytes { totalBytes ->
+                    progressTracker.onTotalBytes(totalBytes)
+                }
                 val statusCode = response.status.value
                 val respHeaders = response.flattenHeaders()
+                val elapsedMs = (clockMsProvider() - callStartMs).coerceAtLeast(0L)
 
                 // Capture Bridge capability & version headers even on non-2xx responses
                 val bridgeCaps = ProtocolCompatibilityEngine.extractBridgeCapabilities(respHeaders)
@@ -6389,9 +6454,29 @@ public class AntigravityKmpRpcClient(
                 }
 
                 if (statusCode == 401 || statusCode == 403) {
+                    recordLargeTransferIfNeeded(
+                        channel = DiagnosticChannel.DIRECT_HOST,
+                        method = method,
+                        targetRaw = lanHostKey,
+                        requestBytes = bodyBytes.size.toLong(),
+                        responseBytes = rawBytes.size.toLong(),
+                        durationMs = elapsedMs,
+                        httpStatus = statusCode,
+                        outcome = "auth-error",
+                    )
                     throw AntigravityRpcError.Unauthorized("HTTP $statusCode [$method]")
                 }
                 if (statusCode !in 200..299) {
+                    recordLargeTransferIfNeeded(
+                        channel = DiagnosticChannel.DIRECT_HOST,
+                        method = method,
+                        targetRaw = lanHostKey,
+                        requestBytes = bodyBytes.size.toLong(),
+                        responseBytes = rawBytes.size.toLong(),
+                        durationMs = elapsedMs,
+                        httpStatus = statusCode,
+                        outcome = "http-$statusCode",
+                    )
                     val errText = rawBytes.decodeToString()
                     if (allowStripUnknownFields && statusCode == 400 && attempt < maxAttempts) {
                         val healed = attemptSelfHealingDowngrade(errText, method, workingBody, instanceUuidOverride)
@@ -6407,7 +6492,16 @@ public class AntigravityKmpRpcClient(
                     }
                     throw AntigravityRpcError.HttpError(statusCode, errText)
                 }
-                val elapsedMs = (clockMsProvider() - callStartMs).coerceAtLeast(0L)
+                recordLargeTransferIfNeeded(
+                    channel = DiagnosticChannel.DIRECT_HOST,
+                    method = method,
+                    targetRaw = lanHostKey,
+                    requestBytes = bodyBytes.size.toLong(),
+                    responseBytes = rawBytes.size.toLong(),
+                    durationMs = elapsedMs,
+                    httpStatus = statusCode,
+                    outcome = "ok",
+                )
                 if (method !in NON_CRITICAL_METADATA_RPC_METHODS) {
                     recordDesktopTransportSuccess(
                         targetUuid = instanceUuidOverride,
@@ -7320,6 +7414,11 @@ public class AntigravityKmpRpcClient(
                                                 }
                                                 setBody(ByteArrayContent(jspbBody, ContentType.parse("application/json+protobuf")))
                                             }
+                                            val progressTracker = createTransferProgressTracker(
+                                                channel = DiagnosticChannel.CLOUD_RELAY,
+                                                method = method,
+                                                targetRaw = targetUuid,
+                                            )
                                             val download: suspend ((Long) -> Unit) -> Pair<HttpResponse, ByteArray> = { onBytes ->
                                                 statement.execute { response ->
                                                     path.recordAnswer(ticket)
@@ -7328,6 +7427,7 @@ public class AntigravityKmpRpcClient(
                                                     // Every piece proves the connection, so a long download is not taken for a dead one.
                                                     response to response.bodyAsChannel().readAllBytes { totalBytes ->
                                                         watch.progress(totalBytes)
+                                                        progressTracker.onTotalBytes(totalBytes)
                                                         path.recordAnswer()
                                                         onBytes(totalBytes)
                                                     }
@@ -10142,8 +10242,27 @@ public class AntigravityKmpRpcClient(
             )
             throw e
         }
-        val data = response.bodyAsBytes()
+        val protoProgressTracker = createTransferProgressTracker(
+            channel = DiagnosticChannel.DIRECT_HOST,
+            method = "GetCascadeTrajectorySteps(proto)",
+            targetRaw = instanceUuidOverride ?: host.instanceId,
+            cascadeIdRaw = cascadeId,
+        )
+        val data = response.bodyAsChannel().readAllBytes { totalBytes ->
+            protoProgressTracker.onTotalBytes(totalBytes)
+        }
         val code = response.status.value
+        recordLargeTransferIfNeeded(
+            channel = DiagnosticChannel.DIRECT_HOST,
+            method = "GetCascadeTrajectorySteps(proto)",
+            targetRaw = instanceUuidOverride ?: host.instanceId,
+            cascadeIdRaw = cascadeId,
+            requestBytes = reqBytes.size.toLong(),
+            responseBytes = data.size.toLong(),
+            durationMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L),
+            httpStatus = code,
+            outcome = if (code in 200..299) "ok" else "http-$code",
+        )
         if (code == 401 || code == 403) {
             operationTrace.recordReadRejected()
             throw AntigravityRpcError.Unauthorized("HTTP $code [GetCascadeTrajectorySteps]")
@@ -11357,9 +11476,34 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        suspend fun executeAndReadOnce(apiKey: String?): Pair<HttpResponse, ByteArray> {
+        suspend fun executeAndReadOnce(
+            apiKey: String?,
+            onBytesObserved: (Long) -> Unit = {},
+        ): Pair<HttpResponse, ByteArray> {
+            val attemptStartMs = monotonicClockMs()
+            val progressTracker = createTransferProgressTracker(
+                channel = DiagnosticChannel.DIRECT_CLOUD,
+                method = rpcMethod,
+                targetRaw = "direct-cloud",
+            )
             val resp = executeOnce(apiKey)
-            return resp to resp.bodyAsBytes()
+            val bytes = resp.bodyAsChannel().readAllBytes { totalBytes ->
+                onBytesObserved(totalBytes)
+                progressTracker.onTotalBytes(totalBytes)
+            }
+            val elapsedMs = (monotonicClockMs() - attemptStartMs).coerceAtLeast(0L)
+            val code = resp.status.value
+            recordLargeTransferIfNeeded(
+                channel = DiagnosticChannel.DIRECT_CLOUD,
+                method = rpcMethod,
+                targetRaw = "direct-cloud",
+                requestBytes = requestBody.size.toLong(),
+                responseBytes = bytes.size.toLong(),
+                durationMs = elapsedMs,
+                httpStatus = code,
+                outcome = if (code in 200..299) "ok" else "http-$code",
+            )
+            return resp to bytes
         }
 
         val isMutatingWrite = rpcMethod in ReadRequestPolicy.EXPLICIT_WRITE_METHODS ||
@@ -11384,10 +11528,14 @@ public class AntigravityKmpRpcClient(
                 return DirectOnePlatformUnaryResult.Unavailable("timeout")
             }
             val attemptTimeoutMs = opCtx?.clampTimeoutMs(perCallTimeoutMs, clockMsProvider()) ?: perCallTimeoutMs
+            val attemptStartMs = monotonicClockMs()
+            var partialBytes = 0L
             var responsePair: Pair<HttpResponse, ByteArray>? = null
             var transportError: Throwable? = null
             try {
-                responsePair = withSafeTimeoutOrNull(attemptTimeoutMs) { executeAndReadOnce(activeApiKey) }
+                responsePair = withSafeTimeoutOrNull(attemptTimeoutMs) {
+                    executeAndReadOnce(activeApiKey) { partialBytes = it }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -11396,6 +11544,18 @@ public class AntigravityKmpRpcClient(
 
             if (responsePair == null) {
                 val err = transportError
+                val elapsedMs = (monotonicClockMs() - attemptStartMs).coerceAtLeast(0L)
+                val outcomeLabel = if (err == null || isTransportTimeoutError(err)) "client-timeout" else "transport-error"
+                recordLargeTransferIfNeeded(
+                    channel = DiagnosticChannel.DIRECT_CLOUD,
+                    method = rpcMethod,
+                    targetRaw = "direct-cloud",
+                    requestBytes = requestBody.size.toLong(),
+                    responseBytes = partialBytes,
+                    durationMs = elapsedMs,
+                    httpStatus = null,
+                    outcome = outcomeLabel,
+                )
                 lastResult = if (err == null || isTransportTimeoutError(err)) {
                     DirectOnePlatformUnaryResult.Unavailable("timeout")
                 } else {
@@ -12812,6 +12972,15 @@ public class AntigravityKmpRpcClient(
                     val pbParser = DirectOnePlatformCodec.PbStreamFrameParser()
                     val byteChannel = response.bodyAsChannel()
                     val readBuf = ByteArray(16 * 1024)
+                    val streamReadStartMs = monotonicClockMs()
+                    var streamBytesRead = 0L
+                    val streamProgressTracker = createTransferProgressTracker(
+                        channel = DiagnosticChannel.DIRECT_CLOUD,
+                        method = "StreamAgentStateUpdates",
+                        isStreaming = true,
+                        targetRaw = "direct-cloud",
+                        cascadeIdRaw = cascadeId,
+                    )
                     val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                     var latestMainWaiting: List<CascadeStep> = emptyList()
                     val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
@@ -12839,12 +13008,15 @@ public class AntigravityKmpRpcClient(
                         return merged.values.toList()
                     }
 
+                    try {
                     while (!byteChannel.isClosedForRead) {
                         val n = byteChannel.readAvailable(readBuf, 0, readBuf.size)
                         if (n <= 0) {
                             if (n < 0) break
                             continue
                         }
+                        streamBytesRead += n.toLong()
+                        streamProgressTracker.onTotalBytes(streamBytesRead)
                         val decodedChunk = if (isBase64) {
                             b64Decoder.feed(readBuf.copyOf(n))
                         } else {
@@ -13007,6 +13179,20 @@ public class AntigravityKmpRpcClient(
                                 }
                             }
                         }
+                    }
+                    } finally {
+                        recordLargeTransferIfNeeded(
+                            channel = DiagnosticChannel.DIRECT_CLOUD,
+                            method = "StreamAgentStateUpdates",
+                            isStreaming = true,
+                            targetRaw = "direct-cloud",
+                            cascadeIdRaw = cascadeId,
+                            requestBytes = reqBytes.size.toLong(),
+                            responseBytes = streamBytesRead,
+                            durationMs = (monotonicClockMs() - streamReadStartMs).coerceAtLeast(0L),
+                            httpStatus = statusCode,
+                            outcome = if (abortDirect) "aborted" else "ok",
+                        )
                     }
                 }
             }
@@ -13642,6 +13828,16 @@ public class AntigravityKmpRpcClient(
                     queueWaitMs = context.queueWaitMs, exchange = partial,
                 ),
             )
+            recordLargeTransferIfNeeded(
+                channel = DiagnosticChannel.CLOUD_RELAY,
+                method = method,
+                targetRaw = targetUuid,
+                requestBytes = requestBytes.toLong(),
+                responseBytes = partial.bytes,
+                durationMs = partial.elapsedMs,
+                httpStatus = partial.status,
+                outcome = "caller-deadline",
+            )
             throw e
         } catch (e: CancellationException) {
             trace.onAttemptAbandoned()
@@ -13703,6 +13899,20 @@ public class AntigravityKmpRpcClient(
             heartbeatArbiter?.recordUnaryTimeout(context.targetUuid, context.generation, startedAtMs)
         }
         trace.onAttemptFinished(sample)
+        recordLargeTransferIfNeeded(
+            channel = DiagnosticChannel.CLOUD_RELAY,
+            method = context.method,
+            targetRaw = context.targetUuid,
+            requestBytes = context.requestBytes.toLong(),
+            responseBytes = answer?.second?.size?.toLong() ?: exchange.bytes,
+            durationMs = exchange.elapsedMs,
+            httpStatus = sample.httpStatus,
+            outcome = when {
+                sample.isHostTunnelUnavailable -> "tunnel-unavailable"
+                sample.outcome == RelayRequestOutcome.SERVER_ERROR && sample.httpStatus != null -> "http-${sample.httpStatus}"
+                else -> sample.outcome.label
+            },
+        )
         runCatching { launchRelaySegmentProbeIfNeeded(trace, sample, context) }
             .onFailure { error ->
                 logProtocolDiagnostic(
@@ -15053,8 +15263,15 @@ public class AntigravityKmpRpcClient(
 
         if (adaptiveSteps.isNotEmpty()) {
             if (!isBackgroundPreload) {
+                val estimatedBytes = adaptiveSteps.sumOf { s ->
+                    val resp = s.plannerResponse?.response?.length ?: 0
+                    val thought = s.plannerResponse?.thinking?.length ?: 0
+                    val user = s.userInput?.length ?: 0
+                    val cmd = (s.runCommand?.outputPreview?.length ?: 0) + (s.runCommand?.commandLine?.length ?: 0)
+                    (resp + thought + user + cmd + 512).toLong()
+                }
                 logStepSyncDiag(
-                    "StepSync Path2(json) OK cid=$cidTag target=$targetTag steps=${adaptiveSteps.size} t=${currentTimeMillis() - p2StartMs}ms total=${currentTimeMillis() - fetchStartMs}ms"
+                    "StepSync Path2(json) OK cid=$cidTag target=$targetTag steps=${adaptiveSteps.size} bytes~$estimatedBytes t=${currentTimeMillis() - p2StartMs}ms total=${currentTimeMillis() - fetchStartMs}ms"
                 )
             }
             return SingleInstanceFetchOutcome(adaptiveSteps)
@@ -17708,7 +17925,7 @@ public class AntigravityKmpRpcClient(
                         localEnvError = null
                         break
                     } catch (e: AntigravityRpcError.Unauthorized) {
-                        logProtocolDiagnostic("ChatSend StartCascade unauthorized isCloud=false t=${currentTimeMillis() - startMs}ms")
+                        logStepSyncDiag("ChatSend StartCascade unauthorized isCloud=false t=${currentTimeMillis() - startMs}ms")
                         throw e
                     } catch (e: CancellationException) {
                         throw e
@@ -17716,7 +17933,7 @@ public class AntigravityKmpRpcClient(
                         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e) ||
                             e.statusCode !in setOf(400, 404, 422)
                         ) {
-                            logProtocolDiagnostic("ChatSend StartCascade fail isCloud=false hasLocalProj=true status=${e.statusCode} err=${e.body.take(140)} t=${currentTimeMillis() - startMs}ms")
+                            logStepSyncDiag("ChatSend StartCascade fail isCloud=false hasLocalProj=true status=${e.statusCode} err=${e.body.take(120)} t=${currentTimeMillis() - startMs}ms")
                             throw e
                         }
                         val unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(e.body)
@@ -17733,7 +17950,7 @@ public class AntigravityKmpRpcClient(
                         localEnvError = e
                         break
                     } catch (e: Throwable) {
-                        logProtocolDiagnostic("ChatSend StartCascade throw isCloud=false err=${(e.message ?: e::class.simpleName).orEmpty().take(140)} t=${currentTimeMillis() - startMs}ms")
+                        logStepSyncDiag("ChatSend StartCascade throw isCloud=false err=${(e.message ?: e::class.simpleName).orEmpty().take(120)} t=${currentTimeMillis() - startMs}ms")
                         throw e
                     }
                 }
@@ -17741,7 +17958,7 @@ public class AntigravityKmpRpcClient(
                     break
                 }
                 if (localEnvError != null && workspaceUri.isNotEmpty() && !AntigravityCloudDetector.isGenericContainerUri(workspaceUri)) {
-                    logProtocolDiagnostic("ChatSend StartCascade localProjectEnv fallback->workspaceUris status=${localEnvError.statusCode} err=${localEnvError.body.take(100)}")
+                    logStepSyncDiag("ChatSend StartCascade localProjectEnv fallback->workspaceUris status=${localEnvError.statusCode} err=${localEnvError.body.take(100)}")
                     res = callUnaryJson(
                         method = "StartCascade",
                         body = buildStartBody(null, useLocalProjectEnv = false),
@@ -17770,7 +17987,7 @@ public class AntigravityKmpRpcClient(
                 }
                 break
             } catch (e: AntigravityRpcError.Unauthorized) {
-                logProtocolDiagnostic("ChatSend StartCascade unauthorized isCloud=$isCloudRequest t=${currentTimeMillis() - startMs}ms")
+                logStepSyncDiag("ChatSend StartCascade unauthorized isCloud=$isCloudRequest t=${currentTimeMillis() - startMs}ms")
                 throw e
             } catch (e: CancellationException) {
                 throw e
@@ -17803,10 +18020,10 @@ public class AntigravityKmpRpcClient(
                         break
                     }
                 }
-                logProtocolDiagnostic("ChatSend StartCascade fail isCloud=$isCloudRequest hasCloudProj=${!cloudProjectId.isNullOrEmpty()} status=${e.statusCode} err=${e.body.take(140)} t=${currentTimeMillis() - startMs}ms")
+                logStepSyncDiag("ChatSend StartCascade fail isCloud=$isCloudRequest hasCloudProj=${!cloudProjectId.isNullOrEmpty()} status=${e.statusCode} err=${e.body.take(120)} t=${currentTimeMillis() - startMs}ms")
                 throw e
             } catch (e: Throwable) {
-                logProtocolDiagnostic("ChatSend StartCascade throw isCloud=$isCloudRequest err=${(e.message ?: e::class.simpleName).orEmpty().take(140)} t=${currentTimeMillis() - startMs}ms")
+                logStepSyncDiag("ChatSend StartCascade throw isCloud=$isCloudRequest err=${(e.message ?: e::class.simpleName).orEmpty().take(120)} t=${currentTimeMillis() - startMs}ms")
                 throw e
             }
         }
@@ -17824,11 +18041,12 @@ public class AntigravityKmpRpcClient(
                 // `SendUserCascadeMessage` and `fetchAllTrajectorySteps` skip 3x 404 probes in 0ms.
                 markDirectCloudCascadeMissing(returnedId)
             }
-            logProtocolDiagnostic("ChatSend StartCascade ok cid=${returnedId.take(8)} isCloud=$isCloudRequest hasCloudProj=${!cloudProjectId.isNullOrEmpty()} t=${currentTimeMillis() - startMs}ms")
+            val anonCid = OperationDiagnosticTrace.anonymizeTag("c", returnedId) ?: "c#none"
+            logStepSyncDiag("ChatSend StartCascade ok $anonCid isCloud=$isCloudRequest hasCloudProj=${!cloudProjectId.isNullOrEmpty()} t=${currentTimeMillis() - startMs}ms")
             return returnedId
         }
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            logProtocolDiagnostic("ChatSend StartCascade emptyId isCloud=$isCloudRequest t=${currentTimeMillis() - startMs}ms")
+            logStepSyncDiag("ChatSend StartCascade emptyId isCloud=$isCloudRequest t=${currentTimeMillis() - startMs}ms")
             throw AntigravityRpcError.HttpError(502, "StartCascade did not return a conversation ID")
         }
         return clientCid
@@ -17978,7 +18196,23 @@ public class AntigravityKmpRpcClient(
                                 is DirectOnePlatformUnaryResult.Ok -> {
                                     val returnedId = DirectOnePlatformCodec.decodeSendUserCascadeMessageResponse(res.payload) ?: candidate
                                     recordDirectCloudConversationMatch(cascadeId, returnedId)
-                                    logStepSyncDiag("CloudSend(directCloud) OK cid=$cidTag att=${attachments.size} t=${currentTimeMillis() - sendStartMs}ms")
+                                    val elapsedMs = (currentTimeMillis() - sendStartMs).coerceAtLeast(0L)
+                                    val reqSize = reqWithConfig.size
+                                    operationTrace.record(
+                                        DiagnosticEventRecord(
+                                            opId = operationTrace.nextOperationId(),
+                                            timestampEpochMs = currentTimeMillis(),
+                                            operationKind = DiagnosticOperationKind.SEND_MESSAGE,
+                                            channel = DiagnosticChannel.DIRECT_CLOUD,
+                                            method = "SendUserCascadeMessage",
+                                            conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                                            hostTag = OperationDiagnosticTrace.anonymizeTag("h", "direct-cloud"),
+                                            timings = DiagnosticPhaseTimings(totalMs = elapsedMs),
+                                            wireBytes = reqSize,
+                                            stateTransition = "att=${attachments.size}",
+                                        ),
+                                    )
+                                    logStepSyncDiag("CloudSend(directCloud) OK cid=$cidTag att=${attachments.size} req=${NetworkTransferDiagnostics.formatByteSize(reqSize.toLong())} t=${elapsedMs}ms")
                                     return
                                 }
                                 is DirectOnePlatformUnaryResult.NotFound -> {
@@ -18015,7 +18249,26 @@ public class AntigravityKmpRpcClient(
                     if (allNotFound && lastReason.startsWith("http-404") && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
                         markDirectCloudCascadeMissing(cascadeId)
                     }
-                    logStepSyncDiag("CloudSend(directCloud) failed cid=$cidTag reason=$lastReason t=${currentTimeMillis() - sendStartMs}ms")
+                    val directFailElapsedMs = (currentTimeMillis() - sendStartMs).coerceAtLeast(0L)
+                    operationTrace.record(
+                        DiagnosticEventRecord(
+                            opId = operationTrace.nextOperationId(),
+                            timestampEpochMs = currentTimeMillis(),
+                            operationKind = DiagnosticOperationKind.SEND_MESSAGE,
+                            channel = DiagnosticChannel.DIRECT_CLOUD,
+                            method = "SendUserCascadeMessage",
+                            conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                            hostTag = OperationDiagnosticTrace.anonymizeTag("h", "direct-cloud"),
+                            timings = DiagnosticPhaseTimings(totalMs = directFailElapsedMs),
+                            failureCategory = if (lastReason == "timeout") {
+                                DiagnosticFailureCategory.CLIENT_TIMEOUT
+                            } else {
+                                DiagnosticFailureCategory.TRANSPORT_ERROR
+                            },
+                            stateTransition = "att=${attachments.size} reason=${lastReason.take(40)}",
+                        ),
+                    )
+                    logStepSyncDiag("CloudSend(directCloud) failed cid=$cidTag att=${attachments.size} reason=$lastReason t=${directFailElapsedMs}ms")
                     if (!allowDesktopFallback) {
                         throw toDirectCloudRpcError("send message", lastReason, timedOut = lastReason == "timeout")
                     }
@@ -18276,16 +18529,54 @@ public class AntigravityKmpRpcClient(
         val sendStartMs = currentTimeMillis()
         val mediaCount = mediaEntries.size
         val mediaChars = mediaEntries.sumOf { (it["inlineData"] as? JsonPrimitive)?.contentOrNull?.length ?: 0 }
-        val cidTag = cascadeId.take(8)
+        val requestPayloadBytes = baseBody.toString().encodeToByteArray().size
+        val reqLabel = NetworkTransferDiagnostics.formatByteSize(requestPayloadBytes.toLong())
+        val anonCidTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId) ?: "c#none"
+        val sendOpId = operationTrace.nextOperationId()
+
+        fun recordSendTrace(
+            diagChannel: DiagnosticChannel,
+            targetRaw: String?,
+            error: Throwable? = null,
+            note: String? = null,
+        ) {
+            val elapsedMs = (currentTimeMillis() - sendStartMs).coerceAtLeast(0L)
+            val (failCat, httpStatus) = if (error != null) {
+                OperationDiagnosticTrace.classifyThrowable(error)
+            } else {
+                DiagnosticFailureCategory.NONE to null
+            }
+            operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = sendOpId,
+                    timestampEpochMs = currentTimeMillis(),
+                    operationKind = DiagnosticOperationKind.SEND_MESSAGE,
+                    channel = diagChannel,
+                    method = "SendUserCascadeMessage",
+                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    hostTag = OperationDiagnosticTrace.anonymizeTag("h", targetRaw ?: host.instanceId),
+                    timings = DiagnosticPhaseTimings(totalMs = elapsedMs),
+                    wireBytes = requestPayloadBytes,
+                    failureCategory = failCat,
+                    httpStatus = httpStatus,
+                    stateTransition = buildString {
+                        append("media=$mediaCount")
+                        if (!note.isNullOrBlank()) append(" $note")
+                    },
+                ),
+            )
+        }
 
         if (channel != RemoteConnectionChannel.CLOUD_RELAY) {
             try {
                 sendToSingleInstance(instanceUuidOverride, allowCrossHostFailover = false)
-                logProtocolDiagnostic("ChatSend SendMsg ok cid=$cidTag direct isCloud=$isRemoteCloud media=$mediaCount mediaKB=${mediaChars / 1024} t=${currentTimeMillis() - sendStartMs}ms")
+                recordSendTrace(DiagnosticChannel.DIRECT_HOST, instanceUuidOverride)
+                logStepSyncDiag("ChatSend SendMsg ok $anonCidTag ch=direct isCloud=$isRemoteCloud req=$reqLabel media=$mediaCount mediaKB=${mediaChars / 1024} t=${currentTimeMillis() - sendStartMs}ms")
                 return
             } catch (e: Throwable) {
                 if (e !is CancellationException) {
-                    logProtocolDiagnostic("ChatSend SendMsg fail cid=$cidTag direct isCloud=$isRemoteCloud media=$mediaCount err=${(e.message ?: e::class.simpleName).orEmpty().take(140)} t=${currentTimeMillis() - sendStartMs}ms")
+                    recordSendTrace(DiagnosticChannel.DIRECT_HOST, instanceUuidOverride, error = e)
+                    logStepSyncDiag("ChatSend SendMsg fail $anonCidTag ch=direct isCloud=$isRemoteCloud req=$reqLabel media=$mediaCount err=${(e.message ?: e::class.simpleName).orEmpty().take(120)} t=${currentTimeMillis() - sendStartMs}ms")
                 }
                 throw e
             }
@@ -18305,16 +18596,19 @@ public class AntigravityKmpRpcClient(
                 effectiveSendTarget,
                 allowCrossHostFailover = false,
             )
-            logProtocolDiagnostic("ChatSend SendMsg ok cid=$cidTag relay isCloud=$isRemoteCloud media=$mediaCount mediaKB=${mediaChars / 1024} t=${currentTimeMillis() - sendStartMs}ms")
+            recordSendTrace(DiagnosticChannel.CLOUD_RELAY, effectiveSendTarget)
+            logStepSyncDiag("ChatSend SendMsg ok $anonCidTag ch=relay isCloud=$isRemoteCloud req=$reqLabel media=$mediaCount mediaKB=${mediaChars / 1024} t=${currentTimeMillis() - sendStartMs}ms")
             return
         } catch (e: AntigravityRpcError.Unauthorized) {
-            logProtocolDiagnostic("ChatSend SendMsg unauthorized cid=$cidTag isCloud=$isRemoteCloud t=${currentTimeMillis() - sendStartMs}ms")
+            recordSendTrace(DiagnosticChannel.CLOUD_RELAY, effectiveSendTarget, error = e)
+            logStepSyncDiag("ChatSend SendMsg unauthorized $anonCidTag ch=relay isCloud=$isRemoteCloud req=$reqLabel t=${currentTimeMillis() - sendStartMs}ms")
             throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (!isRemoteCloud || !allowCloudDesktopRelayFallback || !ProtocolCompatibilityEngine.isTrajectoryNotFoundError(e)) {
-                logProtocolDiagnostic("ChatSend SendMsg fail cid=$cidTag relay isCloud=$isRemoteCloud media=$mediaCount mediaKB=${mediaChars / 1024} err=${(e.message ?: e::class.simpleName).orEmpty().take(140)} t=${currentTimeMillis() - sendStartMs}ms")
+                recordSendTrace(DiagnosticChannel.CLOUD_RELAY, effectiveSendTarget, error = e)
+                logStepSyncDiag("ChatSend SendMsg fail $anonCidTag ch=relay isCloud=$isRemoteCloud req=$reqLabel media=$mediaCount mediaKB=${mediaChars / 1024} err=${(e.message ?: e::class.simpleName).orEmpty().take(120)} t=${currentTimeMillis() - sendStartMs}ms")
                 throw e
             }
             e
@@ -18339,7 +18633,9 @@ public class AntigravityKmpRpcClient(
                 try {
                     sendToSingleInstance(peer.uuid, allowCrossHostFailover = false)
                     recordPinnedInstanceForCascade(cascadeId, peer.uuid)
-                    logProtocolDiagnostic("ChatSend SendMsg ok-peer cid=$cidTag peer=${peer.uuid.take(8)} isCloud=$isRemoteCloud media=$mediaCount t=${currentTimeMillis() - sendStartMs}ms")
+                    val peerTag = OperationDiagnosticTrace.anonymizeTag("h", peer.uuid) ?: "h#peer"
+                    recordSendTrace(DiagnosticChannel.CLOUD_RELAY, peer.uuid, note = "peer")
+                    logStepSyncDiag("ChatSend SendMsg ok-peer $anonCidTag $peerTag isCloud=$isRemoteCloud req=$reqLabel media=$mediaCount t=${currentTimeMillis() - sendStartMs}ms")
                     return true
                 } catch (e: AntigravityRpcError.Unauthorized) {
                     throw e
@@ -18347,7 +18643,9 @@ public class AntigravityKmpRpcClient(
                     throw e
                 } catch (e: Throwable) {
                     if (!ProtocolCompatibilityEngine.isTrajectoryNotFoundError(e)) {
-                        logProtocolDiagnostic("ChatSend SendMsg fail-peer cid=$cidTag peer=${peer.uuid.take(8)} err=${(e.message ?: e::class.simpleName).orEmpty().take(140)} t=${currentTimeMillis() - sendStartMs}ms")
+                        val peerTag = OperationDiagnosticTrace.anonymizeTag("h", peer.uuid) ?: "h#peer"
+                        recordSendTrace(DiagnosticChannel.CLOUD_RELAY, peer.uuid, error = e, note = "peer")
+                        logStepSyncDiag("ChatSend SendMsg fail-peer $anonCidTag $peerTag req=$reqLabel err=${(e.message ?: e::class.simpleName).orEmpty().take(120)} t=${currentTimeMillis() - sendStartMs}ms")
                         throw e
                     }
                 }
@@ -18373,7 +18671,8 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        logProtocolDiagnostic("ChatSend SendMsg exhausted cid=$cidTag isCloud=$isRemoteCloud err=${(primaryError.message ?: primaryError::class.simpleName).orEmpty().take(140)} t=${currentTimeMillis() - sendStartMs}ms")
+        recordSendTrace(DiagnosticChannel.CLOUD_RELAY, effectiveSendTarget, error = primaryError, note = "exhausted")
+        logStepSyncDiag("ChatSend SendMsg exhausted $anonCidTag isCloud=$isRemoteCloud req=$reqLabel err=${(primaryError.message ?: primaryError::class.simpleName).orEmpty().take(120)} t=${currentTimeMillis() - sendStartMs}ms")
         throw primaryError
     }
 
@@ -26092,6 +26391,14 @@ public class AntigravityKmpRpcClient(
                             }
                         }
 
+                        val streamCidRaw = (body["conversationId"] as? JsonPrimitive)?.contentOrNull
+                        val streamProgressTracker = createTransferProgressTracker(
+                            channel = DiagnosticChannel.CLOUD_RELAY,
+                            method = method,
+                            isStreaming = true,
+                            targetRaw = targetUuid,
+                            cascadeIdRaw = streamCidRaw,
+                        )
                         try {
                             val channelReader = response.bodyAsChannel()
                             val transferWatch = currentCoroutineContext()[TransferWatch]
@@ -26103,6 +26410,7 @@ public class AntigravityKmpRpcClient(
                                 path.recordAnswer()
                                 transferWatch?.recordBytes(read)
                                 totalBytesRead += read
+                                streamProgressTracker.onTotalBytes(totalBytesRead.toLong())
                                 when (outerMode) {
                                     1 -> processDecodedBytes(buf.copyOf(read))
                                     2 -> processDecodedBytes(b64Decoder.feed(buf.copyOf(read)))
@@ -26176,11 +26484,25 @@ public class AntigravityKmpRpcClient(
                                 }
                             }
                         } finally {
+                            val innerErr = jspbParser.lastInnerHeaderError()?.message?.take(80)
+                            val boqErr = jspbParser.lastErrorTrailer?.take(80)
+                            val streamElapsedMs = (currentTimeMillis() - streamStartMs).coerceAtLeast(0L)
+                            val errLabel = terminalDiag ?: innerErr ?: boqErr
+                            recordLargeTransferIfNeeded(
+                                channel = DiagnosticChannel.CLOUD_RELAY,
+                                method = method,
+                                isStreaming = true,
+                                targetRaw = targetUuid,
+                                cascadeIdRaw = streamCidRaw,
+                                requestBytes = reqBytes.size.toLong(),
+                                responseBytes = totalBytesRead.toLong(),
+                                durationMs = streamElapsedMs,
+                                httpStatus = code,
+                                outcome = if (errLabel != null) "stream-error" else "ok",
+                            )
                             if (traceStream) {
-                                val innerErr = jspbParser.lastInnerHeaderError()?.message?.take(80)
-                                val boqErr = jspbParser.lastErrorTrailer?.take(80)
                                 logStepSyncDiag(
-                                    "StepSync StreamProxy end cid=$cidTag method=$method target=${targetUuid.take(8)} mode=$outerMode bytes=$totalBytesRead chunks=$totalJspbChunks c1Len=$firstChunkLen c1Hex=$firstChunkHex buf=${connectParser.bufferedByteCount} frames=$totalEmittedFrames drop=$droppedFrames keys=${firstFrameKeys ?: "-"} err=${terminalDiag ?: innerErr ?: boqErr ?: "none"} t=${currentTimeMillis() - streamStartMs}ms"
+                                    "StepSync StreamProxy end cid=$cidTag method=$method target=${targetUuid.take(8)} mode=$outerMode bytes=$totalBytesRead chunks=$totalJspbChunks c1Len=$firstChunkLen c1Hex=$firstChunkHex buf=${connectParser.bufferedByteCount} frames=$totalEmittedFrames drop=$droppedFrames keys=${firstFrameKeys ?: "-"} err=${errLabel ?: "none"} t=${streamElapsedMs}ms"
                                 )
                             }
                         }

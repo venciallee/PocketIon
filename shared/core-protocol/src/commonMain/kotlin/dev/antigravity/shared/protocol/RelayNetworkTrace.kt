@@ -211,13 +211,20 @@ public class RelayNetworkTrace(
                     "in-flight=${snapshot.inFlight}):",
             )
             addAll(formatMethodLines(snapshot.samples))
-            val slow = snapshot.samples.asReversed().filter { it.exchange != null && shouldProbe(it) }.take(6)
-            if (slow.isNotEmpty()) {
+            val notable = snapshot.samples.asReversed().filter {
+                it.exchange != null && (
+                    shouldProbe(it) ||
+                        it.requestBytes.toLong() >= NetworkTransferDiagnostics.LARGE_TRANSFER_THRESHOLD_BYTES ||
+                        it.responseBytes.toLong() >= NetworkTransferDiagnostics.LARGE_TRANSFER_THRESHOLD_BYTES
+                    )
+            }.take(6)
+            if (notable.isNotEmpty()) {
                 add("Relay attempts (engine=${platformTransportEngineName()}, ms, - = unavailable, headersAt = observed response):")
-                for (sample in slow) {
+                for (sample in notable) {
                     val age = (nowMs - sample.startedAtEpochMs).coerceAtLeast(0L)
+                    val reqPart = if (sample.requestBytes >= BYTES_PER_KB) " reqB=${sample.requestBytes}" else ""
                     add("  [-${age}ms] ${sample.method} wire#${sample.wireId ?: "-"} ${sample.targetTag} gen=${sample.connectionGeneration ?: "-"} " +
-                        "pool=${sample.poolGeneration} queueMs=${sample.queueWaitMs} ${sample.exchange?.line()}")
+                        "pool=${sample.poolGeneration} queueMs=${sample.queueWaitMs}$reqPart ${sample.exchange?.line()}")
                 }
             }
             val probeState = if (snapshot.isSegmentProbeEnabled) "on" else "off"
@@ -316,6 +323,7 @@ public class RelayNetworkTrace(
         val transportErrorCount: Int,
         val serverErrorCount: Int,
         val tunnelUnavailableCount: Int,
+        val averageRequestBytes: Long,
         val averageResponseBytes: Long,
     ) {
         val problemCount: Int
@@ -328,6 +336,7 @@ public class RelayNetworkTrace(
             if (transportErrorCount > 0) append(" transport=$transportErrorCount")
             if (serverErrorCount > 0) append(" http-error=$serverErrorCount")
             if (tunnelUnavailableCount > 0) append(" tunnel-unavailable=$tunnelUnavailableCount")
+            if (averageRequestBytes >= BYTES_PER_KB) append(" req~${averageRequestBytes / BYTES_PER_KB}KB")
             append(" resp~${averageResponseBytes / BYTES_PER_KB}KB")
         }
 
@@ -345,6 +354,7 @@ public class RelayNetworkTrace(
                     transportErrorCount = group.count { it.outcome == RelayRequestOutcome.TRANSPORT_ERROR },
                     serverErrorCount = group.count { it.outcome == RelayRequestOutcome.SERVER_ERROR },
                     tunnelUnavailableCount = group.count { it.isHostTunnelUnavailable },
+                    averageRequestBytes = group.sumOf { it.requestBytes.toLong() } / group.size,
                     averageResponseBytes = group.sumOf { it.responseBytes.toLong() } / group.size,
                 )
             }
