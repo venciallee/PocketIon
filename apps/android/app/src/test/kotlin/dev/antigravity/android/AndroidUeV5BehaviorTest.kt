@@ -313,9 +313,9 @@ class AndroidUeV5BehaviorTest {
     }
 
     @Test
-    fun `a short recent list makes a short search sheet and typing takes the full height`() {
+    fun `a short recent list opens the search sheet at half and typing takes the full height`() {
         open(showcase = AndroidShowcaseScene.GLOBAL_SEARCH, coordinator = coordinatorWithChats(2))
-        assertTrue("two rows open at $searchTop", searchTop > ScreenHeight / 2)
+        assertDp(ScreenHeight / 2, searchTop, "two rows open at half")
 
         composeRule.onNodeWithTag("search-input").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
