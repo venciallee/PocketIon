@@ -256,12 +256,13 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
 
     func ensureTextContainerMatchesBoundsWidth() {
         let horizontalInsets = textContainerInset.left + textContainerInset.right
-        guard let targetWidth = ComposerInlineSizingPolicy.resolvedContainerWidth(
+        guard let targetWidthDouble = ComposerInlineSizingPolicy.resolvedContainerWidth(
             boundsWidth: Double(bounds.width),
             horizontalInsets: Double(horizontalInsets)
-        ).map { CGFloat($0) } else {
+        ) else {
             return
         }
+        let targetWidth = CGFloat(targetWidthDouble)
         if !textContainer.widthTracksTextView {
             textContainer.widthTracksTextView = true
         }
@@ -455,11 +456,11 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         uiView: InlineComposerUITextView,
         context: Context
     ) -> CGSize? {
-        guard let safeWidth = ComposerInlineSizingPolicy.resolvedProposalWidth(
-            proposal.width.map { Double($0) }
-        ).map { CGFloat($0) } else {
+        let proposedWidth = proposal.width.map({ Double($0) })
+        guard let safeWidthDouble = ComposerInlineSizingPolicy.resolvedProposalWidth(proposedWidth) else {
             return nil
         }
+        let safeWidth = CGFloat(safeWidthDouble)
         let layout = context.coordinator.measuredLayout(
             for: uiView,
             width: safeWidth,
