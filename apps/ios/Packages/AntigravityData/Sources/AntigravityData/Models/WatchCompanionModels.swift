@@ -1758,11 +1758,13 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
     /// Indicates watchOS verified the watch was unlocked and worn on wrist via
     /// `LAPolicy.deviceOwnerAuthenticationWithWristDetection` before dispatching an approval command.
     public var wristVerified: Bool
+    /// Optional runtime performance & battery telemetry piggybacked on periodic `.requestRefresh` commands.
+    public var watchTelemetry: WatchTelemetrySnapshot?
     public var createdAt: Date
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, deviceId, cascadeId, stepIndex, approvalRequestId, artifactPath, text, handoffTarget
-        case approvalScope, confirmedByVoice, wristVerified, createdAt, beforeStepIndex, knownDetailStamp, answers
+        case approvalScope, confirmedByVoice, wristVerified, watchTelemetry, createdAt, beforeStepIndex, knownDetailStamp, answers
     }
 
     public init(
@@ -1781,6 +1783,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
         approvalScope: WatchApprovalGrantScope? = nil,
         confirmedByVoice: Bool = false,
         wristVerified: Bool = false,
+        watchTelemetry: WatchTelemetrySnapshot? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -1798,6 +1801,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
         self.approvalScope = approvalScope
         self.confirmedByVoice = confirmedByVoice
         self.wristVerified = wristVerified
+        self.watchTelemetry = watchTelemetry
         self.createdAt = createdAt
     }
 
@@ -1818,6 +1822,7 @@ public struct WatchRemoteCommand: Codable, Sendable, Equatable, Identifiable {
         self.approvalScope = try container.decodeIfPresent(WatchApprovalGrantScope.self, forKey: .approvalScope)
         self.confirmedByVoice = try container.decodeIfPresent(Bool.self, forKey: .confirmedByVoice) ?? false
         self.wristVerified = try container.decodeIfPresent(Bool.self, forKey: .wristVerified) ?? false
+        self.watchTelemetry = try container.decodeIfPresent(WatchTelemetrySnapshot.self, forKey: .watchTelemetry)
         self.createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 

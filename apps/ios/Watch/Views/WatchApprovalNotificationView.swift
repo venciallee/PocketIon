@@ -680,8 +680,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
     ) async -> WatchCommandAck {
         let language = state.language
         #if canImport(WatchConnectivity)
-        guard WCSession.isSupported(),
-              let data = WatchConnectivityCodec.encodeCommand(command) else {
+        guard WCSession.isSupported() else {
             return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         }
         let session = WCSession.default
@@ -703,20 +702,29 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
             state.updateLink()
             return WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language))
         }
-        let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         let outcome: (ack: WatchCommandAck, transportSucceeded: Bool) = await withCheckedContinuation { continuation in
-            session.sendMessageNonisolated(
-                payload,
-                replyHandler: { reply in
-                    continuation.resume(returning: (WatchConnectivityCodec.decodeCommandAckPayload(reply), true))
-                },
-                errorHandler: { _ in
-                    let reason = WCSession.default.isReachable
-                        ? PocketIonWords.notSent(language)
-                        : PocketIonWords.needsIPhoneToApprove(language)
-                    continuation.resume(returning: (WatchCommandAck(accepted: false, reason: reason), false))
+            WatchAppStore.transportQueue.async {
+                guard let data = WatchConnectivityCodec.encodeCommand(command) else {
+                    continuation.resume(returning: (WatchCommandAck(accepted: false, reason: PocketIonWords.needsIPhoneToApprove(language)), false))
+                    return
                 }
-            )
+                let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+                let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchCommandSend)
+                WCSession.default.sendMessageNonisolated(
+                    payload,
+                    replyHandler: { reply in
+                        WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                        continuation.resume(returning: (WatchConnectivityCodec.decodeCommandAckPayload(reply), true))
+                    },
+                    errorHandler: { _ in
+                        WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                        let reason = WCSession.default.isReachable
+                            ? PocketIonWords.notSent(language)
+                            : PocketIonWords.needsIPhoneToApprove(language)
+                        continuation.resume(returning: (WatchCommandAck(accepted: false, reason: reason), false))
+                    }
+                )
+            }
         }
         if outcome.transportSucceeded {
             state.hasConfirmedDeliveryFailure = false
@@ -732,35 +740,36 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
 
     private static func dispatchNotificationCommand(_ command: WatchRemoteCommand) {
         #if canImport(WatchConnectivity)
-        guard !command.kind.requiresLivePathOnly else { return }
-        guard WCSession.isSupported(),
-              let data = WatchConnectivityCodec.encodeCommand(command) else { return }
-        let session = WCSession.default
-        if session.activationState == .activated {
-            sendEncodedPayload(data, via: session)
-            return
-        }
-        if session.delegate == nil {
-            WatchNotificationSessionFallbackDelegate.shared.enqueue(data)
-            session.delegate = WatchNotificationSessionFallbackDelegate.shared
+        guard !command.kind.requiresLivePathOnly, WCSession.isSupported() else { return }
+        WatchAppStore.transportQueue.async {
+            guard let data = WatchConnectivityCodec.encodeCommand(command) else { return }
+            let session = WCSession.default
+            if session.activationState == .activated {
+                Self.sendEncodedPayload(data, via: session)
+                return
+            }
+            if session.delegate == nil {
+                WatchNotificationSessionFallbackDelegate.shared.enqueue(data)
+                session.delegate = WatchNotificationSessionFallbackDelegate.shared
+                session.activate()
+                return
+            }
             session.activate()
-            return
-        }
-        session.activate()
-        Task { @MainActor in
-            for _ in 0..<14 {
-                if WCSession.default.activationState == .activated {
-                    sendEncodedPayload(data, via: WCSession.default)
-                    return
+            Task.detached(priority: .userInitiated) {
+                for _ in 0..<14 {
+                    if WCSession.default.activationState == .activated {
+                        Self.sendEncodedPayload(data, via: WCSession.default)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(150))
                 }
-                try? await Task.sleep(for: .milliseconds(150))
             }
         }
         #endif
     }
 
     #if canImport(WatchConnectivity)
-    private static func sendEncodedPayload(_ data: Data, via session: WCSession) {
+    private nonisolated static func sendEncodedPayload(_ data: Data, via session: WCSession) {
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
         if session.isReachable {
             session.sendMessageNonisolated(payload, replyHandler: nil) { _ in

@@ -1139,6 +1139,9 @@ public final class AntigravitySessionStore {
     /// Optional hook fired whenever Watch-relevant state (`summaries` or `stepsByCascadeId`) changes.
     /// `immediate == true` signals a waiting-approval transition or resolution that should bypass coalescing.
     @ObservationIgnored public var onWatchCompanionStateDidChange: (@MainActor (_ immediate: Bool) -> Void)? = nil
+    /// Optional provider supplying Apple Watch bridge and Watch-side performance/battery telemetry lines
+    /// for `connectionDiagnosticsReport()`.
+    @ObservationIgnored public var watchDiagnosticsLinesProvider: (@MainActor () -> [String])? = nil
 
     /// Tracks per-background-suspension-cycle transport pool resets so the first Watch/notification wakeup
     /// gets fresh sockets while consecutive polls within the same cycle reuse warm HTTP/2 connections.

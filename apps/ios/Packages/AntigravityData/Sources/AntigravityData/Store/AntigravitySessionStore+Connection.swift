@@ -2171,6 +2171,9 @@ extension AntigravitySessionStore {
         if !deliveryDiagLines.isEmpty {
             lines.append(contentsOf: deliveryDiagLines)
         }
+        if let watchDiagLines = watchDiagnosticsLinesProvider?(), !watchDiagLines.isEmpty {
+            lines.append(contentsOf: watchDiagLines)
+        }
         return lines.joined(separator: "\n")
     }
 
