@@ -1003,6 +1003,64 @@ public object DeviceGroupingHelper {
         return sanitized.ifEmpty { "local" }
     }
 
+    /** Stable persisted fold key for a sidebar computer row (remembered per computer like folded projects). */
+    public fun computerCollapseId(isCloud: Boolean, hostKey: String): String =
+        if (isCloud) "computer:cloud" else "computer:${sanitizeTagSegment(hostKey)}"
+
+    /**
+     * Spoken label for a sidebar computer row (`v2-ds-drawer-computers`).
+     * Expanded/collapsed belongs to system accessibility state, never this label; status word comes last.
+     */
+    public fun computerRowVoice(
+        title: String,
+        projectCount: Int,
+        isCollapsed: Boolean,
+        statusCounts: SidebarTaskStatusCounts,
+        hostStatusWord: String?,
+        language: AppLanguage,
+    ): String = buildList {
+        add(title)
+        add(
+            if (projectCount == 1) {
+                language.t("1 project", "1 个项目")
+            } else {
+                language.t("$projectCount projects", "$projectCount 个项目")
+            },
+        )
+        if (isCollapsed) {
+            SidebarSignal.of(statusCounts).forEach { add(it.voice(language)) }
+        }
+        hostStatusWord?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }.joinToString(", ")
+
+    /**
+     * Spoken label for a sidebar project row (`v2-ds-drawer-computers`).
+     * Expanded/collapsed belongs to system accessibility state, never this label.
+     */
+    public fun projectRowVoice(
+        title: String,
+        conversationCount: Int,
+        isCollapsed: Boolean,
+        statusCounts: SidebarTaskStatusCounts,
+        isCloudInline: Boolean,
+        language: AppLanguage,
+    ): String = buildList {
+        add(title)
+        if (isCloudInline) {
+            add(UeWords.cloud(language))
+        }
+        add(
+            if (conversationCount == 1) {
+                language.t("1 conversation", "1 个对话")
+            } else {
+                language.t("$conversationCount conversations", "$conversationCount 个对话")
+            },
+        )
+        if (isCollapsed) {
+            SidebarSignal.of(statusCounts).forEach { add(it.voice(language)) }
+        }
+    }.joinToString(", ")
+
     public fun emptyProjectDedupKey(
         isCloud: Boolean,
         originInstanceUuid: String?,

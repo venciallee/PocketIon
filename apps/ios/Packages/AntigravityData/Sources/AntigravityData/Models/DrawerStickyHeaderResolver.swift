@@ -69,21 +69,39 @@ public struct DrawerStickyProjectRange: Sendable, Equatable {
     }
 }
 
-/// Sticky layout of the drawer's single flat list: ordered row ids plus section/project index ranges
+/// Index range of an expanded, non-empty computer group inside `Projects` (grouped by computer).
+public struct DrawerStickyComputerRange: Sendable, Equatable {
+    public let computerId: String
+    public let title: String
+    public let headerIndex: Int
+    public let endIndexInclusive: Int
+
+    public init(computerId: String, title: String, headerIndex: Int, endIndexInclusive: Int) {
+        self.computerId = computerId
+        self.title = title
+        self.headerIndex = headerIndex
+        self.endIndexInclusive = endIndexInclusive
+    }
+}
+
+/// Sticky layout of the drawer's single flat list: ordered row ids plus section/computer/project index ranges
 /// (parity with Android `DrawerStickyIndexMap`).
 public struct DrawerStickyIndexMap: Sendable, Equatable {
     public let entryIds: [String]
     public let sections: [DrawerStickySectionRange]
     public let projects: [DrawerStickyProjectRange]
+    public let computers: [DrawerStickyComputerRange]
 
     public init(
         entryIds: [String] = [],
         sections: [DrawerStickySectionRange] = [],
-        projects: [DrawerStickyProjectRange] = []
+        projects: [DrawerStickyProjectRange] = [],
+        computers: [DrawerStickyComputerRange] = []
     ) {
         self.entryIds = entryIds
         self.sections = sections
         self.projects = projects
+        self.computers = computers
     }
 
     public static let empty = DrawerStickyIndexMap()
@@ -112,6 +130,14 @@ public struct DrawerStickyIndexMap: Sendable, Equatable {
                 ids.insert(entryIds[range.endIndexInclusive])
             }
         }
+        for range in computers {
+            if entryIds.indices.contains(range.headerIndex) {
+                ids.insert(entryIds[range.headerIndex])
+            }
+            if entryIds.indices.contains(range.endIndexInclusive) {
+                ids.insert(entryIds[range.endIndexInclusive])
+            }
+        }
         return ids
     }
 
@@ -124,6 +150,10 @@ public struct DrawerStickyIndexMap: Sendable, Equatable {
             ids.insert(entryIds.indices.contains(nextIndex) ? entryIds[nextIndex] : Self.listEndSentinelId)
         }
         for range in projects {
+            let nextIndex = range.endIndexInclusive + 1
+            ids.insert(entryIds.indices.contains(nextIndex) ? entryIds[nextIndex] : Self.listEndSentinelId)
+        }
+        for range in computers {
             let nextIndex = range.endIndexInclusive + 1
             ids.insert(entryIds.indices.contains(nextIndex) ? entryIds[nextIndex] : Self.listEndSentinelId)
         }
@@ -143,7 +173,8 @@ public struct DrawerStickyIndexMap: Sendable, Equatable {
 
 /// Resolved 2-tier sticky header presentation state for the sidebar drawer.
 ///
-/// - Tier 1 pins the active section header (`Pinned`, `Projects`/`Conversations`, or `Recents`).
+/// - Tier 1 pins the active section header (`Pinned`, `Projects`/`Conversations` — or the active
+///   computer's name once scrolled past its header — or `Recents`).
 /// - Tier 2 pins the active expanded project header directly below Tier 1 while scrolling its conversations.
 public struct DrawerStickySnapshot: Sendable, Equatable {
     public let activeSection: DrawerStickySectionKind?
@@ -152,6 +183,7 @@ public struct DrawerStickySnapshot: Sendable, Equatable {
     public let activeProjectId: String?
     public let tier2Height: Double
     public let tier2OffsetY: Double
+    public let activeComputerTitle: String?
 
     public init(
         activeSection: DrawerStickySectionKind?,
@@ -159,7 +191,8 @@ public struct DrawerStickySnapshot: Sendable, Equatable {
         tier1OffsetY: Double,
         activeProjectId: String?,
         tier2Height: Double,
-        tier2OffsetY: Double
+        tier2OffsetY: Double,
+        activeComputerTitle: String? = nil
     ) {
         self.activeSection = activeSection
         self.tier1Height = tier1Height
@@ -167,6 +200,7 @@ public struct DrawerStickySnapshot: Sendable, Equatable {
         self.activeProjectId = activeProjectId
         self.tier2Height = tier2Height
         self.tier2OffsetY = tier2OffsetY
+        self.activeComputerTitle = activeComputerTitle
     }
 
     public static let none = DrawerStickySnapshot(
@@ -175,7 +209,8 @@ public struct DrawerStickySnapshot: Sendable, Equatable {
         tier1OffsetY: 0,
         activeProjectId: nil,
         tier2Height: 0,
-        tier2OffsetY: 0
+        tier2OffsetY: 0,
+        activeComputerTitle: nil
     )
 
     public var isVisible: Bool {
@@ -191,7 +226,8 @@ public enum DrawerStickyHeaderResolver {
         sectionOrder: [DrawerStickySectionKind],
         sectionBounds: [DrawerStickySectionKind: DrawerStickyBounds],
         sectionHeaderHeights: [DrawerStickySectionKind: Double],
-        projects: [DrawerStickyProjectMetrics]
+        projects: [DrawerStickyProjectMetrics],
+        computers: [(title: String, bounds: DrawerStickyBounds)] = []
     ) -> DrawerStickySnapshot {
         var resolvedSection: DrawerStickySectionKind?
         var resolvedSectionBounds: DrawerStickyBounds?
@@ -240,13 +276,24 @@ public enum DrawerStickyHeaderResolver {
             }
         }
 
+        var activeComputerTitle: String?
+        if activeSection == .projects {
+            for computer in computers {
+                if computer.bounds.minY < (tier1Height - activationEpsilon)
+                    && computer.bounds.maxY > (tier1Height + activationEpsilon) {
+                    activeComputerTitle = computer.title
+                }
+            }
+        }
+
         return DrawerStickySnapshot(
             activeSection: activeSection,
             tier1Height: tier1Height,
             tier1OffsetY: tier1OffsetY,
             activeProjectId: activeProjectId,
             tier2Height: tier2Height,
-            tier2OffsetY: tier2OffsetY
+            tier2OffsetY: tier2OffsetY,
+            activeComputerTitle: activeComputerTitle
         )
     }
 
@@ -324,11 +371,20 @@ public enum DrawerStickyHeaderResolver {
             )
         }
 
+        var computers: [(title: String, bounds: DrawerStickyBounds)] = []
+        for range in indexMap.computers {
+            guard let bounds = rangeBounds(headerIndex: range.headerIndex, endIndexInclusive: range.endIndexInclusive) else {
+                continue
+            }
+            computers.append((title: range.title, bounds: bounds))
+        }
+
         return resolve(
             sectionOrder: indexMap.sections.map(\.kind),
             sectionBounds: sectionBounds,
             sectionHeaderHeights: resolvedSectionHeaderHeights,
-            projects: projects
+            projects: projects,
+            computers: computers
         )
     }
 
@@ -422,11 +478,21 @@ public enum DrawerStickyHeaderResolver {
             )
         }
 
+        var computers: [(title: String, bounds: DrawerStickyBounds)] = []
+        computers.reserveCapacity(indexMap.computers.count)
+        for range in indexMap.computers {
+            guard let bounds = viewportBounds(headerIndex: range.headerIndex, endIndexInclusive: range.endIndexInclusive) else {
+                continue
+            }
+            computers.append((title: range.title, bounds: bounds))
+        }
+
         return resolve(
             sectionOrder: indexMap.sections.map(\.kind),
             sectionBounds: sectionBounds,
             sectionHeaderHeights: resolvedSectionHeaderHeights,
-            projects: projects
+            projects: projects,
+            computers: computers
         )
     }
 

@@ -198,7 +198,7 @@ class AndroidSidebarPinnedTest {
         scrollTo("conversation-row-statement-import")
         marked("statement-import", "Failed").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("project-toggle-ledger-svc").performClick()
+        composeRule.onNodeWithTag("project-header-ledger-svc").performClick()
         composeRule.waitForIdle()
         assertSignal("project-collapsed-failed-ledger-svc", "1")
         assertSignal("project-collapsed-running-ledger-svc", "1")
@@ -340,8 +340,8 @@ class AndroidSidebarPinnedTest {
         val last = composeRule.onNodeWithTag("project-collapsed-done-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("the number is under the name", count.top >= name.bottom - 1.dp)
         assertEquals("both on one line", (count.top + count.bottom).value / 2, (last.top + last.bottom).value / 2, 4f)
-        val arrow = composeRule.onNodeWithTag("project-toggle-ledger-svc").getUnclippedBoundsInRoot()
-        assertTrue("the signals end next to the arrow", last.right <= arrow.left + 6.5.dp && last.right >= arrow.left)
+        val addButton = composeRule.onNodeWithTag("project-add-ledger-svc").getUnclippedBoundsInRoot()
+        assertTrue("the signals end next to +", last.right <= addButton.left + 6.5.dp)
         // The second line keeps away from the next row.
         val row = composeRule.onNodeWithTag("project-header-ledger-svc", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("${last.bottom} is above ${row.bottom}", last.bottom <= row.bottom - 5.5.dp)
@@ -421,6 +421,69 @@ class AndroidSidebarPinnedTest {
         assertNull(reduced.move)
         assertEquals(UeSpec.Motion.Base.FADE, (reduced.fadeIn as TweenSpec).durationMillis)
         assertNotNull(full.move)
+    }
+
+    @Test
+    fun foldingAComputerHidesProjectsAndSumsSignalsAcrossThem() {
+        val coordinator = SidebarPinnedFixture.coordinator(pinnedCount = 0)
+        coordinator.workspaceStore.updateDisplayOptions { it.copy(groupBy = dev.antigravity.shared.model.DisplayGroupBy.HOST) }
+        show(coordinator)
+
+        // Single computer still shows its computer row when grouped by computer.
+        composeRule.onNodeWithTag("sidebar-projects-section-local").assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
+        // Project rows have no trailing disclosure chevron.
+        assertGone("project-toggle-ledger-svc")
+
+        // Tap computer row -> folds computer, hides its projects, shows project count & summed signals.
+        composeRule.onNodeWithTag("sidebar-projects-section-local").performClick()
+        composeRule.waitForIdle()
+        assertGone("project-header-ledger-svc")
+        composeRule.onNodeWithTag("computer-collapsed-count-local", useUnmergedTree = true).assertIsDisplayed()
+        assertSignal("sidebar-computer-collapsed-failed-local", "1")
+        assertSignal("sidebar-computer-collapsed-running-local", "1")
+        assertSignal("sidebar-computer-collapsed-done-local", "1")
+
+        // Tap again -> unfolds computer and restores projects.
+        composeRule.onNodeWithTag("sidebar-projects-section-local").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
+    }
+
+    @Test
+    fun cloudProjectGroupedByProjectShowsFolderAndInlineCloudWithoutChevron() {
+        val coordinator = SidebarPinnedFixture.coordinator(pinnedCount = 0)
+        val cloudProject = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "cloud:docs-site",
+            name = "docs-site",
+            pathDisplay = "cloud:///docs-site",
+            workspaceUri = "cloud:///docs-site",
+            hostName = "Cloud",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD,
+        )
+        val wsState = coordinator.workspaceStore.state.value
+        coordinator.workspaceStore.seedFixture(
+            projects = wsState.projects + cloudProject,
+            automations = wsState.automations,
+            availableRepos = wsState.availableRepos,
+            contextCandidates = wsState.contextCandidates,
+        )
+        coordinator.conversationSyncStore.upsertSummary(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cloud-conv-1",
+                title = "Search for the handbook",
+                workspaceUri = cloudProject.workspaceUri,
+                status = dev.antigravity.shared.model.CortexStepStatus.DONE,
+                stepCount = 4,
+                isCloud = true,
+            ),
+        )
+        coordinator.workspaceStore.updateDisplayOptions { it.copy(groupBy = dev.antigravity.shared.model.DisplayGroupBy.PROJECT) }
+        show(coordinator)
+
+        scrollTo("project-header-cloud:docs-site")
+        composeRule.onNodeWithTag("project-cloud-mark-cloud:docs-site", useUnmergedTree = true).assertIsDisplayed()
+        assertGone("project-toggle-cloud:docs-site")
     }
 
     private fun show(coordinator: AntigravityCoreCoordinator, language: AppLanguage = AppLanguage.ENGLISH, fontScale: Float = 1f) {

@@ -862,4 +862,98 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
         )
         XCTAssertEqual(atTop, .none)
     }
+
+    func testStickyTitleSwitchesToActiveComputerWhileProjectStaysPinned() {
+        let entries = [
+            "section-projects",
+            "runtime-header-host-mac",
+            "proj-header-ledger-svc",
+            "proj-conv-ledger-svc-1",
+            "proj-conv-ledger-svc-2",
+            "spacer-after-computer-host-mac",
+            "runtime-header-cloud",
+            "proj-header-docs-site",
+            "proj-conv-docs-site-1",
+        ]
+        let map = DrawerStickyIndexMap(
+            entryIds: entries,
+            sections: [
+                DrawerStickySectionRange(kind: .projects, headerIndex: 0, endIndexInclusive: 8)
+            ],
+            projects: [
+                DrawerStickyProjectRange(projectId: "ledger-svc", section: .projects, headerIndex: 2, endIndexInclusive: 4),
+                DrawerStickyProjectRange(projectId: "docs-site", section: .projects, headerIndex: 7, endIndexInclusive: 8),
+            ],
+            computers: [
+                DrawerStickyComputerRange(computerId: "computer:host-mac", title: "MacBook Pro", headerIndex: 1, endIndexInclusive: 4),
+                DrawerStickyComputerRange(computerId: "computer:cloud", title: "Cloud", headerIndex: 6, endIndexInclusive: 8),
+            ]
+        )
+
+        // Scrolled into MacBook Pro -> Tier 1 says "MacBook Pro", Tier 2 stays "ledger-svc".
+        let insideMac = DrawerStickyHeaderResolver.resolveFlatList(
+            indexMap: map,
+            framesByIndex: [
+                3: DrawerStickyBounds(minY: -10, maxY: 34),
+                4: DrawerStickyBounds(minY: 34, maxY: 78),
+                5: DrawerStickyBounds(minY: 78, maxY: 90),
+                6: DrawerStickyBounds(minY: 90, maxY: 142),
+            ],
+            sectionHeaderHeights: [.projects: 36],
+            projectHeaderHeights: ["ledger-svc": 44, "docs-site": 44]
+        )
+        XCTAssertEqual(insideMac.activeSection, .projects)
+        XCTAssertEqual(insideMac.activeComputerTitle, "MacBook Pro")
+        XCTAssertEqual(insideMac.activeProjectId, "ledger-svc")
+
+        // Scrolled into Cloud -> Tier 1 switches to "Cloud", Tier 2 switches to "docs-site".
+        let insideCloud = DrawerStickyHeaderResolver.resolveFlatList(
+            indexMap: map,
+            framesByIndex: [
+                8: DrawerStickyBounds(minY: 10, maxY: 54),
+            ],
+            sectionHeaderHeights: [.projects: 36],
+            projectHeaderHeights: ["ledger-svc": 44, "docs-site": 44]
+        )
+        XCTAssertEqual(insideCloud.activeSection, .projects)
+        XCTAssertEqual(insideCloud.activeComputerTitle, "Cloud")
+        XCTAssertEqual(insideCloud.activeProjectId, "docs-site")
+    }
+
+    func testComputerAndProjectVoiceLabelsKeepStateSeparateAndStatusLast() {
+        let counts = SidebarTaskStatusCounts(runningCount: 1, waitingCount: 0, unreadDoneCount: 2, failedCount: 0)
+        let macOpen = DeviceGroupingHelper.computerRowVoice(
+            title: "MacBook Pro",
+            projectCount: 2,
+            isCollapsed: false,
+            statusCounts: counts,
+            hostStatusWord: nil,
+            language: .english
+        )
+        XCTAssertEqual(macOpen, "MacBook Pro, 2 projects")
+
+        let macFoldedOffline = DeviceGroupingHelper.computerRowVoice(
+            title: "Mac mini",
+            projectCount: 1,
+            isCollapsed: true,
+            statusCounts: counts,
+            hostStatusWord: "Offline",
+            language: .english
+        )
+        XCTAssertEqual(macFoldedOffline, "Mac mini, 1 project, 1 running, 2 unread, Offline")
+
+        let projectFolded = DeviceGroupingHelper.projectRowVoice(
+            title: "mobile-app",
+            conversationCount: 6,
+            isCollapsed: true,
+            statusCounts: SidebarTaskStatusCounts(runningCount: 1, waitingCount: 0, unreadDoneCount: 0, failedCount: 0),
+            isCloudInline: false,
+            language: .english
+        )
+        XCTAssertEqual(projectFolded, "mobile-app, 6 conversations, 1 running")
+        XCTAssertFalse(projectFolded.contains("collapsed"))
+        XCTAssertFalse(projectFolded.contains("expanded"))
+        XCTAssertEqual(DeviceGroupingHelper.computerCollapseId(isCloud: true, hostKey: "cloud"), "computer:cloud")
+        XCTAssertEqual(DeviceGroupingHelper.computerCollapseId(isCloud: false, hostKey: "Mac-1"), "computer:mac-1")
+    }
 }

@@ -233,7 +233,7 @@ struct DrawerStickyOverlayView<Tier1Content: View, Tier2Content: View>: View {
     let validSections: Set<DrawerStickySectionKind>
     let eligibleProjectIds: Set<String>
     let hairlineHeight: CGFloat
-    @ViewBuilder let tier1Content: (DrawerStickySectionKind) -> Tier1Content
+    @ViewBuilder let tier1Content: (DrawerStickySectionKind, String?) -> Tier1Content
     @ViewBuilder let tier2Content: (String, DrawerStickySectionKind) -> Tier2Content
 
     var body: some View {
@@ -268,7 +268,7 @@ struct DrawerStickyOverlayView<Tier1Content: View, Tier2Content: View>: View {
                 }
 
                 VStack(spacing: 0) {
-                    tier1Content(activeSection)
+                    tier1Content(activeSection, snap.activeComputerTitle)
                     if !showTier2 {
                         Rectangle()
                             .fill(AntigravityTheme.subtleDivider)

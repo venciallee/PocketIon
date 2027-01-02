@@ -1,5 +1,6 @@
 package dev.antigravity.android
 
+import dev.antigravity.android.ui.home.DrawerStickyComputerRange
 import dev.antigravity.android.ui.home.DrawerStickyIndexMap
 import dev.antigravity.android.ui.home.DrawerStickyProjectRange
 import dev.antigravity.android.ui.home.DrawerStickySectionKind
@@ -167,5 +168,76 @@ class DrawerStickyHeaderResolverTest {
         assertEquals(DrawerStickySectionKind.RECENTS, insideRecents.activeSection)
         assertEquals(0, insideRecents.tier1OffsetYPx)
         assertNull(insideRecents.activeProject)
+    }
+
+    @Test
+    fun stickyTitleShowsActiveComputerNameWhileProjectStaysInTier2() {
+        val computerMap = DrawerStickyIndexMap(
+            sections = listOf(
+                DrawerStickySectionRange(DrawerStickySectionKind.PROJECTS, headerIndex = 0, endIndexInclusive = 12),
+            ),
+            projects = listOf(
+                DrawerStickyProjectRange(
+                    projectId = "ledger-svc",
+                    section = DrawerStickySectionKind.PROJECTS,
+                    isPinnedGroup = false,
+                    nestedUnderRuntime = true,
+                    headerIndex = 2,
+                    endIndexInclusive = 6,
+                ),
+                DrawerStickyProjectRange(
+                    projectId = "docs-site",
+                    section = DrawerStickySectionKind.PROJECTS,
+                    isPinnedGroup = false,
+                    nestedUnderRuntime = true,
+                    headerIndex = 9,
+                    endIndexInclusive = 12,
+                ),
+            ),
+            computers = listOf(
+                DrawerStickyComputerRange(
+                    computerId = "computer:mac",
+                    title = "MacBook Pro",
+                    headerIndex = 1,
+                    endIndexInclusive = 6,
+                ),
+                DrawerStickyComputerRange(
+                    computerId = "computer:cloud",
+                    title = "Cloud",
+                    headerIndex = 8,
+                    endIndexInclusive = 12,
+                ),
+            ),
+        )
+
+        val insideMac = resolveDrawerStickyState(
+            indexMap = computerMap,
+            firstVisibleIndex = 4,
+            firstVisibleScrollOffset = 0,
+            visibleItems = listOf(
+                DrawerVisibleItemMetric(index = 4, offset = 0, size = 100),
+                DrawerVisibleItemMetric(index = 6, offset = 200, size = 100),
+            ),
+            cachedSectionHeaderHeightsPx = mapOf(DrawerStickySectionKind.PROJECTS to 80),
+            cachedProjectHeaderHeightsPx = mapOf("ledger-svc" to 96, "docs-site" to 96),
+        )
+        assertEquals(DrawerStickySectionKind.PROJECTS, insideMac.activeSection)
+        assertEquals("MacBook Pro", insideMac.activeComputerTitle)
+        assertEquals("ledger-svc", insideMac.activeProject?.projectId)
+
+        val insideCloud = resolveDrawerStickyState(
+            indexMap = computerMap,
+            firstVisibleIndex = 10,
+            firstVisibleScrollOffset = 0,
+            visibleItems = listOf(
+                DrawerVisibleItemMetric(index = 10, offset = 0, size = 100),
+                DrawerVisibleItemMetric(index = 12, offset = 200, size = 100),
+            ),
+            cachedSectionHeaderHeightsPx = mapOf(DrawerStickySectionKind.PROJECTS to 80),
+            cachedProjectHeaderHeightsPx = mapOf("ledger-svc" to 96, "docs-site" to 96),
+        )
+        assertEquals(DrawerStickySectionKind.PROJECTS, insideCloud.activeSection)
+        assertEquals("Cloud", insideCloud.activeComputerTitle)
+        assertEquals("docs-site", insideCloud.activeProject?.projectId)
     }
 }

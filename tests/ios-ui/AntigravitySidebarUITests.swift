@@ -97,7 +97,7 @@ final class AntigravitySidebarUITests: XCTestCase {
         XCTAssertTrue(failed.waitForExistence(timeout: 4))
         XCTAssertTrue(failed.label.contains("Failed"), failed.label)
 
-        app.buttons["btn-toggle-project-ledger-svc"].tap()
+        app.buttons["project-header-ledger-svc"].tap()
         XCTAssertTrue(failed.waitForNonExistence(timeout: 4))
         let title = app.buttons["project-header-ledger-svc"].label
         for signal in ["1 failed", "1 running", "1 unread"] { XCTAssertTrue(title.contains(signal), title) }
@@ -221,21 +221,21 @@ final class AntigravitySidebarUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 15))
         open.tap()
 
-        let arrow = app.buttons["btn-toggle-project-sample_app_ai"]
+        let projectHeader = app.buttons["project-header-sample_app_ai"]
         let first = app.buttons["drawer-conv-cid-extra-unread-1"]
-        XCTAssertTrue(arrow.waitForExistence(timeout: 15))
+        XCTAssertTrue(projectHeader.waitForExistence(timeout: 15))
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         let last = app.buttons["drawer-conv-cid-extra-unread-44"]
 
-        arrow.tap()
+        projectHeader.tap()
         XCTAssertTrue(first.waitForNonExistence(timeout: 4))
-        arrow.tap()
+        projectHeader.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 4))
         for _ in 0..<12 where !(last.exists && last.isHittable) { app.swipeUp() }
         XCTAssertTrue(last.isHittable, "The rows that did not move are there")
 
         // The title sticks now: what is on the screen goes at once.
-        app.buttons["sticky-btn-toggle-project-sample_app_ai"].tap()
+        app.buttons["sticky-project-header-sample_app_ai"].tap()
         XCTAssertTrue(last.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["project-collapsed-count-sample_app_ai"].waitForExistence(timeout: 4))
     }

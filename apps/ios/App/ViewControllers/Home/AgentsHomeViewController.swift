@@ -2319,27 +2319,27 @@ public struct AgentsSidebarDrawerPanelView: View {
         case projectsSectionHeader(groupBy: DisplayGroupBy)
         case runtimeSectionHeader(
             sectionKey: String,
+            collapseId: String,
             title: String,
             isCloud: Bool,
             scope: AgentsHostFilterScope,
             accessibilityId: String,
-            topPadding: CGFloat,
+            projectCount: Int,
+            statusCounts: SidebarTaskStatusCounts,
+            isCollapsed: Bool,
             hostStatus: HostStatusShown
         )
         case projectHeader(
             group: DrawerProjectGroup,
             nestedUnderRuntime: Bool,
             isPinnedGroup: Bool,
-            isLastInRuntimeSection: Bool,
             isCollapsed: Bool,
             isProjectPinned: Bool
         )
         case projectConversation(
             row: DrawerConversationRow,
             projectId: String,
-            nestedUnderRuntime: Bool,
-            isPinnedGroup: Bool,
-            isLastInRuntimeSection: Bool
+            isPinnedGroup: Bool
         )
         case flatConversation(DrawerConversationRow)
         case recentsHeader(groupId: String, displayName: String, count: Int, statusCounts: SidebarTaskStatusCounts, isCollapsed: Bool)
@@ -2385,7 +2385,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         var conversationId: String? {
             switch self {
             case .pinnedConversation(let row),
-                 .projectConversation(let row, _, _, _, _),
+                 .projectConversation(let row, _, _),
                  .flatConversation(let row),
                  .recentsConversation(let row):
                 return row.id
@@ -2404,7 +2404,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
 
         var stickyProjectId: String? {
-            if case .projectHeader(let group, _, _, _, _, _) = self {
+            if case .projectHeader(let group, _, _, _, _) = self {
                 return group.id
             }
             return nil
@@ -2422,11 +2422,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 return "pinned-more"
             case .projectsSectionHeader:
                 return "section-projects"
-            case .runtimeSectionHeader(let sectionKey, _, _, _, _, _, _):
+            case .runtimeSectionHeader(let sectionKey, _, _, _, _, _, _, _, _, _):
                 return "runtime-header-\(sectionKey)"
-            case .projectHeader(let group, _, let isPinnedGroup, _, _, _):
+            case .projectHeader(let group, _, let isPinnedGroup, _, _):
                 return (isPinnedGroup ? "pinned-proj-header-" : "proj-header-") + group.id
-            case .projectConversation(let row, let projectId, _, let isPinnedGroup, _):
+            case .projectConversation(let row, let projectId, let isPinnedGroup):
                 return (isPinnedGroup ? "pinned-proj-conv-" : "proj-conv-") + "\(projectId)-\(row.id)"
             case .flatConversation(let row):
                 return "flat-conv-\(row.id)"
@@ -2468,12 +2468,12 @@ public struct AgentsSidebarDrawerPanelView: View {
         var entries: [DrawerFlatEntry] = []
         var sectionRanges: [DrawerStickySectionRange] = []
         var projectRanges: [DrawerStickyProjectRange] = []
+        var computerRanges: [DrawerStickyComputerRange] = []
 
         func appendProjectGroup(
             _ group: DrawerProjectGroup,
             nestedUnderRuntime: Bool,
-            isPinnedGroup: Bool,
-            isLastProjectInRuntimeSection: Bool
+            isPinnedGroup: Bool
         ) {
             let isCollapsed = searchQuery.isEmpty
                 && store.isProjectCollapsed(group.id)
@@ -2485,20 +2485,17 @@ public struct AgentsSidebarDrawerPanelView: View {
                     group: group,
                     nestedUnderRuntime: nestedUnderRuntime,
                     isPinnedGroup: isPinnedGroup,
-                    isLastInRuntimeSection: isLastProjectInRuntimeSection && !hasVisibleRows,
                     isCollapsed: isCollapsed,
                     isProjectPinned: isProjectPinned
                 )
             )
             guard hasVisibleRows else { return }
-            for (rowIndex, row) in rowsInList(group.conversations, of: group.id).enumerated() {
+            for row in rowsInList(group.conversations, of: group.id) {
                 entries.append(
                     .projectConversation(
                         row: row,
                         projectId: group.id,
-                        nestedUnderRuntime: nestedUnderRuntime,
-                        isPinnedGroup: isPinnedGroup,
-                        isLastInRuntimeSection: isLastProjectInRuntimeSection && rowIndex == group.conversations.count - 1
+                        isPinnedGroup: isPinnedGroup
                     )
                 )
             }
@@ -2543,8 +2540,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     appendProjectGroup(
                         group,
                         nestedUnderRuntime: false,
-                        isPinnedGroup: true,
-                        isLastProjectInRuntimeSection: false
+                        isPinnedGroup: true
                     )
                 }
             }
@@ -2567,8 +2563,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         entries.append(.projectsSectionHeader(groupBy: groupBy))
 
         // Project Groups & Conversations honoring DisplayOptions.groupBy:
-        // - `.project` (default): flat project list with leading Local/Cloud icon, no Device section headers
-        // - `.host`: grouped by concrete paired device (`MacBook Pro`, `Mac mini`, `Cloud`) with vertical guide line & nested indentation
+        // - `.project` (default): flat project list with folder icon (and inline line cloud for Cloud projects)
+        // - `.host`: two-column collapsible computer rows in computer-list order, then Cloud
         // - `.none`: flat sorted conversation list without project or device grouping
         switch groupBy {
         case .project:
@@ -2576,18 +2572,14 @@ public struct AgentsSidebarDrawerPanelView: View {
                 appendProjectGroup(
                     group,
                     nestedUnderRuntime: false,
-                    isPinnedGroup: false,
-                    isLastProjectInRuntimeSection: false
+                    isPinnedGroup: false
                 )
             }
         case .host:
             let localGroups = unpinnedProjects.filter { !$0.isCloud }
             let cloudGroups = unpinnedProjects.filter { $0.isCloud }
 
-            // Partition local projects into per-device sections preserving first-appearance order.
-            // One Mac can list both instance-tagged projects and legacy untagged (host name only)
-            // projects. Fold an untagged project into the tagged device with the same host name so
-            // the drawer never shows that Mac twice (same rule as the store's single-host unification).
+            // Fold untagged local projects into the tagged device with the same host name.
             var instanceKeyByHostName: [String: String] = [:]
             for group in localGroups {
                 let instanceKey = DeviceGroupingHelper.localHostKey(
@@ -2628,8 +2620,59 @@ public struct AgentsSidebarDrawerPanelView: View {
                 deviceBuckets[key, default: []].append(group)
             }
 
-            let isSingleLocalDevice = deviceOrder.count <= 1
-            for (sectionIndex, hostKey) in deviceOrder.enumerated() {
+            // Computers first, in the order of the computer list, then Cloud.
+            let hostOrderById: [String: Int] = Dictionary(
+                store.pairedLocalHosts.enumerated().map { idx, host in
+                    (DeviceGroupingHelper.localHostKey(originInstanceUuid: host.instanceId, hostName: host.hostname), idx)
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let hostOrderByName: [String: Int] = Dictionary(
+                store.pairedLocalHosts.enumerated().map { idx, host in
+                    (host.hostname.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), idx)
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let hostOrderByDeviceKey: [String: Int] = Dictionary(
+                uniqueKeysWithValues: deviceOrder.compactMap { key -> (String, Int)? in
+                    if let direct = hostOrderById[key] { return (key, direct) }
+                    if let rep = deviceBuckets[key]?.first {
+                        let name = store.resolvedHostName(
+                            forInstanceUuid: rep.originInstanceUuid,
+                            fallback: rep.hostName
+                        ).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if let idx = hostOrderByName[name] { return (key, idx) }
+                    }
+                    return nil
+                }
+            )
+            let orderedDeviceKeys = deviceOrder.enumerated().sorted { lhs, rhs in
+                let lOrder = hostOrderByDeviceKey[lhs.element]
+                let rOrder = hostOrderByDeviceKey[rhs.element]
+                if lOrder != rOrder {
+                    switch (lOrder, rOrder) {
+                    case let (l?, r?): return l < r
+                    case (_?, nil): return true
+                    case (nil, _?): return false
+                    case (nil, nil): break
+                    }
+                }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
+
+            struct ComputerSectionSpec {
+                let sectionKey: String
+                let collapseId: String
+                let title: String
+                let isCloud: Bool
+                let scope: AgentsHostFilterScope
+                let accessibilityId: String
+                let groups: [DrawerProjectGroup]
+            }
+
+            var computerSections: [ComputerSectionSpec] = []
+            let isSingleLocalDevice = orderedDeviceKeys.count <= 1
+            for hostKey in orderedDeviceKeys {
                 guard let groupsInDevice = deviceBuckets[hostKey], !groupsInDevice.isEmpty else { continue }
                 let representative = groupsInDevice[0]
                 let resolvedHostName = store.resolvedHostName(
@@ -2642,49 +2685,75 @@ public struct AgentsSidebarDrawerPanelView: View {
                     language: lang
                 )
                 let hostScope = AgentsHostFilterScope.localHost(id: representative.originInstanceUuid ?? "", name: resolvedHostName)
+                let sanitized = DeviceGroupingHelper.sanitizeTagSegment(hostKey)
+                let sectionKey = isSingleLocalDevice ? "local" : "host-\(sanitized)"
                 let accessibilityId = isSingleLocalDevice
                     ? "sidebar-projects-section-local"
-                    : "sidebar-projects-section-host-\(DeviceGroupingHelper.sanitizeTagSegment(hostKey))"
-                entries.append(
-                    .runtimeSectionHeader(
-                        sectionKey: isSingleLocalDevice ? "local" : "host-\(DeviceGroupingHelper.sanitizeTagSegment(hostKey))",
+                    : "sidebar-projects-section-host-\(sanitized)"
+                computerSections.append(
+                    ComputerSectionSpec(
+                        sectionKey: sectionKey,
+                        collapseId: DeviceGroupingHelper.computerCollapseId(isCloud: false, hostKey: hostKey),
                         title: title,
                         isCloud: false,
                         scope: hostScope,
                         accessibilityId: accessibilityId,
-                        topPadding: sectionIndex == 0 ? 6 : 12,
-                        hostStatus: store.shownHostStatus(for: hostScope)
+                        groups: groupsInDevice
                     )
                 )
-                for (index, group) in groupsInDevice.enumerated() {
-                    appendProjectGroup(
-                        group,
-                        nestedUnderRuntime: true,
-                        isPinnedGroup: false,
-                        isLastProjectInRuntimeSection: index == groupsInDevice.count - 1
-                    )
-                }
             }
-
             if !cloudGroups.isEmpty {
-                entries.append(
-                    .runtimeSectionHeader(
+                computerSections.append(
+                    ComputerSectionSpec(
                         sectionKey: "cloud",
+                        collapseId: DeviceGroupingHelper.computerCollapseId(isCloud: true, hostKey: "cloud"),
                         title: DeviceGroupingHelper.deviceSectionTitle(isCloud: true, hostName: nil, language: lang),
                         isCloud: true,
                         scope: .antigravityCloud,
                         accessibilityId: "sidebar-projects-section-cloud",
-                        topPadding: deviceOrder.isEmpty ? 6 : 12,
-                        hostStatus: store.shownHostStatus(for: .antigravityCloud)
+                        groups: cloudGroups
                     )
                 )
-                for (index, group) in cloudGroups.enumerated() {
-                    appendProjectGroup(
-                        group,
-                        nestedUnderRuntime: true,
-                        isPinnedGroup: false,
-                        isLastProjectInRuntimeSection: index == cloudGroups.count - 1
+            }
+
+            for (sectionIdx, section) in computerSections.enumerated() {
+                let isCollapsed = searchQuery.isEmpty && store.isProjectCollapsed(section.collapseId)
+                let computerStatusCounts = section.groups.reduce(SidebarTaskStatusCounts.empty) { $0 + $1.statusCounts }
+                let computerHeaderIndex = entries.count
+                entries.append(
+                    .runtimeSectionHeader(
+                        sectionKey: section.sectionKey,
+                        collapseId: section.collapseId,
+                        title: section.title,
+                        isCloud: section.isCloud,
+                        scope: section.scope,
+                        accessibilityId: section.accessibilityId,
+                        projectCount: section.groups.count,
+                        statusCounts: computerStatusCounts,
+                        isCollapsed: isCollapsed,
+                        hostStatus: store.shownHostStatus(for: section.scope)
                     )
+                )
+                if !isCollapsed {
+                    for group in section.groups {
+                        appendProjectGroup(
+                            group,
+                            nestedUnderRuntime: true,
+                            isPinnedGroup: false
+                        )
+                    }
+                    computerRanges.append(
+                        DrawerStickyComputerRange(
+                            computerId: section.collapseId,
+                            title: section.title,
+                            headerIndex: computerHeaderIndex,
+                            endIndexInclusive: entries.count - 1
+                        )
+                    )
+                    // An open computer has 12 under it; a folded one nothing.
+                    if sectionIdx < computerSections.count - 1 {
+                        entries.append(.sectionSpacer(id: "spacer-after-computer-\(section.sectionKey)", height: PocketIonSpacing.s12))
+                    }
                 }
             }
         case .none:
@@ -2736,7 +2805,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             stickyIndexMap: DrawerStickyIndexMap(
                 entryIds: entries.map(\.id),
                 sections: sectionRanges,
-                projects: projectRanges
+                projects: projectRanges,
+                computers: computerRanges
             )
         )
     }
@@ -3649,7 +3719,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     validSections: validStickySections,
                     eligibleProjectIds: eligibleStickyProjectIds,
                     hairlineHeight: trailingHairlineWidth,
-                    tier1Content: { section in
+                    tier1Content: { section, activeComputerTitle in
                         switch section {
                         case .pinned:
                             drawerPinnedSectionHeader(
@@ -3664,6 +3734,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         case .projects:
                             drawerProjectsSectionHeader(
                                 groupBy: groupBy,
+                                titleOverride: activeComputerTitle,
                                 isSticky: true
                             )
                         case .recents:
@@ -3689,15 +3760,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                                 isSticky: true,
                                 attachSwiftUIContextMenu: true
                             )
-                            .overlay(alignment: .leading) {
-                                if isNested {
-                                    Rectangle()
-                                        .fill(AntigravityTheme.cardBorder)
-                                        .frame(width: 1)
-                                        .padding(.leading, Self.runtimeGuideLeading)
-                                        .allowsHitTesting(false)
-                                }
-                            }
                         }
                     }
                 )
@@ -3792,7 +3854,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     validSections: validStickySections,
                     eligibleProjectIds: eligibleStickyProjectIds,
                     hairlineHeight: trailingHairlineWidth,
-                    tier1Content: { section in
+                    tier1Content: { section, activeComputerTitle in
                         switch section {
                         case .pinned:
                             drawerPinnedSectionHeader(
@@ -3807,6 +3869,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         case .projects:
                             drawerProjectsSectionHeader(
                                 groupBy: groupBy,
+                                titleOverride: activeComputerTitle,
                                 isSticky: true
                             )
                         case .recents:
@@ -3832,15 +3895,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                                 isSticky: true,
                                 attachSwiftUIContextMenu: true
                             )
-                            .overlay(alignment: .leading) {
-                                if isNested {
-                                    Rectangle()
-                                        .fill(AntigravityTheme.cardBorder)
-                                        .frame(width: 1)
-                                        .padding(.leading, Self.runtimeGuideLeading)
-                                        .allowsHitTesting(false)
-                                }
-                            }
                         }
                     }
                 )
@@ -4177,12 +4231,21 @@ public struct AgentsSidebarDrawerPanelView: View {
 
     private func drawerProjectsSectionHeader(
         groupBy: DisplayGroupBy,
+        titleOverride: String? = nil,
         isSticky: Bool
     ) -> some View {
-        HStack(spacing: 0) {
-            Text(groupBy == .none ? lang.t("Conversations", "对话") : lang.t("Projects", "项目"))
+        let resolvedTitle: String = {
+            if let override = titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+                return override
+            }
+            return groupBy == .none ? lang.t("Conversations", "对话") : lang.t("Projects", "项目")
+        }()
+        return HStack(spacing: 0) {
+            Text(resolvedTitle)
                 .pocketIonFont(.eyebrow)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-projects" : "sidebar-section-projects")
 
             Spacer()
@@ -4329,37 +4392,115 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     private func drawerRuntimeSectionHeader(
+        sectionKey: String,
+        collapseId: String,
         title: String,
         isCloud: Bool,
         scope: AgentsHostFilterScope,
         accessibilityId: String,
-        topPadding: CGFloat
+        projectCount: Int,
+        statusCounts: SidebarTaskStatusCounts,
+        isCollapsed: Bool,
+        hostStatus: HostStatusShown
     ) -> some View {
-        let shown = store.shownHostStatus(for: scope)
-        let iconTint = shown.hostStatusSlot().swatchColor
-        return HStack(spacing: PocketIonSpacing.s6) {
-            Image(systemName: isCloud ? "cloud.fill" : "laptopcomputer")
-                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                .foregroundStyle(iconTint)
-                .frame(width: 16)
-            Text(title)
-                .pocketIonFont(.caption1Bold)
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if let word = shown.hostStatusWord(lang) {
-                Text(word)
-                    .pocketIonFont(.caption2Bold)
-                    .foregroundStyle(iconTint)
-                    .fixedSize()
+        let statusWord = hostStatus.hostStatusWord(lang)
+        let isOnline = statusWord == nil && hostStatus.state != .trying
+        let isTrying = hostStatus.state == .trying
+        let statusSlot = hostStatus.hostStatusSlot()
+        let nameColor = isOnline ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
+        let voice = DeviceGroupingHelper.computerRowVoice(
+            title: title,
+            projectCount: projectCount,
+            isCollapsed: isCollapsed,
+            statusCounts: statusCounts,
+            hostStatusWord: statusWord,
+            language: lang
+        )
+
+        @ViewBuilder
+        var statusAndSignals: some View {
+            HStack(spacing: PocketIonSpec.Distance.inline) {
+                if isCollapsed && statusCounts.hasAny {
+                    SidebarSignalsView(
+                        counts: statusCounts,
+                        language: lang,
+                        idPrefix: "sidebar-computer-collapsed",
+                        idSuffix: sectionKey
+                    )
+                }
+                if !isOnline, let statusWord {
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        if isTrying {
+                            PocketIonRingSpinner(isAnimated: !store.isVerificationMode, size: PocketIonSpec.Ring.inline)
+                        } else {
+                            Circle()
+                                .fill(statusSlot.swatchColor)
+                                .frame(width: PocketIonSpec.Row.dot, height: PocketIonSpec.Row.dot)
+                        }
+                        Text(statusWord)
+                            .pocketIonFont(.footnote)
+                            .foregroundStyle(isTrying ? AntigravityTheme.inkSecondary : statusSlot.textColor)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
             }
-            Spacer(minLength: PocketIonSpacing.s4)
         }
-        .accessibilityElement(children: .combine)
+
+        return Button {
+            disclose(opens: isCollapsed) {
+                store.toggleProjectCollapsedPersisted(collapseId)
+            }
+        } label: {
+            HStack(spacing: PocketIonSpec.Distance.iconGap) {
+                Group {
+                    if isCloud {
+                        AntigravityIconBadge(systemName: "cloud.fill", slot: .neutral)
+                    } else {
+                        AntigravityIconBadge(glyph: .laptop, slot: .neutral)
+                    }
+                }
+                .opacity(isOnline ? 1 : 0.6)
+
+                VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
+                    HStack(spacing: PocketIonSpacing.s4) {
+                        Text(title)
+                            .pocketIonFont(.calloutSemibold)
+                            .foregroundStyle(nameColor)
+                            .lineLimit(nameLineLimit)
+                            .multilineTextAlignment(.leading)
+                            .truncationMode(.tail)
+                        if isCollapsed {
+                            Text("· \(projectCount)")
+                                .pocketIonFont(.callout)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .fixedSize()
+                                .accessibilityIdentifier("computer-collapsed-count-\(sectionKey)")
+                        }
+                        if !isLargeText {
+                            Spacer(minLength: PocketIonSpec.Distance.inline)
+                            statusAndSignals
+                        }
+                    }
+                    if isLargeText && ((isCollapsed && statusCounts.hasAny) || (!isOnline && statusWord != nil)) {
+                        statusAndSignals
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                SidebarDisclosureChevron(isCollapsed: isCollapsed)
+                    .frame(width: 24, height: 36, alignment: .trailing)
+            }
+            .padding(.horizontal, PocketIonSpec.Distance.edge)
+            .padding(.vertical, isLargeText ? PocketIonSpacing.s6 : 0)
+            .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Row.one, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(voice)
+        .accessibilityValue(isCollapsed ? lang.t("Collapsed", "已收起") : lang.t("Expanded", "已展开"))
         .accessibilityIdentifier(accessibilityId)
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .padding(.top, topPadding)
-        .padding(.bottom, PocketIonSpacing.s2)
     }
 
     @ViewBuilder
@@ -4481,15 +4622,30 @@ public struct AgentsSidebarDrawerPanelView: View {
                     )
             }
 
-        case .runtimeSectionHeader(_, let title, let isCloud, let scope, let accessibilityId, let topPadding, _):
+        case .runtimeSectionHeader(
+            let sectionKey,
+            let collapseId,
+            let title,
+            let isCloud,
+            let scope,
+            let accessibilityId,
+            let projectCount,
+            let statusCounts,
+            let isCollapsed,
+            let hostStatus
+        ):
             let header = drawerRuntimeSectionHeader(
+                sectionKey: sectionKey,
+                collapseId: collapseId,
                 title: title,
                 isCloud: isCloud,
                 scope: scope,
                 accessibilityId: accessibilityId,
-                topPadding: topPadding
+                projectCount: projectCount,
+                statusCounts: statusCounts,
+                isCollapsed: isCollapsed,
+                hostStatus: hostStatus
             )
-            .padding(.top, PocketIonSpacing.s2)
             if useUIKitContextMenu {
                 header
             } else {
@@ -4504,7 +4660,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     )
             }
 
-        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, let isLastInRuntimeSection, _, _):
+        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, _, _):
             let header = drawerProjectGroupHeaderRow(
                 group,
                 nestedUnderRuntime: nestedUnderRuntime,
@@ -4512,11 +4668,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isSticky: false,
                 attachSwiftUIContextMenu: !useUIKitContextMenu
             )
-            .overlay(alignment: .leading) {
-                if nestedUnderRuntime {
-                    drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
-                }
-            }
             if useUIKitContextMenu {
                 header
             } else {
@@ -4532,17 +4683,12 @@ public struct AgentsSidebarDrawerPanelView: View {
                     )
             }
 
-        case .projectConversation(let row, _, let nestedUnderRuntime, _, let isLastInRuntimeSection):
+        case .projectConversation(let row, _, _):
             let item = drawerConversationItem(
                 row,
                 nameStart: PocketIonSpec.NameStart.project,
                 attachSwiftUIContextMenu: !useUIKitContextMenu
             )
-            .overlay(alignment: .leading) {
-                if nestedUnderRuntime {
-                    drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
-                }
-            }
             if useUIKitContextMenu {
                 item
             } else {
@@ -4616,19 +4762,6 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
-    /// Center coordinate of the 1pt runtime tree guide line aligned beneath the runtime section icon.
-    private static let runtimeGuideLeading: CGFloat = 29.5
-
-    /// Per-row segment of the `.host` grouping tree guide, so the flat list needs no runtime container view.
-    private func drawerRuntimeGuideLine(isLastInRuntimeSection: Bool) -> some View {
-        Rectangle()
-            .fill(AntigravityTheme.cardBorder)
-            .frame(width: 1)
-            .padding(.leading, Self.runtimeGuideLeading)
-            .padding(.bottom, isLastInRuntimeSection ? PocketIonSpacing.s12 : 0)
-            .allowsHitTesting(false)
-    }
-
     private func foldedProjectCount(_ group: DrawerProjectGroup, isSticky: Bool) -> some View {
         let count = group.conversations.count
         // On a line of its own it needs no dot before it.
@@ -4658,17 +4791,24 @@ public struct AgentsSidebarDrawerPanelView: View {
     ) -> some View {
         let isCollapsed = searchQuery.isEmpty && store.isProjectCollapsed(group.id)
         let isFolded = isCollapsed && !group.conversations.isEmpty
+        let showsConversations = !isCollapsed && !group.conversations.isEmpty
         let isProjectPinned = isPinnedGroup || store.isProjectPinned(group.id)
-        let leadingIconName: String = {
-            if nestedUnderRuntime {
-                return "folder"
-            }
-            return group.isCloud ? "cloud" : "folder"
-        }()
+        let showInlineCloud = !nestedUnderRuntime && group.isCloud
         let showSublineHost = !nestedUnderRuntime && !group.isCloud && group.showHostDisambiguation
         let cleanHostSubline = showSublineHost
             ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
             : ""
+        let projectVoice = DeviceGroupingHelper.projectRowVoice(
+            title: group.displayName,
+            conversationCount: group.conversations.count,
+            isCollapsed: isFolded,
+            statusCounts: group.statusCounts,
+            isCloudInline: showInlineCloud,
+            language: lang
+        )
+        let projectStateValue: String = group.conversations.isEmpty
+            ? ""
+            : (isCollapsed ? lang.t("Collapsed", "已收起") : lang.t("Expanded", "已展开"))
         let headerButton = Button {
             if !group.conversations.isEmpty {
                 discloseProject(group.id, rows: group.conversations.count, opens: isCollapsed, isSticky: isSticky)
@@ -4679,20 +4819,35 @@ public struct AgentsSidebarDrawerPanelView: View {
                 store.selectProject(group.id)
             }
         } label: {
-            HStack(spacing: nestedUnderRuntime ? PocketIonSpacing.s8 : PocketIonSpacing.s12) {
-                Image(systemName: leadingIconName)
-                    .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: nestedUnderRuntime ? 20 : PocketIonMetrics.IconBadge.width)
+            HStack(spacing: PocketIonSpec.Distance.iconGap) {
+                ZStack {
+                    PocketIonGlyphView(.folder, side: 20)
+                        .opacity(showsConversations ? 0 : 1)
+                    PocketIonGlyphView(.folderOpen, side: 20)
+                        .opacity(showsConversations ? 1 : 0)
+                }
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(width: PocketIonMetrics.IconBadge.width)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: showsConversations)
+
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: PocketIonSpacing.s4) {
-                            Text(group.displayName)
-                                .pocketIonFont(.calloutSemibold)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(nameLineLimit)
-                                .multilineTextAlignment(.leading)
-                                .truncationMode(.tail)
+                            HStack(spacing: PocketIonSpacing.s6) {
+                                Text(group.displayName)
+                                    .pocketIonFont(.calloutSemibold)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                    .lineLimit(nameLineLimit)
+                                    .multilineTextAlignment(.leading)
+                                    .truncationMode(.tail)
+                                if showInlineCloud {
+                                    Image(systemName: "cloud")
+                                        .font(.system(size: 15, weight: .regular))
+                                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                                        .accessibilityHidden(true)
+                                        .accessibilityIdentifier(isSticky ? "sticky-project-cloud-mark-\(group.id)" : "project-cloud-mark-\(group.id)")
+                                }
+                            }
                             if isFolded && !isLargeText {
                                 foldedProjectCount(group, isSticky: isSticky)
                             }
@@ -4725,7 +4880,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(group.isCloud ? "cloud" : "local")
+        .accessibilityLabel(projectVoice)
+        .accessibilityValue(projectStateValue)
         .accessibilityIdentifier(isSticky ? "sticky-project-header-\(group.id)" : "project-header-\(group.id)")
 
         return HStack(spacing: 0) {
@@ -4798,19 +4954,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 headerButton
             }
 
-            if !group.conversations.isEmpty {
-                Button {
-                    discloseProject(group.id, rows: group.conversations.count, opens: isCollapsed, isSticky: isSticky)
-                } label: {
-                    SidebarDisclosureChevron(isCollapsed: isCollapsed)
-                        .frame(width: 32, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isCollapsed ? lang.t("Expand \(group.displayName)", "展开 \(group.displayName)") : lang.t("Collapse \(group.displayName)", "收起 \(group.displayName)"))
-                .accessibilityIdentifier(isSticky ? "sticky-btn-toggle-project-\(group.id)" : "btn-toggle-project-\(group.id)")
-            }
-
             Button {
                 if let onOpenConversation {
                     onOpenConversation("new-\(group.id)")
@@ -4826,9 +4969,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier(isSticky ? "sticky-btn-add-conv-\(group.id)" : "btn-add-conv-\(group.id)")
         }
-        // Both ways the project's name starts at `PocketIonSpec.NameStart.project`.
-        .padding(.leading, nestedUnderRuntime ? 34 : PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s16)
+        // Two columns everywhere: icon centered round 33, name starts at `PocketIonSpec.NameStart.project` (62).
+        .padding(.horizontal, PocketIonSpec.Distance.edge)
     }
 
     private func drawerPrimaryNavRow<Trailing: View>(
@@ -5027,7 +5169,7 @@ public struct AgentsSidebarDrawerPanelView: View {
     private func makeDrawerContextMenuConfiguration(for entry: DrawerFlatEntry) -> UIContextMenuConfiguration? {
         switch entry {
         case .pinnedConversation(let row),
-             .projectConversation(let row, _, _, _, _),
+             .projectConversation(let row, _, _),
              .flatConversation(let row),
              .recentsConversation(let row):
             return UIContextMenuConfiguration(
@@ -5082,7 +5224,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
             )
 
-        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, _, _, _):
+        case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, _, _):
             let isProjectPinned = isPinnedGroup || store.isProjectPinned(group.id)
             let showSublineHost = !nestedUnderRuntime && !group.isCloud && group.showHostDisambiguation
             let cleanHostSubline = showSublineHost
@@ -5491,10 +5633,7 @@ extension AgentsSidebarDrawerPanelView {
         private let terminalIconView = UIImageView()
         private let ringSpinnerView = CoreAnimationRotatingArcView.RotatingArcLayerView()
 
-        private let runtimeGuideView = UIView()
-
         private var contentLeadingConstraint: NSLayoutConstraint!
-        private var runtimeGuideBottomConstraint: NSLayoutConstraint!
         private var currentRow: DrawerConversationRow?
         private var currentLanguage: AppLanguage = .english
         private var currentIsLargeText: Bool = false
@@ -5581,12 +5720,6 @@ extension AgentsSidebarDrawerPanelView {
             ringSpinnerView.isHidden = true
             trailingContainer.addSubview(ringSpinnerView)
 
-            runtimeGuideView.translatesAutoresizingMaskIntoConstraints = false
-            runtimeGuideView.backgroundColor = UIColor(AntigravityTheme.cardBorder)
-            runtimeGuideView.isUserInteractionEnabled = false
-            runtimeGuideView.isHidden = true
-            contentView.addSubview(runtimeGuideView)
-
             let minHeightConstraint = pillView.heightAnchor.constraint(
                 greaterThanOrEqualToConstant: PocketIonSpec.Row.conversation
             )
@@ -5595,10 +5728,6 @@ extension AgentsSidebarDrawerPanelView {
             contentLeadingConstraint = rowStack.leadingAnchor.constraint(
                 equalTo: pillView.leadingAnchor,
                 constant: PocketIonSpec.NameStart.section - PocketIonSpacing.s8
-            )
-            runtimeGuideBottomConstraint = runtimeGuideView.bottomAnchor.constraint(
-                equalTo: contentView.bottomAnchor,
-                constant: 0
             )
 
             let ringSize = PocketIonSpec.Ring.inline
@@ -5645,14 +5774,6 @@ extension AgentsSidebarDrawerPanelView {
                 ringSpinnerView.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
                 ringSpinnerView.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
                 ringSpinnerView.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
-
-                runtimeGuideView.leadingAnchor.constraint(
-                    equalTo: contentView.leadingAnchor,
-                    constant: AgentsSidebarDrawerPanelView.runtimeGuideLeading
-                ),
-                runtimeGuideView.widthAnchor.constraint(equalToConstant: 1),
-                runtimeGuideView.topAnchor.constraint(equalTo: contentView.topAnchor),
-                runtimeGuideBottomConstraint
             ])
 
             isAccessibilityElement = true
@@ -5679,7 +5800,6 @@ extension AgentsSidebarDrawerPanelView {
             terminalIconView.isHidden = true
             trailingTimeLabel.isHidden = true
             largeTimeLabel.isHidden = true
-            runtimeGuideView.isHidden = true
             pillView.alpha = 1.0
             currentRow = nil
         }
@@ -5687,8 +5807,6 @@ extension AgentsSidebarDrawerPanelView {
         func configure(
             row: DrawerConversationRow,
             nameStart: CGFloat,
-            nestedUnderRuntime: Bool,
-            isLastInRuntimeSection: Bool,
             lang: AppLanguage,
             style: DrawerConversationCellStyle,
             reduceMotion: Bool,
@@ -5715,12 +5833,6 @@ extension AgentsSidebarDrawerPanelView {
             let targetLeading = nameStart - PocketIonSpacing.s8
             if abs(contentLeadingConstraint.constant - targetLeading) > 0.25 {
                 contentLeadingConstraint.constant = targetLeading
-            }
-
-            runtimeGuideView.isHidden = !nestedUnderRuntime
-            let guideBottom = isLastInRuntimeSection ? -PocketIonSpacing.s12 : 0
-            if abs(runtimeGuideBottomConstraint.constant - guideBottom) > 0.25 {
-                runtimeGuideBottomConstraint.constant = guideBottom
             }
 
             // Hide all trailing indicators before enabling the single active branch.
@@ -5960,27 +6072,19 @@ extension AgentsSidebarDrawerPanelView {
                 guard let self, let entry = self.entriesById[itemId] else { return }
                 let row: DrawerConversationRow
                 let nameStart: CGFloat
-                let nestedUnderRuntime: Bool
-                let isLastInRuntimeSection: Bool
                 switch entry {
-                case .projectConversation(let r, _, let nested, _, let isLast):
+                case .projectConversation(let r, _, _):
                     row = r
                     nameStart = PocketIonSpec.NameStart.project
-                    nestedUnderRuntime = nested
-                    isLastInRuntimeSection = isLast
                 case .pinnedConversation(let r), .flatConversation(let r), .recentsConversation(let r):
                     row = r
                     nameStart = PocketIonSpec.NameStart.section
-                    nestedUnderRuntime = false
-                    isLastInRuntimeSection = false
                 default:
                     return
                 }
                 cell.configure(
                     row: row,
                     nameStart: nameStart,
-                    nestedUnderRuntime: nestedUnderRuntime,
-                    isLastInRuntimeSection: isLastInRuntimeSection,
                     lang: self.currentLang,
                     style: self.currentConversationCellStyle,
                     reduceMotion: self.currentReduceMotion,
