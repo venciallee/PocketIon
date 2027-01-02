@@ -122,6 +122,10 @@ jobs:
             verification/verify_android_dex_limits.py \
             verification/verify_ui_standard.py \
             verification/verify_advisory_hygiene.py \
+            verification/verify_relay_sync_guards.py \
+            verification/relay_sync_guards_lexer.py \
+            verification/relay_sync_guards_rules.py \
+            verification/relay_sync_guards_selftest.py \
             verification/verify_doc_hygiene.py \
             verification/verify-compat-matrix.py \
             verification/e2e_impact_planner.py \
@@ -146,6 +150,8 @@ jobs:
           python3 verification/verify_ui_standard.py
           python3 verification/verify_advisory_hygiene.py --self-test
           python3 verification/verify_advisory_hygiene.py --strict
+          python3 verification/verify_relay_sync_guards.py --self-test
+          python3 verification/verify_relay_sync_guards.py
           python3 scripts/prepare-cr-context.py --validate-config --self-test
           python3 verification/e2e_impact_planner.py --self-test
           python3 verification/adaptive_batch_gatekeeper.py --self-test
