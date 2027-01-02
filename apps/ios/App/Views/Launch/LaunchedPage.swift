@@ -133,10 +133,11 @@ struct LaunchedBadge: View {
 
     let size: CGFloat
     let cornerRadius: CGFloat
+    var isTurnEnabled: Bool = true
 
     var body: some View {
         // One whole round: where it begins and ends it looks the same, so it can stop at any time.
-        let flight = launch?.flight
+        let flight = isTurnEnabled ? launch?.flight : nil
         let isTurning = flight != nil
         AntigravityBrandVectorBadge(
             size: size,

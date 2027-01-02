@@ -116,8 +116,6 @@ public enum PocketIonSpec {
     public enum Tile {
         /// The mark on its tile: Home, one list or none
         public static let home: CGFloat = 52
-        /// Home, beside the counts. Gone with them
-        public static let homeSmall: CGFloat = 40
         /// The top of the sidebar
         public static let sidebar: CGFloat = 30
         /// Welcome

@@ -70,7 +70,6 @@
     "ring": {"inline": ["In a line of text", 14, 14], "row": ["In a button, in a row, at the end of a list", 16, 16], "alone": ["Alone on a page or in a box", 22, 22]},
     "tile": {
       "home": ["The mark on its tile: Home, one list or none", 52, 52],
-      "homeSmall": ["Home, beside the counts. Gone with them", 40, 40],
       "sidebar": ["The top of the sidebar", 30, 30],
       "welcome": ["Welcome", 88, 88],
       "about": ["About", 72, 72]

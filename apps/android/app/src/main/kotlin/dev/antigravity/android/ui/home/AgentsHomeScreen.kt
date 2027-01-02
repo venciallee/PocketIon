@@ -1842,7 +1842,6 @@ fun AgentsHomeScreen(
                                                 "I’m PocketIon, your Personal Dev Agent.",
                                                 "我是 PocketIon，你的个人助理。",
                                             ),
-                                            counts = homeCountsLine(approvalCount, unreadCount, runningCount, lang),
                                         )
                                     } else {
                                         null
@@ -3144,13 +3143,6 @@ private data class HomeListSection(
     /** The number of its first row among the marks of the launch: 0 is the computer's, then all rows from the top. */
     val launchOrder: Int = 1,
 )
-
-/** "2 need you · 6 unread · 9 running" */
-private fun homeCountsLine(waiting: Int, unread: Int, running: Int, lang: AppLanguage): String = buildList {
-    if (waiting > 0) add(UeWords.needYou(waiting, lang))
-    if (unread > 0) add(UeWords.unread(unread, lang))
-    if (running > 0) add(UeWords.running(running, lang))
-}.joinToString(" · ")
 
 /** The sheet that lists more shows a row again that is also on the page behind it. */
 private fun homeRowKey(summary: CascadeSummary, inSheet: Boolean): String =

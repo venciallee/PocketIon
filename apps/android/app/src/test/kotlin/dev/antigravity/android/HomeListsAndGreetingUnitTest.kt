@@ -4,6 +4,7 @@ import dev.antigravity.android.ui.home.HomeApprovalMark
 import dev.antigravity.android.ui.home.HomeApprovals
 import dev.antigravity.android.ui.home.HomeApproveState
 import dev.antigravity.android.ui.home.HomeGreetingPath
+import dev.antigravity.android.ui.home.HomeGreetingTiming
 import dev.antigravity.android.ui.home.HomeListTiming
 import dev.antigravity.android.ui.home.HomeReadWave
 import dev.antigravity.android.ui.home.homeDotScale
@@ -204,61 +205,45 @@ class HomeListsAndGreetingUnitTest {
     // ---------------------------------------------------------------- the greeting
 
     /** As HomeCanvas builds it, in dp. [way]: how far down the large greeting stands. */
-    private fun path(way: Float, hello: Float = 20f, counts: Float = 28f, headline: Float = 80f, air: Float = 60f): HomeGreetingPath {
-        val text = hello + counts
-        val small = maxOf(40f, text)
-        val smallTop = 8f
+    private fun path(way: Float, hello: Float = 24f, headline: Float = 80f, air: Float = 16f): HomeGreetingPath {
+        val smallTop = 16f
         val largeTop = smallTop + way
+        val largeHelloTop = largeTop + 52f + 20f
+        val titleBottom = largeHelloTop + hello + 8f + headline
         return HomeGreetingPath(
-            edge = 16f,
-            largeIcon = 52f,
-            smallIcon = 40f,
-            largeIconTop = largeTop,
-            smallIconTop = smallTop + (small - 40f) / 2,
-            smallTextLeft = 70f,
-            largeHelloTop = largeTop + 72f,
-            smallHelloTop = smallTop + (small - text) / 2,
-            textHeight = text,
-            largeListsTop = largeTop + 72f + hello + 8f + headline + air,
-            smallListsTop = smallTop + small + 10f,
-            listsGap = 10f,
+            largeHelloTop = largeHelloTop,
+            smallHelloTop = smallTop,
+            largeListsTop = titleBottom + air,
+            smallListsTop = smallTop + hello + 10f,
         )
     }
 
     private val steps = (0..400).map { it / 400f }
 
     @Test
-    fun theGreetingStartsAndEndsWhereTheBoardsHaveIt() {
+    fun theGreetingMovesInAStraightLineAtZeroHalfAndOne() {
         val path = path(way = 138f)
-        assertEquals(1f, path.iconScale(0f), 0f)
-        assertEquals(40f / 52f, path.iconScale(1f), 0.0001f)
-        assertEquals(16f, path.helloLeft(0f), 0f)
-        assertEquals(70f, path.helloLeft(1f), 0f)
         assertEquals(path.largeHelloTop, path.helloTop(0f), 0f)
+        assertEquals((path.largeHelloTop + path.smallHelloTop) / 2f, path.helloTop(0.5f), 0.001f)
         assertEquals(path.smallHelloTop, path.helloTop(1f), 0.001f)
         assertEquals(path.largeListsTop, path.listsTop(0f), 0f)
+        assertEquals((path.largeListsTop + path.smallListsTop) / 2f, path.listsTop(0.5f), 0.001f)
         assertEquals(path.smallListsTop, path.listsTop(1f), 0f)
-        // Halfway the icon is halfway, the text is still close to where it was.
-        assertEquals((path.largeIconTop + path.smallIconTop) / 2, path.iconTop(0.5f), 0.001f)
-        assertTrue(path.helloTop(0.5f) > path.largeHelloTop - (path.largeHelloTop - path.smallHelloTop) * 0.07f)
+        assertEquals(0.9f, HomeGreetingPath.logoScale(0f), 0.0001f)
+        assertEquals(0.95f, HomeGreetingPath.logoScale(0.5f), 0.0001f)
+        assertEquals(1f, HomeGreetingPath.logoScale(1f), 0.0001f)
     }
 
     @Test
-    fun iconTextAndListsNeverTouchOnTheWay() {
+    fun textAndListsNeverTouchOnTheWayEvenWithLargeText() {
         for (way in listOf(0f, 8f, 20f, 40f, 138f, 300f)) {
-            for (scale in listOf(1f, 1.3f, 2f)) {
-                val hello = 20f * scale
-                val counts = 28f * scale
-                val path = path(way, hello, counts, headline = 80f * scale, air = 16f)
+            for (scale in listOf(1f, 1.5f, 2.5f)) {
+                val hello = 24f * scale
+                val path = path(way, hello = hello, headline = 80f * scale, air = 16f)
                 steps.forEach { p ->
-                    val iconBottom = path.iconTop(p) + 52f * path.iconScale(p)
-                    val iconRight = 16f + 52f * path.iconScale(p)
-                    val isBelow = path.helloTop(p) >= iconBottom - 0.5f
-                    val isBeside = path.helloLeft(p) >= iconRight - 0.5f
-                    assertTrue("text runs into the icon: way $way, scale $scale, p $p", isBelow || isBeside)
                     assertTrue(
                         "lists run over the text: way $way, scale $scale, p $p",
-                        path.listsTop(p) >= path.helloTop(p) + hello + counts - 0.5f,
+                        path.listsTop(p) >= path.helloTop(p) + hello + 10f - 0.01f,
                     )
                 }
             }
@@ -266,23 +251,22 @@ class HomeListsAndGreetingUnitTest {
     }
 
     @Test
-    fun theWayHasNoJumps() {
-        for (way in listOf(8f, 138f, 300f)) {
-            val path = path(way)
-            steps.zipWithNext { a, b ->
-                assertTrue(path.helloTop(b) <= path.helloTop(a) + 0.001f)
-                assertTrue(path.iconTop(b) <= path.iconTop(a) + 0.001f)
-                assertTrue("way $way, p $b", path.listsTop(a) - path.listsTop(b) < 9f)
-            }
-        }
-    }
+    fun greetingDelaysApplyOnlyFromRestAndSkipOnMidFlightReversal() {
+        // From rest in large -> small: fade immediately (100 ms), move waits 60 ms.
+        assertEquals(60L, HomeGreetingTiming.moveDelayMs(toSmall = true, progress = 0f, largeAlpha = 1f))
+        assertEquals(0L, HomeGreetingTiming.fadeDelayMs(toSmall = true, progress = 0f, largeAlpha = 1f))
+        assertEquals(100, HomeGreetingTiming.fadeDurationMs(toSmall = true, largeAlpha = 1f))
 
-    @Test
-    fun theBigLineGoesFirstAndTheCountsComeLast() {
-        assertEquals(1f, HomeGreetingPath.headlineAlpha(0f), 0f)
-        assertEquals(0f, HomeGreetingPath.headlineAlpha(0.3f), 0.0001f)
-        assertEquals(0f, HomeGreetingPath.countsAlpha(0.72f), 0.0001f)
-        assertEquals(1f, HomeGreetingPath.countsAlpha(1f), 0f)
+        // From rest in small -> large: move immediately, fade waits 200 ms then runs 200 ms.
+        assertEquals(0L, HomeGreetingTiming.moveDelayMs(toSmall = false, progress = 1f, largeAlpha = 0f))
+        assertEquals(200L, HomeGreetingTiming.fadeDelayMs(toSmall = false, progress = 1f, largeAlpha = 0f))
+        assertEquals(200, HomeGreetingTiming.fadeDurationMs(toSmall = false, largeAlpha = 0f))
+
+        // Turning around mid-flight skips rest delays and scales remaining fade time proportionally.
+        assertEquals(0L, HomeGreetingTiming.moveDelayMs(toSmall = true, progress = 0.5f, largeAlpha = 0f))
+        assertEquals(0L, HomeGreetingTiming.fadeDelayMs(toSmall = false, progress = 0f, largeAlpha = 0.6f))
+        assertEquals(80, HomeGreetingTiming.fadeDurationMs(toSmall = false, largeAlpha = 0.6f))
+        assertEquals(40, HomeGreetingTiming.fadeDurationMs(toSmall = true, largeAlpha = 0.4f))
     }
 
     @Test

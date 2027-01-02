@@ -34,11 +34,11 @@ extension AntigravityInteractiveUITests {
 
     func testHomeDrawsTheMarkInItsColours() throws {
         for appearance in ["dark", "light"] {
-            let app = launchScene(["--ui-verify", "UE01_AGENTS_HOME"], appearance: appearance)
+            let app = launchScene(["--ui-showcase", "UE21_HOME"], appearance: appearance)
             let hello = app.staticTexts[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
             XCTAssertTrue(hello.waitForExistence(timeout: 15), "Home must greet")
-            // Several lists, so the small one: 40 wide, 12 to the left of the greeting, both start at the same height.
-            let tile = CGRect(x: hello.frame.minX - 12 - 40, y: hello.frame.minY, width: 40, height: 40)
+            // Large Home (no lists): 52 wide, centred 14 above the greeting.
+            let tile = CGRect(x: app.frame.midX - 26, y: hello.frame.minY - 14 - 52, width: 52, height: 52)
             try assertMark(in: app, on: tile, isDark: appearance == "dark", what: "Home, \(appearance)")
             app.terminate()
         }

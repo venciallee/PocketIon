@@ -10878,8 +10878,10 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // Compact greeting shows all three active sections & busy 3-list row budget is 2 · 2 · 1.
-            composeRule.onNodeWithText("2 need you · 6 unread · 9 running").assertIsDisplayed()
+            // Compact greeting is one quiet "Welcome back" line (no summary counts line); busy 3-list row budget is 2 · 2 · 1.
+            composeRule.onNodeWithTag("home-greeting").assertIsDisplayed()
+            composeRule.onNodeWithText("2 need you · 6 unread · 9 running").assertDoesNotExist()
+            assertEquals(0, composeRule.onAllNodesWithTag("home-greeting-subtitle").fetchSemanticsNodes().size)
             composeRule.onNodeWithTag("home-unread-count").assertIsDisplayed()
             composeRule.onNodeWithTag("home-unread-item-demo-unread-6").assertIsDisplayed()
             composeRule.onNodeWithTag("home-unread-item-demo-unread-5").assertIsDisplayed()

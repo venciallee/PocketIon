@@ -72,7 +72,6 @@ class HomeListsAndGreetingUiTest {
     private val greeting = HomeGreetingText(
         hello = "Welcome back, Alex",
         headline = "I’m PocketIon, your Personal Dev Agent.",
-        counts = "2 need you · 6 unread · 9 running",
     )
 
     private fun top(tag: String): Dp = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().top
@@ -240,13 +239,14 @@ class HomeListsAndGreetingUiTest {
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
-        // The first picture is already small: 16 + 40 + 14.
-        assertNear(70.dp, left("home-greeting"))
-        assertNear(8.dp, top("home-greeting"))
-        assertTile(40.dp)
+        // The first picture is already small: one line at 16 from edge, lists 10 under it, no counts subtitle.
+        val underBar = TopBarPolicy.contentTop().dp
+        assertNear(16.dp, left("home-greeting"))
+        assertNear(underBar, top("home-greeting"))
+        val helloBottom = composeRule.onNodeWithTag("home-greeting").getUnclippedBoundsInRoot().bottom
         val small = top("lists")
-        assertTrue("$small", small < 80.dp)
-        composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.counts)
+        assertNear(helloBottom + 10.dp, small)
+        composeRule.onAllNodesWithTag("home-greeting-subtitle").assertCountEquals(0)
 
         change { isSmall = false }
         composeRule.mainClock.advanceTimeByFrame()
@@ -256,7 +256,7 @@ class HomeListsAndGreetingUiTest {
         val onTheWay = top("lists")
         assertTrue("$onTheWay", onTheWay > small + 20.dp && onTheWay < 400.dp)
 
-        // It changes its mind: it goes back from where it is.
+        // It changes its mind mid-flight: it turns around from where it is without waiting for moveAfter.
         change { isSmall = true }
         composeRule.mainClock.advanceTimeByFrame()
         assertNear(onTheWay, top("lists"), tolerance = 60.dp)
@@ -270,7 +270,53 @@ class HomeListsAndGreetingUiTest {
         assertNear((640 - 24 - 200).dp, top("lists"))
         composeRule.onNodeWithTag("home-greeting-subtitle").assertTextEquals(greeting.headline)
         assertTile(52.dp)
-        assertTrue("one composition per change, none per frame", listCompositions <= composedAtStart + 2)
+
+        // Getting small: at 60 ms the lists haven't started moving yet and stay clear of the headline;
+        // at 100 ms and 160 ms the headline has faded out (alpha 0) while the lists travel up.
+        val largeLists = top("lists")
+        val headlineBottom = composeRule.onNodeWithTag("home-greeting-subtitle").getUnclippedBoundsInRoot().bottom
+        change { isSmall = true }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(60)
+        assertTrue("at 60 ms lists stay below headline", top("lists") >= headlineBottom)
+        composeRule.mainClock.advanceTimeBy(40) // 100 ms
+        assertTrue("at 100 ms lists are on the way up", top("lists") <= largeLists)
+        composeRule.mainClock.advanceTimeBy(60) // 160 ms
+        assertTrue("at 160 ms lists continue up", top("lists") < largeLists - 10.dp)
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertNear(small, top("lists"))
+        assertTrue("one composition per change, none per frame", listCompositions <= composedAtStart + 4)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun smallGreetingWrapsWithLargeTextAndListsFollowItsHeight() {
+        val longHello = HomeGreetingText(
+            hello = "Welcome back, Alexander the Great Developer",
+            headline = greeting.headline,
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                AntigravityTheme(darkTheme = true) {
+                    HomeCanvas(
+                        isSmall = true,
+                        greeting = longHello,
+                        motion = HomeMotion.NONE,
+                        settleKey = "mac",
+                        modifier = Modifier.width(320.dp),
+                        banners = {},
+                        lists = { Box(Modifier.fillMaxWidth().height(80.dp).testTag("lists")) },
+                    )
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag("home-greeting")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue("hello should wrap at 2x font scale, got ${layout.lineCount}", layout.lineCount > 1)
+        val helloBottom = composeRule.onNodeWithTag("home-greeting").getUnclippedBoundsInRoot().bottom
+        assertNear(helloBottom + 10.dp, top("lists"))
     }
 
     @Test
@@ -310,11 +356,14 @@ class HomeListsAndGreetingUiTest {
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
+        val largeHelloTop = top("home-greeting")
         assertNear(16.dp, left("home-greeting"))
         change { host = 1 }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeByFrame()
-        assertNear(70.dp, left("home-greeting"))
+        assertNear(16.dp, left("home-greeting"))
+        assertNear(TopBarPolicy.contentTop().dp, top("home-greeting"))
+        assertTrue("small greeting jumped to top without travelling", top("home-greeting") < largeHelloTop - 40.dp)
     }
 
     @Test
