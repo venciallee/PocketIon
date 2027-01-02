@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.MadeUpWebError
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -25,11 +26,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,13 +43,53 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowWebView
 
 /** A web view whose loads are always whole when they end, as those of a page that has loaded are. */
 @Implements(WebView::class)
 class LoadedShadowWebView : ShadowWebView() {
+    var onResumeCalls: Int = 0
+        private set
+    var onPauseCalls: Int = 0
+        private set
+    var resumeTimersCalls: Int = 0
+        private set
+    var pauseTimersCalls: Int = 0
+        private set
+    var visualStateCallbackCalls: Int = 0
+        private set
+
     @Implementation
     fun getProgress(): Int = 100
+
+    @Implementation
+    override fun onResume() {
+        onResumeCalls += 1
+        super.onResume()
+    }
+
+    @Implementation
+    override fun onPause() {
+        onPauseCalls += 1
+        super.onPause()
+    }
+
+    @Implementation
+    fun resumeTimers() {
+        resumeTimersCalls += 1
+    }
+
+    @Implementation
+    fun pauseTimers() {
+        pauseTimersCalls += 1
+    }
+
+    @Implementation
+    fun postVisualStateCallback(requestId: Long, callback: WebView.VisualStateCallback) {
+        visualStateCallbackCalls += 1
+        callback.onComplete(requestId)
+    }
 }
 
 /**
@@ -356,6 +400,130 @@ class SignInPageE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cloud-relay-signin-screen").assertIsDisplayed()
         assertEquals(0, cancelled)
+    }
+
+    @Test
+    fun theWebViewHasMatchParentLayoutAndDisablesForceDark() {
+        open()
+        composeRule.runOnIdle {
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, web.layoutParams.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, web.layoutParams.height)
+            assertEquals(View.LAYER_TYPE_NONE, web.layerType)
+            assertFalse(web.isForceDarkAllowed)
+            assertFalse(web.settings.isAlgorithmicDarkeningAllowed)
+        }
+    }
+
+    @Test
+    fun webViewLifecyclePausesAndResumesWithoutPausingGlobalTimers() {
+        open()
+        val loadedShadow = Shadow.extract<LoadedShadowWebView>(web)
+        composeRule.runOnIdle {
+            assertTrue("resumed on attach", loadedShadow.onResumeCalls >= 1)
+            assertTrue("timers resumed on attach", loadedShadow.resumeTimersCalls >= 1)
+            assertEquals("never pauses process-global timers", 0, loadedShadow.pauseTimersCalls)
+        }
+        val resumesBefore = loadedShadow.onResumeCalls
+        val repaintsBefore = loadedShadow.visualStateCallbackCalls
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue("paused on ON_PAUSE", loadedShadow.onPauseCalls >= 1)
+            assertEquals("still never pauses process-global timers", 0, loadedShadow.pauseTimersCalls)
+        }
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue("resumed on ON_RESUME", loadedShadow.onResumeCalls > resumesBefore)
+            assertTrue("repainted on ON_RESUME", loadedShadow.visualStateCallbackCalls > repaintsBefore)
+        }
+    }
+
+    @Test
+    fun coverRevealTriggersVisualRepaintAndWhiteBackgroundAfterPageFinish() {
+        open()
+        val loadedShadow = Shadow.extract<LoadedShadowWebView>(web)
+        starts(RELAY_URL)
+        // Even if onPageCommitVisible is skipped, onPageFinished sets white background and repaints.
+        finishes(RELAY_URL)
+        composeRule.runOnIdle {
+            assertEquals(Color.WHITE, shadowOf(web).backgroundColor)
+            assertTrue("repainted on page finish", loadedShadow.visualStateCallbackCalls >= 1)
+        }
+        val repaintsBeforeReveal = loadedShadow.visualStateCallbackCalls
+        // After 3s stuck timeout on relay page without cookies, cover fades out and triggers repaint.
+        after(3)
+        assertCovered(false)
+        composeRule.runOnIdle {
+            assertTrue(
+                "repainted when cover lifted and finished fading",
+                loadedShadow.visualStateCallbackCalls > repaintsBeforeReveal,
+            )
+        }
+    }
+
+    @Test
+    fun renderProcessCrashSurfacesUnreachableAndRetryRecreatesFreshWebView() {
+        open()
+        val firstWeb = web
+        val firstClient = client
+        starts(GOOGLE_URL)
+        isSeen(GOOGLE_URL)
+        assertCovered(false)
+
+        var handled = false
+        composeRule.runOnIdle {
+            handled = firstClient.onRenderProcessGone(firstWeb, renderProcessGoneDetail(didCrash = true))
+        }
+        assertTrue("onRenderProcessGone must return true so the app never crashes", handled)
+        waitForText("Google can’t be reached")
+        composeRule.onNodeWithTag("signin-error-code").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertNull("dead WebView removed until Retry recreates it", find(composeRule.activity.window.decorView))
+        }
+
+        composeRule.onNodeWithTag("btn-relay-signin-retry").performClick()
+        waitForText("Opening Google")
+        composeRule.runOnIdle {
+            val recreated = web
+            assertNotSame("Retry creates a brand-new WebView instance", firstWeb, recreated)
+            assertEquals(GOOGLE_URL, shadowOf(recreated).lastLoadedUrl)
+        }
+    }
+
+    @Test
+    fun singleRenderProcessReclaimAutoRecreatesOnceThenSecondReclaimShowsRetry() {
+        open()
+        val firstWeb = web
+        val firstClient = client
+        starts(GOOGLE_URL)
+        isSeen(GOOGLE_URL)
+        assertCovered(false)
+
+        var firstHandled = false
+        composeRule.runOnIdle {
+            firstHandled = firstClient.onRenderProcessGone(firstWeb, renderProcessGoneDetail(didCrash = false))
+        }
+        assertTrue(firstHandled)
+        waitForText("Opening Google")
+        val secondWeb = composeRule.runOnIdle { web }
+        val secondClient = composeRule.runOnIdle { client }
+        assertNotSame("first reclaim auto-recreates a fresh WebView", firstWeb, secondWeb)
+        composeRule.runOnIdle { assertEquals(GOOGLE_URL, shadowOf(secondWeb).lastLoadedUrl) }
+
+        var secondHandled = false
+        composeRule.runOnIdle {
+            secondHandled = secondClient.onRenderProcessGone(secondWeb, renderProcessGoneDetail(didCrash = false))
+        }
+        assertTrue(secondHandled)
+        waitForText("Google can’t be reached")
+        composeRule.onNodeWithTag("btn-relay-signin-retry").assertIsDisplayed()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun renderProcessGoneDetail(didCrash: Boolean) = object : RenderProcessGoneDetail() {
+        override fun didCrash(): Boolean = didCrash
+        override fun rendererPriorityAtExit(): Int = WebView.RENDERER_PRIORITY_IMPORTANT
     }
 
     private fun request(url: String, isPage: Boolean) = object : WebResourceRequest {

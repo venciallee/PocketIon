@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -441,6 +442,10 @@ private fun CameraXQrPreviewView(
 
     val previewView = remember(context) {
         PreviewView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
@@ -580,6 +585,8 @@ private fun CameraXQrPreviewView(
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         var boundProvider: ProcessCameraProvider? = null
         var initialFocusRunnable: Runnable? = null
+        var boundPreview: Preview? = null
+        var boundAnalysis: ImageAnalysis? = null
 
         cameraProviderFuture.addListener(
             {
@@ -595,7 +602,7 @@ private fun CameraXQrPreviewView(
                     previewView.doOnLayout {
                         if (isDisposed.get()) return@doOnLayout
                         runCatching {
-                            val camera = bindQrCameraSession(
+                            val session = bindQrCameraSession(
                                 provider = provider,
                                 lifecycleOwner = lifecycleOwner,
                                 previewView = previewView,
@@ -638,9 +645,11 @@ private fun CameraXQrPreviewView(
                                     }
                                 },
                             )
-                            boundCamera = camera
+                            boundCamera = session.camera
+                            boundPreview = session.preview
+                            boundAnalysis = session.analysis
                             configureQrCameraOptics(
-                                camera = camera,
+                                camera = session.camera,
                                 zoomBounds = zoomBounds,
                                 onCapabilitiesChanged = latestOnCapabilitiesChanged,
                             )
@@ -675,8 +684,12 @@ private fun CameraXQrPreviewView(
             zoomAnimationJob = null
             zoomBounds.isAnimating = false
             runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+            runCatching { boundAnalysis?.clearAnalyzer() }
+            runCatching { boundPreview?.surfaceProvider = null }
             runCatching { boundProvider?.unbindAll() }
             boundCamera = null
+            boundPreview = null
+            boundAnalysis = null
             runCatching { scanner.close() }
             executor.shutdown()
         }
@@ -758,6 +771,12 @@ private fun CameraXQrPreviewView(
     }
 }
 
+private data class BoundQrCameraSession(
+    val camera: Camera,
+    val preview: Preview,
+    val analysis: ImageAnalysis,
+)
+
 @OptIn(ExperimentalGetImage::class, ExperimentalCamera2Interop::class)
 private fun bindQrCameraSession(
     provider: ProcessCameraProvider,
@@ -771,7 +790,7 @@ private fun bindQrCameraSession(
     latestAfState: AtomicInteger,
     onQrDetected: (String) -> Boolean,
     onUndecodedCandidates: (List<UndecodedQrCandidate>) -> Unit,
-): Camera {
+): BoundQrCameraSession {
     val previewSelector = ResolutionSelector.Builder()
         .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
         .build()
@@ -875,10 +894,15 @@ private fun bindQrCameraSession(
         .build()
 
     provider.unbindAll()
-    return provider.bindToLifecycle(
+    val camera = provider.bindToLifecycle(
         lifecycleOwner,
         CameraSelector.DEFAULT_BACK_CAMERA,
         useCaseGroup,
+    )
+    return BoundQrCameraSession(
+        camera = camera,
+        preview = preview,
+        analysis = analysis,
     )
 }
 

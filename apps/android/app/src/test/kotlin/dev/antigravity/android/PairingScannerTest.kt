@@ -2,6 +2,9 @@ package dev.antigravity.android
 
 import android.graphics.Canvas
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebView
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -57,6 +61,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -459,6 +464,56 @@ class PairingScannerTest {
         composeRule.onNodeWithContentDescription("Flashlight").assert(hasStateDescription("On")).assertHasClickAction()
         composeRule.onNodeWithContentDescription("Choose from Photos").assertHasClickAction()
         composeRule.onNodeWithTag("btn-qr-paste-link-toggle").assert(hasStateDescription("Collapsed")).assertHasClickAction()
+    }
+
+    @Test
+    fun `a relay link from the scanner opens Cloud Relay sign-in directly and cancels back to pairing`() {
+        CookieManager.getInstance().removeAllCookies(null)
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            enablePostConnectHydration = false,
+        )
+        try {
+            composeRule.setContent {
+                pageView = LocalView.current
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = null,
+                    darkThemeOverride = false,
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-welcome-get-started").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-welcome-scan-qr").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("input-remote-control-link").performTextReplacement(LINK)
+            tapConnect()
+
+            composeRule.waitUntil(WAIT_MS) {
+                composeRule.onAllNodesWithTag("cloud-relay-signin-screen").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("dialog-remote-control-link").assertDoesNotExist()
+            composeRule.onNodeWithTag("cloud-relay-signin-screen").assertIsDisplayed()
+            composeRule.runOnIdle {
+                assertNotNull("Expected sign-in WebView attached in root view", findWebView(pageView.rootView))
+            }
+
+            composeRule.onNodeWithTag("btn-relay-signin-cancel").performClick()
+            composeRule.waitUntil(WAIT_MS) {
+                composeRule.onAllNodesWithTag("cloud-relay-signin-screen").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("welcome-pairing-screen").assertIsDisplayed()
+        } finally {
+            runBlocking { coordinator.close() }
+        }
+    }
+
+    private fun findWebView(view: View): WebView? = when (view) {
+        is WebView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findWebView(view.getChildAt(it)) }
+        else -> null
     }
 
     private companion object {

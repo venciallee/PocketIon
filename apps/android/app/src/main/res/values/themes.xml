@@ -9,13 +9,15 @@
     <!-- values-v31 adds the wordmark: there is no place for it before Android 12. -->
     <style name="Theme.PocketIon.Starting" parent="Base.Theme.PocketIon.Starting" />
 
-    <style name="Theme.Antigravity" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Antigravity" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/launch_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 
-    <style name="Theme.Antigravity.Translucent" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Antigravity.Translucent" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>

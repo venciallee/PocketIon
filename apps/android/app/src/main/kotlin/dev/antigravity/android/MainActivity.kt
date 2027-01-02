@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
@@ -33,6 +35,7 @@ import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
 import dev.antigravity.android.core.platform.SharedIncomingPayload
 import dev.antigravity.android.core.ui.motion.prefersReducedMotion
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
@@ -97,7 +100,7 @@ class MainActivity : FragmentActivity() {
         AntigravityPerfTrace.begin(AntigravityPerfTrace.SECTION_APP_LAUNCH_ACTIVITY)
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        styleSystemBars()
 
         val isShareOpen = savedInstanceState?.getBoolean(KEY_IS_SHARE_OPEN)
         applyLaunchIntent(intent, isShareOpenAgain = isShareOpen)
@@ -221,7 +224,8 @@ class MainActivity : FragmentActivity() {
 
     /** The icons of the bars fit what is under them: the launch picture has the phone's appearance, the page the app's. */
     private fun styleSystemBars() {
-        val isDark = if (launchMotion?.isCovering == true) isPhoneDark() else isAppDark ?: isPhoneDark()
+        val isCovering = launchMotion?.isCovering == true
+        val isDark = if (isCovering) isPhoneDark() else isAppDark ?: isPhoneDark()
         val barStyle = if (isDark) {
             SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         } else {
@@ -231,6 +235,15 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = barStyle,
             navigationBarStyle = barStyle,
         )
+        if (!isCovering) {
+            val canvasColor = AntigravityDesignTokens.extendedColors(darkTheme = isDark).canvasObsidian.toArgb()
+            window?.setBackgroundDrawable(ColorDrawable(canvasColor))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        styleSystemBars()
     }
 
     private fun requestNotificationPermissionIfNeeded(forceFromUserToggle: Boolean) {
