@@ -373,6 +373,26 @@ def wordmark(size, color, weight=600):
             f'<svg aria-hidden="true" viewBox="0 0 11 16" width="{size * .505:.2f}" height="{size * .735:.2f}" fill="{color}" style="margin: 0 {size * .04:.2f}px"><rect x=".8" width="9.4" height="2.25" rx=".65"/><rect x="4.15" width="2.7" height="16"/><rect x=".8" y="13.75" width="9.4" height="2.25" rx=".65"/></svg><span>on</span></span>')
 
 
+# Where a pull request is. The shapes everyone knows from git, in our line: two points and the way between them. Each state has
+# its own shape, the colour comes on top of it.
+_PR = '<circle cx="6.500" cy="5.700" r="2.300"/><circle cx="6.500" cy="18.300" r="2.300"/><path d="M6.500 8v8"/>'
+S.update({'pr_open': _PR + '<circle cx="17.500" cy="18.300" r="2.300"/><path d="M17.500 16V9.200a3 3 0 0 0-3-3H12"/><path d="M14.300 3.500 11.600 6.200l2.700 2.700"/>',
+          'pr_draft': _PR + '<circle cx="17.500" cy="18.300" r="2.300"/><path d="M17.500 5.600v.400M17.500 11v.400" stroke-width="2.600"/>',
+          'pr_merged': _PR + '<circle cx="17.500" cy="13.600" r="2.300"/><path d="M6.500 8c.5 3.400 3.300 5.600 8.700 5.600"/>',
+          'pr_closed': _PR + '<circle cx="17.500" cy="18.300" r="2.300"/><path d="M17.500 16v-3.600M15 3.700l5 5M20 3.700l-5 5"/>'})
+PR_TONE = {'open': ('emerald', 'prOpen'), 'merged': ('violet', 'prMerged'), 'closed': ('coral', 'prClosed'), 'draft': ('neutral', 'draft')}
+
+
+def hello(theme, plat='ios', top=None):
+    """Home's small greeting: one line. How many wait, are unread or run is said by each list, beside its name."""
+    return (f'<div style="position: absolute; left: 16px; top: {top or (116 if plat == "ios" else 112)}px; font-size: {15 if plat == "ios" else 16}px; line-height: {20 if plat == "ios" else 24}px; white-space: nowrap; color: {T[theme]["sec"]}">Welcome back, Alex</div>')
+
+
+def home_btn(theme, href=None):
+    """Home's first button opens the sidebar and always shows its icon."""
+    return gbtn(theme, ic('sidebar', 21), 'Open sidebar', href)
+
+
 def app_icon(theme, size=56, radius=None):
     radius = radius or round(size * 0.225)
     if theme == 'dark':

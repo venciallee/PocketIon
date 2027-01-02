@@ -110,7 +110,6 @@ def sections(th, n_need=2, n_unread=2, n_run=2, unread=True):
 
 def ios_home(th, unread=True, n=(2, 2, 1), toast=None):
     t = T[th]
-    counts = f'{len(NEED)} need you · {len(UNREAD)} unread · {len(RUN)} running' if unread else f'{len(NEED)} need you · {len(RUN)} running'
     tst = ''
     if toast:
         tst = (f'<div role="status" style="position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 6; height: 40px; padding: 0 10px 0 14px; border-radius: 20px; '
@@ -119,11 +118,9 @@ def ios_home(th, unread=True, n=(2, 2, 1), toast=None):
                f'<button style="font-size: 14px; font-weight: 600; padding: 0 4px">Undo</button></div>')
     return margins(mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
-    {gbtn(th, ic('sidebar', 21), 'Open sidebar')}{gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}{gbtn(th, ic('search', 20), 'Search conversations')}</div>
-  <div style="position: absolute; left: 20px; right: 20px; top: 116px; display: flex; align-items: center; gap: 12px">
-    {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {t['sec']}">Welcome back, Alex</span>
-    <span style="font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap">{counts}</span></span></div>
-  <div style="position: absolute; left: 16px; right: 16px; top: 168px; display: flex; flex-direction: column; gap: 8px">{sections(th, *n, unread=unread)}</div>
+    {home_btn(th)}{gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}{gbtn(th, ic('search', 20), 'Search conversations')}</div>
+  {hello(th)}
+  <div style="position: absolute; left: 16px; right: 16px; top: 146px; display: flex; flex-direction: column; gap: 8px">{sections(th, *n, unread=unread)}</div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">
     {gpill(th, ic('folder', 15, t['sec']) + 'ledger-svc' + ic('chev_d', 13, t['sec'], 2.4), 'Project', h=32, pad='0 10px', fs=13)}
     {gpill(th, ic('branch', 15, t['sec']) + 'main' + ic('chev_d', 13, t['sec'], 2.4), 'Branch', h=32, pad='0 10px', fs=13)}</div>
@@ -200,9 +197,8 @@ def _and_home():
     <span style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic('menu', 24, sw=2)}</span>
     <span style="height: 32px; padding: 0 12px 0 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500">{dot(tone(th, 'emerald'), 8)}MacBook Pro{ic('chev_d', 16, AT['sec'], 2.2)}</span>
     <span style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center">{ic('search', 22)}</span></div>
-  <div style="position: absolute; left: 24px; right: 24px; top: 108px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}
-    <span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {AT['sec']}">Welcome back, Alex</span><span style="font-size: 22px; font-weight: 500; white-space: nowrap">{len(NEED)} need you · {len(UNREAD)} unread · {len(RUN)} running</span></span></div>
-  <div style="position: absolute; left: 12px; right: 12px; top: 160px; display: flex; flex-direction: column; gap: 2px">
+  {hello(th, 'and')}
+  <div style="position: absolute; left: 12px; right: 12px; top: 146px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, f'Needs you · {len(NEED)}', list_action(th, 'approve', len(NEED), len(NEED), plat='and'), 'and')}{need}
     {list_head(th, f'Unread · {len(UNREAD)}', list_action(th, 'read', plat='and'), 'and')}{unread}
     {list_head(th, f'Running · {len(RUN)}', plat='and')}{run}</div>
@@ -267,7 +263,7 @@ td_ = lambda s, b=False: f'<td style="padding: 8px 12px; font-size: 13px; line-h
 table = (f'<table style="border-collapse: collapse; width: 100%"><tr>{"".join(th_(c) for c in cols)}</tr>'
          + ''.join('<tr>' + td_(r[0], True) + ''.join(td_(x) for x in r[1:]) + '</tr>' for r in rows_t) + '</table>')
 
-rules = [('Order', 'Needs you → Unread → Running: first what waits for you, then what finished and you haven’t looked at, then what needs nothing yet. Empty lists are hidden, as today. The short greeting shows when two or more lists are there, as today, and counts those (“2 need you · 6 unread · 9 running”).'),
+rules = [('Order', 'Needs you → Unread → Running: first what waits for you, then what finished and you haven’t looked at, then what needs nothing yet. Empty lists are hidden, as today. With two or more lists the greeting is one short line. How many there are stands beside each list’s name and nowhere else.'),
          ('What is unread', 'What the sidebar already calls unreadDone: isUnread and neither waiting nor running (SidebarTaskStatusHelper.classifyConversation). Emerald dot when the turn finished, coral when it ended in an error — the sidebar’s own colours. A failed send stays where it is today.'),
          ('Rows fit above the composer', 'Each list shows up to 3 rows, as today. If the three don’t fit between the greeting and the project chips, Running gives up rows first, then Unread, down to 1 row each; Needs you never does. What’s left out is behind that list’s “N more … ›” row. Still too tall (small phone, large text): Home scrolls, as today. 390 × 844 with all three busy: 2 · 2 · 1; Android 412 × 915 the same.'),
          ('Moves', 'A running turn that finishes while you’re elsewhere slides from Running into Unread (250 ms); one that asks slides into Needs you. Opening an unread conversation marks it read: when you come back its row is gone.'),

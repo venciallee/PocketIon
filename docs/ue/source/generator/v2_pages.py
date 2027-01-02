@@ -102,7 +102,14 @@ def signals(th, plat='ios', **n):
     return f'<span style="display: flex; align-items: center; gap: 10px; margin-right: 10px">{"".join(marks[k](n[k]) for k in marks if n.get(k))}</span>'
 
 
-def drawer(th, old=False, pinned='shut'):
+S.setdefault('folder_open', '<path d="M3 17.5v-10A1.5 1.5 0 0 1 4.5 6H9l2 2h6.5A1.5 1.5 0 0 1 19 9.5V11"/><path d="M3.3 18.200 5.700 12.100A1.700 1.700 0 0 1 7.300 11h12.300a1.300 1.300 0 0 1 1.220 1.740l-1.840 5.150A1.700 1.700 0 0 1 17.400 19H4.500a1.500 1.500 0 0 1-1.500-1.500"/>')
+# (kind, name, state, open, [(project, open, count, signals, its conversations)])
+COMPUTERS = [('laptop', 'MacBook Pro', '', True, [('ledger-svc', True, 8, {}, [('Rate limiter for transfers', 'run', ''), ('Fix the flaky settlement test', 'new', ''), ('Upgrade to Go 1.25', '', '1h')]), ('mobile-app', False, 6, {'run': 1}, [])]),
+             ('laptop', 'Mac mini', ('coral', 'Offline'), False, [('home-lab', False, 3, {}, [])]),
+             ('cloud', 'Cloud', '', True, [('docs-site', True, 2, {}, [('Search for the handbook', '', '3h'), ('Broken links', '', 'Yesterday')])])]
+
+
+def drawer(th, old=False, pinned='shut', computers=None, part=None):
     """pinned: shut, open (five and “9 more”) or few (three and a pinned project). A name starts where the words it belongs to start:
     16 under a section title, 62 under a project. The number stays when the section is open."""
     t = T[th]
@@ -125,16 +132,29 @@ def drawer(th, old=False, pinned='shut'):
                 f'<span style="flex: 1; min-width: 0; font-size: 15px; font-weight: {600 if state == "new" else 400}; color: {t["ink"] if state == "new" else t["body"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{name}</span>{mk}</div>')
 
     pill = f'<span style="height: 18px; padding: 0 7px; border-radius: 9px; background: {t["well"]}; font-size: 12px; font-weight: 400; display: inline-flex; align-items: center; margin-left: 6px">14</span>' if old else ' · 14'
-    folder = (f'<span style="width: {22 if old else BOX}px; display: flex; justify-content: center; flex: none; color: {t["sec"]}">{ic("folder", 20)}</span>')
-    proj = (f'<div style="display: flex; align-items: center; height: 44px; padding: 0 {14 if old else X}px 0 {18 if old else X}px; box-sizing: border-box">{folder}'
-            f'<span style="flex: 1; margin-left: {11 if old else 12}px; font-size: 15px; font-weight: 600">ledger-svc</span>{glyph("chev_d", 15, 32, 2.2, 0)}{glyph("plus", 18, 36, 1.9, 3)}</div>')
+    folder = lambda o=True: (f'<span style="width: {22 if old else BOX}px; display: flex; justify-content: center; flex: none; color: {t["sec"]}">{ic("folder_open" if o and not old else "folder", 20)}</span>')
+    proj = (f'<div style="display: flex; align-items: center; height: 44px; padding: 0 {14 if old else X}px 0 {18 if old else X}px; box-sizing: border-box">{folder()}'
+            f'<span style="flex: 1; margin-left: {11 if old else 12}px; font-size: 15px; font-weight: 600">ledger-svc</span>{glyph("chev_d", 15, 32, 2.2, 0) if old else ""}{glyph("plus", 18, 36, 1.9, 3)}</div>')
     more = lambda k, sig: (f'<div style="display: flex; align-items: center; height: 44px; padding: 0 {X}px; box-sizing: border-box"><span style="flex: 1; font-size: 15px; color: {t["sec"]}">{k} more</span>{sig}{glyph("chev_d", 15, 16, 2.2, 0)}</div>')
-    pj = lambda name, right: (f'<div style="display: flex; align-items: center; height: 44px; padding: 0 {X}px; box-sizing: border-box">{folder}<span style="flex: 1; margin-left: 12px; font-size: 15px; font-weight: 600">{name}</span>{right}</div>')
+    pj = lambda name, right, o=False: (f'<div style="display: flex; align-items: center; height: 44px; padding: 0 {X}px; box-sizing: border-box">{folder(o)}<span style="flex: 1; min-width: 0; margin: 0 8px 0 12px; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{name}</span>{right}</div>')
+    many_ = lambda n: f'<span style="font-weight: 400; color: {t["sec"]}"> · {n}</span>'
+    plus = glyph('plus', 18, 36, 1.9, 3)
+
+    def computer(kind, name, state, o, projects, first=False, sig=None):
+        """A row like the ones above: its badge, its name. What is under it loses the badge, then the icon; nothing is indented.
+        state: (colour of its mark, word) when something isn't as usual, '' when it is online."""
+        quiet = f'color: {t["sec"]}' if state else ''
+        word = f'<span style="display: flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 13px; color: {t["sec"]}">{arc(th, 13) if state[0] == "ring" else dot(tone(th, state[0]), 7)}{state[1]}</span>' if state else ''
+        b = badge(th, 'neutral', kind)
+        row_ = (f'<div style="display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 {X}px; box-sizing: border-box"><span style="display: flex; flex: none; {"opacity: .55" if state else ""}">{b}</span>'
+                f'<span style="flex: 1; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; {quiet}">{name}{"" if o else many_(len(projects))}</span>{word}{signals(th, **sig) if sig and not o else ""}{glyph("chev_d" if o else "chev_r", 15, 16, 2.2, 0 if o else 5)}</div>')
+        under = ''.join(pj(p + ('' if op else many_(n)), signals(th, **sg) + plus if sg and not op else plus, op) + ''.join(conv(*c) for c in cs) for p, op, n, sg, cs in projects) if o else ''
+        return f'<div style="height: {0 if first else 12}px"></div>{row_}{under}'
     if pinned == 'open':
         rest = 14 - SHOWN
         pins = title('Pinned · 14', glyph('chev_d', 15, 32, 2.2, 0)) + ''.join(conv(*c, X) for c in PINNED[:SHOWN]) + more(rest, signals(th, new=2)) + '<div style="height: 20px"></div>'
     elif pinned == 'few':
-        pins = title('Pinned · 4', glyph('chev_d', 15, 32, 2.2, 0)) + ''.join(conv(*c, X) for c in PINNED[:3]) + pj('mobile-app<span style="font-weight: 400; color: ' + t['sec'] + '"> · 6</span>', signals(th, run=1) + glyph('chev_r', 15, 32, 2.2, 5) + glyph('plus', 18, 36, 1.9, 3)) + '<div style="height: 20px"></div>'
+        pins = title('Pinned · 4', glyph('chev_d', 15, 32, 2.2, 0)) + ''.join(conv(*c, X) for c in PINNED[:3]) + pj('mobile-app<span style="font-weight: 400; color: ' + t['sec'] + '"> · 6</span>', signals(th, run=1) + plus) + '<div style="height: 20px"></div>'
     else:
         pins = title('Pinned' + pill, ('' if old else signals(th, ask=1, run=1, new=2)) + glyph('chev_r', 15, 32 if old else 16, 2.2, 5), r=18) + f'<div style="height: {22 if old else 20}px"></div>'
     head = (f'<div style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 {18 if old else X}px 0 {X}px; box-sizing: border-box">{app_icon(th, 30, 8)}'
@@ -143,6 +163,7 @@ def drawer(th, old=False, pinned='shut'):
     foot = (f'<div style="position: absolute; left: 0; right: 0; bottom: 0; height: {84}px; background: {t["drawer"]}; border-top: 1px solid {t["hair"]}; box-sizing: border-box; padding: 0 {X}px; display: flex; align-items: center; gap: 12px; padding-bottom: 32px">{badge(th, "neutral", "gear")}'
             f'<span style="flex: 1; font-size: 16px; font-weight: {500 if old else 600}">Settings</span>{host(th)}</div>')
     fade = '' if old else f'<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 84px; height: 28px; background: linear-gradient(180deg, {rgba(t["drawer"], 0)}, {t["drawer"]})"></div>'
+    if part: return part(title, pj, conv, computer, plus, glyph, many_)
     return f'''
   <div aria-hidden="true" style="position: absolute; inset: 0; background: {t['canvas']}"></div>
   <div aria-hidden="true" style="position: absolute; left: 332px; top: 68px; width: 44px; height: 44px; border-radius: 22px; background: {t['card']}; opacity: .8"></div>
@@ -153,7 +174,7 @@ def drawer(th, old=False, pinned='shut'):
     {head}<div style="height: 6px"></div>{nav('neutral', 'plus', 'New conversation')}{nav('violet', 'clock', 'Automations', '2')}{nav('cyan', 'puzzle', 'Plugins')}
     <div style="height: 1px; background: {t['hair']}; margin: 6px 16px 8px"></div>
     {pins}
-    {title('Projects', glyph('sort', 18, 34, 1.9, 0) + glyph('folder_plus', 19, 36, 1.9, 2))}{proj}{''.join(conv(*c) for c in CONVS[:n])}{fade}{foot}
+    {title('Projects', glyph('sort', 18, 34, 1.9, 0) + glyph('folder_plus', 19, 36, 1.9, 2))}{''.join(computer(*c[:5], first=not i or not computers[i - 1][3], sig=c[5] if len(c) > 5 else None) for i, c in enumerate(computers)) if computers else proj + ''.join(conv(*c) for c in CONVS[:n])}{fade}{foot}
   </nav>'''
 
 
@@ -343,8 +364,8 @@ def behind(th):
     t = T[th]
     cards = ''.join(f'<div style="position: absolute; left: 16px; right: 16px; top: {y}px; height: 62px; border-radius: 22px; background: {t["card"]}; border: 1px solid {t["hair"]}; box-sizing: border-box"></div>' for y in (230, 330))
     return (f'<div aria-hidden="true" style="position: absolute; inset: 0">{mist(th)}<div style="position: absolute; left: 16px; right: 16px; top: 68px; height: 44px; display: flex; align-items: center; justify-content: space-between">'
-            f'{gbtn(th, ic("sidebar", 21), "Open sidebar")}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro" + ic("chev_d", 14, t["sec"], 2.4), "Host", h=44, pad="0 16px", fs=15, extra="gap: 8px;")}{gbtn(th, ic("search", 20), "Search")}</div>'
-            f'<div style="position: absolute; left: 16px; top: 128px; display: flex; align-items: center; gap: 12px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 13px; color: {t["sec"]}">Welcome back, Alex</span><span style="font-size: 17px; font-weight: 600">2 unread · 1 running</span></span></div>{cards}'
+            f'{home_btn(th)}{gpill(th, dot(tone(th, "emerald"), 8) + "MacBook Pro" + ic("chev_d", 14, t["sec"], 2.4), "Host", h=44, pad="0 16px", fs=15, extra="gap: 8px;")}{gbtn(th, ic("search", 20), "Search")}</div>'
+            f'{hello(th, top=128)}{cards}'
             f'<div style="position: absolute; inset: 0; background: {t["scrim"]}"></div></div>')
 
 
@@ -505,9 +526,10 @@ def a_field(label, text, placeholder, lines=1, focus=False):
     return f'<div style="position: relative; border-radius: 12px; border: {b}; padding: {p}px; box-sizing: border-box; font-size: 16px; line-height: 24px; min-height: {32 + 24 * lines}px">{lab}{text or f"""<span style="color: {TD["muted"]}">{placeholder}</span>"""}</div>'
 
 
-def and_drawer(pinned='shut'):
+def and_drawer(pinned='shut', computers=None, part=None, th=None):
     """Material navigation drawer: icons at 28, every name at 64, everything on the right ends 28 from the edge."""
-    t = TD
+    AT = th or globals()['AT']
+    t = T[AT]
     nav = lambda tn, g, label, n='': (f'<div style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 28px"><span style="width: 24px; display: flex; justify-content: center">{fi(g, 22, tone(AT, tn))}</span>'
                                       f'<span style="flex: 1; font-size: 16px; font-weight: 500">{label}</span><span style="font-size: 14px; color: {t["sec"]}">{n}</span></div>')
     small = lambda name, size, off, w=40: f'<span style="width: {w}px; height: 40px; display: flex; align-items: center; justify-content: flex-end; color: {t["sec"]}"><span style="display: flex; margin-right: {-off}px">{ic(name, size, sw=1.9)}</span></span>'
@@ -518,8 +540,20 @@ def and_drawer(pinned='shut'):
         bg = f'<span aria-hidden="true" style="position: absolute; left: 12px; right: 12px; top: 0; bottom: 0; border-radius: 24px; background: {rgba(tone(AT, "blue"), 0.16)}"></span>' if on else ''
         return (f'<div style="position: relative; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 28px 0 {left}px">{bg}<span style="position: relative; flex: 1; min-width: 0; font-size: 16px; font-weight: {500 if st == "new" or on else 400}; color: {t["ink"] if st == "new" or on else t["body"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{a}</span>'
                 f'<span style="position: relative; display: flex">{mk}</span></div>')
-    proj = (f'<div style="display: flex; align-items: center; height: 48px; padding: 0 28px"><span style="width: 24px; display: flex; justify-content: center">{ic("folder", 22, t["sec"])}</span>'
-            f'<span style="flex: 1; margin-left: 12px; font-size: 16px; font-weight: 500">ledger-svc</span>{small("chev_d", 18, 0)}{small("plus", 20, 4)}</div>')
+    pj = lambda name, right, o=False: (f'<div style="display: flex; align-items: center; height: 48px; padding: 0 28px"><span style="width: 24px; display: flex; justify-content: center; flex: none">{ic("folder_open" if o else "folder", 22, t["sec"])}</span>'
+                                       f'<span style="flex: 1; min-width: 0; margin: 0 8px 0 12px; font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{name}</span>{right}</div>')
+    many_ = lambda n: f'<span style="font-weight: 400; color: {t["sec"]}"> · {n}</span>'
+    plus = small('plus', 20, 4)
+
+    def computer(kind, name, state, o, projects, first=False, sig=None):
+        """Like the destinations above: a filled icon and a name."""
+        word = f'<span style="display: flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 14px; color: {t["sec"]}">{arc(AT, 14) if state[0] == "ring" else dot(tone(AT, state[0]), 8)}{state[1]}</span>' if state else ''
+        row_ = (f'<div style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 28px"><span style="width: 24px; display: flex; justify-content: center; flex: none">{fi(kind, 22, t["muted"] if state else t["ink"])}</span>'
+                f'<span style="flex: 1; min-width: 0; font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; {f"color: {t['sec']}" if state else ""}">{name}{"" if o else many_(len(projects))}</span>{word}{signals(AT, "and", **sig) if sig and not o else ""}{small("chev_d" if o else "chev_r", 18, 0 if o else 6, 18)}</div>')
+        under = ''.join(pj(p + ('' if op else many_(n)), signals(AT, 'and', **sg) + plus if sg and not op else plus, op) + ''.join(conv(*c) for c in cs) for p, op, n, sg, cs in projects) if o else ''
+        return f'<div style="height: {0 if first else 12}px"></div>{row_}{under}'
+    if part: return part(title, pj, conv, computer, plus, small, many_)
+    proj = pj('ledger-svc', plus, True)
     if pinned == 'open':
         more = f'<div style="display: flex; align-items: center; height: 48px; padding: 0 28px"><span style="flex: 1; font-size: 16px; color: {t["sec"]}">{14 - SHOWN} more</span>{signals(AT, "and", new=2)}{small("chev_d", 18, 0, 18)}</div>'
         pins = title('Pinned · 14', small('chev_d', 18, 0)) + ''.join(conv(*c, left=28) for c in PINNED[:SHOWN]) + more + '<div style="height: 20px"></div>'

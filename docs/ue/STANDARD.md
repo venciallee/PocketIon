@@ -73,6 +73,7 @@ Everything that fills the screen. Top bar, content 16 from the edges, one thing 
 - On open it shows what the phone has stored, then what is new
 - A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself
 - One solid button per page
+- A number is said once, beside the name of what it counts. No line above adds them up
 
 iPhone `NavigationStack with PocketIonPageBar` · Android `Scaffold with PocketIonTopAppBar` · Watch NavigationStack
 
@@ -84,6 +85,7 @@ Where you are, and the way back. Left: back, or the sidebar on Home. Title. Righ
 - Without room the title gets smaller, down to 80%, then it is cut. With very large text it goes under the bar and has up to 3 lines, a conversation’s name up to 2: the messages need the room
 - The first thing on the page starts 16 under its buttons
 - It is the same bar on Home and in a conversation: the computer’s capsule or the two lines take the title’s place. Two lines don’t get smaller. The capsule stays in the bar
+- The button that opens the sidebar always shows the sidebar’s icon. The logo is never a button and never next to one: it is over the large greeting and at the top of the sidebar
 - An automation’s name can be long: it stands below the bar, 16 from the edge
 - Never a word that says Back or Close
 - A state of the page belongs in a banner, not in the bar. The computer’s capsule is the one exception
@@ -135,6 +137,7 @@ Lists, settings, anything you pick from. Icon, title, second line, one thing on 
 - One thing on the right: a time, a value, a switch or an arrow
 - The state is said in the second line, first
 - In the sidebar a name starts where the words it belongs to start: 16 under a section title, 62 under a project
+- Nothing there is indented and there are no lines: a computer has a badge, a project a line folder that is open or closed, a conversation no icon
 
 iPhone `PocketIonListRow in PocketIonGroupedCard` · Android `PocketIonListRow in PocketIonGroupedCard` · Watch WatchTheme’s shapes
 
@@ -263,7 +266,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Tile | iPhone | Android | Name |
 |---|---|---|---|
 | The mark on its tile: Home, one list or none | 52 | 52 | `Tile.home` |
-| Home, beside the counts | 40 | 40 | `Tile.homeSmall` |
+| Home, beside the counts. Gone with them | 40 | 40 | `Tile.homeSmall` |
 | The top of the sidebar | 30 | 30 | `Tile.sidebar` |
 | Welcome | 88 | 88 | `Tile.welcome` |
 | About | 72 | 72 | `Tile.about` |
@@ -446,6 +449,20 @@ The mark is always the blue and gold ring with `>_`, only the dot says the state
 | Its middle, from the left | 17.05 | `Mark.dotX` |
 | Its middle, from the top | 5.54 | `Mark.dotY` |
 
+## Where a pull request is
+
+The same on its card under a reply and in Artifacts. The colours are the ones people know from GitHub; as a state, violet says merged and nothing else.
+
+| State | Colour | Glyph | Word |
+|---|---|---|---|
+| Open | emerald | Two ways, one turns into the other | Open · 已提交 |
+| Merged | violet | One way goes into the other | Merged · 已合入 |
+| Draft | none | The way in is dotted | Draft · 草稿 |
+| Closed | coral | A cross on the way in | Closed · 已关闭 |
+| Not known | none | As open | none |
+
+Not known until GitHub has answered, and when it can’t: never open by guess.
+
 ## From a tap to its result
 
 | After |  | What happens |
@@ -538,6 +555,7 @@ That is iPhone. Android has the ripple.
 | Something opens in its place | 0.32 s | 0.9 | defaultSpatial | `Motion.Spring.open` |
 | It closes again | 0.24 s | 1 | fastSpatial | `Motion.Spring.close` |
 | The composer grows by a line | 0.25 s | 1 | fastSpatial | `Motion.Spring.composer` |
+| Home’s greeting and its lists move to their other place | 0.4 s | 1 | the same | `Motion.Spring.greeting` |
 | A capsule gets wider or narrower | 0.32 s | 0.9 | the same | `Motion.Spring.width` |
 | Home comes from 90 % to its size | 0.6 s | 0.8 | the same | `Motion.Spring.home` |
 | An icon lands in its row | 0.36 s | 0.55 | the same | `Motion.Spring.icon` |
@@ -565,6 +583,14 @@ That is iPhone. Android has the ripple.
 | The old one fades out | 120 ms | `Motion.Word.leave` |
 | The new one starts | 60 ms | `Motion.Word.after` |
 | The new one fades in | 200 ms | `Motion.Word.enter` |
+
+| Greeting |  | Name |
+|---|---|---|
+| Getting small: the logo and the big line fade | 100 ms | `Motion.Greeting.out` |
+| and this much after that began the rest starts to move | 60 ms | `Motion.Greeting.moveAfter` |
+| Getting large: this much after the rest began to move they come back | 200 ms | `Motion.Greeting.inAfter` |
+| in | 200 ms | `Motion.Greeting.in` |
+| The logo’s size when it isn’t there | 90 % | `Motion.Greeting.scale` |
 
 | Computer |  | Name |
 |---|---|---|
@@ -710,6 +736,10 @@ That is iPhone. Android has the ripple.
 | Clear search | 清除搜索 | Empties the search field: the button under “No matches for …”, and read aloud for the one in the field | Reset, Clear |
 | Reconnect | 重新连接 | The button under a computer that can’t be reached | Connect again, Retry |
 | Needs review | 待审查 | An artifact that waits for you to read it, in amber | Draft ready, Review needed |
+| Open | 已提交 | Where a pull request is, in emerald. Waits to be merged | Active, In review · 已打开 |
+| Draft | 草稿 | A document that waits for your word, and a pull request that isn’t ready, in grey | WIP |
+| Merged | 已合入 | The same, in violet | Landed · 已合并 |
+| Closed | 已关闭 | The same, in coral. It was not merged | Rejected, Declined |
 | Search conversations & projects | 搜索对话与项目 | The field of Search | Search |
 | Search looks at titles and project names. | 只搜索标题和项目名。 | Under “No matches for …”, in Search | Try another word |
 | Search branches | 搜索分支 | The field of Branch, while nobody has counted them | Search |
@@ -1093,7 +1123,7 @@ That is iPhone. Android has the ripple.
 | {what} done | 已完成 {what} | How far the plan is. what: 1 of 3 | Step 1 of 3, Progress |
 | Stopped after {what} | 工作 {what} 后停止 | A turn that was ended. what: 12s | Cancelled, Aborted |
 | Failed after {what} | 工作 {what} 后失败 | A turn that ended with an error. what: 12s | Error |
-| Pull request {what} | 拉取请求 {what} | The kind of a link, under its name. what: #42 · github.com | PR, Merge request |
+| Pull request {what} | 拉取请求 {what} | The name of a pull request while its own isn’t known. what: #42 | PR, Merge request |
 | Sync to {what} | 同步到 {what} | The menu, the sheet, its button. what: NotebookLM | Export to, Send to |
 | Synced to {what} | 已同步到 {what} | It is there and ready. what: the notebook | Success, Completed |
 | Adding to {what} | 正在添加到 {what} | While the sources go there. what: the notebook | Uploading, Pushing |

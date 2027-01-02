@@ -116,7 +116,7 @@ public enum PocketIonSpec {
     public enum Tile {
         /// The mark on its tile: Home, one list or none
         public static let home: CGFloat = 52
-        /// Home, beside the counts
+        /// Home, beside the counts. Gone with them
         public static let homeSmall: CGFloat = 40
         /// The top of the sidebar
         public static let sidebar: CGFloat = 30
@@ -460,6 +460,9 @@ public enum PocketIonSpec {
             /// The composer grows by a line
             public static let composerResponse: Double = 0.25
             public static let composerDamping: Double = 1
+            /// Home’s greeting and its lists move to their other place
+            public static let greetingResponse: Double = 0.4
+            public static let greetingDamping: Double = 1
             /// A capsule gets wider or narrower
             public static let widthResponse: Double = 0.32
             public static let widthDamping: Double = 0.9
@@ -507,6 +510,19 @@ public enum PocketIonSpec {
             public static let after: Double = 0.06
             /// The new one fades in
             public static let enter: Double = 0.2
+        }
+
+        public enum Greeting {
+            /// Getting small: the logo and the big line fade
+            public static let out: Double = 0.1
+            /// and this much after that began the rest starts to move
+            public static let moveAfter: Double = 0.06
+            /// Getting large: this much after the rest began to move they come back
+            public static let inAfter: Double = 0.2
+            /// in
+            public static let in: Double = 0.2
+            /// The logo’s size when it isn’t there
+            public static let scale: CGFloat = 0.9
         }
 
         public enum Computer {
@@ -801,6 +817,14 @@ public enum PocketIonWords {
     public static func reconnect(_ language: AppLanguage) -> String { language.t("Reconnect", "重新连接") }
     /// An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed
     public static func needsReview(_ language: AppLanguage) -> String { language.t("Needs review", "待审查") }
+    /// Where a pull request is, in emerald. Waits to be merged. Not: Active, In review · 已打开
+    public static func prOpen(_ language: AppLanguage) -> String { language.t("Open", "已提交") }
+    /// A document that waits for your word, and a pull request that isn’t ready, in grey. Not: WIP
+    public static func draft(_ language: AppLanguage) -> String { language.t("Draft", "草稿") }
+    /// The same, in violet. Not: Landed · 已合并
+    public static func prMerged(_ language: AppLanguage) -> String { language.t("Merged", "已合入") }
+    /// The same, in coral. It was not merged. Not: Rejected, Declined
+    public static func prClosed(_ language: AppLanguage) -> String { language.t("Closed", "已关闭") }
     /// The field of Search. Not: Search
     public static func searchEverything(_ language: AppLanguage) -> String { language.t("Search conversations & projects", "搜索对话与项目") }
     /// Under “No matches for …”, in Search. Not: Try another word
@@ -1610,7 +1634,7 @@ public enum PocketIonWords {
     public static func stoppedAfter(_ what: String, _ language: AppLanguage) -> String { language.t("Stopped after \(what)", "工作 \(what) 后停止") }
     /// A turn that ended with an error. what: 12s. Not: Error
     public static func failedAfter(_ what: String, _ language: AppLanguage) -> String { language.t("Failed after \(what)", "工作 \(what) 后失败") }
-    /// The kind of a link, under its name. what: #42 · github.com. Not: PR, Merge request
+    /// The name of a pull request while its own isn’t known. what: #42. Not: PR, Merge request
     public static func pullRequest(_ what: String, _ language: AppLanguage) -> String { language.t("Pull request \(what)", "拉取请求 \(what)") }
     /// The menu, the sheet, its button. what: NotebookLM. Not: Export to, Send to
     public static func syncTo(_ what: String, _ language: AppLanguage) -> String { language.t("Sync to \(what)", "同步到 \(what)") }

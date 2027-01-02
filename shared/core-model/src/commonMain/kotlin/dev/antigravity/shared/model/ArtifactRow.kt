@@ -36,7 +36,7 @@ public fun ArtifactSnapshot.rowLine(commentCount: Int, language: AppLanguage): S
     if (requestFeedback) {
         return SheetRowLine(
             listOf(
-                SheetRowLine.Part(language.t("Draft", "草稿")),
+                SheetRowLine.Part(UeWords.draft(language)),
                 SheetRowLine.Part(UeWords.needsReview(language), SheetRowLine.Tone.NEEDS_YOU),
             ),
         )

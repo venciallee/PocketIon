@@ -82,13 +82,12 @@ def _ios_home(lists=None):
         lists = list_head(th, f'Needs you · {len(NEED)}', capsule_()) + i_card(need) + list_head(th, f'Running · {len(RUN)}') + i_card(runs)
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
-    {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
+    {home_btn(th, 'v2-ios-drawer.dc.html')}
     {gpill(th, dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, SEC, 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}
     {gbtn(th, ic('search', 20), 'Search conversations')}
   </div>
-  <div style="position: absolute; left: 20px; right: 20px; top: 116px; display: flex; align-items: center; gap: 12px">
-    {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em">{len(NEED)} need you · {len(RUN)} running</span></span></div>
-  <div style="position: absolute; left: 16px; right: 16px; top: 168px; display: flex; flex-direction: column; gap: 8px">{lists}</div>
+  {hello(th)}
+  <div style="position: absolute; left: 16px; right: 16px; top: 146px; display: flex; flex-direction: column; gap: 8px">{lists}</div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">
     {gpill(th, ic('folder', 15, SEC) + 'ledger-svc' + ic('chev_d', 13, SEC, 2.4), 'Project: ledger-svc', h=32, pad='0 10px', fs=13)}
     {gpill(th, ic('branch', 15, SEC) + 'main' + ic('chev_d', 13, SEC, 2.4), 'Branch: main', 'v2-ios-branch-picker.dc.html', h=32, pad='0 10px', fs=13)}
@@ -157,9 +156,8 @@ def _and_home():
     {A.m3chip(dot(tone(th, 'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 16, SEC, 2.2), label='Host: MacBook Pro, online')}
     {A.icon_btn(ic('search', 22), 'Search')}
   </div>
-  <div style="position: absolute; left: 24px; right: 24px; top: 112px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}
-    <span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px; font-weight: 500">{len(NEED)} need you · {len(RUN)} running</span></span></div>
-  <div style="position: absolute; left: 12px; right: 12px; top: 170px; display: flex; flex-direction: column; gap: 2px">
+  {hello(th, 'and')}
+  <div style="position: absolute; left: 12px; right: 12px; top: 146px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, f'Needs you · {len(NEED)}', list_action(th, 'approve', 4, 5, plat='and'), 'and')}{need}
     {list_head(th, f'Running · {len(RUN)}', plat='and')}{runs}
   </div>
@@ -224,7 +222,7 @@ rules = [('One pattern', 'Needs you and Running work the same: up to three rows,
          ('The sheet', 'Title with the count, and for Needs you the Approve button at full width under the list. The same rows as Home. It opens at the height of its content, up to the large detent, and the list scrolls inside it. Home itself never grows; it scrolls only when it is too tall for the screen.'),
          ('Rows', 'Running: title, then what it is doing now; on the right, how long the turn has run (only when known). No host — the pill already says it, so “Cloud ·” / “MacBook Pro ·” appears only in All hosts. Never “Running” or “Step 386”. Waiting: what it asks in words (“Run a command · 12m”, “Merge PR #42 into main · risky”), never the raw command.'),
          ('Order', 'Needs you: oldest first. Running: most recent activity first. Rows keep their order while the sheet is open; a finished one fades out.'),
-         ('Greeting', 'With two or more lists on screen the big greeting is one line: “5 need you · 9 running”.')]
+         ('Greeting', 'With two or more lists on screen the greeting is one short line without the logo: v2-ds-home-greeting.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 120px; flex: none; font-weight: 600">{a}</span><span style="color: {BODY}">{b}</span></div>' for a, b in rules)
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; color: {INK}">

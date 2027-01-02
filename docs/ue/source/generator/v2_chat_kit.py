@@ -296,7 +296,7 @@ class Chat:
         clip = '' if big else 'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; '
         subl = f'<span style="flex: 1; min-width: 0; font-size: {ft}px; line-height: {z["footl"] * m if not big else round(ft * 1.3)}px; color: {t["muted"]}; {clip}">{sub}</span>'
         btn = s.pill(word or UE['words']['fixed']['open'][0], (26 if ios else 28) if big else None, solid, busy)
-        lead = f'<span style="width: {24 * m}px; height: {22 * m}px; display: flex; align-items: center; justify-content: center; flex: none">{fi(glyph, 20 * m, t["sec"])}</span>'
+        lead = f'<span style="width: {24 * m}px; height: {22 * m}px; display: flex; align-items: center; justify-content: center; flex: none">{ic(glyph[0], 20 * m, glyph[1], 2) if isinstance(glyph, tuple) else fi(glyph, 20 * m, t["sec"])}</span>'
         if not under:
             return s.box(f'<div style="display: flex; align-items: center; gap: {g}px; min-height: {z["file"]}px; padding: 10px 16px; box-sizing: border-box">{lead}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">{title}<span style="display: flex">{subl}</span></span>{btn}</div>')
         low = (f'<span style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: {4 if not big else 8}px">{subl}{btn}</span>' if under == 'sub'

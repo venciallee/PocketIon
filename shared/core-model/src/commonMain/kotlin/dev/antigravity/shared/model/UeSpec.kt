@@ -115,7 +115,7 @@ public object UeSpec {
     public object Tile {
         /** The mark on its tile: Home, one list or none */
         public const val HOME: Int = 52
-        /** Home, beside the counts */
+        /** Home, beside the counts. Gone with them */
         public const val HOME_SMALL: Int = 40
         /** The top of the sidebar */
         public const val SIDEBAR: Int = 30
@@ -455,6 +455,9 @@ public object UeSpec {
             /** The composer grows by a line. Material: fastSpatial */
             public const val COMPOSER_DAMPING: Float = 1f
             public const val COMPOSER_STIFFNESS: Float = 631.7f
+            /** Home’s greeting and its lists move to their other place */
+            public const val GREETING_DAMPING: Float = 1f
+            public const val GREETING_STIFFNESS: Float = 246.7f
             /** A capsule gets wider or narrower */
             public const val WIDTH_DAMPING: Float = 0.9f
             public const val WIDTH_STIFFNESS: Float = 385.5f
@@ -502,6 +505,19 @@ public object UeSpec {
             public const val AFTER: Int = 60
             /** The new one fades in */
             public const val ENTER: Int = 200
+        }
+
+        public object Greeting {
+            /** Getting small: the logo and the big line fade */
+            public const val OUT: Int = 100
+            /** and this much after that began the rest starts to move */
+            public const val MOVE_AFTER: Int = 60
+            /** Getting large: this much after the rest began to move they come back */
+            public const val IN_AFTER: Int = 200
+            /** in */
+            public const val IN: Int = 200
+            /** The logo’s size when it isn’t there */
+            public const val SCALE: Float = 0.9f
         }
 
         public object Computer {
@@ -785,6 +801,14 @@ public object UeWords {
     public fun reconnect(language: AppLanguage): String = language.t("Reconnect", "重新连接")
     /** An artifact that waits for you to read it, in amber. Not: Draft ready, Review needed */
     public fun needsReview(language: AppLanguage): String = language.t("Needs review", "待审查")
+    /** Where a pull request is, in emerald. Waits to be merged. Not: Active, In review · 已打开 */
+    public fun prOpen(language: AppLanguage): String = language.t("Open", "已提交")
+    /** A document that waits for your word, and a pull request that isn’t ready, in grey. Not: WIP */
+    public fun draft(language: AppLanguage): String = language.t("Draft", "草稿")
+    /** The same, in violet. Not: Landed · 已合并 */
+    public fun prMerged(language: AppLanguage): String = language.t("Merged", "已合入")
+    /** The same, in coral. It was not merged. Not: Rejected, Declined */
+    public fun prClosed(language: AppLanguage): String = language.t("Closed", "已关闭")
     /** The field of Search. Not: Search */
     public fun searchEverything(language: AppLanguage): String = language.t("Search conversations & projects", "搜索对话与项目")
     /** Under “No matches for …”, in Search. Not: Try another word */
@@ -1594,7 +1618,7 @@ public object UeWords {
     public fun stoppedAfter(what: String, language: AppLanguage): String = language.t("Stopped after ${what}", "工作 ${what} 后停止")
     /** A turn that ended with an error. what: 12s. Not: Error */
     public fun failedAfter(what: String, language: AppLanguage): String = language.t("Failed after ${what}", "工作 ${what} 后失败")
-    /** The kind of a link, under its name. what: #42 · github.com. Not: PR, Merge request */
+    /** The name of a pull request while its own isn’t known. what: #42. Not: PR, Merge request */
     public fun pullRequest(what: String, language: AppLanguage): String = language.t("Pull request ${what}", "拉取请求 ${what}")
     /** The menu, the sheet, its button. what: NotebookLM. Not: Export to, Send to */
     public fun syncTo(what: String, language: AppLanguage): String = language.t("Sync to ${what}", "同步到 ${what}")

@@ -45,11 +45,6 @@ def _visible(state):
     return out
 
 
-def headline(state):
-    n = left(state)
-    return f'{n} {"needs" if n == 1 else "need"} you · {len(running_after(state))} running'
-
-
 def left(state):
     return {'idle': 5, 'approving': 5, 'done': 1, 'failed': 2}[state]
 
@@ -110,13 +105,12 @@ def _ios_home(state):
         rrows += div_ + f'<a href="v2-ios-home-running-open.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{arc(th, 14, 1.8, SEC)}</span><span style="flex: 1; font-size: 15px; font-weight: 600">{len(running) - 3} more running</span>{ic("chev_r", 16, MUT, 2.2)}</a>'
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
-    {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
+    {home_btn(th, 'v2-ios-drawer.dc.html')}
     {gpill(th, dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 14, SEC, 2.4), 'Host', h=44, pad='0 16px', fs=15, extra='gap: 8px;')}
     {gbtn(th, ic('search', 20), 'Search conversations')}
   </div>
-  <div style="position: absolute; left: 20px; right: 20px; top: 124px; display: flex; align-items: center; gap: 12px">
-    {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em">{headline(state)}</span></span></div>
-  <div style="position: absolute; left: 16px; right: 16px; top: 196px; display: flex; flex-direction: column; gap: 8px">
+  {hello(th)}
+  <div style="position: absolute; left: 16px; right: 16px; top: 146px; display: flex; flex-direction: column; gap: 8px">
     {list_head(th, f'Needs you · {left(state)}', act(state))}
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {HAIR}; overflow: hidden">{items}{more}</div>
     {list_head(th, f'Running · {len(running)}')}
@@ -174,8 +168,8 @@ def _and_home(state):
     return f'''
   <div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; justify-content: space-between">
     {A.icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}{A.m3chip(dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 16, SEC, 2.2), label='Host')}{A.icon_btn(ic('search', 22), 'Search')}</div>
-  <div style="position: absolute; left: 24px; right: 24px; top: 112px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px; font-weight: 500">{headline(state)}</span></span></div>
-  <div style="position: absolute; left: 12px; right: 12px; top: 170px; display: flex; flex-direction: column; gap: 2px">
+  {hello(th, 'and')}
+  <div style="position: absolute; left: 12px; right: 12px; top: 146px; display: flex; flex-direction: column; gap: 2px">
     {list_head(th, f'Needs you · {left(state)}', act(state, 'and'), 'and')}{items}
     {list_head(th, f'Running · {len(running)}', plat='and')}
     {ritems}
@@ -206,7 +200,7 @@ def mini(body, plat, label, sub):
 STEPS = [
     ('idle', '① Tap', 'Risk is on the row (“risky”, coral) before you tap. Questions can’t be batch-approved; they stay.'),
     ('approving', '② Approving', 'Runs at once. The button counts them; every approvable row, and “1 more”, swaps its chevron for a spinner.'),
-    ('done', '③ Done', 'Each row folds into Running as soon as its own Allow lands; the headline recounts. Success haptic. No toast — the list is the feedback.'),
+    ('done', '③ Done', 'Each row folds into Running as soon as its own Allow lands; the numbers beside the names recount. Success haptic. No toast — the list is the feedback.'),
     ('failed', '④ One failed', 'The failed row stays with its reason and Retry; the rest went through. Error haptic. No toast, no second Retry.'),
 ]
 ios_panels = ''.join(mini(ios_home(s), 'ios', l, d) for s, l, d in STEPS)
@@ -218,7 +212,7 @@ rules = [
     ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). The button says how many when that isn’t all of them: “Approve 4” of five. For a single ask it says “Approve”. Shown when at least one can be approved and the host is online.'),
     ('Risk', 'The Home row carries the risk before the tap: coral sub-line “Merge PR #42 into main · risky” (same classifier as before). Approve all includes risky asks — the row is the review.'),
     ('Progress', 'The button keeps its place and counts, a ring and “1 of 4”. Rows: chevron → spinner. Asks resolve in parallel (max 4) through the same path as a single Allow; each row folds into Running as soon as its own Allow lands.'),
-    ('Done', 'The list is the feedback: rows gone, headline recounts (“1 needs you · 4 running”), success haptic.'),
+    ('Done', 'The list is the feedback: rows gone, the numbers beside the names recount, success haptic.'),
     ('Failure', 'The row stays with a coral reason (“Failed · host didn’t answer”) and Retry, which retries only that ask. Error haptic.'),
     ('Header', '“Needs you” and its count in amber, the button at the right: v2-ds-home-actions.'),
     ('Watch', 'No Approve all on the watch; it keeps hold-to-allow per ask.'),

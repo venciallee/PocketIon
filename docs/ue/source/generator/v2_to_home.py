@@ -68,11 +68,10 @@ def stored_lists(th):
 
 
 def home_ios(th, lists):
-    """Home without its icon. The greeting in the middle without lists, small at the top left with two."""
+    """Home without its logo. Without lists it is in the middle, over the greeting; with two there is none."""
     t = T[th]
     if lists:
-        whole = HG.parts(th, None, 1, stored_lists(th), '1 needs you · 2 unread')
-        return HG.chrome(th, whole[:whole.rindex('<span style="transform')])
+        return HG.chrome(th, HG.parts(th, None, 1, stored_lists(th)))
     return HG.chrome(th, f'<div style="position: absolute; left: 0; right: 0; top: 344px; text-align: center; font-size: 15px; line-height: 20px; color: {t["sec"]}">Welcome back, Alex</div>'
                      + f'<h1 style="position: absolute; left: 28px; right: 28px; top: 370px; margin: 0; text-align: center; font-size: 27px; line-height: 35px; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; color: {t["ink"]}">I’m PocketIon, your Personal Dev Agent.</h1>')
 
@@ -85,7 +84,7 @@ def without_icon(name, side):
     return b[:i] + f'<span style="width: {side}px; height: {side}px; flex: none">' + b[j + 6:]
 
 
-SPOT = {('ios', 0): (195, 304, 52), ('ios', 2): (36, 136, 40), ('ios', 'welcome'): (195, 244, 88), ('and', 2): (36, 135, 40)}      # centre and side of the icon there
+SPOT = {('ios', 0): (195, 304, 52), ('ios', 2): None, ('ios', 'welcome'): (195, 244, 88), ('and', 2): None}      # centre and side of the logo there; with two lists there is none
 PROMPT = '<path d="M8.7 9.5 11.2 12l-2.5 2.5"/><path d="M12.6 14.7h3"/>'
 
 
@@ -110,7 +109,7 @@ def marks(html, th, plat, lists):
     return out, cols
 
 
-LAND = {('ios', 0): [(132, 78)], ('ios', 2): [(132, 78), (41, 243), (37, 355), (37, 412)], ('ios', 'welcome'): [], ('and', 2): [(145.5, 72), (52, 260), (52, 326), (52, 392)]}      # measured
+LAND = {('ios', 0): [(132, 78)], ('ios', 2): [(132, 78), (41, 221), (37, 333), (37, 390)], ('ios', 'welcome'): [], ('and', 2): [(145.5, 72), (52, 236), (52, 302), (52, 368)]}      # measured
 
 
 def radius(ms, p):
@@ -186,13 +185,16 @@ def scene(at, sys='light', app='light', plat='ios', lists=0, home=None):
     """at(name, n, to) gives the attribute that moves a part: a style for one moment or a class for the loop."""
     p = IOS if plat == 'ios' else AND
     X, Y = p['w'] / 2, p['h'] / 2
-    cx, cy, side = SPOT[(plat, lists)]
+    spot = SPOT[(plat, lists)]
     body, cols = marks(home or home_ios(app, lists), app, plat, lists)
     to = [(xy, plat == 'ios' and n != 1 or n == 0) for n, xy in enumerate(LAND[(plat, lists)])]
     body = re.sub(r'@mark(\d)@', lambda m: at('mark', int(m.group(1)), to[int(m.group(1))], 'display: inline-flex; flex: none'), body)
-    tl = app_icon(app, 96, 22)
-    icon = tl[:tl.index('<svg')] + glyph(72, app, attr=at('turn', 0, 0, 'transform-origin: 12px 12px')) + tl[tl.index('</svg>') + 6:]
-    icon = f'<span style="position: absolute; left: {cx - 48}px; top: {cy - 48}px; width: 96px; height: 96px; transform: scale({side / 96:.4f})">{icon}</span>'
+    icon = ''
+    if spot:
+        cx, cy, side = spot
+        tl = app_icon(app, 96, 22)
+        icon = tl[:tl.index('<svg')] + glyph(72, app, attr=at('turn', 0, 0, 'transform-origin: 12px 12px')) + tl[tl.index('</svg>') + 6:]
+        icon = f'<span style="position: absolute; left: {cx - 48}px; top: {cy - 48}px; width: 96px; height: 96px; transform: scale({side / 96:.4f})">{icon}</span>'
     k = p['r0'] / 8.2 * 24
     ions = ''.join(f'<circle r="{ION / 2}" fill="{c}" {at("ion", n, to[n])}/>' for n, c in enumerate(cols))
     disc = f'<span {at("disc", 0, 0, f"""position: absolute; z-index: 21; left: {X - 80}px; top: {Y - 80}px; width: 160px; height: 160px; border-radius: 80px; background: {T[sys]["card"]}""")}></span>' if p['disc'] else ''
@@ -258,14 +260,14 @@ def spec():
     two = rowf(shot('With something in it', 'What waits goes round too, each dot in the colour of its mark.', still(480, 'dark', 'dark', lists=2), 'dark'), shot('640 ms', 'Each stays where it belongs: amber on an ask, green on a reply.', still(640, 'dark', 'dark', lists=2), 'dark'),
                shot('Phone dark, app light', 'From the phone’s colour into the app’s.', still(590, 'dark', 'light', lists=2)),
                shot('No computer yet', 'It opens Welcome. The ring is empty.', still(590, 'dark', 'dark', lists='welcome', home=without_icon('v2-ios-welcome', 88)), 'dark'),
-               shot('Android', 'The system’s disc goes with the lid.', still(590, 'dark', 'dark', 'and', 2, without_icon('v2-and-home-running', 40)), 'dark', 'and', 540 / 915),
+               shot('Android', 'The system’s disc goes with the lid.', still(590, 'dark', 'dark', 'and', 2, board_body('v2-and-home-running')), 'dark', 'and', 540 / 915),
                shot('From a notification', 'No turning. The launch colour fades, 200 ms.', board_body('v2-ios-chat') + f'<div style="position: absolute; inset: 0; z-index: 30; background: {rgba(D["canvas"], .6)}"></div>', 'dark'))
     parts = P.table(['', 'When', 'What it does'], [
         ('The ring turns', '0 to 300 ms', 'Once round, slow, fast, slow. The mark gets 10% smaller, as if pressed. Goes on turning if Home isn’t ready, up to 800 ms.'),
         ('It opens', '300 to 1000 ms', 'From 22 to past the corners, slow at first. The line goes from 5.9 to 1.5. It turns 200° more. Inside it Home, outside the launch colour, with a soft edge; a clean one when the two appearances differ.'),
         ('The prompt, the words', '300 to 440 ms', 'Both fade; the prompt gets small.'),
         ('Home', 'from 400 ms', 'From 90% to its size, a spring with a small overshoot (0.6 s, 0.8). In one piece.'),
-        ('The icon in Home', '400 to 1200 ms', 'Its ring turns out, once, and stands.'),
+        ('The logo in Home', '400 to 1200 ms', 'Its ring turns out, once, and stands. With two or more lists Home has no logo, and this is left out.'),
         ('Ions', 'from 40 ms', 'Dots of 8, at most four: the computer and the first three rows. The first turns in the gap from the start; the others join on the ring when it opens. Each goes round at least half a circle, slower and slower. When the ring passes its mark, the dot stays there and is the mark; it swells once.'),
         ('Your finger', 'from 300 ms', 'Home takes taps and typing. Nothing waits for the end.')], ['20%', '22%', '58%'])
     when = P.table(['Opened how', 'What you see'], [
@@ -295,5 +297,5 @@ if __name__ == '__main__':
     page('v2-ds-launch-motion', 'PocketIon v7 · From the launch screen into Home', spec(), 1720, SPEC_H, 'dark', bg='#0B0C0E')
     page('v2-ios-launch-motion', 'PocketIon v7 · Launch into Home (motion)', loop('la'), 390, 844, 'light')
     page('v2-ios-launch-motion-dark', 'PocketIon v7 · Launch into Home with lists, dark (motion)', loop('lb', 'dark', 'dark', lists=2, at=640), 390, 844, 'dark')
-    page('v2-and-launch-motion', 'PocketIon v7 · Android · Launch into Home (motion)', loop('lc', 'dark', 'dark', 'and', 2, without_icon('v2-and-home-running', 40), at=640), 412, 915, 'dark', family=F, font_size=16)
+    page('v2-and-launch-motion', 'PocketIon v7 · Android · Launch into Home (motion)', loop('lc', 'dark', 'dark', 'and', 2, board_body('v2-and-home-running'), at=640), 412, 915, 'dark', family=F, font_size=16)
     print('launch motion ok')

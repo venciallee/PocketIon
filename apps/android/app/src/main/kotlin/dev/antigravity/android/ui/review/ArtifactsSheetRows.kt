@@ -36,6 +36,7 @@ import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.SheetRowLine
+import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.changedLines
 import dev.antigravity.shared.model.rowLine
 
@@ -70,11 +71,12 @@ private fun artifactIcon(kind: ArtifactKind): ImageVector = when (kind) {
 @Composable
 internal fun ArtifactPullRequestRow(pr: GitHubPullRequestInfo, onClick: () -> Unit) {
     val style = LocalPocketIonStyle.current
+    val language = LocalAppLanguage.current
     val state = when (pr.normalizedState) {
-        "OPEN" -> tr("Open", "已打开") to PocketIonAccentSlot.EMERALD
-        "MERGED" -> tr("Merged", "已合并") to PocketIonAccentSlot.VIOLET
-        "CLOSED" -> tr("Closed", "已关闭") to PocketIonAccentSlot.CORAL
-        "DRAFT" -> tr("Draft", "草稿") to PocketIonAccentSlot.NEUTRAL
+        "OPEN" -> UeWords.prOpen(language) to PocketIonAccentSlot.EMERALD
+        "MERGED" -> UeWords.prMerged(language) to PocketIonAccentSlot.VIOLET
+        "CLOSED" -> UeWords.prClosed(language) to PocketIonAccentSlot.CORAL
+        "DRAFT" -> UeWords.draft(language) to PocketIonAccentSlot.NEUTRAL
         else -> null
     }
     val checks = pr.checksStatus.takeIf { it.isNotBlank() }?.let { tr("Checks: $it", "检查：$it") }
