@@ -28,6 +28,25 @@ extension AntigravityInteractiveUITests {
         let count = CGRect(x: unread.midX, y: unread.minY + 4, width: unread.width / 2 - 10, height: unread.height - 8)
         XCTAssertTrue(pixels.has(MarkColour.emerald, in: count), "The number of unread replies is emerald")
         XCTAssertFalse(pixels.has(MarkColour.oldUnreadBlue, in: count), "Unread is not blue any more")
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["di-compact-not-live"].firstMatch.waitForExistence(timeout: 4),
+            "The showcase must render the compact Not live tile"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["di-compact-not-live-single"].firstMatch.waitForExistence(timeout: 4),
+            "The showcase must render the single-card compact Not live tile"
+        )
+        let expandedNotLive = app.descendants(matching: .any)["di-expanded-not-live-running"].firstMatch
+        if !expandedNotLive.waitForExistence(timeout: 2) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(expandedNotLive.waitForExistence(timeout: 4), "The showcase must render expanded Not live")
+        let expandedSyncing = app.descendants(matching: .any)["di-expanded-syncing"].firstMatch
+        if !expandedSyncing.waitForExistence(timeout: 2) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(expandedSyncing.waitForExistence(timeout: 4), "The showcase must render expanded Syncing")
     }
 
     /// Something new in the Dynamic Island: the ring is drawn again, clockwise from its gap. What stands before and after

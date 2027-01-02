@@ -714,6 +714,26 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc14b_liveUpdatesNotLiveAndSyncingShowcaseCardsRender() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.LIVE_ACTIVITY_SPEC,
+            )
+        }
+
+        listOf(
+            "live-card-not-live-running",
+            "live-card-not-live-no-steps",
+            "live-card-not-live-waiting",
+            "live-card-syncing",
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun atc17_v233OverviewSheetOpensFromChatTopBar() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
