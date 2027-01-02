@@ -284,4 +284,197 @@ struct ChatSyncTransitionPolicyTests {
             )
         )
     }
+
+    @Test
+    func topRoomInsetReturnsZeroWhenUnmeasuredOrEmptyToPreventBlankViewportDeadlock() {
+        // Unmeasured contentSize (`0`) with non-empty items must never inflate top inset to full viewport height.
+        #expect(
+            ChatTimelineViewportPolicy.topRoomInset(
+                hasItems: true,
+                boundsHeight: 760,
+                contentHeight: 0,
+                bottomInset: 0,
+                safeTopInset: 59
+            ) == 0
+        )
+        #expect(
+            ChatTimelineViewportPolicy.topRoomInset(
+                hasItems: true,
+                boundsHeight: 0,
+                contentHeight: 300,
+                bottomInset: 0,
+                safeTopInset: 59
+            ) == 0
+        )
+        #expect(
+            ChatTimelineViewportPolicy.topRoomInset(
+                hasItems: false,
+                boundsHeight: 760,
+                contentHeight: 300,
+                bottomInset: 0,
+                safeTopInset: 59
+            ) == 0
+        )
+        // Measured short conversation pushes down cleanly.
+        #expect(
+            ChatTimelineViewportPolicy.topRoomInset(
+                hasItems: true,
+                boundsHeight: 760,
+                contentHeight: 300,
+                bottomInset: 0,
+                safeTopInset: 59
+            ) == 401
+        )
+        // Measured long conversation returns negative room (clamped to topContentInset by caller).
+        #expect(
+            ChatTimelineViewportPolicy.topRoomInset(
+                hasItems: true,
+                boundsHeight: 760,
+                contentHeight: 2400,
+                bottomInset: 0,
+                safeTopInset: 59
+            ) < 0
+        )
+    }
+
+    @Test
+    func blankViewportRecoveryDetectsZeroVisibleItemsZeroContentSizeAlphaDropAndStrandedOffset() {
+        // Healthy mounted viewport does not trigger recovery.
+        #expect(
+            !ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: true,
+                isAttachedToWindow: true,
+                boundsHeight: 760,
+                contentHeight: 2400,
+                visibleItemCount: 8,
+                contentOffsetY: 1640,
+                minOffsetY: -113,
+                maxOffsetY: 1640,
+                collectionAlpha: 1
+            )
+        )
+        // Detached or empty timelines do not trigger recovery.
+        #expect(
+            !ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: true,
+                isAttachedToWindow: false,
+                boundsHeight: 760,
+                contentHeight: 0,
+                visibleItemCount: 0,
+                contentOffsetY: -760,
+                minOffsetY: -113,
+                maxOffsetY: 0,
+                collectionAlpha: 1
+            )
+        )
+        #expect(
+            !ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: false,
+                isAttachedToWindow: true,
+                boundsHeight: 760,
+                contentHeight: 0,
+                visibleItemCount: 0,
+                contentOffsetY: 0,
+                minOffsetY: 0,
+                maxOffsetY: 0,
+                collectionAlpha: 1
+            )
+        )
+        // Zero visible cells while non-empty triggers recovery.
+        #expect(
+            ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: true,
+                isAttachedToWindow: true,
+                boundsHeight: 760,
+                contentHeight: 2400,
+                visibleItemCount: 0,
+                contentOffsetY: 1640,
+                minOffsetY: -113,
+                maxOffsetY: 1640,
+                collectionAlpha: 1
+            )
+        )
+        // Unmeasured content height while non-empty triggers recovery.
+        #expect(
+            ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: true,
+                isAttachedToWindow: true,
+                boundsHeight: 760,
+                contentHeight: 0,
+                visibleItemCount: 1,
+                contentOffsetY: 0,
+                minOffsetY: -113,
+                maxOffsetY: 0,
+                collectionAlpha: 1
+            )
+        )
+        // Interrupted alpha drop triggers recovery.
+        #expect(
+            ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: true,
+                isAttachedToWindow: true,
+                boundsHeight: 760,
+                contentHeight: 2400,
+                visibleItemCount: 6,
+                contentOffsetY: 1640,
+                minOffsetY: -113,
+                maxOffsetY: 1640,
+                collectionAlpha: 0
+            )
+        )
+        // Stranded contentOffset above minOffsetY triggers recovery.
+        #expect(
+            ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+                hasItems: true,
+                isAttachedToWindow: true,
+                boundsHeight: 760,
+                contentHeight: 2400,
+                visibleItemCount: 1,
+                contentOffsetY: -760,
+                minOffsetY: -113,
+                maxOffsetY: 1640,
+                collectionAlpha: 1
+            )
+        )
+    }
+
+    @Test
+    @MainActor
+    func dismissSheetAndNavigateDefersRouteUntilOnDismissAndNavigatesImmediatelyWithoutSheet() {
+        let store = AntigravitySessionStore(
+            activeHost: RemoteHostInstance(
+                instanceId: "test-sheet-route-seq",
+                hostname: "Dev Mac",
+                channel: .cloudRelay,
+                endpointURL: URL(string: "https://example.invalid/r/test-sheet-route-seq")!,
+                isOnline: true
+            ),
+            createInitialRPCClient: false
+        )
+        store.activeCascadeId = "cas-seq"
+        store.activeRoute = .cascadeChat("cas-seq")
+        store.presentedSheet = .conversationOverview
+
+        // Defers push until sheet dismissal completes.
+        store.dismissSheetAndNavigate(to: .turnDiffReview)
+        #expect(store.presentedSheet == nil)
+        #expect(store.activeRoute == .cascadeChat("cas-seq"))
+        #expect(store.pendingRouteAfterSheetDismiss == .turnDiffReview)
+
+        // Opening another sheet before commit cancels stale pending navigation.
+        store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+        #expect(store.pendingRouteAfterSheetDismiss == nil)
+
+        // Queue again and commit via onDismiss.
+        store.dismissSheetAndNavigate(to: .turnDiffReview)
+        #expect(store.presentedSheet == nil)
+        store.commitPendingRouteAfterSheetDismiss()
+        #expect(store.activeRoute == .turnDiffReview)
+        #expect(store.pendingRouteAfterSheetDismiss == nil)
+
+        // Without an open sheet, navigates immediately.
+        store.dismissSheetAndNavigate(to: .chatAndComposer)
+        #expect(store.activeRoute == .cascadeChat("cas-seq"))
+        #expect(store.pendingRouteAfterSheetDismiss == nil)
+    }
 }

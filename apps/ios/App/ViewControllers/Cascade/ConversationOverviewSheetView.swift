@@ -442,9 +442,8 @@ public struct ConversationOverviewSheetView: View {
             isWide: true,
             identifier: "btn-overview-open-diff-review"
         ) {
-            store.presentedSheet = nil
             store.clearTurnDiffReviewScope()
-            store.activeRoute = .turnDiffReview
+            store.dismissSheetAndNavigate(to: .turnDiffReview)
         }
         // It belongs to the box above it.
         .padding(.top, PocketIonSpec.Distance.underTitle - PocketIonSpec.Distance.section)

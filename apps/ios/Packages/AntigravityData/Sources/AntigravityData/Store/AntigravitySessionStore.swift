@@ -129,7 +129,14 @@ public final class AntigravitySessionStore {
             handleForegroundRouteChange(from: oldValue, to: activeRoute)
         }
     }
-    public var presentedSheet: AntigravityModalSheet? = nil
+    public var presentedSheet: AntigravityModalSheet? = nil {
+        didSet {
+            if presentedSheet != nil {
+                pendingRouteAfterSheetDismiss = nil
+            }
+        }
+    }
+    @ObservationIgnored public private(set) var pendingRouteAfterSheetDismiss: AntigravityNavigationRoute? = nil
     public var isSidebarPresented: Bool = false
     public var isGlobalSearchPresented: Bool = false
 
@@ -142,6 +149,29 @@ public final class AntigravitySessionStore {
                 activeRoute = newValue
             }
         }
+    }
+
+    /// Dismisses any currently presented modal sheet and defers navigation until `.sheet(item:onDismiss:)`
+    /// completes so UIKit never collides a modal dismiss transition with a `NavigationStack` push.
+    /// Navigates immediately when no sheet is presented via `presentedSheet`.
+    public func dismissSheetAndNavigate(to route: AntigravityNavigationRoute) {
+        let resolvedRoute: AntigravityNavigationRoute = (route == .chatAndComposer)
+            ? .cascadeChat(activeCascadeId)
+            : route
+        if presentedSheet != nil {
+            pendingRouteAfterSheetDismiss = resolvedRoute
+            presentedSheet = nil
+        } else {
+            pendingRouteAfterSheetDismiss = nil
+            activeRoute = resolvedRoute
+        }
+    }
+
+    /// Commits any route queued by `dismissSheetAndNavigate(to:)` once `.sheet(item:onDismiss:)` finishes.
+    public func commitPendingRouteAfterSheetDismiss() {
+        guard let nextRoute = pendingRouteAfterSheetDismiss else { return }
+        pendingRouteAfterSheetDismiss = nil
+        activeRoute = nextRoute
     }
 
     // MARK: - Agents Home, Display Options & Search State (`UE01`, `UE01B`, `UE02`, `UE03`)

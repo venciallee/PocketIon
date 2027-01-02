@@ -156,3 +156,61 @@ public enum ChatUnreadTailCounter: Sendable {
         return isChinese ? "\(display) 条新消息" : "\(display) new"
     }
 }
+
+/// Pure viewport geometry and blank-screen recovery policy for `ChatTimelineViewController`.
+///
+/// Guards against two UIKit `UICollectionView` blank-viewport hazards:
+/// 1. Computing short-conversation top room before `contentSize.height` has been measured (`<= 0.5`),
+///    which otherwise inflates `contentInset.top` to the full viewport height and pushes `contentOffset.y`
+///    above `y = 0` so zero cells intersect `collectionView.bounds`.
+/// 2. Returning early on the `renderFingerprint` fast-path (or after returning from a pushed screen / sheet)
+///    when the mounted collection view has non-empty items yet zero visible cells, unmeasured content size,
+///    or an out-of-range scroll offset.
+public enum ChatTimelineViewportPolicy: Sendable {
+    public static func topRoomInset(
+        hasItems: Bool,
+        boundsHeight: Double,
+        contentHeight: Double,
+        bottomInset: Double,
+        safeTopInset: Double
+    ) -> Double {
+        guard hasItems,
+              boundsHeight.isFinite, boundsHeight > 0.5,
+              contentHeight.isFinite, contentHeight > 0.5,
+              bottomInset.isFinite, safeTopInset.isFinite else {
+            return 0
+        }
+        return boundsHeight - bottomInset - contentHeight - safeTopInset
+    }
+
+    public static func needsBlankViewportRecovery(
+        hasItems: Bool,
+        isAttachedToWindow: Bool,
+        boundsHeight: Double,
+        contentHeight: Double,
+        visibleItemCount: Int,
+        contentOffsetY: Double,
+        minOffsetY: Double,
+        maxOffsetY: Double,
+        collectionAlpha: Double
+    ) -> Bool {
+        guard hasItems, isAttachedToWindow, boundsHeight.isFinite, boundsHeight > 0.5 else {
+            return false
+        }
+        if !collectionAlpha.isFinite || collectionAlpha < 0.99 {
+            return true
+        }
+        if !contentHeight.isFinite || contentHeight <= 0.5 {
+            return true
+        }
+        if visibleItemCount == 0 {
+            return true
+        }
+        if !contentOffsetY.isFinite || !minOffsetY.isFinite || !maxOffsetY.isFinite {
+            return true
+        }
+        let lowerBound = min(minOffsetY, maxOffsetY)
+        let upperBound = max(minOffsetY, maxOffsetY)
+        return contentOffsetY < lowerBound - 1.0 || contentOffsetY > upperBound + 1.0
+    }
+}
