@@ -4,7 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
@@ -12,12 +18,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -37,10 +50,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -50,7 +61,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,12 +92,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import dev.antigravity.android.core.ui.haptics.rememberAntigravityHaptics
@@ -101,8 +111,11 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -192,6 +205,7 @@ fun RemoteControlQrScannerDialog(
     ) {
         if (camera.isAllowed) {
             CameraXQrPreviewView(
+                isScanningActive = scan.code == null,
                 isTorchEnabled = isTorchOn,
                 onQrDetected = { raw ->
                     // While a code is kept the camera has nothing to add.
@@ -399,9 +413,18 @@ internal fun QrViewfinderGlassButton(
     }
 }
 
-@OptIn(ExperimentalGetImage::class)
+/** Non-snapshot zoom bounds/state read in gestures and animations without triggering Compose recomposition. */
+private class CameraZoomBounds {
+    var currentZoom: Float = 1f
+    var minZoom: Float = 1f
+    var maxZoom: Float = 2f
+    var isAnimating: Boolean = false
+}
+
+@OptIn(ExperimentalGetImage::class, ExperimentalCamera2Interop::class)
 @Composable
 private fun CameraXQrPreviewView(
+    isScanningActive: Boolean,
     isTorchEnabled: Boolean,
     onQrDetected: (String) -> Boolean,
     onCameraUnavailable: (String) -> Unit,
@@ -413,6 +436,8 @@ private fun CameraXQrPreviewView(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
 
     val previewView = remember(context) {
         PreviewView(context).apply {
@@ -422,82 +447,139 @@ private fun CameraXQrPreviewView(
     }
 
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-    var currentZoomRatio by remember { mutableFloatStateOf(1f) }
-    var minZoomRatio by remember { mutableFloatStateOf(1f) }
-    var maxZoomRatio by remember { mutableFloatStateOf(2f) }
+    val zoomBounds = remember { CameraZoomBounds() }
     var focusRingCenter by remember { mutableStateOf<Offset?>(null) }
     var focusRingPulseNonce by remember { mutableIntStateOf(0) }
     val userManuallyAdjustedZoom = remember { AtomicBoolean(false) }
+    val isScanningActiveRef = remember { AtomicBoolean(isScanningActive) }
+    val isDisposedRef = remember { AtomicBoolean(false) }
+    val latestAfState = remember { AtomicInteger(-1) }
+    val opticsPolicy = remember { QrScannerFocusZoomPolicy(SystemClock.elapsedRealtime()) }
+    var zoomAnimationJob by remember { mutableStateOf<Job?>(null) }
 
     val latestOnQrDetected by rememberUpdatedState(onQrDetected)
     val latestOnCameraUnavailable by rememberUpdatedState(onCameraUnavailable)
     val latestOnCapabilitiesChanged by rememberUpdatedState(onCapabilitiesChanged)
 
-    fun triggerFocusAndExposure(x: Float, y: Float, showRing: Boolean) {
+    LaunchedEffect(isScanningActive) {
+        isScanningActiveRef.set(isScanningActive)
+        if (isScanningActive) {
+            opticsPolicy.reset(SystemClock.elapsedRealtime())
+        }
+    }
+
+    fun triggerFocusAndExposure(
+        x: Float,
+        y: Float,
+        showRing: Boolean,
+        meteringSize: Float = if (showRing) 0.18f else 0.22f,
+        autoCancelMs: Long = if (showRing) 2000L else 1500L,
+        countFailureTowardBackoff: Boolean = false,
+    ) {
         val camera = boundCamera ?: return
         if (previewView.width <= 0 || previewView.height <= 0) return
-        val point = previewView.meteringPointFactory.createPoint(x, y)
+        if (showRing) {
+            opticsPolicy.onManualFocus(SystemClock.elapsedRealtime())
+        }
+        val point = previewView.meteringPointFactory.createPoint(x, y, meteringSize)
         val action = FocusMeteringAction.Builder(
             point,
             FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
         )
-            .setAutoCancelDuration(1500, TimeUnit.MILLISECONDS)
+            .setAutoCancelDuration(autoCancelMs, TimeUnit.MILLISECONDS)
             .build()
-        runCatching { camera.cameraControl.startFocusAndMetering(action) }
+        runCatching {
+            val future = camera.cameraControl.startFocusAndMetering(action)
+            future.addListener(
+                {
+                    if (isDisposedRef.get()) return@addListener
+                    val focused = runCatching { future.get().isFocusSuccessful }.getOrDefault(false)
+                    if (focused || countFailureTowardBackoff) {
+                        opticsPolicy.onFocusCompleted(focused)
+                    }
+                },
+                mainExecutor,
+            )
+        }
         if (showRing) {
             focusRingCenter = Offset(x, y)
             focusRingPulseNonce += 1
         }
     }
 
-    fun applyZoom(targetZoom: Float, isUserInitiated: Boolean = true) {
+    fun applyZoomImmediate(targetZoom: Float, isUserInitiated: Boolean = true) {
         val camera = boundCamera ?: return
         if (isUserInitiated) {
             userManuallyAdjustedZoom.set(true)
+            zoomAnimationJob?.cancel()
+            zoomAnimationJob = null
+            zoomBounds.isAnimating = false
         }
-        val clamped = targetZoom.coerceIn(minZoomRatio, maxZoomRatio)
-        currentZoomRatio = clamped
+        val clamped = targetZoom.coerceIn(zoomBounds.minZoom, zoomBounds.maxZoom)
+        zoomBounds.currentZoom = clamped
         runCatching { camera.cameraControl.setZoomRatio(clamped) }
-        latestOnCapabilitiesChanged(clamped, maxZoomRatio, camera.cameraInfo.hasFlashUnit())
+        latestOnCapabilitiesChanged(clamped, zoomBounds.maxZoom, camera.cameraInfo.hasFlashUnit())
     }
 
-    // Bind CameraX Preview + 1920x1080 ImageAnalysis + ML Kit QR Scanner with Auto-Zoom
+    fun animateAutoZoomTo(targetZoom: Float) {
+        val camera = boundCamera ?: return
+        val clampedTarget = targetZoom.coerceIn(zoomBounds.minZoom, zoomBounds.maxZoom)
+        val startZoom = zoomBounds.currentZoom
+        if (abs(clampedTarget - startZoom) < 0.01f) return
+        zoomAnimationJob?.cancel()
+        zoomBounds.isAnimating = true
+        zoomAnimationJob = scope.launch {
+            try {
+                var lastDispatched = startZoom
+                val animatable = Animatable(startZoom)
+                animatable.animateTo(
+                    targetValue = clampedTarget,
+                    animationSpec = tween(
+                        durationMillis = QrScannerOptics.SMOOTH_ZOOM_DURATION_MS,
+                        easing = AntigravityMotion.EaseInOutEasing,
+                    ),
+                ) {
+                    if (isDisposedRef.get() || userManuallyAdjustedZoom.get()) {
+                        return@animateTo
+                    }
+                    zoomBounds.currentZoom = value
+                    val isFinal = abs(value - clampedTarget) < 0.005f
+                    if (isFinal || abs(value - lastDispatched) >= QrScannerOptics.SMOOTH_ZOOM_MIN_DISPATCH_DELTA) {
+                        lastDispatched = value
+                        runCatching { camera.cameraControl.setZoomRatio(value) }
+                    }
+                }
+                if (!isDisposedRef.get() && !userManuallyAdjustedZoom.get()) {
+                    zoomBounds.currentZoom = clampedTarget
+                    runCatching { camera.cameraControl.setZoomRatio(clampedTarget) }
+                    latestOnCapabilitiesChanged(
+                        clampedTarget,
+                        zoomBounds.maxZoom,
+                        camera.cameraInfo.hasFlashUnit(),
+                    )
+                }
+            } finally {
+                zoomBounds.isAnimating = false
+            }
+        }
+    }
+
+    // Bind CameraX Preview + matched 4:3 <=1080p ImageAnalysis + ML Kit QR Scanner with smooth size-aware auto-zoom
     DisposableEffect(lifecycleOwner, previewView) {
         val executor = Executors.newSingleThreadExecutor()
         val isDisposed = AtomicBoolean(false)
-        val mainExecutor = ContextCompat.getMainExecutor(context)
-        val zoomSuggestionOptions = ZoomSuggestionOptions.Builder { suggestedRatio ->
-            if (isDisposed.get() || userManuallyAdjustedZoom.get()) {
-                false
-            } else {
-                val target = computeSuggestedQrZoomRatio(
-                    suggestedZoom = suggestedRatio,
-                    currentZoom = currentZoomRatio,
-                    minZoom = minZoomRatio,
-                    maxZoom = maxZoomRatio,
-                )
-                if (target != null) {
-                    mainExecutor.execute {
-                        if (!isDisposed.get() && !userManuallyAdjustedZoom.get()) {
-                            applyZoom(target, isUserInitiated = false)
-                        }
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
-        }
-            .setMaxSupportedZoomRatio(2.5f)
-            .build()
+        isDisposedRef.set(false)
+        latestAfState.set(-1)
+        opticsPolicy.reset(SystemClock.elapsedRealtime())
         val scanner = BarcodeScanning.getClient(
             BarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .setZoomSuggestionOptions(zoomSuggestionOptions)
+                .enableAllPotentialBarcodes()
                 .build(),
         )
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         var boundProvider: ProcessCameraProvider? = null
+        var initialFocusRunnable: Runnable? = null
 
         cameraProviderFuture.addListener(
             {
@@ -510,74 +592,74 @@ private fun CameraXQrPreviewView(
                         return@addListener
                     }
 
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
-
-                    val resolutionSelector = ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(1920, 1080),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                            ),
-                        )
-                        .build()
-
-                    val analysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(resolutionSelector)
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-
-                    analysis.setAnalyzer(executor) { imageProxy ->
-                        if (isDisposed.get()) {
-                            imageProxy.close()
-                            return@setAnalyzer
-                        }
-                        val mediaImage = imageProxy.image
-                        if (mediaImage == null) {
-                            imageProxy.close()
-                            return@setAnalyzer
-                        }
-                        val inputImage = InputImage.fromMediaImage(
-                            mediaImage,
-                            imageProxy.imageInfo.rotationDegrees,
-                        )
-                        scanner.process(inputImage)
-                            .addOnSuccessListener(mainExecutor) { barcodes ->
-                                if (isDisposed.get()) return@addOnSuccessListener
-                                for (barcode in barcodes) {
-                                    val raw = barcode.rawValue?.trim().orEmpty()
-                                    if (raw.isNotEmpty() && latestOnQrDetected(raw)) {
-                                        break
+                    previewView.doOnLayout {
+                        if (isDisposed.get()) return@doOnLayout
+                        runCatching {
+                            val camera = bindQrCameraSession(
+                                provider = provider,
+                                lifecycleOwner = lifecycleOwner,
+                                previewView = previewView,
+                                analysisExecutor = executor,
+                                mainExecutor = mainExecutor,
+                                scanner = scanner,
+                                isDisposed = isDisposed,
+                                isScanningActiveRef = isScanningActiveRef,
+                                latestAfState = latestAfState,
+                                onQrDetected = { raw ->
+                                    opticsPolicy.onCodeDecoded()
+                                    latestOnQrDetected(raw)
+                                },
+                                onUndecodedCandidates = { candidates ->
+                                    val primary = selectPrimaryUndecodedCandidate(candidates)
+                                    when (
+                                        val decision = opticsPolicy.evaluateFrame(
+                                            nowMs = SystemClock.elapsedRealtime(),
+                                            currentZoom = zoomBounds.currentZoom,
+                                            minZoom = zoomBounds.minZoom,
+                                            maxZoom = zoomBounds.maxZoom,
+                                            userManuallyAdjustedZoom = userManuallyAdjustedZoom.get(),
+                                            isZoomAnimating = zoomBounds.isAnimating,
+                                            afState = latestAfState.get(),
+                                            undecodedCandidate = primary,
+                                        )
+                                    ) {
+                                        QrScannerOpticsDecision.None -> Unit
+                                        is QrScannerOpticsDecision.AutoZoom -> animateAutoZoomTo(decision.targetZoom)
+                                        is QrScannerOpticsDecision.Refocus -> {
+                                            if (previewView.width > 0 && previewView.height > 0) {
+                                                triggerFocusAndExposure(
+                                                    x = previewView.width * decision.normalizedX,
+                                                    y = previewView.height * decision.normalizedY,
+                                                    showRing = false,
+                                                    countFailureTowardBackoff = true,
+                                                )
+                                            }
+                                        }
                                     }
+                                },
+                            )
+                            boundCamera = camera
+                            configureQrCameraOptics(
+                                camera = camera,
+                                zoomBounds = zoomBounds,
+                                onCapabilitiesChanged = latestOnCapabilitiesChanged,
+                            )
+                            opticsPolicy.reset(SystemClock.elapsedRealtime())
+                            val focusKickoff = Runnable {
+                                if (!isDisposed.get() && isScanningActiveRef.get()) {
+                                    triggerFocusAndExposure(
+                                        x = previewView.width * 0.5f,
+                                        y = previewView.height * 0.5f,
+                                        showRing = false,
+                                    )
                                 }
                             }
-                            .addOnCompleteListener {
-                                imageProxy.close()
-                            }
+                            initialFocusRunnable = focusKickoff
+                            previewView.postDelayed(focusKickoff, 150L)
+                        }.onFailure { err ->
+                            latestOnCameraUnavailable(err.message ?: "Unable to start camera preview.")
+                        }
                     }
-
-                    provider.unbindAll()
-                    val camera = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
-                    )
-                    boundCamera = camera
-
-                    val zoomState = camera.cameraInfo.zoomState.value
-                    val hardwareMin = zoomState?.minZoomRatio ?: 1f
-                    val hardwareMax = zoomState?.maxZoomRatio ?: 2f
-                    minZoomRatio = maxOf(1f, hardwareMin)
-                    maxZoomRatio = minOf(4f, maxOf(minZoomRatio, hardwareMax))
-                    currentZoomRatio = (zoomState?.zoomRatio ?: 1f).coerceIn(minZoomRatio, maxZoomRatio)
-                    runCatching { camera.cameraControl.setZoomRatio(currentZoomRatio) }
-                    latestOnCapabilitiesChanged(
-                        currentZoomRatio,
-                        maxZoomRatio,
-                        camera.cameraInfo.hasFlashUnit(),
-                    )
                 }.onFailure { err ->
                     latestOnCameraUnavailable(err.message ?: "Unable to start camera preview.")
                 }
@@ -587,6 +669,11 @@ private fun CameraXQrPreviewView(
 
         onDispose {
             isDisposed.set(true)
+            isDisposedRef.set(true)
+            initialFocusRunnable?.let(previewView::removeCallbacks)
+            zoomAnimationJob?.cancel()
+            zoomAnimationJob = null
+            zoomBounds.isAnimating = false
             runCatching { boundCamera?.cameraControl?.enableTorch(false) }
             runCatching { boundProvider?.unbindAll() }
             boundCamera = null
@@ -626,7 +713,7 @@ private fun CameraXQrPreviewView(
                         if (event.changes.size >= 2) {
                             val zoomChange = event.calculateZoom()
                             if (zoomChange != 1f) {
-                                applyZoom(currentZoomRatio * zoomChange)
+                                applyZoomImmediate(zoomBounds.currentZoom * zoomChange, isUserInitiated = true)
                                 event.changes.forEach { it.consume() }
                             }
                         }
@@ -671,6 +758,178 @@ private fun CameraXQrPreviewView(
     }
 }
 
+@OptIn(ExperimentalGetImage::class, ExperimentalCamera2Interop::class)
+private fun bindQrCameraSession(
+    provider: ProcessCameraProvider,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    previewView: PreviewView,
+    analysisExecutor: java.util.concurrent.Executor,
+    mainExecutor: java.util.concurrent.Executor,
+    scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
+    isDisposed: AtomicBoolean,
+    isScanningActiveRef: AtomicBoolean,
+    latestAfState: AtomicInteger,
+    onQrDetected: (String) -> Boolean,
+    onUndecodedCandidates: (List<UndecodedQrCandidate>) -> Unit,
+): Camera {
+    val previewSelector = ResolutionSelector.Builder()
+        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+        .build()
+    val previewBuilder = Preview.Builder()
+        .setResolutionSelector(previewSelector)
+    Camera2Interop.Extender(previewBuilder)
+        .setCaptureRequestOption(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+        )
+        .setSessionCaptureCallback(
+            object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    result.get(CaptureResult.CONTROL_AF_STATE)?.let(latestAfState::set)
+                }
+            },
+        )
+    val preview = previewBuilder.build().also {
+        it.surfaceProvider = previewView.surfaceProvider
+    }
+
+    val analysisSelector = ResolutionSelector.Builder()
+        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+        .setResolutionStrategy(
+            ResolutionStrategy(
+                Size(1440, 1080),
+                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+            ),
+        )
+        .build()
+    val analysis = ImageAnalysis.Builder()
+        .setResolutionSelector(analysisSelector)
+        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+        .build()
+
+    analysis.setAnalyzer(analysisExecutor) { imageProxy ->
+        if (isDisposed.get() || !isScanningActiveRef.get()) {
+            imageProxy.close()
+            return@setAnalyzer
+        }
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) {
+            imageProxy.close()
+            return@setAnalyzer
+        }
+        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+        val sensorWidth = imageProxy.width
+        val sensorHeight = imageProxy.height
+        val crop = imageProxy.cropRect
+        val cropLeft = crop.left
+        val cropTop = crop.top
+        val cropRight = crop.right
+        val cropBottom = crop.bottom
+        val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
+        scanner.process(inputImage)
+            .addOnSuccessListener(mainExecutor) { barcodes ->
+                if (isDisposed.get() || !isScanningActiveRef.get()) return@addOnSuccessListener
+                var decodedAny = false
+                val undecoded = ArrayList<UndecodedQrCandidate>(barcodes.size)
+                for (barcode in barcodes) {
+                    val raw = barcode.rawValue?.trim().orEmpty()
+                    if (raw.isNotEmpty()) {
+                        decodedAny = true
+                        if (onQrDetected(raw)) {
+                            break
+                        }
+                    } else {
+                        val box = barcode.boundingBox ?: continue
+                        mapRotatedBoundingBoxToViewport(
+                            boxLeft = box.left,
+                            boxTop = box.top,
+                            boxRight = box.right,
+                            boxBottom = box.bottom,
+                            sensorWidth = sensorWidth,
+                            sensorHeight = sensorHeight,
+                            cropLeft = cropLeft,
+                            cropTop = cropTop,
+                            cropRight = cropRight,
+                            cropBottom = cropBottom,
+                            rotationDegrees = rotationDegrees,
+                        )?.let(undecoded::add)
+                    }
+                }
+                if (!decodedAny) {
+                    onUndecodedCandidates(undecoded)
+                }
+            }
+            .addOnCompleteListener {
+                imageProxy.close()
+            }
+    }
+
+    val useCaseGroup = UseCaseGroup.Builder()
+        .addUseCase(preview)
+        .addUseCase(analysis)
+        .apply { previewView.viewPort?.let(::setViewPort) }
+        .build()
+
+    provider.unbindAll()
+    return provider.bindToLifecycle(
+        lifecycleOwner,
+        CameraSelector.DEFAULT_BACK_CAMERA,
+        useCaseGroup,
+    )
+}
+
+@OptIn(ExperimentalCamera2Interop::class)
+private fun configureQrCameraOptics(
+    camera: Camera,
+    zoomBounds: CameraZoomBounds,
+    onCapabilitiesChanged: (currentZoom: Float, maxZoom: Float, hasFlashUnit: Boolean) -> Unit,
+) {
+    val zoomState = camera.cameraInfo.zoomState.value
+    val hardwareMin = zoomState?.minZoomRatio ?: 1f
+    val hardwareMax = zoomState?.maxZoomRatio ?: 2f
+    zoomBounds.minZoom = maxOf(1f, hardwareMin)
+    zoomBounds.maxZoom = minOf(4f, maxOf(zoomBounds.minZoom, hardwareMax))
+
+    var minFocusDiopters: Float? = null
+    var focusCalibration: Int? = null
+    runCatching {
+        val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
+        minFocusDiopters = c2Info.getCameraCharacteristic(
+            CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE,
+        )
+        focusCalibration = c2Info.getCameraCharacteristic(
+            CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION,
+        )
+        val oisModes = c2Info.getCameraCharacteristic(
+            CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
+        )
+        if (oisModes != null && CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in oisModes) {
+            Camera2CameraControl.from(camera.cameraControl).addCaptureRequestOptions(
+                CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(
+                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON,
+                    )
+                    .build(),
+            )
+        }
+    }
+
+    val initialZoom = computeInitialQrZoomRatio(
+        minZoom = zoomBounds.minZoom,
+        maxZoom = zoomBounds.maxZoom,
+        minimumFocusDistanceDiopters = minFocusDiopters,
+        focusDistanceCalibration = focusCalibration,
+    )
+    zoomBounds.currentZoom = initialZoom
+    runCatching { camera.cameraControl.setZoomRatio(initialZoom) }
+    onCapabilitiesChanged(initialZoom, zoomBounds.maxZoom, camera.cameraInfo.hasFlashUnit())
+}
+
 private suspend fun readCodes(context: Context, picture: Uri): Result<List<String>> = withContext(Dispatchers.IO) {
     try {
         val image = InputImage.fromFilePath(context, picture)
@@ -690,15 +949,4 @@ private suspend fun readCodes(context: Context, picture: Uri): Result<List<Strin
 private fun pictureNotRead(error: Exception): Result<List<String>> {
     Log.w(PAIRING_SCANNER_LOG_TAG, "Picture not read", error)
     return Result.failure(error)
-}
-
-internal fun computeSuggestedQrZoomRatio(
-    suggestedZoom: Float,
-    currentZoom: Float,
-    minZoom: Float,
-    maxZoom: Float,
-): Float? {
-    val upperBound = minOf(2.5f, maxOf(minZoom, maxZoom))
-    val clamped = suggestedZoom.coerceIn(minZoom, upperBound)
-    return if (clamped - currentZoom >= 0.12f) clamped else null
 }

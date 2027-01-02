@@ -5644,16 +5644,33 @@ class AndroidInteractiveE2eTest {
         assertFalse(dev.antigravity.shared.model.PairingScan.isAntigravityCode("   ", camera))
 
         assertEquals(
-            1.8f,
-            dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.8f, 1.0f, 1.0f, 4.0f)!!,
+            1.6f,
+            dev.antigravity.android.ui.pairing.computeQrAutoZoomTarget(
+                currentZoom = 1.0f,
+                minZoom = 1.0f,
+                maxZoom = 4.0f,
+                normalizedCodeMaxSide = 0.15f,
+            )!!,
             0.01f,
         )
         assertEquals(
-            2.5f,
-            dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(3.5f, 1.0f, 1.0f, 4.0f)!!,
+            dev.antigravity.android.ui.pairing.QrScannerOptics.AUTO_ZOOM_MAX_RATIO,
+            dev.antigravity.android.ui.pairing.computeQrAutoZoomTarget(
+                currentZoom = 1.4f,
+                minZoom = 1.0f,
+                maxZoom = 4.0f,
+                normalizedCodeMaxSide = 0.12f,
+            )!!,
             0.01f,
         )
-        assertNull(dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(1.05f, 1.0f, 1.0f, 4.0f))
+        assertNull(
+            dev.antigravity.android.ui.pairing.computeQrAutoZoomTarget(
+                currentZoom = 1.0f,
+                minZoom = 1.0f,
+                maxZoom = 4.0f,
+                normalizedCodeMaxSide = 0.45f,
+            ),
+        )
 
         // Settings "Scan new QR" opens the scanner. There is no camera here: the rows come first, then the link and Photos.
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
