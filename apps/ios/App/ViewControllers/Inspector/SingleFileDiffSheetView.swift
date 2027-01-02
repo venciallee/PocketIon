@@ -560,11 +560,13 @@ public struct SingleFileDiffSheetView: View {
             ),
             accessibilityIdentifier: "btn-single-file-open-full-review"
         ) {
+            let presentedViaStore = store.presentedSheet != nil
             store.clearTurnDiffReviewScope()
             store.selectedDiffFilePath = displayPath
-            store.presentedSheet = nil
-            dismiss()
-            store.currentRoute = .turnDiffReview
+            store.dismissSheetAndNavigate(to: .turnDiffReview)
+            if !presentedViaStore {
+                dismiss()
+            }
         }
     }
 

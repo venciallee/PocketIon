@@ -482,7 +482,10 @@ public struct AntigravityRootContainerView: View {
         .background {
             Color.clear
                 .frame(width: 0, height: 0)
-                .sheet(item: $store.presentedSheet) { modal in
+                .sheet(
+                    item: $store.presentedSheet,
+                    onDismiss: { store.commitPendingRouteAfterSheetDismiss() }
+                ) { modal in
                     switch modal {
                     case .conversationOverview:
                         ConversationOverviewSheetView(store: store)

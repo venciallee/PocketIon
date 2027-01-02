@@ -4276,6 +4276,7 @@ public struct CascadeChatViewController: View {
             return
         }
         dismissChatKeyboard()
+        messageBarsCascadeId = nil
         scrollBookkeeping.isUserScrolling = false
         scrollBookkeeping.isScrollPhaseIdle = true
         // A chat that follows its newest message goes to it again on return, also when it grew in the meantime.
@@ -6868,9 +6869,15 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let isRefreshing = isRefreshControlSettling
         // A refresh adds its own height to the inset; the room must not follow it.
         if !isRefreshing { safeTopInset = insets.top - collectionView.contentInset.top }
-        let room = currentItemIds.isEmpty
-            ? 0
-            : collectionView.bounds.height - insets.bottom - collectionView.contentSize.height - safeTopInset
+        let room = CGFloat(
+            ChatTimelineViewportPolicy.topRoomInset(
+                hasItems: !currentItemIds.isEmpty,
+                boundsHeight: Double(collectionView.bounds.height),
+                contentHeight: Double(collectionView.contentSize.height),
+                bottomInset: Double(insets.bottom),
+                safeTopInset: Double(safeTopInset)
+            )
+        )
         let top = max(topContentInset, room)
         if top < collectionView.contentInset.top - 0.5 || (!isRefreshing && top > collectionView.contentInset.top + 0.5) {
             collectionView.contentInset.top = top
@@ -7264,6 +7271,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             && !currentItemIds.isEmpty
             && renderFingerprint == lastRenderFingerprint
             && entries.count == currentItemIds.count {
+            recoverBlankViewportIfNeeded()
             reportOcclusionIfNeeded(deferCallback: true)
             return
         }
@@ -7940,7 +7948,81 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if isUserDragging && !isFingerOnList {
+            isUserDragging = false
+            onUserScrollingChanged?(false)
+            flushDeferredUpdateIfNeeded()
+        }
+        recoverBlankViewportIfNeeded()
         reportVisibleContentIfNeeded()
+    }
+
+    private func needsBlankViewportRecovery() -> Bool {
+        guard let collectionView,
+              !isUserDragging,
+              !collectionView.isTracking,
+              !collectionView.isDecelerating,
+              !isRefreshControlSettling else {
+            return false
+        }
+        let minY = -collectionView.adjustedContentInset.top
+        let maxY = max(
+            minY,
+            collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+        )
+        return ChatTimelineViewportPolicy.needsBlankViewportRecovery(
+            hasItems: !currentItemIds.isEmpty,
+            isAttachedToWindow: collectionView.window != nil,
+            boundsHeight: Double(collectionView.bounds.height),
+            contentHeight: Double(collectionView.contentSize.height),
+            visibleItemCount: collectionView.indexPathsForVisibleItems.count,
+            contentOffsetY: Double(collectionView.contentOffset.y),
+            minOffsetY: Double(minY),
+            maxOffsetY: Double(maxY),
+            collectionAlpha: Double(collectionView.alpha)
+        )
+    }
+
+    private func recoverBlankViewportIfNeeded() {
+        guard let collectionView, needsBlankViewportRecovery() else { return }
+        let wasAdjusting = isAdjustingContentOffset
+        isAdjustingContentOffset = true
+        defer { isAdjustingContentOffset = wasAdjusting }
+        UIView.performWithoutAnimation {
+            collectionView.layer.removeAllAnimations()
+            if collectionView.alpha != 1 { collectionView.alpha = 1 }
+            if collectionView.transform != .identity { collectionView.transform = .identity }
+            for cell in collectionView.visibleCells {
+                if cell.contentView.alpha != 1 { cell.contentView.alpha = 1 }
+                if cell.contentView.transform != .identity { cell.contentView.transform = .identity }
+            }
+            if collectionView.contentSize.height <= 0.5 || collectionView.indexPathsForVisibleItems.isEmpty {
+                collectionView.collectionViewLayout.invalidateLayout()
+                collectionView.layoutIfNeeded()
+                if collectionView.indexPathsForVisibleItems.isEmpty && !currentItemIds.isEmpty {
+                    var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+                    snapshot.appendSections([0])
+                    snapshot.appendItems(currentItemIds, toSection: 0)
+                    dataSource.applySnapshotUsingReloadData(snapshot)
+                    collectionView.layoutIfNeeded()
+                }
+            }
+        }
+        applyTopInset()
+        if shouldPinToBottomOnLayout || isAutoScrollPinnedToBottom {
+            scrollToBottom(targetId: nil, animated: false)
+        } else {
+            let minY = -collectionView.adjustedContentInset.top
+            let maxY = max(
+                minY,
+                collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+            )
+            let clampedY = min(maxY, max(minY, collectionView.contentOffset.y))
+            if abs(clampedY - collectionView.contentOffset.y) > 0.5 {
+                collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: clampedY), animated: false)
+            }
+        }
+        reportOcclusionIfNeeded(deferCallback: true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
