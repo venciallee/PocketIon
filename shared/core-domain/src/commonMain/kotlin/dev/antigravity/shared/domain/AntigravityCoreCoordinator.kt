@@ -784,6 +784,7 @@ public class AntigravityCoreCoordinator(
         projectionStorage = projectionStorage,
         liveCookieProvider = liveCookieProvider,
         clientFactory = clientFactory,
+        probeScope = scope,
     ).also { store ->
         store.onNetworkRecovered = { handleNetworkRecovered() }
         store.onNetworkPathChanged = {

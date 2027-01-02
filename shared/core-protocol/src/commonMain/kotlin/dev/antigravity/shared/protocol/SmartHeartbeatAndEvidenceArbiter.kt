@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.Throws
 import kotlin.math.max
 import kotlin.math.min
@@ -195,6 +197,7 @@ public data class HostArbitrationSnapshot(
     public val circuitOpenUntilMs: Long = 0L,
     public val circuitBackoffAttempt: Int = 0,
     public val halfOpenProbeInFlight: Boolean = false,
+    public val halfOpenProbeTimeoutCount: Int = 0,
     public val confirmedOfflineAtMs: Long = 0L,
     public val offlineBackoffAttempt: Int = 0,
     public val lastPoolResetReason: String? = null,
@@ -348,9 +351,19 @@ public class SmartHeartbeatCoordinator(
     private class InFlightProbeEntry<T>(
         val attemptId: Long,
         val deferred: CompletableDeferred<T>,
+        val isHalfOpenProbe: Boolean = false,
         var activeWaiters: Int = 0,
         var job: Job? = null,
     )
+
+    private fun removeInFlightEntryLocked(key: ProbeCoalesceKey, entry: InFlightProbeEntry<*>) {
+        if (inFlightProbes[key] === entry) {
+            inFlightProbes.remove(key)
+            if (entry.isHalfOpenProbe) {
+                setHalfOpenProbeInFlight(key.hostId, inFlight = false)
+            }
+        }
+    }
 
     private var nextProbeAttemptId: Long = 0L
 
@@ -407,6 +420,9 @@ public class SmartHeartbeatCoordinator(
                     if (key.generation < nextGen) {
                         entry.job?.cancel()
                         iter.remove()
+                        if (entry.isHalfOpenProbe) {
+                            setHalfOpenProbeInFlight(key.hostId, inFlight = false)
+                        }
                     }
                 }
             }
@@ -619,6 +635,7 @@ public class SmartHeartbeatCoordinator(
                 circuitOpenUntilMs = 0L,
                 circuitBackoffAttempt = 0,
                 halfOpenProbeInFlight = false,
+                halfOpenProbeTimeoutCount = 0,
                 offlineBackoffAttempt = 0,
                 healthReason = "verified-${kind.label}",
             )
@@ -729,6 +746,7 @@ public class SmartHeartbeatCoordinator(
         failureStartedAtMs: Long? = null,
         isConfirmedTunnelFailure: Boolean = false,
         applyCircuitJitter: Boolean = true,
+        isHalfOpenProbeTimeout: Boolean = false,
     ): DeviceHealthState {
         val cleanId = normalizeHostId(hostId) ?: return DeviceHealthState.ONLINE
         val cleanRequestId = requestId?.trim()?.takeIf { it.isNotEmpty() }
@@ -842,6 +860,12 @@ public class SmartHeartbeatCoordinator(
                     val backoffAttempt = existing.circuitBackoffAttempt
                     val delayMs = circuitBackoffDelayMs(backoffAttempt, applyJitter = applyCircuitJitter)
                     val nextIndependent = existing.consecutiveIndependentE2eFailures + 1
+                    val nextProbeTimeoutCount = if (isHalfOpenProbeTimeout) {
+                        (existing.halfOpenProbeTimeoutCount + 1)
+                            .coerceAtMost(HALF_OPEN_PROBE_BUDGET_SCHEDULE_MS.lastIndex)
+                    } else {
+                        existing.halfOpenProbeTimeoutCount
+                    }
                     existing.copy(
                         healthState = if (existing.healthState == DeviceHealthState.OFFLINE) {
                             DeviceHealthState.OFFLINE
@@ -857,6 +881,7 @@ public class SmartHeartbeatCoordinator(
                         circuitOpenUntilMs = nowMs + delayMs,
                         circuitBackoffAttempt = (backoffAttempt + 1).coerceAtMost(CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex),
                         halfOpenProbeInFlight = false,
+                        halfOpenProbeTimeoutCount = nextProbeTimeoutCount,
                         healthReason = "half-open-failed",
                     )
                 }
@@ -975,14 +1000,19 @@ public class SmartHeartbeatCoordinator(
         val cleanId = normalizeHostId(hostId)
         state.update { prev ->
             val updated = prev.hostsById.mapValues { (id, snap) ->
-                if ((cleanId == null || id == cleanId) &&
-                    (snap.circuitState == HostCircuitState.CIRCUIT_OPEN || snap.circuitState == HostCircuitState.HALF_OPEN)
-                ) {
-                    snap.copy(
-                        circuitState = HostCircuitState.HALF_OPEN,
-                        circuitOpenUntilMs = nowMs,
-                        halfOpenProbeInFlight = false,
-                    )
+                if (cleanId == null || id == cleanId) {
+                    if (snap.circuitState == HostCircuitState.CIRCUIT_OPEN || snap.circuitState == HostCircuitState.HALF_OPEN) {
+                        snap.copy(
+                            circuitState = HostCircuitState.HALF_OPEN,
+                            circuitOpenUntilMs = nowMs,
+                            halfOpenProbeInFlight = false,
+                            halfOpenProbeTimeoutCount = 0,
+                        )
+                    } else if (snap.halfOpenProbeTimeoutCount != 0) {
+                        snap.copy(halfOpenProbeTimeoutCount = 0)
+                    } else {
+                        snap
+                    }
                 } else {
                     snap
                 }
@@ -1038,6 +1068,15 @@ public class SmartHeartbeatCoordinator(
         }
     }
 
+    /** Returns the per-host half-open probe timeout budget (5s -> 10s -> 20s cap after consecutive probe timeouts). */
+    public fun halfOpenProbeBudgetMs(hostId: String?): Long {
+        val cleanId = normalizeHostId(hostId) ?: return HALF_OPEN_PROBE_BUDGET_INITIAL_MS
+        val step = state.value.hostsById[cleanId]?.halfOpenProbeTimeoutCount ?: 0
+        return HALF_OPEN_PROBE_BUDGET_SCHEDULE_MS[
+            step.coerceIn(0, HALF_OPEN_PROBE_BUDGET_SCHEDULE_MS.lastIndex),
+        ]
+    }
+
     /**
      * Runs a single coalesced real target E2E verification probe while in [HostCircuitState.HALF_OPEN]
      * (or any state needing `STRONG_E2E` coalescing). Concurrent sibling callers share the exact same
@@ -1053,18 +1092,13 @@ public class SmartHeartbeatCoordinator(
         val cleanId = normalizeHostId(hostId) ?: "default"
         // Ensure expired CIRCUIT_OPEN transitions to HALF_OPEN before marking in-flight.
         effectiveCircuitState(cleanId, nowMs)
-        return coalesceProbe(
+        return coalesceProbeDetailedInternal(
             hostId = cleanId,
             strength = ProbeStrength.STRONG_E2E,
             generation = generation,
-        ) {
-            setHalfOpenProbeInFlight(cleanId, inFlight = true)
-            try {
-                block()
-            } finally {
-                setHalfOpenProbeInFlight(cleanId, inFlight = false)
-            }
-        }
+            isHalfOpenProbe = true,
+            block = block,
+        ).value
     }
 
     private fun setHalfOpenProbeInFlight(cleanHostId: String, inFlight: Boolean) {
@@ -1230,6 +1264,7 @@ public class SmartHeartbeatCoordinator(
                     circuitOpenUntilMs = 0L,
                     circuitOpenedAtMs = 0L,
                     circuitBackoffAttempt = 0,
+                    halfOpenProbeTimeoutCount = 0,
                 )
             } else {
                 val backoffAttempt = existing.circuitBackoffAttempt
@@ -1349,6 +1384,30 @@ public class SmartHeartbeatCoordinator(
         channel: String = "",
         onLeaderFailure: ((Throwable) -> Unit)? = null,
         block: suspend () -> T,
+    ): CoalescedProbeOutcome<T> = coalesceProbeDetailedInternal(
+        hostId = hostId,
+        strength = strength,
+        generation = generation,
+        allowCrossHostFallback = allowCrossHostFallback,
+        preserveLiveCacheOnOffline = preserveLiveCacheOnOffline,
+        accountContextHash = accountContextHash,
+        channel = channel,
+        onLeaderFailure = onLeaderFailure,
+        isHalfOpenProbe = false,
+        block = block,
+    )
+
+    private suspend fun <T> coalesceProbeDetailedInternal(
+        hostId: String,
+        strength: ProbeStrength,
+        generation: Long = currentGeneration,
+        allowCrossHostFallback: Boolean = false,
+        preserveLiveCacheOnOffline: Boolean = false,
+        accountContextHash: String = "",
+        channel: String = "",
+        onLeaderFailure: ((Throwable) -> Unit)? = null,
+        isHalfOpenProbe: Boolean = false,
+        block: suspend () -> T,
     ): CoalescedProbeOutcome<T> {
         val cleanId = normalizeHostId(hostId) ?: "default"
         val key = ProbeCoalesceKey(
@@ -1374,25 +1433,32 @@ public class SmartHeartbeatCoordinator(
                 val created = InFlightProbeEntry<T>(
                     attemptId = attemptId,
                     deferred = CompletableDeferred(),
+                    isHalfOpenProbe = isHalfOpenProbe,
                     activeWaiters = 1,
                 )
                 inFlightProbes[key] = created
+                if (isHalfOpenProbe) {
+                    setHalfOpenProbeInFlight(cleanId, inFlight = true)
+                }
                 created.job = coalescerScope.launch {
-                    try {
-                        val result = block()
-                        created.deferred.complete(result)
+                    val outcome = try {
+                        Result.success(block())
                     } catch (e: CancellationException) {
-                        created.deferred.completeExceptionally(e)
+                        Result.failure(e)
                     } catch (e: Throwable) {
                         runCatching { onLeaderFailure?.invoke(e) }
-                        created.deferred.completeExceptionally(e)
+                        Result.failure(e)
                     } finally {
-                        coalescerMutex.withLock {
-                            if (inFlightProbes[key] === created) {
-                                inFlightProbes.remove(key)
+                        withContext(NonCancellable) {
+                            coalescerMutex.withLock {
+                                removeInFlightEntryLocked(key, created)
                             }
                         }
                     }
+                    outcome.fold(
+                        onSuccess = { created.deferred.complete(it) },
+                        onFailure = { created.deferred.completeExceptionally(it) },
+                    )
                 }
                 created
             }
@@ -1425,12 +1491,14 @@ public class SmartHeartbeatCoordinator(
         val value = try {
             entry.deferred.await()
         } finally {
-            coalescerMutex.withLock {
-                entry.activeWaiters = (entry.activeWaiters - 1).coerceAtLeast(0)
-                if (entry.activeWaiters == 0 && !entry.deferred.isCompleted) {
-                    entry.job?.cancel()
-                    if (inFlightProbes[key] === entry) {
-                        inFlightProbes.remove(key)
+            withContext(NonCancellable) {
+                coalescerMutex.withLock {
+                    entry.activeWaiters = (entry.activeWaiters - 1).coerceAtLeast(0)
+                    // A half-open probe is owned by coalescerScope and runs to its own budget
+                    // even if all waiters leave; ordinary coalesced probes still cancel on last waiter.
+                    if (!entry.isHalfOpenProbe && entry.activeWaiters == 0 && !entry.deferred.isCompleted) {
+                        entry.job?.cancel()
+                        removeInFlightEntryLocked(key, entry)
                     }
                 }
             }
@@ -2010,6 +2078,14 @@ public class SmartHeartbeatCoordinator(
         public const val CIRCUIT_OPEN_FAILURE_THRESHOLD: Int = 2
         private const val MAX_TRACKED_FAILURE_REQUEST_IDS: Int = 32
         public val CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS: IntArray = intArrayOf(2, 4, 8, 16, 32, 60)
+        public const val HALF_OPEN_PROBE_BUDGET_INITIAL_MS: Long = 5_000L
+        public const val HALF_OPEN_PROBE_BUDGET_EXTENDED_MS: Long = 10_000L
+        public const val HALF_OPEN_PROBE_BUDGET_MAX_MS: Long = 20_000L
+        public val HALF_OPEN_PROBE_BUDGET_SCHEDULE_MS: LongArray = longArrayOf(
+            HALF_OPEN_PROBE_BUDGET_INITIAL_MS,
+            HALF_OPEN_PROBE_BUDGET_EXTENDED_MS,
+            HALF_OPEN_PROBE_BUDGET_MAX_MS,
+        )
 
         public fun recoveryPriorityOrder(): List<RecoveryPriorityStage> =
             RecoveryPriorityStage.entries.sortedBy { it.order }
