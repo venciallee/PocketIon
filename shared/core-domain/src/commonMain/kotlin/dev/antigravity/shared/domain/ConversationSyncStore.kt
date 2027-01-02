@@ -25,11 +25,17 @@ import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.DiagnosticChannel
+import dev.antigravity.shared.protocol.DiagnosticEventRecord
+import dev.antigravity.shared.protocol.DiagnosticFailureCategory
+import dev.antigravity.shared.protocol.DiagnosticOperationKind
+import dev.antigravity.shared.protocol.DiagnosticPhaseTimings
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.HostSyncHealthTracker
 import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
 import dev.antigravity.shared.protocol.NetworkOperationContext
 import dev.antigravity.shared.protocol.OperationBudgetPolicy
+import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.SchedulerTaskIntent
 import dev.antigravity.shared.protocol.WorkspaceProbeSource
@@ -38,13 +44,19 @@ import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.withNetworkOperationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
@@ -128,15 +140,65 @@ public class ConversationSyncStore(
         val baselineStepCount: Int = 0,
     )
 
-    private var summaryStreamJob: Job? = null
-    @kotlin.concurrent.Volatile
-    private var activeSummaryStreamTargetKey: String? = null
-    @kotlin.concurrent.Volatile
-    private var healthySummaryStreamTargetKeys: Set<String> = emptySet()
+    private data class SummaryStreamTargetSpec(
+        val targetKey: String,
+        val targetUuid: String?,
+        val targetHostName: String,
+        val targetHealthKey: String,
+        val healthHostId: String,
+    )
+
+    private data class SummaryStreamTargetEntry(
+        val targetKey: String,
+        val targetUuid: String?,
+        /** Host instance id served by this stream (relay target uuid, or host.instanceId for direct streams). */
+        val healthHostId: String,
+        val token: Long,
+        val client: AntigravityKmpRpcClient,
+        val job: Job,
+    )
+
+    private data class SummaryStreamCallbacks(
+        val host: RemoteHostInstance? = null,
+        val targetHostNames: Map<String, String> = emptyMap(),
+        val onStreamActivity: (() -> Unit)? = null,
+        val onTargetStreamActivity: ((targetUuid: String?) -> Unit)? = null,
+        val onStreamError: ((Throwable) -> Unit)? = null,
+        val onShortPollingFallbackChanged: ((Boolean) -> Unit)? = null,
+        val onStreamReconnected: ((targetUuid: String?) -> Unit)? = null,
+    )
+
+    private data class SummaryStreamRegistryState(
+        val nextToken: Long = 0L,
+        val primaryTargetKey: String? = null,
+        val entries: Map<String, SummaryStreamTargetEntry> = emptyMap(),
+        val healthyTargetKeys: Set<String> = emptySet(),
+        val degradedTargetKeys: Set<String> = emptySet(),
+        val approvalPushHostsByTargetKey: Map<String, String> = emptyMap(),
+        val callbacks: SummaryStreamCallbacks = SummaryStreamCallbacks(),
+    ) {
+        val isPrimaryHealthy: Boolean
+            get() = primaryTargetKey != null && primaryTargetKey in healthyTargetKeys
+
+        val isPrimaryDegraded: Boolean
+            get() = primaryTargetKey != null && primaryTargetKey in degradedTargetKeys && !isPrimaryHealthy
+    }
+
+    private data class SummaryTargetHealthUpdate(
+        val isCurrent: Boolean,
+        val isPrimary: Boolean,
+        val removedFromDegraded: Boolean,
+        val callbacks: SummaryStreamCallbacks,
+    )
+
+    private val summaryStreamRegistry = MutableStateFlow(SummaryStreamRegistryState())
+    internal val hasActiveSummaryStreamFlow: Flow<Boolean> =
+        summaryStreamRegistry
+            .map { snap -> snap.entries.values.any { it.job.isAliveOrStarting() } }
+            .distinctUntilChanged()
     // An open connection (or a healthy peer) does not establish delivery for this host.
     private val _approvalPushHosts = MutableStateFlow<Set<String>>(emptySet())
     internal val approvalPushHosts: StateFlow<Set<String>> = _approvalPushHosts.asStateFlow()
-    private val summaryStreamGeneration = MutableStateFlow(0L)
     internal val workerRoutes = MutableStateFlow<Map<String, CascadeSummary>>(emptyMap())
     private val clearEpoch = MutableStateFlow(0L)
     private val persistShardsMutex = Mutex()
@@ -1005,11 +1067,319 @@ public class ConversationSyncStore(
     /** Shared per-host business sync health tracker wired by `AntigravityCoreCoordinator`. */
     public var hostSyncHealthTracker: HostSyncHealthTracker? = null
 
+    /** Optional diagnostic sink wired by `AntigravityCoreCoordinator` (`connectionStore.recordDiagnosticEvent`). */
+    internal var onDiagnosticEvent: ((code: String, detail: String) -> Unit)? = null
+
+    private fun recordSummaryStreamDiagnostic(
+        client: AntigravityKmpRpcClient,
+        code: String,
+        hostId: String,
+        failure: Throwable,
+    ) {
+        val errorClass = failure::class.simpleName ?: "Throwable"
+        try {
+            client.operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = client.operationTrace.nextOperationId(),
+                    timestampEpochMs = clockMsProvider(),
+                    operationKind = DiagnosticOperationKind.LIVE_STREAM,
+                    channel = DiagnosticChannel.from(client.channel),
+                    method = "JetboxSubscribeToSummaries",
+                    hostTag = OperationDiagnosticTrace.anonymizeTag("h", hostId),
+                    timings = DiagnosticPhaseTimings(totalMs = 0L),
+                    failureCategory = DiagnosticFailureCategory.TRANSPORT_ERROR,
+                    stateTransition = "$code:$errorClass",
+                ),
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
+        try {
+            val hostTag = OperationDiagnosticTrace.anonymizeTag("h", hostId) ?: "h#none"
+            onDiagnosticEvent?.invoke(code, "$hostTag $errorClass")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
+    }
+
+    private inline fun invokeSummaryStreamCallbackSafely(
+        client: AntigravityKmpRpcClient,
+        code: String,
+        hostId: String,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (failure: Throwable) {
+            recordSummaryStreamDiagnostic(
+                client = client,
+                code = code,
+                hostId = hostId,
+                failure = failure,
+            )
+        }
+    }
+
+    private fun recordDisconnectIfNoLiveEntryForHost(hostId: String, reason: String) {
+        val hasLiveEntry = summaryStreamRegistry.value.entries.values.any { entry ->
+            entry.healthHostId == hostId && entry.job.isAliveOrStarting()
+        }
+        if (!hasLiveEntry) {
+            hostSyncHealthTracker?.recordStreamDisconnected(hostId = hostId, reason = reason)
+        }
+    }
+
+    private fun recordDisconnectForRestartedTarget(
+        entry: SummaryStreamTargetEntry,
+        launchedToken: Long,
+    ) {
+        val snap = summaryStreamRegistry.value
+        val current = snap.entries[entry.targetKey]
+        if (current?.token == launchedToken && entry.targetKey !in snap.healthyTargetKeys) {
+            hostSyncHealthTracker?.recordStreamDisconnected(
+                hostId = entry.healthHostId,
+                reason = "stream-restarted",
+            )
+        }
+    }
+
+    private fun recordDisconnectIfCurrentToken(
+        targetKey: String,
+        targetToken: Long,
+        hostId: String,
+        reason: String,
+    ) {
+        if (isSummaryTargetTokenCurrent(targetKey, targetToken)) {
+            hostSyncHealthTracker?.recordStreamDisconnected(hostId = hostId, reason = reason)
+        }
+    }
+
+    private fun computeSummaryStreamBackoffMs(
+        consecutiveErrors: Int,
+        isDefiniteFatal: Boolean,
+        enterShortPollingFallback: Boolean,
+    ): Long {
+        val baseMs = if (enterShortPollingFallback) {
+            val ladderIdx = (consecutiveErrors - 1).coerceIn(
+                0,
+                summaryStreamBackoffScheduleMs.lastIndex.coerceAtLeast(0),
+            )
+            minOf(
+                summaryStreamBackoffScheduleMs.getOrElse(ladderIdx) { summaryStreamDegradedRetryDelayMs },
+                summaryStreamDegradedRetryDelayMs.coerceAtLeast(1_000L),
+            )
+        } else {
+            val idx = (consecutiveErrors - 1).coerceIn(
+                0,
+                summaryStreamRetryDelaysMs.lastIndex.coerceAtLeast(0),
+            )
+            val baseBackoffMs = summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
+            if (consecutiveErrors == 1 && !isDefiniteFatal) {
+                minOf(baseBackoffMs, singleSubscriptionRebuildDelayMs)
+            } else {
+                baseBackoffMs
+            }
+        }
+        return try {
+            OperationBudgetPolicy.jitteredDelayMs(
+                baseMs = baseMs,
+                randomUnit = jitterRandomUnit,
+            ).coerceAtLeast(0L)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            baseMs.coerceAtLeast(0L)
+        }
+    }
+
+    private fun Job.isAliveOrStarting(): Boolean = !isCompleted && !isCancelled
+
+    private fun summaryStreamTargetKey(targetUuid: String?, host: RemoteHostInstance): String =
+        targetUuid?.takeIf { it.isNotBlank() } ?: "${host.channel.name}:direct:${host.instanceId}"
+
+    private fun isSummaryTargetTokenCurrent(targetKey: String, targetToken: Long): Boolean =
+        summaryStreamRegistry.value.entries[targetKey]?.token == targetToken
+
+    private fun syncStreamHealthFlagsFromRegistry() {
+        while (true) {
+            val snap = summaryStreamRegistry.value
+            val primaryHealthy = snap.isPrimaryHealthy
+            val primaryDegraded = snap.isPrimaryDegraded
+            _state.update { prev ->
+                if (prev.isStreamHealthy == primaryHealthy &&
+                    prev.isUsingShortPollingFallback == primaryDegraded
+                ) {
+                    prev
+                } else {
+                    prev.copy(
+                        isStreamHealthy = primaryHealthy,
+                        isUsingShortPollingFallback = primaryDegraded,
+                    )
+                }
+            }
+            if (summaryStreamRegistry.value === snap) return
+        }
+    }
+
+    private fun syncApprovalPushHostsFromRegistry() {
+        while (true) {
+            val snap = summaryStreamRegistry.value
+            _approvalPushHosts.value = snap.approvalPushHostsByTargetKey.values.toSet()
+            if (summaryStreamRegistry.value === snap) return
+        }
+    }
+
+    private fun markSummaryTargetHealthy(targetKey: String, targetToken: Long): SummaryTargetHealthUpdate {
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            if (prev.entries[targetKey]?.token != targetToken) {
+                return SummaryTargetHealthUpdate(
+                    isCurrent = false,
+                    isPrimary = false,
+                    removedFromDegraded = false,
+                    callbacks = prev.callbacks,
+                )
+            }
+            val removed = targetKey in prev.degradedTargetKeys
+            val next = if (targetKey in prev.healthyTargetKeys && !removed) {
+                prev
+            } else {
+                prev.copy(
+                    healthyTargetKeys = prev.healthyTargetKeys + targetKey,
+                    degradedTargetKeys = prev.degradedTargetKeys - targetKey,
+                )
+            }
+            if (next === prev || summaryStreamRegistry.compareAndSet(prev, next)) {
+                return SummaryTargetHealthUpdate(
+                    isCurrent = true,
+                    isPrimary = next.primaryTargetKey == targetKey,
+                    removedFromDegraded = removed,
+                    callbacks = next.callbacks,
+                )
+            }
+        }
+    }
+
+    private fun markSummaryTargetUnhealthy(targetKey: String, targetToken: Long): Boolean {
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            if (prev.entries[targetKey]?.token != targetToken) return false
+            val next = if (targetKey !in prev.healthyTargetKeys) {
+                prev
+            } else {
+                prev.copy(healthyTargetKeys = prev.healthyTargetKeys - targetKey)
+            }
+            if (next === prev || summaryStreamRegistry.compareAndSet(prev, next)) {
+                syncStreamHealthFlagsFromRegistry()
+                return true
+            }
+        }
+    }
+
+    private fun markSummaryTargetError(
+        targetKey: String,
+        targetToken: Long,
+        enterShortPollingFallback: Boolean,
+    ): SummaryTargetHealthUpdate {
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            if (prev.entries[targetKey]?.token != targetToken) {
+                return SummaryTargetHealthUpdate(
+                    isCurrent = false,
+                    isPrimary = false,
+                    removedFromDegraded = false,
+                    callbacks = prev.callbacks,
+                )
+            }
+            val nextHealthy = prev.healthyTargetKeys - targetKey
+            val nextDegraded = if (enterShortPollingFallback) {
+                prev.degradedTargetKeys + targetKey
+            } else {
+                prev.degradedTargetKeys
+            }
+            val next = if (nextHealthy == prev.healthyTargetKeys && nextDegraded == prev.degradedTargetKeys) {
+                prev
+            } else {
+                prev.copy(
+                    healthyTargetKeys = nextHealthy,
+                    degradedTargetKeys = nextDegraded,
+                )
+            }
+            if (next === prev || summaryStreamRegistry.compareAndSet(prev, next)) {
+                syncStreamHealthFlagsFromRegistry()
+                return SummaryTargetHealthUpdate(
+                    isCurrent = true,
+                    isPrimary = next.primaryTargetKey == targetKey,
+                    removedFromDegraded = false,
+                    callbacks = next.callbacks,
+                )
+            }
+        }
+    }
+
+    private fun markSummaryTargetApprovalPush(targetKey: String, targetToken: Long, healthHostId: String) {
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            if (prev.entries[targetKey]?.token != targetToken) return
+            if (prev.approvalPushHostsByTargetKey[targetKey] == healthHostId) return
+            val next = prev.copy(
+                approvalPushHostsByTargetKey = prev.approvalPushHostsByTargetKey + (targetKey to healthHostId),
+            )
+            if (summaryStreamRegistry.compareAndSet(prev, next)) {
+                syncApprovalPushHostsFromRegistry()
+                return
+            }
+        }
+    }
+
+    private fun clearSummaryTargetApprovalPush(targetKey: String, targetToken: Long) {
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            if (prev.entries[targetKey]?.token != targetToken) return
+            if (targetKey !in prev.approvalPushHostsByTargetKey) return
+            val next = prev.copy(
+                approvalPushHostsByTargetKey = prev.approvalPushHostsByTargetKey - targetKey,
+            )
+            if (summaryStreamRegistry.compareAndSet(prev, next)) {
+                syncApprovalPushHostsFromRegistry()
+                return
+            }
+        }
+    }
+
+    private fun clearSummaryTargetOnExit(targetKey: String, targetToken: Long) {
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            val existing = prev.entries[targetKey]
+            if (existing?.token != targetToken) return
+            val next = prev.copy(
+                entries = prev.entries - targetKey,
+                healthyTargetKeys = prev.healthyTargetKeys - targetKey,
+                degradedTargetKeys = prev.degradedTargetKeys - targetKey,
+                approvalPushHostsByTargetKey = prev.approvalPushHostsByTargetKey - targetKey,
+            )
+            if (summaryStreamRegistry.compareAndSet(prev, next)) {
+                recordDisconnectIfNoLiveEntryForHost(existing.healthHostId, reason = "stream-stopped")
+                syncApprovalPushHostsFromRegistry()
+                syncStreamHealthFlagsFromRegistry()
+                return
+            }
+        }
+    }
+
     /**
-     * Starts or reuses the managed summary subscription stream for [relayTargets].
+     * Reconciles the managed per-target summary subscription streams for [relayTargets].
      *
-     * Returns `true` if an existing active stream with the exact same channel and target set was reused
-     * without teardown; `false` if a new stream subscription was created.
+     * When [reconcileOnly] is `true`, refuses atomically to add or start any target if no active
+     * stream entry currently exists in the registry, and keeps existing live entries on their own
+     * client reference (using [client] only for newly added targets).
+     *
+     * Returns `true` iff no target stream was started or cancelled (existing active targets were reused
+     * without teardown); `false` if any target stream was started, restarted, or cancelled.
      */
     public fun startSummarySubscriptionStream(
         client: AntigravityKmpRpcClient,
@@ -1021,6 +1391,7 @@ public class ConversationSyncStore(
         onShortPollingFallbackChanged: ((Boolean) -> Unit)? = null,
         onStreamReconnected: ((targetUuid: String?) -> Unit)? = null,
         forceRestart: Boolean = false,
+        reconcileOnly: Boolean = false,
     ): Boolean {
         val isRelay = host.channel == RemoteConnectionChannel.CLOUD_RELAY
         val effectiveTargets: List<Pair<String?, String>> = if (isRelay && relayTargets.isNotEmpty()) {
@@ -1030,590 +1401,705 @@ public class ConversationSyncStore(
         } else {
             listOf((if (isRelay) host.instanceId.takeIf { it.isNotBlank() && it != "unpaired" } else null) to host.hostname)
         }
-        val primaryTargetKey = effectiveTargets.firstOrNull()?.first ?: "direct"
-        val requestedTargetKey = buildString {
-            append(host.channel.name)
-            append('|')
-            append(effectiveTargets.mapNotNull { it.first }.sorted().joinToString(","))
-            if (!isRelay) {
-                append('|')
-                append(host.instanceId)
+        val desiredSpecs = effectiveTargets.map { (targetUuid, targetHostName) ->
+            val targetKey = summaryStreamTargetKey(targetUuid, host)
+            SummaryStreamTargetSpec(
+                targetKey = targetKey,
+                targetUuid = targetUuid,
+                targetHostName = targetHostName,
+                targetHealthKey = targetUuid?.takeIf { it.isNotBlank() } ?: host.instanceId.ifBlank { "default" },
+                healthHostId = targetUuid ?: host.instanceId,
+            )
+        }.distinctBy { it.targetKey }
+        val primaryTargetKey = desiredSpecs.firstOrNull()?.targetKey
+            ?: summaryStreamTargetKey(null, host)
+        val primaryHealthHostId = desiredSpecs.firstOrNull()?.healthHostId ?: host.instanceId
+        val cleanEofDelayMs = if (isRelay) 5_000L else 2_000L
+        val desiredKeys = desiredSpecs.map { it.targetKey }.toSet()
+
+        var jobsToStart: List<Job>
+        var launchedTokensByKey: Map<String, Long>
+        var cancelledEntries: List<SummaryStreamTargetEntry>
+        var anythingStartedOrCancelled: Boolean
+        var fallbackReplayValue: Boolean?
+
+        while (true) {
+            val prev = summaryStreamRegistry.value
+            if (reconcileOnly && prev.entries.values.none { it.job.isAliveOrStarting() }) {
+                return true
+            }
+            val nextEntries = linkedMapOf<String, SummaryStreamTargetEntry>()
+            val toLaunch = mutableListOf<SummaryStreamTargetEntry>()
+            val toCancel = mutableListOf<SummaryStreamTargetEntry>()
+            var tokenCounter = prev.nextToken
+
+            for ((key, existing) in prev.entries) {
+                if (key !in desiredKeys) {
+                    toCancel.add(existing)
+                }
+            }
+
+            for (spec in desiredSpecs) {
+                val existing = prev.entries[spec.targetKey]
+                if (!forceRestart &&
+                    existing != null &&
+                    existing.job.isAliveOrStarting() &&
+                    (reconcileOnly || existing.client === client)
+                ) {
+                    nextEntries[spec.targetKey] = existing
+                } else {
+                    if (existing != null) {
+                        toCancel.add(existing)
+                    }
+                    tokenCounter += 1L
+                    val targetToken = tokenCounter
+                    val lazyJob = scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            runSummaryStreamTargetLoop(
+                                client = client,
+                                initialHost = host,
+                                isRelay = isRelay,
+                                spec = spec,
+                                targetToken = targetToken,
+                                cleanEofDelayMs = cleanEofDelayMs,
+                            )
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (failure: Throwable) {
+                            recordSummaryStreamDiagnostic(
+                                client = client,
+                                code = "summary-stream-loop-escaped",
+                                hostId = spec.healthHostId,
+                                failure = failure,
+                            )
+                        }
+                    }
+                    val entry = SummaryStreamTargetEntry(
+                        targetKey = spec.targetKey,
+                        targetUuid = spec.targetUuid,
+                        healthHostId = spec.healthHostId,
+                        token = targetToken,
+                        client = client,
+                        job = lazyJob,
+                    )
+                    nextEntries[spec.targetKey] = entry
+                    toLaunch.add(entry)
+                }
+            }
+
+            val cancelledKeys = toCancel.map { it.targetKey }.toSet()
+            val launchedKeys = toLaunch.map { it.targetKey }.toSet()
+            val nextCallbacks = SummaryStreamCallbacks(
+                host = host,
+                targetHostNames = desiredSpecs.associate { it.targetKey to it.targetHostName },
+                onStreamActivity = onStreamActivity,
+                onTargetStreamActivity = onTargetStreamActivity,
+                onStreamError = onStreamError,
+                onShortPollingFallbackChanged = onShortPollingFallbackChanged,
+                onStreamReconnected = onStreamReconnected,
+            )
+            val next = SummaryStreamRegistryState(
+                nextToken = tokenCounter,
+                primaryTargetKey = primaryTargetKey,
+                entries = nextEntries,
+                healthyTargetKeys = prev.healthyTargetKeys - cancelledKeys,
+                degradedTargetKeys = prev.degradedTargetKeys - cancelledKeys,
+                approvalPushHostsByTargetKey = prev.approvalPushHostsByTargetKey - cancelledKeys,
+                callbacks = nextCallbacks,
+            )
+            val replayFallback = if (
+                prev.primaryTargetKey != null &&
+                prev.primaryTargetKey != next.primaryTargetKey &&
+                !forceRestart &&
+                next.primaryTargetKey !in launchedKeys &&
+                prev.isPrimaryDegraded != next.isPrimaryDegraded
+            ) {
+                next.isPrimaryDegraded
+            } else {
+                null
+            }
+
+            if (summaryStreamRegistry.compareAndSet(prev, next)) {
+                jobsToStart = toLaunch.map { it.job }
+                launchedTokensByKey = toLaunch.associate { it.targetKey to it.token }
+                cancelledEntries = toCancel
+                val cancelledActive = toCancel.any { it.job.isAliveOrStarting() }
+                anythingStartedOrCancelled = toLaunch.isNotEmpty() || cancelledActive
+                fallbackReplayValue = replayFallback
+                break
+            } else {
+                toLaunch.forEach { it.job.cancel() }
             }
         }
-        if (!forceRestart && summaryStreamJob?.isActive == true && activeSummaryStreamTargetKey == requestedTargetKey) {
-            return true
-        }
-        stopSummarySubscriptionStream()
-        activeSummaryStreamTargetKey = requestedTargetKey
-        healthySummaryStreamTargetKeys = emptySet()
-        val capturedStreamGeneration = summaryStreamGeneration.value
-        val cleanEofDelayMs = if (isRelay) 5_000L else 2_000L
-        val healthMutex = Mutex()
-        val healthyTargetKeys = mutableSetOf<String>()
-        val degradedTargetKeys = mutableSetOf<String>()
 
-        summaryStreamJob = scope.launch {
-            try {
-                coroutineScope {
-                    for ((targetUuid, targetHostName) in effectiveTargets) {
-                        val targetKey = targetUuid ?: "direct"
-                        val targetHealthKey = targetUuid?.takeIf { it.isNotBlank() } ?: host.instanceId.ifBlank { "default" }
-                        val isPrimaryTarget = targetKey == primaryTargetKey
-                        val healthHostId = targetUuid ?: host.instanceId
-                        launch {
-                            var consecutiveErrors = 0
-                            var consecutiveEmptyEofs = 0
-                            var wasDegraded = false
-                            var needsReconnectCatchUp = false
-                            while (isActive) {
-                                summaryStreamOpenAttemptCount += 1
-                                var receivedFrame = false
-                                var stabilizedThisAttempt = false
-                                val streamOpenedAtMs = clockMsProvider()
-                                var firstFrameAtMs = 0L
-                                var lastFrameAtMs = streamOpenedAtMs
-                                var recycledByWatchdog = false
-                                var isConnectionReplaced = false
-                                var firstFrameTimedOut = false
-                                var collectorFailure: Throwable? = null
-                                hostSyncHealthTracker?.recordStreamConnected(healthHostId)
-                                try {
-                                    coroutineScope {
-                                        var stabilityJob: Job? = null
-                                        val collectorJob = launch {
-                                            try {
-                                                client.subscribeEnvelopeStream(
-                                                    method = "JetboxSubscribeToSummaries",
-                                                    instanceUuidOverride = targetUuid,
-                                                    allowCrossHostFailover = false,
-                                                ).collect { jsonObj ->
-                                                    if (summaryStreamGeneration.value != capturedStreamGeneration) {
-                                                        return@collect
-                                                    }
-                                                    val nowFrameMs = clockMsProvider()
-                                                    val isFirstFrameOfAttempt = !receivedFrame
-                                                    receivedFrame = true
-                                                    lastFrameAtMs = nowFrameMs
-                                                    consecutiveEmptyEofs = 0
-                                                    if (isFirstFrameOfAttempt) {
-                                                        firstFrameAtMs = nowFrameMs
-                                                        summaryStreamFirstFrameSuccessCount += 1
-                                                        if (consecutiveErrors > 0 || wasDegraded) {
-                                                            if (summaryStreamStabilityWindowMs <= 0L) {
-                                                                consecutiveErrors = 0
-                                                                stabilizedThisAttempt = true
-                                                                summaryStreamStableRecoveryCount += 1
-                                                            } else if (stabilityJob == null) {
-                                                                stabilityJob = launch {
-                                                                    delay(summaryStreamStabilityWindowMs)
-                                                                    if (isActive && summaryStreamGeneration.value == capturedStreamGeneration) {
-                                                                        consecutiveErrors = 0
-                                                                        stabilizedThisAttempt = true
-                                                                        summaryStreamStableRecoveryCount += 1
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    } else if (!stabilizedThisAttempt &&
-                                                        (consecutiveErrors > 0 || wasDegraded) &&
-                                                        firstFrameAtMs > 0L &&
-                                                        (nowFrameMs - firstFrameAtMs) >= summaryStreamStabilityWindowMs
-                                                    ) {
+        cancelledEntries.forEach { entry ->
+            entry.job.cancel()
+            val launchedToken = launchedTokensByKey[entry.targetKey]
+            if (launchedToken != null) {
+                recordDisconnectForRestartedTarget(entry, launchedToken)
+            } else {
+                recordDisconnectIfNoLiveEntryForHost(
+                    hostId = entry.healthHostId,
+                    reason = "stream-evicted",
+                )
+            }
+        }
+        syncApprovalPushHostsFromRegistry()
+        syncStreamHealthFlagsFromRegistry()
+        jobsToStart.forEach { it.start() }
+        fallbackReplayValue?.let { degraded ->
+            invokeSummaryStreamCallbackSafely(
+                client = client,
+                code = "summary-stream-fallback-replay-error",
+                hostId = primaryHealthHostId,
+            ) {
+                onShortPollingFallbackChanged?.invoke(degraded)
+            }
+        }
+        return !anythingStartedOrCancelled
+    }
+
+    private suspend fun runSummaryStreamTargetLoop(
+        client: AntigravityKmpRpcClient,
+        initialHost: RemoteHostInstance,
+        isRelay: Boolean,
+        spec: SummaryStreamTargetSpec,
+        targetToken: Long,
+        cleanEofDelayMs: Long,
+    ) {
+        val targetKey = spec.targetKey
+        val targetUuid = spec.targetUuid
+        val targetHealthKey = spec.targetHealthKey
+        val healthHostId = spec.healthHostId
+        var consecutiveErrors = 0
+        var consecutiveEmptyEofs = 0
+        var wasDegraded = false
+        var needsReconnectCatchUp = false
+        try {
+            while (currentCoroutineContext().isActive && isSummaryTargetTokenCurrent(targetKey, targetToken)) {
+                var waitedBackoffThisIteration = false
+                try {
+                    summaryStreamOpenAttemptCount += 1
+                    var receivedFrame = false
+                    var stabilizedThisAttempt = false
+                    val streamOpenedAtMs = clockMsProvider()
+                    var firstFrameAtMs = 0L
+                    var lastFrameAtMs = streamOpenedAtMs
+                    var recycledByWatchdog = false
+                    var isConnectionReplaced = false
+                    var firstFrameTimedOut = false
+                    var collectorFailure: Throwable? = null
+                    if (isSummaryTargetTokenCurrent(targetKey, targetToken)) {
+                        hostSyncHealthTracker?.recordStreamConnected(healthHostId)
+                    }
+                    coroutineScope {
+                        var stabilityJob: Job? = null
+                        val collectorJob = launch {
+                            try {
+                                client.subscribeEnvelopeStream(
+                                    method = "JetboxSubscribeToSummaries",
+                                    instanceUuidOverride = targetUuid,
+                                    allowCrossHostFailover = false,
+                                ).collect { jsonObj ->
+                                    if (!isSummaryTargetTokenCurrent(targetKey, targetToken)) {
+                                        return@collect
+                                    }
+                                    val nowFrameMs = clockMsProvider()
+                                    val isFirstFrameOfAttempt = !receivedFrame
+                                    receivedFrame = true
+                                    lastFrameAtMs = nowFrameMs
+                                    consecutiveEmptyEofs = 0
+                                    if (isFirstFrameOfAttempt) {
+                                        firstFrameAtMs = nowFrameMs
+                                        summaryStreamFirstFrameSuccessCount += 1
+                                        if (consecutiveErrors > 0 || wasDegraded) {
+                                            if (summaryStreamStabilityWindowMs <= 0L) {
+                                                consecutiveErrors = 0
+                                                stabilizedThisAttempt = true
+                                                summaryStreamStableRecoveryCount += 1
+                                            } else if (stabilityJob == null) {
+                                                stabilityJob = launch {
+                                                    delay(summaryStreamStabilityWindowMs)
+                                                    if (isActive && isSummaryTargetTokenCurrent(targetKey, targetToken)) {
                                                         consecutiveErrors = 0
                                                         stabilizedThisAttempt = true
                                                         summaryStreamStableRecoveryCount += 1
                                                     }
-                                                    client.recordEffectiveDesktopStreamActivity(healthHostId)
-                                                    if (isPrimaryTarget) {
-                                                        client.heartbeatArbiter?.recordSummaryProgress(lastFrameAtMs)
-                                                        onStreamActivity?.invoke()
-                                                    }
-                                                    onTargetStreamActivity?.invoke(targetUuid)
-                                                    if (isFirstFrameOfAttempt && needsReconnectCatchUp) {
-                                                        needsReconnectCatchUp = false
-                                                        summaryStreamReconnectCatchUpCount += 1
-                                                        onStreamReconnected?.invoke(targetUuid)
-                                                    }
-                                                    val (primaryHealthy, primaryDegraded, exitedFallback) = healthMutex.withLock {
-                                                        healthyTargetKeys.add(targetKey)
-                                                        healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
-                                                        val removed = degradedTargetKeys.remove(targetKey)
-                                                        val pHealthy = primaryTargetKey in healthyTargetKeys
-                                                        val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
-                                                        Triple(
-                                                            pHealthy,
-                                                            pDegraded,
-                                                            removed && wasDegraded,
-                                                        )
-                                                    }
-                                                    if (exitedFallback) {
-                                                        wasDegraded = false
-                                                        if (isPrimaryTarget) {
-                                                            onShortPollingFallbackChanged?.invoke(false)
-                                                        }
-                                                    }
-                                                    val rawEvent = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
-                                                        obj = jsonObj,
-                                                        originInstanceUuid = healthHostId,
-                                                        originHostName = targetHostName,
-                                                    )
-                                                    val enrichedSummaries = if (rawEvent.summaries.isNotEmpty()) {
-                                                        client.enrichLocalSummariesFromCache(
-                                                            summaries = rawEvent.summaries,
-                                                            defaultInstanceUuid = healthHostId,
-                                                        )
-                                                    } else {
-                                                        emptyList()
-                                                    }
-                                                    val event = if (enrichedSummaries === rawEvent.summaries) {
-                                                        rawEvent
-                                                    } else {
-                                                        rawEvent.copy(summaries = enrichedSummaries)
-                                                    }
-                                                    if (summaryStreamGeneration.value != capturedStreamGeneration) {
-                                                        return@collect
-                                                    }
-                                                    val hasBusinessPayload = event.summaries.isNotEmpty() ||
-                                                        event.removedCascadeIds.isNotEmpty() ||
-                                                        event.childWaitingUpdates.isNotEmpty()
-                                                    hostSyncHealthTracker?.recordStreamFrame(
-                                                        hostId = healthHostId,
-                                                        hasBusinessPayload = hasBusinessPayload,
-                                                        nowMs = lastFrameAtMs,
-                                                    )
-                                                    if (healthHostId !in _approvalPushHosts.value &&
-                                                        event.summaries.any { !it.isCloud && (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == healthHostId) }
-                                                    ) {
-                                                        _approvalPushHosts.update { hosts ->
-                                                            if (summaryStreamGeneration.value == capturedStreamGeneration) hosts + healthHostId else hosts
-                                                        }
-                                                    }
-                                                    if (hasBusinessPayload) {
-                                                        if (event.summaries.isNotEmpty()) {
-                                                            approvalSyncCoordinator?.onSummaryBatchReceived(
-                                                                hostId = healthHostId,
-                                                                summaries = event.summaries,
-                                                                generation = hostSyncHealthTracker?.currentGeneration(healthHostId) ?: 0L,
-                                                                source = ApprovalDiscoverySource.SUMMARY_STREAM,
-                                                                nowMs = lastFrameAtMs,
-                                                            )
-                                                        }
-                                                        val evictedSummaries = applyStreamEventInternal(event)
-                                                        if (evictedSummaries.isNotEmpty()) {
-                                                            val evictedKeys = evictedSummaries.map { evicted ->
-                                                                HostProjectionKey.compute(
-                                                                    isCloud = evicted.isCloud,
-                                                                    instanceId = evicted.originInstanceUuid,
-                                                                    hostname = evicted.originHostName,
-                                                                    fallbackHostId = host.instanceId,
-                                                                    fallbackHostName = host.hostname,
-                                                                )
-                                                            }.toSet()
-                                                            val capturedEvictEpoch = clearEpoch.value
-                                                            scope.launch {
-                                                                runCatching {
-                                                                    persistShardsMutex.withLock {
-                                                                        if (clearEpoch.value != capturedEvictEpoch) return@withLock
-                                                                        val latestSnap = _state.value
-                                                                        persistShards(
-                                                                            host = host,
-                                                                            summaries = latestSnap.summaries,
-                                                                            projects = latestSnap.projects,
-                                                                            refreshedHostKeys = evictedKeys,
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        if (summaryStreamGeneration.value == capturedStreamGeneration) {
-                                                            _state.update { prev ->
-                                                                prev.copy(
-                                                                    isStreamHealthy = primaryHealthy,
-                                                                    isUsingShortPollingFallback = primaryDegraded,
-                                                                )
-                                                            }
-                                                        }
-                                                    } else if (summaryStreamGeneration.value == capturedStreamGeneration) {
-                                                        _state.update { prev ->
-                                                            prev.copy(
-                                                                isStreamHealthy = primaryHealthy,
-                                                                isUsingShortPollingFallback = primaryDegraded,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            } catch (ce: CancellationException) {
-                                                if (!recycledByWatchdog && !firstFrameTimedOut) throw ce
-                                            } catch (_: TransportConnectionDeadException) {
-                                                isConnectionReplaced = true
-                                            } catch (err: Throwable) {
-                                                collectorFailure = err
-                                            } finally {
-                                                // Includes normal EOF and watchdog cancellation. A replaced collector
-                                                // must not turn off a newer subscription for the same host.
-                                                _approvalPushHosts.update { hosts ->
-                                                    if (summaryStreamGeneration.value == capturedStreamGeneration) hosts - healthHostId else hosts
                                                 }
                                             }
                                         }
-
-                                        val watchdogJob = if (isRelay && activeStreamSilenceWatchdogMs > 0L && idleStreamSilenceProbeMs > 0L) {
-                                            launch {
-                                                while (isActive && collectorJob.isActive) {
-                                                    val hasRunning = _state.value.summaries.any { s ->
-                                                        s.isActivelyWorking &&
-                                                            (targetUuid == null || s.originInstanceUuid == targetUuid)
-                                                    }
-                                                    val thresholdMs = if (hasRunning) activeStreamSilenceWatchdogMs else idleStreamSilenceProbeMs
-                                                    val firstFrameCapMs = if (streamFirstFrameTimeoutMs > 0L) streamFirstFrameTimeoutMs else Long.MAX_VALUE
-                                                    val checkIntervalMs = minOf(
-                                                        activeStreamSilenceWatchdogMs,
-                                                        idleStreamSilenceProbeMs,
-                                                        firstFrameCapMs,
-                                                        5_000L,
-                                                    ).coerceAtLeast(20L)
-                                                    delay(checkIntervalMs)
-                                                    if (!isActive || !collectorJob.isActive) break
-                                                    val nowMs = clockMsProvider()
-                                                    if (!receivedFrame) {
-                                                        // First-frame (TTFB) watchdog: if a VPN proxy blackholes the stream
-                                                        // before byte 0, fail fast into HTTPS short-polling fallback instead of waiting 180s.
-                                                        if (streamFirstFrameTimeoutMs > 0L &&
-                                                            (nowMs - streamOpenedAtMs) >= streamFirstFrameTimeoutMs
-                                                        ) {
-                                                            firstFrameTimedOut = true
-                                                            summaryStreamFirstFrameTimeoutCount += 1
-                                                            collectorFailure = AntigravityRpcError.HttpError(
-                                                                504,
-                                                                "Summary stream first-frame TTFB timed out after ${streamFirstFrameTimeoutMs}ms",
-                                                            )
-                                                            collectorJob.cancel()
-                                                            break
-                                                        }
-                                                        continue
-                                                    }
-                                                    val silentMs = nowMs - lastFrameAtMs
-                                                    if (silentMs < thresholdMs) continue
-                                                    val stillHasRunning = _state.value.summaries.any { s ->
-                                                        s.isActivelyWorking &&
-                                                            (targetUuid == null || s.originInstanceUuid == targetUuid)
-                                                    }
-                                                    if (stillHasRunning) {
-                                                        // Active conversation with a dead-silent push stream:
-                                                        // cancel & rebuild this target's subscription; request a
-                                                        // streaming-only pool reset (rate-limited to 60s, never unary/interactive).
-                                                        recycledByWatchdog = true
-                                                        summaryStreamSilenceRecycleCount += 1
-                                                        try {
-                                                            client.resetTransportConnectionPool(
-                                                                reason = "summary_stream_active_silence_watchdog",
-                                                                force = false,
-                                                                includeStreaming = true,
-                                                                includeUnary = false,
-                                                                hostId = targetUuid,
-                                                            )
-                                                        } catch (ce: CancellationException) {
-                                                            throw ce
-                                                        } catch (_: Throwable) {
-                                                        }
-                                                        collectorJob.cancel()
-                                                        break
-                                                    } else {
-                                                        // Idle host: verify route with a single lightweight bounded probe;
-                                                        // keep the stream open if healthy to avoid false-positive churn.
-                                                        var probeErr: Throwable? = null
-                                                        val probeOk = try {
-                                                            withNetworkOperationContext(
-                                                                NetworkOperationContext(
-                                                                    logicalOpId = client.operationTrace.nextOperationId(),
-                                                                    intent = SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC,
-                                                                    originalTargetHostId = targetUuid,
-                                                                    actualTargetHostId = targetUuid,
-                                                                    monotonicDeadlineMs = clockMsProvider() + 8_000L,
-                                                                    probeSource = WorkspaceProbeSource.IDLE_STREAM_WATCHDOG,
-                                                                ),
-                                                            ) {
-                                                                client.getWorkspaceInfos(
-                                                                    instanceUuidOverride = targetUuid,
-                                                                    perCallTimeoutMs = 8_000L,
-                                                                )
-                                                            }
-                                                            true
-                                                        } catch (ce: CancellationException) {
-                                                            throw ce
-                                                        } catch (err: Throwable) {
-                                                            probeErr = err
-                                                            false
-                                                        }
-                                                        if (!probeOk) {
-                                                            recycledByWatchdog = true
-                                                            summaryStreamSilenceRecycleCount += 1
-                                                            val beforeResets = client.streamingPoolResetCount
-                                                            try {
-                                                                // P0-C: NEVER reset unary pool on an idle stream watchdog probe failure.
-                                                                client.resetTransportConnectionPool(
-                                                                    reason = "summary_stream_idle_probe_failed",
-                                                                    force = false,
-                                                                    includeStreaming = true,
-                                                                    includeUnary = false,
-                                                                    error = probeErr,
-                                                                    hostId = targetUuid,
-                                                                )
-                                                            } catch (ce: CancellationException) {
-                                                                throw ce
-                                                            } catch (_: Throwable) {
-                                                            }
-                                                            if (client.streamingPoolResetCount > beforeResets) {
-                                                                summaryStreamPoolResetCount += 1
-                                                            }
-                                                            collectorJob.cancel()
-                                                            break
-                                                        } else {
-                                                            lastFrameAtMs = clockMsProvider()
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        }
-
-                                        collectorJob.join()
-                                        watchdogJob?.cancel()
-                                        stabilityJob?.cancel()
+                                    } else if (!stabilizedThisAttempt &&
+                                        (consecutiveErrors > 0 || wasDegraded) &&
+                                        firstFrameAtMs > 0L &&
+                                        (nowFrameMs - firstFrameAtMs) >= summaryStreamStabilityWindowMs
+                                    ) {
+                                        consecutiveErrors = 0
+                                        stabilizedThisAttempt = true
+                                        summaryStreamStableRecoveryCount += 1
                                     }
-                                    collectorFailure?.let { throw it }
-                                    if (!isActive) break
-                                    if (recycledByWatchdog || isConnectionReplaced) {
-                                        needsReconnectCatchUp = true
-                                        if (!isConnectionReplaced) {
-                                            client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
+                                    client.recordEffectiveDesktopStreamActivity(healthHostId)
+                                    val callbackSnap = summaryStreamRegistry.value
+                                    if (callbackSnap.entries[targetKey]?.token != targetToken) {
+                                        return@collect
+                                    }
+                                    val currentCallbacks = callbackSnap.callbacks
+                                    if (callbackSnap.primaryTargetKey == targetKey) {
+                                        client.heartbeatArbiter?.recordSummaryProgress(lastFrameAtMs)
+                                        currentCallbacks.onStreamActivity?.invoke()
+                                    }
+                                    currentCallbacks.onTargetStreamActivity?.invoke(targetUuid)
+                                    if (isFirstFrameOfAttempt && needsReconnectCatchUp) {
+                                        needsReconnectCatchUp = false
+                                        summaryStreamReconnectCatchUpCount += 1
+                                        currentCallbacks.onStreamReconnected?.invoke(targetUuid)
+                                    }
+                                    val healthTransition = markSummaryTargetHealthy(targetKey, targetToken)
+                                    if (!healthTransition.isCurrent) {
+                                        return@collect
+                                    }
+                                    if (healthTransition.removedFromDegraded && wasDegraded) {
+                                        wasDegraded = false
+                                        if (healthTransition.isPrimary) {
+                                            healthTransition.callbacks.onShortPollingFallbackChanged?.invoke(false)
                                         }
-                                        hostSyncHealthTracker?.recordStreamDisconnected(
-                                            healthHostId,
-                                            reason = if (isConnectionReplaced) "connection-replaced" else "watchdog-recycle",
+                                    }
+                                    val currentTargetHostName = healthTransition.callbacks.targetHostNames[targetKey]
+                                        ?: spec.targetHostName
+                                    val rawEvent = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
+                                        obj = jsonObj,
+                                        originInstanceUuid = healthHostId,
+                                        originHostName = currentTargetHostName,
+                                    )
+                                    val enrichedSummaries = if (rawEvent.summaries.isNotEmpty()) {
+                                        client.enrichLocalSummariesFromCache(
+                                            summaries = rawEvent.summaries,
+                                            defaultInstanceUuid = healthHostId,
                                         )
-                                        approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-watchdog-recycle")
-                                        val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
-                                            healthyTargetKeys.remove(targetKey)
-                                            healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
-                                            val pHealthy = primaryTargetKey in healthyTargetKeys
-                                            val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
-                                            pHealthy to pDegraded
-                                        }
-                                        _state.update { prev ->
-                                            prev.copy(
-                                                isStreamHealthy = primaryHealthy,
-                                                isUsingShortPollingFallback = primaryDegraded,
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val event = if (enrichedSummaries === rawEvent.summaries) {
+                                        rawEvent
+                                    } else {
+                                        rawEvent.copy(summaries = enrichedSummaries)
+                                    }
+                                    if (!isSummaryTargetTokenCurrent(targetKey, targetToken)) {
+                                        return@collect
+                                    }
+                                    val hasBusinessPayload = event.summaries.isNotEmpty() ||
+                                        event.removedCascadeIds.isNotEmpty() ||
+                                        event.childWaitingUpdates.isNotEmpty()
+                                    hostSyncHealthTracker?.recordStreamFrame(
+                                        hostId = healthHostId,
+                                        hasBusinessPayload = hasBusinessPayload,
+                                        nowMs = lastFrameAtMs,
+                                    )
+                                    if (targetKey !in summaryStreamRegistry.value.approvalPushHostsByTargetKey &&
+                                        event.summaries.any { !it.isCloud && (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == healthHostId) }
+                                    ) {
+                                        markSummaryTargetApprovalPush(targetKey, targetToken, healthHostId)
+                                    }
+                                    if (hasBusinessPayload) {
+                                        if (event.summaries.isNotEmpty()) {
+                                            approvalSyncCoordinator?.onSummaryBatchReceived(
+                                                hostId = healthHostId,
+                                                summaries = event.summaries,
+                                                generation = hostSyncHealthTracker?.currentGeneration(healthHostId) ?: 0L,
+                                                source = ApprovalDiscoverySource.SUMMARY_STREAM,
+                                                nowMs = lastFrameAtMs,
                                             )
                                         }
-                                        delay(minOf(cleanEofDelayMs, 500L))
+                                        val evictedSummaries = applyStreamEventInternal(event, markStreamHealthy = false)
+                                        if (evictedSummaries.isNotEmpty()) {
+                                            val persistHost = summaryStreamRegistry.value.callbacks.host ?: initialHost
+                                            val evictedKeys = evictedSummaries.map { evicted ->
+                                                HostProjectionKey.compute(
+                                                    isCloud = evicted.isCloud,
+                                                    instanceId = evicted.originInstanceUuid,
+                                                    hostname = evicted.originHostName,
+                                                    fallbackHostId = persistHost.instanceId,
+                                                    fallbackHostName = persistHost.hostname,
+                                                )
+                                            }.toSet()
+                                            val capturedEvictEpoch = clearEpoch.value
+                                            scope.launch {
+                                                runCatching {
+                                                    persistShardsMutex.withLock {
+                                                        if (clearEpoch.value != capturedEvictEpoch) return@withLock
+                                                        val latestSnap = _state.value
+                                                        persistShards(
+                                                            host = persistHost,
+                                                            summaries = latestSnap.summaries,
+                                                            projects = latestSnap.projects,
+                                                            refreshedHostKeys = evictedKeys,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    syncStreamHealthFlagsFromRegistry()
+                                }
+                            } catch (ce: CancellationException) {
+                                if (!recycledByWatchdog && !firstFrameTimedOut) throw ce
+                            } catch (_: TransportConnectionDeadException) {
+                                isConnectionReplaced = true
+                            } catch (err: Throwable) {
+                                collectorFailure = err
+                            } finally {
+                                // Includes normal EOF and watchdog cancellation. A replaced collector
+                                // must not turn off a newer subscription for the same host.
+                                clearSummaryTargetApprovalPush(targetKey, targetToken)
+                            }
+                        }
+
+                        val watchdogJob = if (isRelay && activeStreamSilenceWatchdogMs > 0L && idleStreamSilenceProbeMs > 0L) {
+                            launch {
+                                while (isActive && collectorJob.isActive) {
+                                    val hasRunning = _state.value.summaries.any { s ->
+                                        s.isActivelyWorking &&
+                                            (targetUuid == null || s.originInstanceUuid == targetUuid)
+                                    }
+                                    val thresholdMs = if (hasRunning) activeStreamSilenceWatchdogMs else idleStreamSilenceProbeMs
+                                    val firstFrameCapMs = if (streamFirstFrameTimeoutMs > 0L) streamFirstFrameTimeoutMs else Long.MAX_VALUE
+                                    val checkIntervalMs = minOf(
+                                        activeStreamSilenceWatchdogMs,
+                                        idleStreamSilenceProbeMs,
+                                        firstFrameCapMs,
+                                        5_000L,
+                                    ).coerceAtLeast(20L)
+                                    delay(checkIntervalMs)
+                                    if (!isActive || !collectorJob.isActive) break
+                                    val nowMs = clockMsProvider()
+                                    if (!receivedFrame) {
+                                        // First-frame (TTFB) watchdog: if a VPN proxy blackholes the stream
+                                        // before byte 0, fail fast into HTTPS short-polling fallback instead of waiting 180s.
+                                        if (streamFirstFrameTimeoutMs > 0L &&
+                                            (nowMs - streamOpenedAtMs) >= streamFirstFrameTimeoutMs
+                                        ) {
+                                            firstFrameTimedOut = true
+                                            summaryStreamFirstFrameTimeoutCount += 1
+                                            collectorFailure = AntigravityRpcError.HttpError(
+                                                504,
+                                                "Summary stream first-frame TTFB timed out after ${streamFirstFrameTimeoutMs}ms",
+                                            )
+                                            collectorJob.cancel()
+                                            break
+                                        }
                                         continue
                                     }
-                                    if (!receivedFrame) {
-                                        needsReconnectCatchUp = true
-                                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
-                                        consecutiveEmptyEofs += 1
-                                        hostSyncHealthTracker?.recordStreamDisconnected(healthHostId, reason = "empty-eof")
-                                        approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-empty-eof")
-                                        val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
-                                            healthyTargetKeys.remove(targetKey)
-                                            healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
-                                            val pHealthy = primaryTargetKey in healthyTargetKeys
-                                            val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
-                                            pHealthy to pDegraded
-                                        }
-                                        _state.update { prev ->
-                                            prev.copy(
-                                                isStreamHealthy = primaryHealthy,
-                                                isUsingShortPollingFallback = primaryDegraded,
+                                    val silentMs = nowMs - lastFrameAtMs
+                                    if (silentMs < thresholdMs) continue
+                                    val stillHasRunning = _state.value.summaries.any { s ->
+                                        s.isActivelyWorking &&
+                                            (targetUuid == null || s.originInstanceUuid == targetUuid)
+                                    }
+                                    if (stillHasRunning) {
+                                        // Active conversation with a dead-silent push stream:
+                                        // cancel & rebuild this target's subscription; request a
+                                        // streaming-only pool reset (rate-limited to 60s, never unary/interactive).
+                                        recycledByWatchdog = true
+                                        summaryStreamSilenceRecycleCount += 1
+                                        try {
+                                            client.resetTransportConnectionPool(
+                                                reason = "summary_stream_active_silence_watchdog",
+                                                force = false,
+                                                includeStreaming = true,
+                                                includeUnary = false,
+                                                hostId = targetUuid,
                                             )
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {
                                         }
-                                        // First empty EOF rebuilds ONLY this single subscription without
-                                        // tearing down the whole streaming pool; repeated empty EOFs request
-                                        // a streaming-only pool reset (rate-limited to 1/60s, never unary).
-                                        if (consecutiveEmptyEofs >= 2) {
+                                        collectorJob.cancel()
+                                        break
+                                    } else {
+                                        // Idle host: verify route with a single lightweight bounded probe;
+                                        // keep the stream open if healthy to avoid false-positive churn.
+                                        var probeErr: Throwable? = null
+                                        val probeOk = try {
+                                            withNetworkOperationContext(
+                                                NetworkOperationContext(
+                                                    logicalOpId = client.operationTrace.nextOperationId(),
+                                                    intent = SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC,
+                                                    originalTargetHostId = targetUuid,
+                                                    actualTargetHostId = targetUuid,
+                                                    monotonicDeadlineMs = clockMsProvider() + 8_000L,
+                                                    probeSource = WorkspaceProbeSource.IDLE_STREAM_WATCHDOG,
+                                                ),
+                                            ) {
+                                                client.getWorkspaceInfos(
+                                                    instanceUuidOverride = targetUuid,
+                                                    perCallTimeoutMs = 8_000L,
+                                                )
+                                            }
+                                            true
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (err: Throwable) {
+                                            probeErr = err
+                                            false
+                                        }
+                                        if (!probeOk) {
+                                            recycledByWatchdog = true
+                                            summaryStreamSilenceRecycleCount += 1
                                             val beforeResets = client.streamingPoolResetCount
                                             try {
+                                                // P0-C: NEVER reset unary pool on an idle stream watchdog probe failure.
                                                 client.resetTransportConnectionPool(
-                                                    reason = "summary_stream_empty_eof",
+                                                    reason = "summary_stream_idle_probe_failed",
                                                     force = false,
                                                     includeStreaming = true,
                                                     includeUnary = false,
+                                                    error = probeErr,
+                                                    hostId = targetUuid,
                                                 )
-                                            } catch (cancelErr: CancellationException) {
-                                                throw cancelErr
+                                            } catch (ce: CancellationException) {
+                                                throw ce
                                             } catch (_: Throwable) {
                                             }
                                             if (client.streamingPoolResetCount > beforeResets) {
                                                 summaryStreamPoolResetCount += 1
                                             }
+                                            collectorJob.cancel()
+                                            break
                                         } else {
-                                            summaryStreamSingleRebuildCount += 1
+                                            lastFrameAtMs = clockMsProvider()
                                         }
-                                    }
-                                    // The relay ends long streams normally. Reopen soon, or updates arrive seconds late.
-                                    val didLiveLong = receivedFrame && clockMsProvider() - streamOpenedAtMs >= LONG_LIVED_STREAM_MS
-                                    delay(if (didLiveLong) minOf(cleanEofDelayMs, LONG_LIVED_STREAM_REOPEN_DELAY_MS) else cleanEofDelayMs)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Throwable) {
-                                    val failedAtMs = clockMsProvider()
-                                    needsReconnectCatchUp = true
-                                    client.recordSummaryStreamFailure(targetUuid, failedAtMs = failedAtMs)
-                                    val isDefiniteFatal = (e is AntigravityRpcError.Unauthorized) ||
-                                        ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-                                    consecutiveErrors += 1
-                                    val enterShortPollingFallback = !isDefiniteFatal &&
-                                        consecutiveErrors >= ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADATION_THRESHOLD
-                                    hostSyncHealthTracker?.recordStreamDisconnected(
-                                        hostId = healthHostId,
-                                        reason = if (isDefiniteFatal) "stream-fatal" else "stream-error",
-                                    )
-                                    approvalSyncCoordinator?.markHostCatchUpDebt(
-                                        hostId = healthHostId,
-                                        reason = "stream-error",
-                                    )
-                                    val (primaryHealthy, primaryDegraded, enteredNow) = healthMutex.withLock {
-                                        healthyTargetKeys.remove(targetKey)
-                                        healthySummaryStreamTargetKeys = healthyTargetKeys.toSet()
-                                        var newlyDegraded = false
-                                        if (enterShortPollingFallback) {
-                                            degradedTargetKeys.add(targetKey)
-                                            if (!wasDegraded) {
-                                                wasDegraded = true
-                                                newlyDegraded = true
-                                            }
-                                        }
-                                        val pHealthy = primaryTargetKey in healthyTargetKeys
-                                        val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
-                                        Triple(
-                                            pHealthy,
-                                            pDegraded,
-                                            newlyDegraded,
-                                        )
-                                    }
-                                    _state.update { prev ->
-                                        prev.copy(
-                                            isStreamHealthy = primaryHealthy,
-                                            isUsingShortPollingFallback = primaryDegraded,
-                                        )
-                                    }
-                                    if (enteredNow && isPrimaryTarget) {
-                                        onShortPollingFallbackChanged?.invoke(true)
-                                    }
-                                    if (isPrimaryTarget && (isDefiniteFatal || !enterShortPollingFallback)) {
-                                        onStreamError?.invoke(e)
-                                    }
-                                    if (!isActive) break
-                                    val shouldResetStreamingPool = !isDefiniteFatal && consecutiveErrors >= 2
-                                    if (shouldResetStreamingPool) {
-                                        // P0-C: First failure does a single-subscription rebuild; repeated
-                                        // failures pass `error = e` so non-transport errors (ordinary HTTP
-                                        // 5xx/503/504, target offline, first-frame TTFB timeouts) are suppressed
-                                        // while genuine broken sockets reset ONLY the streaming pool (1/60s cap).
-                                        val beforeResets = client.streamingPoolResetCount
-                                        try {
-                                            client.resetTransportConnectionPool(
-                                                reason = "summary_stream_error",
-                                                force = false,
-                                                includeStreaming = true,
-                                                includeUnary = false,
-                                                error = e,
-                                            )
-                                        } catch (cancelErr: CancellationException) {
-                                            throw cancelErr
-                                        } catch (_: Throwable) {
-                                        }
-                                        if (client.streamingPoolResetCount > beforeResets) {
-                                            summaryStreamPoolResetCount += 1
-                                        }
-                                    } else if (!isDefiniteFatal) {
-                                        // First subscription error / TTFB timeout restarts ONLY this single
-                                        // subscription cleanly without resetting the whole streaming pool.
-                                        summaryStreamSingleRebuildCount += 1
-                                    }
-                                    if (enterShortPollingFallback) {
-                                        // P0-A: Progressive per-target backoff with jitter + event-driven wakeup
-                                        // (single cancellable deadline timer, ZERO 1s polling loop). Only new
-                                        // target-scoped non-cached end-to-end successes recorded strictly AFTER
-                                        // `failedAtMs` may accelerate recovery, and each evidence pair is consumed ONCE.
-                                        val ladderIdx = (consecutiveErrors - 1).coerceIn(
-                                            0,
-                                            summaryStreamBackoffScheduleMs.lastIndex.coerceAtLeast(0),
-                                        )
-                                        val baseWaitMs = minOf(
-                                            summaryStreamBackoffScheduleMs.getOrElse(ladderIdx) { summaryStreamDegradedRetryDelayMs },
-                                            summaryStreamDegradedRetryDelayMs.coerceAtLeast(1_000L),
-                                        )
-                                        val waitMs = OperationBudgetPolicy.jitteredDelayMs(
-                                            baseMs = baseWaitMs,
-                                            randomUnit = jitterRandomUnit,
-                                        )
-                                        if (enableFastRecoveryAcceleration && waitMs > 0L) {
-                                            if (client.tryConsumeFastRecoveryEvidence(targetUuid = targetUuid, failedAtMs = failedAtMs)) {
-                                                summaryStreamFastRecoveryEligibleHitCount += 1
-                                                summaryStreamFastRecoveryCount += 1
-                                            } else {
-                                                withTimeoutOrNull(waitMs) {
-                                                    client.fastRecoveryWakeupFlow.first { wakeupHostKey ->
-                                                        if (wakeupHostKey != targetHealthKey) {
-                                                            false
-                                                        } else {
-                                                            val consumed = client.tryConsumeFastRecoveryEvidence(
-                                                                targetUuid = targetUuid,
-                                                                failedAtMs = failedAtMs,
-                                                            )
-                                                            if (consumed) {
-                                                                summaryStreamFastRecoveryEligibleHitCount += 1
-                                                                summaryStreamFastRecoveryCount += 1
-                                                            }
-                                                            consumed
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } else if (waitMs > 0L) {
-                                            delay(waitMs)
-                                        }
-                                    } else {
-                                        val idx = (consecutiveErrors - 1).coerceIn(
-                                            0,
-                                            summaryStreamRetryDelaysMs.lastIndex.coerceAtLeast(0),
-                                        )
-                                        val baseBackoffMs = summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
-                                        val effectiveBaseMs = if (consecutiveErrors == 1 && !isDefiniteFatal) {
-                                            minOf(baseBackoffMs, singleSubscriptionRebuildDelayMs)
-                                        } else {
-                                            baseBackoffMs
-                                        }
-                                        val jitteredBackoffMs = OperationBudgetPolicy.jitteredDelayMs(
-                                            baseMs = effectiveBaseMs,
-                                            randomUnit = jitterRandomUnit,
-                                        )
-                                        delay(jitteredBackoffMs)
                                     }
                                 }
                             }
+                        } else {
+                            null
+                        }
+
+                        collectorJob.join()
+                        watchdogJob?.cancel()
+                        stabilityJob?.cancel()
+                    }
+                    collectorFailure?.let { throw it }
+                    if (!currentCoroutineContext().isActive || !isSummaryTargetTokenCurrent(targetKey, targetToken)) break
+                    if (recycledByWatchdog || isConnectionReplaced) {
+                        needsReconnectCatchUp = true
+                        if (!isConnectionReplaced) {
+                            client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
+                        }
+                        recordDisconnectIfCurrentToken(
+                            targetKey = targetKey,
+                            targetToken = targetToken,
+                            hostId = healthHostId,
+                            reason = if (isConnectionReplaced) "connection-replaced" else "watchdog-recycle",
+                        )
+                        approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-watchdog-recycle")
+                        if (!markSummaryTargetUnhealthy(targetKey, targetToken)) break
+                        delay(minOf(cleanEofDelayMs, 500L))
+                        continue
+                    }
+                    if (!receivedFrame) {
+                        needsReconnectCatchUp = true
+                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
+                        consecutiveEmptyEofs += 1
+                        recordDisconnectIfCurrentToken(
+                            targetKey = targetKey,
+                            targetToken = targetToken,
+                            hostId = healthHostId,
+                            reason = "empty-eof",
+                        )
+                        approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-empty-eof")
+                        if (!markSummaryTargetUnhealthy(targetKey, targetToken)) break
+                        // First empty EOF rebuilds ONLY this single subscription without
+                        // tearing down the whole streaming pool; repeated empty EOFs request
+                        // a streaming-only pool reset (rate-limited to 1/60s, never unary).
+                        if (consecutiveEmptyEofs >= 2) {
+                            val beforeResets = client.streamingPoolResetCount
+                            try {
+                                client.resetTransportConnectionPool(
+                                    reason = "summary_stream_empty_eof",
+                                    force = false,
+                                    includeStreaming = true,
+                                    includeUnary = false,
+                                )
+                            } catch (cancelErr: CancellationException) {
+                                throw cancelErr
+                            } catch (_: Throwable) {
+                            }
+                            if (client.streamingPoolResetCount > beforeResets) {
+                                summaryStreamPoolResetCount += 1
+                            }
+                        } else {
+                            summaryStreamSingleRebuildCount += 1
                         }
                     }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                healthySummaryStreamTargetKeys = emptySet()
-                _state.update { prev ->
-                    prev.copy(
-                        isStreamHealthy = false,
-                        isUsingShortPollingFallback = false,
+                    // The relay ends long streams normally. Reopen soon, or updates arrive seconds late.
+                    val didLiveLong = receivedFrame && clockMsProvider() - streamOpenedAtMs >= LONG_LIVED_STREAM_MS
+                    delay(if (didLiveLong) minOf(cleanEofDelayMs, LONG_LIVED_STREAM_REOPEN_DELAY_MS) else cleanEofDelayMs)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (!currentCoroutineContext().isActive || !isSummaryTargetTokenCurrent(targetKey, targetToken)) break
+                    if (e !is AntigravityRpcError) {
+                        recordSummaryStreamDiagnostic(
+                            client = client,
+                            code = "summary-stream-unexpected-error",
+                            hostId = healthHostId,
+                            failure = e,
+                        )
+                    }
+                    val isDefiniteFatal = (e is AntigravityRpcError.Unauthorized) ||
+                        ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
+                    consecutiveErrors += 1
+                    val enterShortPollingFallback = !isDefiniteFatal &&
+                        consecutiveErrors >= ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADATION_THRESHOLD
+                    val ladderWaitMs = computeSummaryStreamBackoffMs(
+                        consecutiveErrors = consecutiveErrors,
+                        isDefiniteFatal = isDefiniteFatal,
+                        enterShortPollingFallback = enterShortPollingFallback,
                     )
+                    try {
+                        val failedAtMs = clockMsProvider()
+                        needsReconnectCatchUp = true
+                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = failedAtMs)
+                        recordDisconnectIfCurrentToken(
+                            targetKey = targetKey,
+                            targetToken = targetToken,
+                            hostId = healthHostId,
+                            reason = if (isDefiniteFatal) "stream-fatal" else "stream-error",
+                        )
+                        approvalSyncCoordinator?.markHostCatchUpDebt(
+                            hostId = healthHostId,
+                            reason = "stream-error",
+                        )
+                        val errorTransition = markSummaryTargetError(
+                            targetKey = targetKey,
+                            targetToken = targetToken,
+                            enterShortPollingFallback = enterShortPollingFallback,
+                        )
+                        if (!errorTransition.isCurrent) break
+                        val enteredNow = if (enterShortPollingFallback && !wasDegraded) {
+                            wasDegraded = true
+                            true
+                        } else {
+                            false
+                        }
+                        if (enteredNow && errorTransition.isPrimary) {
+                            invokeSummaryStreamCallbackSafely(
+                                client = client,
+                                code = "summary-stream-fallback-callback-error",
+                                hostId = healthHostId,
+                            ) {
+                                errorTransition.callbacks.onShortPollingFallbackChanged?.invoke(true)
+                            }
+                        }
+                        if (errorTransition.isPrimary && (isDefiniteFatal || !enterShortPollingFallback)) {
+                            invokeSummaryStreamCallbackSafely(
+                                client = client,
+                                code = "summary-stream-error-callback-error",
+                                hostId = healthHostId,
+                            ) {
+                                errorTransition.callbacks.onStreamError?.invoke(e)
+                            }
+                        }
+                        if (!currentCoroutineContext().isActive || !isSummaryTargetTokenCurrent(targetKey, targetToken)) break
+                        val shouldResetStreamingPool = !isDefiniteFatal && consecutiveErrors >= 2
+                        if (shouldResetStreamingPool) {
+                            // P0-C: First failure does a single-subscription rebuild; repeated
+                            // failures pass `error = e` so non-transport errors (ordinary HTTP
+                            // 5xx/503/504, target offline, first-frame TTFB timeouts) are suppressed
+                            // while genuine broken sockets reset ONLY the streaming pool (1/60s cap).
+                            val beforeResets = client.streamingPoolResetCount
+                            try {
+                                client.resetTransportConnectionPool(
+                                    reason = "summary_stream_error",
+                                    force = false,
+                                    includeStreaming = true,
+                                    includeUnary = false,
+                                    error = e,
+                                )
+                            } catch (cancelErr: CancellationException) {
+                                throw cancelErr
+                            } catch (_: Throwable) {
+                            }
+                            if (client.streamingPoolResetCount > beforeResets) {
+                                summaryStreamPoolResetCount += 1
+                            }
+                        } else if (!isDefiniteFatal) {
+                            // First subscription error / TTFB timeout restarts ONLY this single
+                            // subscription cleanly without resetting the whole streaming pool.
+                            summaryStreamSingleRebuildCount += 1
+                        }
+                        if (enterShortPollingFallback) {
+                            // P0-A: Progressive per-target backoff with jitter + event-driven wakeup
+                            // (single cancellable deadline timer, ZERO 1s polling loop). Only new
+                            // target-scoped non-cached end-to-end successes recorded strictly AFTER
+                            // `failedAtMs` may accelerate recovery, and each evidence pair is consumed ONCE.
+                            if (enableFastRecoveryAcceleration && ladderWaitMs > 0L) {
+                                if (client.tryConsumeFastRecoveryEvidence(targetUuid = targetUuid, failedAtMs = failedAtMs)) {
+                                    summaryStreamFastRecoveryEligibleHitCount += 1
+                                    summaryStreamFastRecoveryCount += 1
+                                } else {
+                                    withTimeoutOrNull(ladderWaitMs) {
+                                        client.fastRecoveryWakeupFlow.first { wakeupHostKey ->
+                                            if (wakeupHostKey != targetHealthKey) {
+                                                false
+                                            } else {
+                                                val consumed = client.tryConsumeFastRecoveryEvidence(
+                                                    targetUuid = targetUuid,
+                                                    failedAtMs = failedAtMs,
+                                                )
+                                                if (consumed) {
+                                                    summaryStreamFastRecoveryEligibleHitCount += 1
+                                                    summaryStreamFastRecoveryCount += 1
+                                                }
+                                                consumed
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (ladderWaitMs > 0L) {
+                                delay(ladderWaitMs)
+                            }
+                        } else {
+                            delay(ladderWaitMs)
+                        }
+                        waitedBackoffThisIteration = true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (handlerError: Throwable) {
+                        recordSummaryStreamDiagnostic(
+                            client = client,
+                            code = "summary-stream-error-handler-failed",
+                            hostId = healthHostId,
+                            failure = handlerError,
+                        )
+                        markSummaryTargetError(
+                            targetKey = targetKey,
+                            targetToken = targetToken,
+                            enterShortPollingFallback = enterShortPollingFallback,
+                        )
+                    }
+                    if (!waitedBackoffThisIteration) {
+                        if (!currentCoroutineContext().isActive || !isSummaryTargetTokenCurrent(targetKey, targetToken)) break
+                        delay(ladderWaitMs)
+                    }
                 }
             }
+        } finally {
+            clearSummaryTargetOnExit(targetKey, targetToken)
         }
-        return false
     }
 
-    public fun hasActiveSummaryStream(): Boolean = summaryStreamJob?.isActive == true
+    public fun hasActiveSummaryStream(): Boolean =
+        summaryStreamRegistry.value.entries.values.any { it.job.isAliveOrStarting() }
+
+    internal fun hasActivePrimarySummaryStream(expectedPrimaryHostId: String? = null): Boolean {
+        val snap = summaryStreamRegistry.value
+        val primaryKey = snap.primaryTargetKey ?: return false
+        val primaryEntry = snap.entries[primaryKey] ?: return false
+        if (!primaryEntry.job.isAliveOrStarting()) return false
+        val trimmedExpected = expectedPrimaryHostId?.trim()?.takeIf { it.isNotEmpty() }
+        return trimmedExpected == null || primaryEntry.healthHostId == trimmedExpected
+    }
 
     internal var healthySummaryStreamTargetsOverrideForTesting: Set<String>? = null
 
@@ -1621,9 +2107,14 @@ public class ConversationSyncStore(
         healthySummaryStreamTargetsOverrideForTesting?.let { override ->
             return if (targetUuid.isNullOrBlank()) override.isNotEmpty() else targetUuid in override
         }
-        if (summaryStreamJob?.isActive != true) return false
+        val snap = summaryStreamRegistry.value
+        if (snap.entries.values.none { it.job.isAliveOrStarting() }) return false
         if (targetUuid.isNullOrBlank()) return _state.value.isStreamHealthy
-        return targetUuid in healthySummaryStreamTargetKeys
+        return snap.entries.values.any { entry ->
+            entry.healthHostId == targetUuid &&
+                entry.job.isAliveOrStarting() &&
+                entry.targetKey in snap.healthyTargetKeys
+        }
     }
 
     public fun hasBackgroundWorkingOnTarget(targetUuid: String?): Boolean =
@@ -1634,13 +2125,15 @@ public class ConversationSyncStore(
         }
 
     public fun stopSummarySubscriptionStream() {
-        summaryStreamGeneration.update { it + 1L }
-        _approvalPushHosts.value = emptySet()
-        summaryStreamJob?.cancel()
-        summaryStreamJob = null
-        activeSummaryStreamTargetKey = null
-        healthySummaryStreamTargetKeys = emptySet()
-        _state.update { it.copy(isStreamHealthy = false, isUsingShortPollingFallback = false) }
+        val previous = summaryStreamRegistry.getAndUpdate { prev ->
+            SummaryStreamRegistryState(nextToken = prev.nextToken)
+        }
+        previous.entries.values.forEach { entry ->
+            entry.job.cancel()
+            recordDisconnectIfNoLiveEntryForHost(entry.healthHostId, reason = "stream-stopped")
+        }
+        syncApprovalPushHostsFromRegistry()
+        syncStreamHealthFlagsFromRegistry()
     }
 
     private fun projectSummaryWithTrackedChildWaitings(
@@ -1883,10 +2376,13 @@ public class ConversationSyncStore(
     }
 
     public fun applyStreamEvent(event: JsonStepAndSummaryDecoder.JetboxDecodedEvent) {
-        applyStreamEventInternal(event)
+        applyStreamEventInternal(event, markStreamHealthy = true)
     }
 
-    private fun applyStreamEventInternal(event: JsonStepAndSummaryDecoder.JetboxDecodedEvent): List<CascadeSummary> {
+    private fun applyStreamEventInternal(
+        event: JsonStepAndSummaryDecoder.JetboxDecodedEvent,
+        markStreamHealthy: Boolean = true,
+    ): List<CascadeSummary> {
         recordObservedCloudIds(event.summaries)
         val affectedParents = linkedSetOf<String>()
         val updatedChildIndex = if (event.childWaitingUpdates.isNotEmpty() || event.removedCascadeIds.isNotEmpty()) {
@@ -2039,7 +2535,7 @@ public class ConversationSyncStore(
             committedForegroundViewedSync = foregroundViewedSync.values.toList()
             prev.copy(
                 summaries = merged,
-                isStreamHealthy = true,
+                isStreamHealthy = if (markStreamHealthy) true else prev.isStreamHealthy,
                 lastSyncedAtEpochMs = currentTimeMillis(),
                 hydratingCascadeIds = nextHydrating,
                 settledEmptyTitleCascadeIds = nextSettled,

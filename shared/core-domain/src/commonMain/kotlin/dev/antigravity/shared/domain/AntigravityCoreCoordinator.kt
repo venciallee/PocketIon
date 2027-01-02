@@ -352,7 +352,13 @@ public class AntigravityCoreCoordinator(
     private var repoBranchPeriodicRefreshJob: Job? = null
     private var activePeriodicBranchRepoKey: String? = null
     private var activePeriodicBranchIntervalMs: Long = 0L
-    private var summaryStreamEnabled: Boolean = true
+    private val summaryStreamEnabledFlow = MutableStateFlow(true)
+    private var summaryStreamEnabled: Boolean
+        get() = summaryStreamEnabledFlow.value
+        set(value) {
+            summaryStreamEnabledFlow.value = value
+        }
+    internal var summaryStreamReconcileDebounceMsOverride: Long? = null
     private var lastBackendActivityAtMs: Long = 0L
     private var lastRelayTopologyProbeAtMs: Long = 0L
     private val relayTopologyEpoch = MutableStateFlow(0L)
@@ -850,6 +856,9 @@ public class AntigravityCoreCoordinator(
         approvalSyncCoordinator.hasApprovalPush = { it in store.approvalPushHosts.value }
         store.approvalSyncCoordinator = approvalSyncCoordinator
         store.hostSyncHealthTracker = connectionStore.hostSyncHealthTracker
+        store.onDiagnosticEvent = { code, detail ->
+            connectionStore.recordDiagnosticEvent(code, detail)
+        }
         store.onForegroundViewedActivitySettled = { summary ->
             markConversationViewedInternal(cascadeId = summary.cascadeId, forceRemoteSync = true)
         }
@@ -1297,11 +1306,21 @@ public class AntigravityCoreCoordinator(
         val host = conn.activeHost ?: return false
         if (!conn.isConnected || !host.isOnline) return false
         val client = connectionStore.activeClient() ?: return false
-        if (!forceRestart && conversationSyncStore.hasActiveSummaryStream()) {
+        val expectedPrimaryHostId = when (val scope = conn.selectedHostScope) {
+            AgentsHostFilterScope.AntigravityCloud -> null
+            is AgentsHostFilterScope.LocalHost ->
+                scope.id.takeIf { it.isNotBlank() && it != "unpaired" }
+                    ?: host.instanceId.takeIf { it.isNotBlank() && it != "unpaired" }
+            else -> host.instanceId.takeIf { it.isNotBlank() && it != "unpaired" }
+        }
+        if (!forceRestart &&
+            conn.selectedHostScope != AgentsHostFilterScope.AntigravityCloud &&
+            conversationSyncStore.hasActivePrimarySummaryStream(expectedPrimaryHostId)
+        ) {
             return true
         }
         summaryStreamEnabled = true
-        startManagedSummaryStream(client, host)
+        startManagedSummaryStream(client, host, forceRestart = forceRestart)
         return true
     }
 
@@ -1785,6 +1804,133 @@ public class AntigravityCoreCoordinator(
         )
         return verified
     }
+
+    private data class SummaryStreamMembershipInputs(
+        val reachableRelayUuids: Set<String>,
+        val focusHostKnown: Boolean,
+        val selectedHostScope: AgentsHostFilterScope,
+        val activeHostId: String?,
+        val activeHostChannel: RemoteConnectionChannel?,
+        val focusHostId: String?,
+        val summaryStreamEnabled: Boolean,
+        val isNetworkingSuspended: Boolean,
+        val isDeviceNetworkReachable: Boolean,
+        val isConnected: Boolean,
+        val hasClient: Boolean,
+        val hasActiveSummaryStream: Boolean,
+    )
+
+    // Reconciles Cloud Relay summary stream membership whenever desired targets or guards change while a stream is already active.
+    // Detached via Job() like conversationListRecoveryJob and quietApprovalWatch so it never holds a caller's scope open.
+    private val summaryStreamMembershipJob: Job = scope.launch(Job()) {
+        try {
+            val activeSummaryOriginFlow = combine(
+                chatStore.state.map { it.activeCascadeId.trim() }.distinctUntilChanged(),
+                conversationSyncStore.state.map { it.summaries },
+                workerRoutes,
+            ) { activeCascadeId, summaries, routes ->
+                if (activeCascadeId.isEmpty()) {
+                    null
+                } else {
+                    val baseSummary = summaries.firstOrNull {
+                        it.cascadeId == activeCascadeId ||
+                            AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                    }
+                    val route = routes[activeCascadeId]
+                    val summary = when {
+                        route == null -> baseSummary
+                        baseSummary == null || baseSummary.cascadeId != activeCascadeId -> route
+                        baseSummary.isCloud -> baseSummary
+                        else -> baseSummary.copy(
+                            originInstanceUuid = route.originInstanceUuid,
+                            originHostName = route.originHostName,
+                        )
+                    }
+                    summary?.let { Triple(it.originInstanceUuid, it.originHostName, it.isCloud) }
+                }
+            }.distinctUntilChanged()
+
+            combine(
+                connectionStore.state,
+                activeSummaryOriginFlow,
+                summaryStreamEnabledFlow,
+                conversationSyncStore.hasActiveSummaryStreamFlow,
+            ) { conn, activeOrigin, streamEnabled, hasActiveStream ->
+                val focusHostId = if (activeOrigin == null || activeOrigin.third) {
+                    null
+                } else {
+                    resolveLiveRelayTargetUuid(
+                        rawUuid = activeOrigin.first,
+                        hintHostName = activeOrigin.second,
+                        conn = conn,
+                    )?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" && it != "auto" }
+                }
+                SummaryStreamMembershipInputs(
+                    reachableRelayUuids = conn.availableRelayInstances
+                        .asSequence()
+                        .filter { it.status.isReachable && it.uuid.isNotBlank() }
+                        .map { it.uuid }
+                        .toSet(),
+                    focusHostKnown = focusHostId != null &&
+                        conn.availableRelayInstances.any { it.uuid == focusHostId },
+                    selectedHostScope = conn.selectedHostScope,
+                    activeHostId = conn.activeHost?.instanceId,
+                    activeHostChannel = conn.activeHost?.channel,
+                    focusHostId = focusHostId,
+                    summaryStreamEnabled = streamEnabled,
+                    isNetworkingSuspended = conn.isNetworkingSuspended,
+                    isDeviceNetworkReachable = conn.isDeviceNetworkReachable,
+                    isConnected = conn.isConnected,
+                    hasClient = connectionStore.activeClient() != null,
+                    hasActiveSummaryStream = hasActiveStream,
+                )
+            }.distinctUntilChanged().collectLatest { inputs ->
+                try {
+                    if (!inputs.summaryStreamEnabled ||
+                        inputs.isNetworkingSuspended ||
+                        !inputs.isDeviceNetworkReachable ||
+                        inputs.activeHostChannel != RemoteConnectionChannel.CLOUD_RELAY ||
+                        !inputs.isConnected ||
+                        !inputs.hasClient ||
+                        !inputs.hasActiveSummaryStream
+                    ) {
+                        return@collectLatest
+                    }
+                    val debounceMs = summaryStreamReconcileDebounceMsOverride ?: SUMMARY_STREAM_RECONCILE_DEBOUNCE_MS
+                    if (debounceMs > 0L) {
+                        delay(debounceMs)
+                    }
+                    val conn = connectionStore.state.value
+                    val host = conn.activeHost ?: return@collectLatest
+                    val client = connectionStore.activeClient() ?: return@collectLatest
+                    if (!summaryStreamEnabled ||
+                        conn.isNetworkingSuspended ||
+                        !conn.isDeviceNetworkReachable ||
+                        host.channel != RemoteConnectionChannel.CLOUD_RELAY ||
+                        !conn.isConnected ||
+                        !conversationSyncStore.hasActiveSummaryStream()
+                    ) {
+                        return@collectLatest
+                    }
+                    startManagedSummaryStream(client, host, reconcileOnly = true)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    connectionStore.recordDiagnosticEvent(
+                        "summary-stream-reconcile-stopped",
+                        failure::class.simpleName ?: "error",
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            connectionStore.recordDiagnosticEvent(
+                "summary-stream-reconcile-stopped",
+                failure::class.simpleName ?: "error",
+            )
+        }
+    }.also { job -> scope.coroutineContext[Job]?.invokeOnCompletion { job.cancel() } }
 
     // Shared by Android and iOS. The iOS adapter disables the foreground heartbeat, so a
     // heartbeat tick cannot be the only way to discover a step that changed in place.
@@ -18456,6 +18602,7 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.stopSummarySubscriptionStream()
         connectionStore.close()
         conversationListRecoveryJob.cancel()
+        summaryStreamMembershipJob.cancel()
         scope.cancel()
     }
 
@@ -19150,10 +19297,23 @@ public class AntigravityCoreCoordinator(
         return true
     }
 
+    private fun resolveFocusRelayHostId(conn: ConnectionState): String? {
+        val activeCascadeId = chatStore.state.value.activeCascadeId.trim()
+        if (activeCascadeId.isEmpty()) return null
+        val summary = routingSummary(activeCascadeId) ?: return null
+        if (summary.isCloud) return null
+        return resolveLiveRelayTargetUuid(
+            rawUuid = summary.originInstanceUuid,
+            hintHostName = summary.originHostName,
+            conn = conn,
+        )?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" && it != "auto" }
+    }
+
     private fun startManagedSummaryStream(
         client: AntigravityKmpRpcClient,
         host: RemoteHostInstance,
         forceRestart: Boolean = false,
+        reconcileOnly: Boolean = false,
     ): Boolean {
         val relayTargets: List<Pair<String, String>> = if (host.channel == RemoteConnectionChannel.CLOUD_RELAY) {
             val conn = connectionStore.state.value
@@ -19177,14 +19337,13 @@ public class AntigravityCoreCoordinator(
                     }
                 }
                 else -> {
-                    if (reachable.isNotEmpty()) {
-                        reachable
-                            .sortedWith(
-                                compareByDescending<RelayInstanceInfo> { it.uuid == host.instanceId }
-                                    .thenBy { it.uuid }
-                            )
-                            .take(2)
-                            .map { it.uuid to it.name }
+                    val desired = desiredSummaryStreamTargets(
+                        selectedHostId = host.instanceId,
+                        focusHostId = resolveFocusRelayHostId(conn),
+                        instances = conn.availableRelayInstances,
+                    )
+                    if (desired.isNotEmpty()) {
+                        desired
                     } else if (host.isOnline && host.instanceId.isNotBlank() && host.instanceId != "unpaired") {
                         listOf(host.instanceId to host.hostname)
                     } else {
@@ -19195,8 +19354,11 @@ public class AntigravityCoreCoordinator(
         } else {
             emptyList()
         }
-        connectionStore.activeSummaryStreamTargetHostId = relayTargets.firstOrNull()?.first
+        val nextTargetHostId = relayTargets.firstOrNull()?.first
             ?: if (host.channel == RemoteConnectionChannel.DIRECT_HOST) host.instanceId.takeIf { it.isNotBlank() } else null
+        if (!reconcileOnly || conversationSyncStore.hasActiveSummaryStream()) {
+            connectionStore.activeSummaryStreamTargetHostId = nextTargetHostId
+        }
         return conversationSyncStore.startSummarySubscriptionStream(
             client = client,
             host = host,
@@ -19241,6 +19403,7 @@ public class AntigravityCoreCoordinator(
                 )
             },
             forceRestart = forceRestart,
+            reconcileOnly = reconcileOnly,
         )
     }
 
@@ -20745,6 +20908,7 @@ public class AntigravityCoreCoordinator(
 
         /** Pause before reopening a stream whose connection was replaced. The guard limits how often that happens. */
         private const val REPLACED_CONNECTION_REOPEN_DELAY_MS: Long = 300L
+        private const val SUMMARY_STREAM_RECONCILE_DEBOUNCE_MS: Long = 300L
 
         /**
          * Longest a page may keep downloading, as long as data keeps arriving. Prefetches get the same time,
@@ -20761,4 +20925,43 @@ public class AntigravityCoreCoordinator(
         public fun createEsddVerificationCoordinator(): AntigravityCoreCoordinator =
             EsddVerificationFixtures.createVerificationCoordinator()
     }
+}
+
+internal fun desiredSummaryStreamTargets(
+    selectedHostId: String,
+    focusHostId: String?,
+    instances: List<RelayInstanceInfo>,
+    cap: Int = 2,
+): List<Pair<String, String>> {
+    if (cap <= 0 || instances.isEmpty()) return emptyList()
+    val validInstances = instances.filter { it.uuid.isNotBlank() }
+    if (validInstances.isEmpty()) return emptyList()
+
+    val trimmedSelected = selectedHostId.trim()
+    val trimmedFocus = focusHostId?.trim()?.takeIf { it.isNotEmpty() }
+
+    val selected = if (trimmedSelected.isNotEmpty()) {
+        validInstances.firstOrNull { it.uuid == trimmedSelected && it.status.isReachable }
+            ?: validInstances.firstOrNull { it.uuid == trimmedSelected }
+    } else {
+        null
+    }
+    val reachableFocus = if (trimmedFocus != null) {
+        validInstances.firstOrNull { it.uuid == trimmedFocus && it.status.isReachable }
+    } else {
+        null
+    }
+    val otherReachable = validInstances.filter { it.status.isReachable }
+    val unreachableFocus = if (trimmedFocus != null && reachableFocus == null) {
+        validInstances.firstOrNull { it.uuid == trimmedFocus }
+    } else {
+        null
+    }
+
+    return buildList {
+        if (selected != null) add(selected)
+        if (reachableFocus != null) add(reachableFocus)
+        addAll(otherReachable)
+        if (unreachableFocus != null) add(unreachableFocus)
+    }.distinctBy { it.uuid }.take(cap).map { it.uuid to it.name }
 }
