@@ -2588,7 +2588,7 @@ extension AntigravityRPCClient {
                     }
                 }
                 for uuid in transientFailedUuids {
-                    self.markRelayInstanceDead(uuid, reasonIsUnregistered: false)
+                    self.invalidateRelayInstanceVerification(uuid)
                 }
             }
 
