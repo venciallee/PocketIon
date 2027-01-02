@@ -10,6 +10,8 @@ enum PocketIonGlyph: String {
     case chevronDownSmall = "chevron-down-small"
     /// The system's half-filled circle swaps its sides in dark mode; this one does not.
     case contrast
+    case folder
+    case folderOpen = "folder-open"
     case folderPlus = "folder-plus"
     case globe
     case laptop

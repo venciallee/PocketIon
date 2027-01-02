@@ -123,6 +123,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -3638,9 +3640,28 @@ fun AgentsSidebarDrawerContent(
                         )
                         localDeviceBuckets.getOrPut(hostKey) { mutableListOf() }.add(entry)
                     }
-                    val isSingleLocalDevice = localDeviceBuckets.size <= 1
+                    val hostOrderById = connectionState.knownHosts.mapIndexed { idx, host ->
+                        DeviceGroupingHelper.localHostKey(host.instanceId, host.hostname) to idx
+                    }.toMap()
+                    val hostOrderByName = connectionState.knownHosts.mapIndexed { idx, host ->
+                        host.hostname.trim().lowercase() to idx
+                    }.toMap()
+                    val orderedLocalBuckets = localDeviceBuckets.entries.withIndex().sortedWith(
+                        compareBy<IndexedValue<Map.Entry<String, MutableList<Pair<ProjectWorkspace, List<CascadeSummary>>>>>> { ( _, entry) ->
+                            val key = entry.key
+                            val rep = entry.value.first().first
+                            val matched = connectionState.knownHosts.firstOrNull {
+                                !rep.originInstanceUuid.isNullOrBlank() && it.instanceId == rep.originInstanceUuid
+                            } ?: connectionState.knownHosts.firstOrNull {
+                                it.hostname.equals(rep.hostName, ignoreCase = true)
+                            }
+                            val name = (matched?.hostname?.takeIf { it.isNotBlank() } ?: rep.hostName).trim().lowercase()
+                            hostOrderById[key] ?: hostOrderByName[name] ?: Int.MAX_VALUE
+                        }.thenBy { it.index },
+                    ).map { it.value }
+                    val isSingleLocalDevice = orderedLocalBuckets.size <= 1
                     buildList {
-                        localDeviceBuckets.entries.forEach { (hostKey, groupsInDevice) ->
+                        orderedLocalBuckets.forEach { (hostKey, groupsInDevice) ->
                             val rep = groupsInDevice.first().first
                             val matchedKnownHost = connectionState.knownHosts.firstOrNull {
                                 !rep.originInstanceUuid.isNullOrBlank() && it.instanceId == rep.originInstanceUuid
@@ -3656,6 +3677,7 @@ fun AgentsSidebarDrawerContent(
                             add(
                                 DrawerDeviceSection(
                                     sectionKey = if (isSingleLocalDevice) "local" else "host-$sanitizedKey",
+                                    collapseId = DeviceGroupingHelper.computerCollapseId(isCloud = false, hostKey = hostKey),
                                     title = DeviceGroupingHelper.deviceSectionTitle(
                                         isCloud = false,
                                         hostName = resolvedHostName,
@@ -3676,6 +3698,7 @@ fun AgentsSidebarDrawerContent(
                             add(
                                 DrawerDeviceSection(
                                     sectionKey = "cloud",
+                                    collapseId = DeviceGroupingHelper.computerCollapseId(isCloud = true, hostKey = "cloud"),
                                     title = DeviceGroupingHelper.deviceSectionTitle(
                                         isCloud = true,
                                         hostName = null,
@@ -3793,6 +3816,7 @@ fun AgentsSidebarDrawerContent(
             val entries = mutableListOf<DrawerListEntry>()
             val stickySectionRanges = mutableListOf<DrawerStickySectionRange>()
             val stickyProjectRanges = mutableListOf<DrawerStickyProjectRange>()
+            val stickyComputerRanges = mutableListOf<DrawerStickyComputerRange>()
 
             fun appendProjectGroupEntries(
                 project: ProjectWorkspace,
@@ -3885,21 +3909,44 @@ fun AgentsSidebarDrawerContent(
 
                 DisplayGroupBy.HOST -> {
                     runtimeProjectSections.forEachIndexed { sectionIndex, deviceSection ->
+                        val isComputerCollapsed = deviceSection.collapseId in workspaceState.collapsedProjectIds
+                        val computerStatusCounts = deviceSection.projectGroups.fold(SidebarTaskStatusCounts.EMPTY) { total, (_, items) ->
+                            total + statusCountsOf(items)
+                        }
+                        val computerHeaderIndex = entries.size
                         entries += DrawerListEntry.RuntimeSectionHeader(
                             sectionKey = deviceSection.sectionKey,
+                            collapseId = deviceSection.collapseId,
                             title = deviceSection.title,
                             isCloud = deviceSection.isCloud,
                             scope = deviceSection.scope,
                             testTag = deviceSection.testTag,
-                            isFirstSection = sectionIndex == 0,
+                            projectCount = deviceSection.projectGroups.size,
+                            statusCounts = computerStatusCounts,
+                            isCollapsed = isComputerCollapsed,
                         )
-                        deviceSection.projectGroups.forEach { (project, projectItems) ->
-                            appendProjectGroupEntries(
-                                project = project,
-                                projectItems = projectItems,
-                                nestedUnderRuntime = true,
-                                isPinnedGroup = false,
+                        if (!isComputerCollapsed) {
+                            deviceSection.projectGroups.forEach { (project, projectItems) ->
+                                appendProjectGroupEntries(
+                                    project = project,
+                                    projectItems = projectItems,
+                                    nestedUnderRuntime = true,
+                                    isPinnedGroup = false,
+                                )
+                            }
+                            stickyComputerRanges += DrawerStickyComputerRange(
+                                computerId = deviceSection.collapseId,
+                                title = deviceSection.title,
+                                headerIndex = computerHeaderIndex,
+                                endIndexInclusive = entries.lastIndex,
                             )
+                            // An open computer has 12 under it; a folded one nothing.
+                            if (sectionIndex < runtimeProjectSections.lastIndex) {
+                                entries += DrawerListEntry.SectionSpacer(
+                                    key = "spacer-after-computer-${deviceSection.sectionKey}",
+                                    heightDp = 12,
+                                )
+                            }
                         }
                     }
                 }
@@ -3944,6 +3991,7 @@ fun AgentsSidebarDrawerContent(
             entries.toList() to DrawerStickyIndexMap(
                 sections = stickySectionRanges.toList(),
                 projects = stickyProjectRanges.toList(),
+                computers = stickyComputerRanges.toList(),
             )
         }
         val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
@@ -4106,48 +4154,18 @@ fun AgentsSidebarDrawerContent(
                         }
 
                         is DrawerListEntry.RuntimeSectionHeader -> {
-                            val status = shownHostStatus(entry.scope)
-                            val headerIconTint = status.hostStatusSlot().fillColor(colors)
-                            Box(
-                                modifier = rowMotion
-                                    .fillMaxWidth()
-                                    .padding(
-                                        start = UeSpec.NameStart.SECTION.dp,
-                                        end = UeSpec.NameStart.SECTION.dp,
-                                        top = if (entry.isFirstSection) spacing.s6 else spacing.s12,
-                                        bottom = spacing.s4,
-                                    ),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag(entry.testTag),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                ) {
-                                    Icon(
-                                        imageVector = if (entry.isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
-                                        contentDescription = null,
-                                        tint = headerIconTint,
-                                        modifier = Modifier.size(style.iconSizes.row),
+                            DrawerComputerRow(
+                                entry = entry,
+                                status = shownHostStatus(entry.scope),
+                                animated = !coordinator.isPictureMode,
+                                onToggle = {
+                                    coordinator.workspaceStore.toggleProjectExpanded(
+                                        projectId = entry.collapseId,
+                                        persist = !coordinator.isVerificationMode,
                                     )
-                                    Text(
-                                        text = entry.title,
-                                        style = style.typography.titleSmall,
-                                        color = colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    status.hostStatusWord(lang)?.let { word ->
-                                        Text(
-                                            text = word,
-                                            style = style.typography.bodyMedium,
-                                            color = status.hostStatusSlot().textColor(colors),
-                                        )
-                                    }
-                                }
-                            }
+                                },
+                                modifier = rowMotion,
+                            )
                         }
 
                         is DrawerListEntry.ProjectHeader -> {
@@ -4413,6 +4431,7 @@ fun AgentsSidebarDrawerContent(
 
 private data class DrawerDeviceSection(
     val sectionKey: String,
+    val collapseId: String,
     val title: String,
     val isCloud: Boolean,
     val scope: AgentsHostFilterScope,
@@ -4631,11 +4650,14 @@ private sealed interface DrawerListEntry {
 
     data class RuntimeSectionHeader(
         val sectionKey: String,
+        val collapseId: String,
         val title: String,
         val isCloud: Boolean,
         val scope: AgentsHostFilterScope,
         val testTag: String,
-        val isFirstSection: Boolean,
+        val projectCount: Int,
+        val statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
+        val isCollapsed: Boolean = false,
     ) : DrawerListEntry {
         override val key: String = "section-projects-$sectionKey"
     }
@@ -4754,9 +4776,12 @@ private fun DrawerProjectsSectionHeader(
     isSticky: Boolean,
     onOpenDisplayOptions: () -> Unit,
     onOpenNewProject: () -> Unit,
+    titleOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
+    val resolvedTitle = titleOverride?.takeIf { it.isNotBlank() }
+        ?: if (groupBy == DisplayGroupBy.NONE) tr("Conversations", "对话") else tr("Projects", "项目")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -4767,10 +4792,11 @@ private fun DrawerProjectsSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
     ) {
         Text(
-            text = if (groupBy == DisplayGroupBy.NONE) tr("Conversations", "对话") else tr("Projects", "项目"),
+            text = resolvedTitle,
             style = style.typography.titleSmall,
             color = style.colors.inkSecondary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         DrawerTrailingButton(
@@ -4960,12 +4986,13 @@ private fun DrawerStickyHeaderOverlay(
 
     val stickyHeaderIdentity by remember(listState, stickyIndexMap) {
         derivedStateOf {
-            Triple(stickyState.activeSection, stickyState.activeProject, stickyState.tier1HeightPx)
+            listOf(stickyState.activeSection, stickyState.activeProject, stickyState.tier1HeightPx, stickyState.activeComputerTitle)
         }
     }
-    val activeSection = stickyHeaderIdentity.first ?: return
-    val activeProjectRange = stickyHeaderIdentity.second
-    val tier1HeightPx = stickyHeaderIdentity.third
+    val activeSection = stickyHeaderIdentity[0] as? DrawerStickySectionKind ?: return
+    val activeProjectRange = stickyHeaderIdentity[1] as? DrawerStickyProjectRange
+    val tier1HeightPx = stickyHeaderIdentity[2] as Int
+    val activeComputerTitle = stickyHeaderIdentity[3] as? String
     val activeProjectPair = activeProjectRange?.let { projectsById[it.projectId] }
     val showTier2 = activeProjectRange != null &&
         activeProjectPair != null &&
@@ -5057,6 +5084,7 @@ private fun DrawerStickyHeaderOverlay(
                         isSticky = true,
                         onOpenDisplayOptions = onOpenDisplayOptions,
                         onOpenNewProject = onOpenNewProject,
+                        titleOverride = activeComputerTitle,
                         modifier = Modifier.onSizeChanged { size ->
                             if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] != size.height) {
                                 sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] = size.height
@@ -5093,6 +5121,123 @@ private fun DrawerStickyHeaderOverlay(
     }
 }
 
+@Composable
+private fun DrawerComputerRow(
+    entry: DrawerListEntry.RuntimeSectionHeader,
+    status: HostStatusShown,
+    animated: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val lang = LocalAppLanguage.current
+    val statusWord = status.hostStatusWord(lang)
+    val isOnline = statusWord == null && status.state != HostShown.TRYING
+    val isTrying = status.state == HostShown.TRYING
+    val statusSlot = status.hostStatusSlot()
+    val leadingTint = if (isOnline) colors.inkReading else colors.inkSecondary
+    val nameColor = if (isOnline) colors.inkReading else colors.inkSecondary
+    val voice = DeviceGroupingHelper.computerRowVoice(
+        title = entry.title,
+        projectCount = entry.projectCount,
+        isCollapsed = entry.isCollapsed,
+        statusCounts = entry.statusCounts,
+        hostStatusWord = statusWord,
+        language = lang,
+    )
+    val stateDesc = if (entry.isCollapsed) tr("Collapsed", "已收起") else tr("Expanded", "已展开")
+    val trailingStatus: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(UeSpec.Distance.INLINE.dp),
+        ) {
+            if (entry.isCollapsed && entry.statusCounts.hasAny) {
+                DrawerStatusSignals(
+                    counts = entry.statusCounts,
+                    tagPrefix = "sidebar-computer-collapsed",
+                    tagSuffix = entry.sectionKey,
+                )
+            }
+            if (!isOnline && statusWord != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+                ) {
+                    if (isTrying) {
+                        PocketIonBrandRingSpinner(size = UeSpec.Ring.INLINE.dp, animated = animated)
+                    } else {
+                        StatusDot(
+                            color = statusSlot.fillColor(colors),
+                            size = UeSpec.Row.DOT.dp,
+                            glow = false,
+                        )
+                    }
+                    Text(
+                        text = statusWord,
+                        style = style.typography.bodySmall,
+                        color = if (isTrying) colors.inkSecondary else statusSlot.textColor(colors),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = UeSpec.Row.ONE.dp)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .padding(start = DrawerNameStart.Section, end = DrawerEnd.disclosure(entry.isCollapsed))
+            .semantics(mergeDescendants = true) {
+                contentDescription = voice
+                stateDescription = stateDesc
+            }
+            .testTag(entry.testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
+    ) {
+        DrawerLeadingGlyph(
+            icon = if (entry.isCloud) SolidGlyphs.Cloud else SolidGlyphs.Laptop,
+            tint = leadingTint,
+        )
+        DrawerTitleLine(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = style.spacing.s12 - DrawerEnd.Overlap),
+            count = {
+                if (entry.isCollapsed) {
+                    DrawerCollapsedCount(
+                        count = entry.projectCount,
+                        style = style.typography.bodyLarge,
+                        tag = "computer-collapsed-count-${entry.sectionKey}",
+                        isAlone = isAccessibilityTextSize(),
+                    )
+                }
+            },
+            signals = { trailingStatus() },
+        ) {
+            Text(
+                text = entry.title,
+                style = style.typography.titleMedium,
+                color = nameColor,
+                maxLines = drawerNameMaxLines(),
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        DrawerDisclosureButton(
+            label = entry.title,
+            isCollapsed = entry.isCollapsed,
+            onClick = onToggle,
+            modifier = Modifier
+                .clearAndSetSemantics {}
+                .testTag("computer-toggle-${entry.sectionKey}"),
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerProjectHeaderRow(
@@ -5114,6 +5259,7 @@ private fun DrawerProjectHeaderRow(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    val lang = LocalAppLanguage.current
     val isCloudProject = project.runtime == ProjectRuntimeTarget.CLOUD
     val isLocalProject = !isCloudProject
     val displayProjectName = if (coordinator.isVerificationMode && isCloudProject && !project.name.contains("/")) {
@@ -5122,7 +5268,24 @@ private fun DrawerProjectHeaderRow(
         project.name
     }
     var projectMenuExpanded by remember(project.id, isSticky) { mutableStateOf(false) }
-    val leadingIcon = if (isCloudProject) SolidGlyphs.Cloud else LineGlyphs.Folder
+    val isFolded = isCollapsed && projectItems.isNotEmpty()
+    val showsConversations = !isCollapsed && projectItems.isNotEmpty()
+    val showInlineCloud = !nestedUnderRuntime && isCloudProject
+    val projectVoice = DeviceGroupingHelper.projectRowVoice(
+        title = displayProjectName,
+        conversationCount = projectItems.size,
+        isCollapsed = isFolded,
+        statusCounts = statusCounts,
+        isCloudInline = showInlineCloud,
+        language = lang,
+    )
+    val projectStateDesc = if (projectItems.isEmpty()) {
+        ""
+    } else if (isCollapsed) {
+        tr("Collapsed", "已收起")
+    } else {
+        tr("Expanded", "已展开")
+    }
 
     Box(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -5144,27 +5307,40 @@ private fun DrawerProjectHeaderRow(
                 .heightIn(min = UeSpec.Row.CONVERSATION.dp)
                 .padding(start = DrawerNameStart.Section, end = DrawerEnd.AddConversation)
                 .semantics {
-                    stateDescription = if (isCloudProject) "cloud" else "local"
+                    contentDescription = projectVoice
+                    if (projectStateDesc.isNotEmpty()) stateDescription = projectStateDesc
                 }
                 .testTag(if (isSticky) "sticky-project-header-${project.id}" else "project-header-${project.id}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DrawerEnd.Overlap),
         ) {
-            DrawerLeadingGlyph(
-                icon = leadingIcon,
-                tint = colors.inkSecondary,
+            Box(
                 modifier = Modifier
+                    .width(style.spacing.s24)
                     .semantics {
                         stateDescription = if (isCloudProject) "cloud" else "local"
                     }
                     .testTag(if (isSticky) "sticky-project-runtime-icon-${project.id}" else "project-runtime-icon-${project.id}"),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.animation.Crossfade(
+                    targetState = showsConversations,
+                    animationSpec = tween(if (style.reducedMotion) 0 else 150),
+                    label = "drawer_folder_icon",
+                ) { isOpen ->
+                    Icon(
+                        imageVector = if (isOpen) LineGlyphs.FolderOpen else LineGlyphs.Folder,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.mark),
+                    )
+                }
+            }
             val hostSubline = if (!nestedUnderRuntime && !isCloudProject && showHostDisambiguation) {
                 DeviceGroupingHelper.cleanDeviceLabel(project.hostName, fallback = "")
             } else {
                 ""
             }
-            val isFolded = isCollapsed && projectItems.isNotEmpty()
             DrawerTitleLine(
                 modifier = Modifier
                     .weight(1f)
@@ -5191,13 +5367,29 @@ private fun DrawerProjectHeaderRow(
                 },
             ) {
                 Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        text = displayProjectName,
-                        style = style.typography.titleMedium,
-                        color = colors.inkReading,
-                        maxLines = drawerNameMaxLines(),
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+                    ) {
+                        Text(
+                            text = displayProjectName,
+                            style = style.typography.titleMedium,
+                            color = colors.inkReading,
+                            maxLines = drawerNameMaxLines(),
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (showInlineCloud) {
+                            Icon(
+                                imageVector = LineGlyphs.Cloud,
+                                contentDescription = null,
+                                tint = colors.inkSecondary,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .testTag(if (isSticky) "sticky-project-cloud-mark-${project.id}" else "project-cloud-mark-${project.id}"),
+                            )
+                        }
+                    }
                     if (hostSubline.isNotEmpty()) {
                         Text(
                             text = hostSubline,
@@ -5211,19 +5403,6 @@ private fun DrawerProjectHeaderRow(
                         )
                     }
                 }
-            }
-            if (projectItems.isNotEmpty()) {
-                DrawerDisclosureButton(
-                    label = project.name,
-                    isCollapsed = isCollapsed,
-                    onClick = {
-                        coordinator.workspaceStore.toggleProjectExpanded(
-                            projectId = project.id,
-                            persist = !coordinator.isVerificationMode,
-                        )
-                    },
-                    modifier = Modifier.testTag(if (isSticky) "sticky-project-toggle-${project.id}" else "project-toggle-${project.id}"),
-                )
             }
             DrawerTrailingButton(
                 icon = LineGlyphs.Plus,

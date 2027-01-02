@@ -129,6 +129,61 @@ public enum DeviceGroupingHelper {
         return trimmed.isEmpty ? "local" : trimmed
     }
 
+    /// Stable persisted fold key for a sidebar computer row (remembered per computer like folded projects).
+    public static func computerCollapseId(isCloud: Bool, hostKey: String) -> String {
+        isCloud ? "computer:cloud" : "computer:\(sanitizeTagSegment(hostKey))"
+    }
+
+    /// Spoken label for a sidebar computer row (`v2-ds-drawer-computers`).
+    /// Expanded/collapsed belongs to system accessibility state, never this label; status word comes last.
+    public static func computerRowVoice(
+        title: String,
+        projectCount: Int,
+        isCollapsed: Bool,
+        statusCounts: SidebarTaskStatusCounts,
+        hostStatusWord: String?,
+        language: AppLanguage
+    ) -> String {
+        var parts: [String] = [
+            title,
+            projectCount == 1
+                ? language.t("1 project", "1 个项目")
+                : language.t("\(projectCount) projects", "\(projectCount) 个项目"),
+        ]
+        if isCollapsed {
+            parts.append(contentsOf: SidebarSignal.of(statusCounts).map { $0.voice(language) })
+        }
+        if let word = hostStatusWord?.trimmingCharacters(in: .whitespacesAndNewlines), !word.isEmpty {
+            parts.append(word)
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Spoken label for a sidebar project row (`v2-ds-drawer-computers`).
+    /// Expanded/collapsed belongs to system accessibility state, never this label.
+    public static func projectRowVoice(
+        title: String,
+        conversationCount: Int,
+        isCollapsed: Bool,
+        statusCounts: SidebarTaskStatusCounts,
+        isCloudInline: Bool,
+        language: AppLanguage
+    ) -> String {
+        var parts: [String] = [title]
+        if isCloudInline {
+            parts.append(PocketIonWords.cloud(language))
+        }
+        parts.append(
+            conversationCount == 1
+                ? language.t("1 conversation", "1 个对话")
+                : language.t("\(conversationCount) conversations", "\(conversationCount) 个对话")
+        )
+        if isCollapsed {
+            parts.append(contentsOf: SidebarSignal.of(statusCounts).map { $0.voice(language) })
+        }
+        return parts.joined(separator: ", ")
+    }
+
     public static func emptyProjectDedupKey(
         isCloud: Bool,
         originInstanceUuid: String?,

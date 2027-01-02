@@ -905,8 +905,8 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.onNodeWithTag("sticky-project-header-sample-svc").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("sticky-project-header-demo-app").fetchSemanticsNodes().size)
 
-        // 6. Tapping collapse on the sticky project header collapses sample-svc and immediately unsticks Tier 2
-        composeRule.onNodeWithTag("sticky-project-toggle-sample-svc").performClick()
+        // 6. Tapping the sticky project header collapses sample-svc and immediately unsticks Tier 2
+        composeRule.onNodeWithTag("sticky-project-header-sample-svc").performClick()
         composeRule.waitForIdle()
         assertTrue("sample-svc should be collapsed after clicking sticky toggle", "sample-svc" in coordinator.workspaceStore.state.value.collapsedProjectIds)
         assertEquals(0, composeRule.onAllNodesWithTag("sticky-project-header-sample-svc").fetchSemanticsNodes().size)

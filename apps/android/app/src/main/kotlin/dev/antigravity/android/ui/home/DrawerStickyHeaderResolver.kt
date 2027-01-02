@@ -29,9 +29,18 @@ data class DrawerStickyProjectRange(
 )
 
 @Immutable
+data class DrawerStickyComputerRange(
+    val computerId: String,
+    val title: String,
+    val headerIndex: Int,
+    val endIndexInclusive: Int,
+)
+
+@Immutable
 data class DrawerStickyIndexMap(
     val sections: List<DrawerStickySectionRange>,
     val projects: List<DrawerStickyProjectRange>,
+    val computers: List<DrawerStickyComputerRange> = emptyList(),
 )
 
 @Immutable
@@ -49,6 +58,7 @@ data class DrawerStickyState(
     val activeProject: DrawerStickyProjectRange?,
     val tier2HeightPx: Int,
     val tier2OffsetYPx: Int,
+    val activeComputerTitle: String? = null,
 ) {
     val isVisible: Boolean
         get() = activeSection != null
@@ -61,6 +71,7 @@ data class DrawerStickyState(
             activeProject = null,
             tier2HeightPx = 0,
             tier2OffsetYPx = 0,
+            activeComputerTitle = null,
         )
     }
 }
@@ -151,6 +162,24 @@ fun resolveDrawerStickyState(
         }
     }
 
+    var activeComputerTitle: String? = null
+    if (activeSection.kind == DrawerStickySectionKind.PROJECTS && indexMap.computers.isNotEmpty()) {
+        val matchedComputer = indexMap.computers.lastOrNull { computer ->
+            val headerMetric = visibleByIndex[computer.headerIndex]
+            val headerCrossed = computer.headerIndex < firstVisibleIndex ||
+                (headerMetric != null && headerMetric.offset < tier1HeightPx)
+            if (!headerCrossed) return@lastOrNull false
+
+            val lastMetric = visibleByIndex[computer.endIndexInclusive]
+            if (lastMetric != null) {
+                (lastMetric.offset + lastMetric.size) > tier1HeightPx
+            } else {
+                computer.endIndexInclusive >= firstVisibleIndex
+            }
+        }
+        activeComputerTitle = matchedComputer?.title
+    }
+
     return DrawerStickyState(
         activeSection = activeSection.kind,
         tier1HeightPx = tier1HeightPx,
@@ -158,5 +187,6 @@ fun resolveDrawerStickyState(
         activeProject = activeProject,
         tier2HeightPx = tier2HeightPx,
         tier2OffsetYPx = tier2OffsetYPx,
+        activeComputerTitle = activeComputerTitle,
     )
 }

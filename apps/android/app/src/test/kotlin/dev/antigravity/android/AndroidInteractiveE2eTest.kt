@@ -1993,23 +1993,23 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // Initially expanded: project conversations are visible
+        // Initially expanded: project conversations are visible; project rows have no chevron toggle
         composeRule.onNodeWithTag("project-header-ledger-svc").assertIsDisplayed()
-        composeRule.onNodeWithTag("project-toggle-ledger-svc").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("project-toggle-ledger-svc").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").assertIsDisplayed()
 
-        // Tap collapse toggle -> conversations under ledger-svc collapse and count badge renders
-        composeRule.onNodeWithTag("project-toggle-ledger-svc").performClick()
+        // Tap project header -> conversations under ledger-svc collapse and count badge renders
+        composeRule.onNodeWithTag("project-header-ledger-svc").performClick()
         assertTrue(coordinator.workspaceStore.isProjectCollapsed("ledger-svc"))
         assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-rate-limiter").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("project-collapsed-count-ledger-svc", useUnmergedTree = true).assertIsDisplayed()
 
-        // Tap collapse toggle again -> conversations expand back into view
-        composeRule.onNodeWithTag("project-toggle-ledger-svc").performClick()
+        // Tap project header again -> conversations expand back into view
+        composeRule.onNodeWithTag("project-header-ledger-svc").performClick()
         assertFalse(coordinator.workspaceStore.isProjectCollapsed("ledger-svc"))
         composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").assertIsDisplayed()
 
-        // Tapping project header directly also collapses & expands cleanly without navigating away
+        // Repeat collapse & expand cleanly without navigating away
         composeRule.onNodeWithTag("project-header-ledger-svc").performClick()
         assertTrue(coordinator.workspaceStore.isProjectCollapsed("ledger-svc"))
         assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-rate-limiter").fetchSemanticsNodes().size)
@@ -2199,7 +2199,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 still signals.
-        composeRule.onNodeWithTag("project-toggle-demo-active").performClick()
+        composeRule.onNodeWithTag("project-header-demo-active").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
             .assertIsDisplayed()
@@ -2218,7 +2218,7 @@ class AndroidInteractiveE2eTest {
             .assert(hasAnyChild(hasText("1")))
 
         // Collapse demo-idle (1 read done, 0 active/unread) -> total count shown, no status signals.
-        composeRule.onNodeWithTag("project-toggle-demo-idle").performClick()
+        composeRule.onNodeWithTag("project-header-demo-idle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-count-demo-idle", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-running-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -2226,7 +2226,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // Collapse Recents (1 running standalone task) -> a still ring with "1".
-        composeRule.onNodeWithTag("project-toggle-Recents").performClick()
+        composeRule.onNodeWithTag("project-header-Recents").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-running-Recents", useUnmergedTree = true)
             .assertIsDisplayed()
@@ -6248,11 +6248,13 @@ class AndroidInteractiveE2eTest {
 
         assertEquals(0, composeRule.onAllNodesWithTag("sidebar-projects-section-local").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("sidebar-projects-section-cloud").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("project-header-demo-service").assertIsDisplayed().assert(hasStateDescription("local"))
-        composeRule.onNodeWithTag("project-header-cloud:demo-service").assertIsDisplayed().assert(hasStateDescription("cloud"))
-        composeRule.onNodeWithTag("project-header-cloud:ledger-svc").assertIsDisplayed().assert(hasStateDescription("cloud"))
+        composeRule.onNodeWithTag("project-header-demo-service").assertIsDisplayed().assert(hasStateDescription("Expanded"))
+        composeRule.onNodeWithTag("project-header-cloud:demo-service").assertIsDisplayed().assert(hasStateDescription("Expanded"))
+        composeRule.onNodeWithTag("project-header-cloud:ledger-svc").assertIsDisplayed()
         composeRule.onNodeWithTag("project-runtime-icon-demo-service", useUnmergedTree = true).assert(hasStateDescription("local"))
         composeRule.onNodeWithTag("project-runtime-icon-cloud:demo-service", useUnmergedTree = true).assert(hasStateDescription("cloud"))
+        composeRule.onNodeWithTag("project-runtime-icon-cloud:ledger-svc", useUnmergedTree = true).assert(hasStateDescription("cloud"))
+        composeRule.onNodeWithTag("project-cloud-mark-cloud:demo-service", useUnmergedTree = true).assertIsDisplayed()
 
         val defaultLocalDemoBounds = composeRule.onNodeWithTag("project-header-demo-service").getUnclippedBoundsInRoot()
         val defaultCloudDemoBounds = composeRule.onNodeWithTag("project-header-cloud:demo-service").getUnclippedBoundsInRoot()

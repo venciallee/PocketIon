@@ -40,6 +40,21 @@ object LineGlyphs {
             "M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1 -1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z",
         )
     }
+    /** Open folder for an expanded project in the sidebar; shares outline with [Folder] for 150ms cross-fade. */
+    val FolderOpen: ImageVector by lazy {
+        lineGlyph(
+            "FolderOpen", LINE_STROKE,
+            "M3 17.5v-10A1.5 1.5 0 0 1 4.5 6H9l2 2h6.5A1.5 1.5 0 0 1 19 9.5V11",
+            "M3.3 18.2L5.7 12.1A1.7 1.7 0 0 1 7.3 11h12.3a1.3 1.3 0 0 1 1.22 1.74l-1.84 5.15A1.7 1.7 0 0 1 17.4 19H4.5a1.5 1.5 0 0 1 -1.5 -1.5",
+        )
+    }
+    /** Line cloud shown inline after a Cloud project's name when grouped by project. */
+    val Cloud: ImageVector by lazy {
+        lineGlyph(
+            "Cloud", LINE_STROKE,
+            "M7 19h10.5a4.2 4.2 0 0 0 0.6 -8.35a5.8 5.8 0 0 0 -11.3 -1.45A4.8 4.8 0 0 0 7 19z",
+        )
+    }
 
     val Pin: ImageVector by lazy {
         lineGlyph("Pin", LINE_STROKE, "M9 3.5h6l-1 5.4 3.5 3.3v1.3h-4.4V19L12 20.5 10.9 19v-5.5H6.5v-1.3L10 8.9z")
