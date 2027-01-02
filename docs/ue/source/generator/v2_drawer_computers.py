@@ -98,7 +98,7 @@ def spec():
              ('Order', 'Your computers as in the list of computers, then Cloud.'),
              ('Not online', 'Name and badge step back. Its projects are still there and open, with what the phone has stored.'),
              ('Motion', 'The folder cross-fades to open, 150 ms. The chevron turns. The rows come as today. Reduce Motion: only fades.'),
-             ('Read aloud', '“MacBook Pro, 2 projects, expanded”. “mobile-app, 6 conversations, 1 running, collapsed”. The status last, when there is one.')]
+             ('Marks', 'A ring that turns works, a word waits, a dot is for you: v2-ds-home-lists, When a computer is away.'), ('Read aloud', '“MacBook Pro, 2 projects, expanded”. “mobile-app, 6 conversations, 1 running, collapsed”. The status last, when there is one.')]
     lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 11px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.5"><span style="width: 110px; flex: none; font-weight: 600">{a}</span><span style="color: {BODY}">{b}</span></div>' for a, b in rules)
     hd = lambda s_: f'<div style="font-size: 20px; font-weight: 700; padding-bottom: 12px">{s_}</div>'
     droid = f'<div style="display: flex; gap: 32px">{cell("Android", "Material’s drawer: names at 64.", listing([MAC, MINI, CLOUD], "dark", "and"), "dark", "and")}{cell("Android, light", "", listing([MAC, MINI, CLOUD], "light", "and"), "light", "and")}</div>'

@@ -80,9 +80,9 @@ def report(k, lang, part=1, show='folded'):
               k.ul(f'{b("分支")}：{c("feat/rate-limiter")}，已经合到最新的{z("main")}', f'{b("提交")}：{whole}，6 个文件，+248 −31', f'{b("范围")}：只动 {a("ratelimit")}，对外接口不变'),
               k.h('2. 上一轮的三个问题'),
               k.ol(f'{b("令牌会加两次")}：{a("bucket.go")} 先加锁，再调用{z("refill()", 1)}。', f'{b("重启后清零")}：{c("isSuspended")} 为真时，{a("store.go")} 不再写回旧值。', f'{b("429 没有等待时间")}：{a("limiter.go")} 每次都带{z("Retry-After", 1)}。')]
-        head_ = ('检查项', '结果')
+        head_ = ('检查项', '结果', '说明')
         rows = [(c('go test -race ./...'), '通过', '214 个用例，新增 6 个'), (c('scripts/verify.py --stage unit'), '通过', '格式、静态检查和单元测试'), ('压测，每秒 2,000 个请求', '通过', 'p99 是 3.1 ms，上限 5 ms'), ('依赖扫描', '跳过', '这次没有改依赖')]
-        A2 = [k.h('3. 验证'), k.records(head_, rows), k.h('4. 还要看的'), k.p(f'Redis 断开时限流器会放行。先按这个值上线，出现 {c("limiter_open")} 告警就回滚：')]
+        A2 = [k.h('3. 验证'), k.listed(head_, rows, side=True), k.h('4. 还要看的'), k.p(f'Redis 断开时限流器会放行。先按这个值上线，出现 {c("limiter_open")} 告警就回滚：')]
     else:
         ask = 'Check the limiter before we ship'
         note = f'{c("ratelimit")} builds. Waiting for {c("go test -race")}.'
@@ -90,9 +90,9 @@ def report(k, lang, part=1, show='folded'):
               k.ul(f'{b("Branch")}: {c("feat/rate-limiter")}, on the latest {c("main")}', f'{b("Commit")}: {whole}, 6 files, +248 −31', f'{b("Scope")}: only {a("ratelimit")}, same interface'),
               k.h('2. The three open points'),
               k.ol(f'{b("Tokens added twice")}: {a("bucket.go")} locks before {c("refill()")}.', f'{b("Reset on restart")}: {a("store.go")} no longer writes old values while {c("isSuspended")}.', f'{b("429 without a wait")}: {a("limiter.go")} always sends {c("Retry-After")}.')]
-        head_ = ('Check', 'Result')
+        head_ = ('Check', 'Result', 'Details')
         rows = [(c('go test -race ./...'), 'Passed', '214 tests, 6 new'), (c('scripts/verify.py --stage unit'), 'Passed', 'Format, static checks, unit tests'), ('Load test, 2,000 requests a second', 'Passed', 'p99 is 3.1 ms, limit 5 ms'), ('Dependency scan', 'Skipped', 'No dependency changed')]
-        A2 = [k.h('3. Checks'), k.records(head_, rows), k.h('4. Still to watch'), k.p(f'The limiter lets requests through when Redis is down. Ship with these values and roll back on a {c("limiter_open")} alert:')]
+        A2 = [k.h('3. Checks'), k.listed(head_, rows, side=True), k.h('4. Still to watch'), k.p(f'The limiter lets requests through when Redis is down. Ship with these values and roll back on a {c("limiter_open")} alert:')]
     A2.append(k.code('yaml', f'default:\n  rate: 1000   {k.cm("# per second")}\n  burst: 200\n  on_error: {k.st("allow")}'))
     if part == 2:
         return flow(*A2, k.changes(1, 18, 4, lang == 'zh')) + k.actions()
@@ -133,7 +133,7 @@ ios_rep = lambda th, lang='en', part=1, show='folded': ios_screen(th, zhw(lang, 
 and_done = lambda: and_screen(prev(AK, 'en') + done_items(AK, 'en'))
 and_run = lambda: and_screen(prev(AK, 'en') + running_items(AK, 'en'), True)
 and_open = lambda: and_screen(open_items(AK, 'en'), top=116, fade=True)
-and_rep = lambda part=1, show='folded': and_screen(report(AK, 'en', part, show), top=116, title='Limiter check', fade=part == 1)
+and_rep = lambda part=1, show='folded': and_screen(report(AK, 'en', part, show), top=116 if part == 1 else None, title='Limiter check', fade=part == 1)
 
 
 # ---------------------------------------------------------------- before: today's numbers, the same report

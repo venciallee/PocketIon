@@ -11,9 +11,12 @@ Three rules for the look:
 3. Blue is only what you can tap. Code in a sentence is Markdown's grey chip: mono, ink, a light fill, no border. Markers
    are grey, colour otherwise means a state.
 
-A table that doesn't fit: up to three columns become a list (the first is the title, a short one sits at the right, the rest
-goes under it), as SwiftUI's Table advises for iPhone. Four or more stay a table and swipe, all of it together. You can tell
-because the last column in view is cut and fades, and the line under it counts the columns. Names are never cut: they wrap."""
+A table that doesn't fit: up to three columns become a list, as SwiftUI's Table advises for iPhone: the first is the title,
+the others follow under it with their heads, in the order they were written. Heads are all in one place: beside their values,
+or, if only one column is left under the name, all in the head row, and then a short second one sits at the name's right.
+Four or more stay a table and swipe, all of it together. You can tell because the last column in view is cut and fades, and
+the line under it counts the columns. Names are never cut: they wrap. Long text is never a column, or it would make the row
+high where you can't see why: it has the whole width, three lines of it, and opens in place."""
 from v2common import *
 from v2spec import UE
 import io, contextlib
@@ -27,6 +30,8 @@ Z = {'ios': dict(fs=17, lh=26, bub=24, ws=15, wh=20, cell=22, foot=13, footl=18,
 ITEM, PARA = 8, 16                      # list items; paragraphs and everything else in a reply
 HEAD_UP, HEAD_DOWN = 28, 8
 WORK = (20, 20, 12)                     # above, line, below = 52: the whole row is the button
+ITEM_Y, TO_TEXT = UE['size']['table']['item'][1], UE['size']['table']['toText'][1]      # a row with more than one line of its own
+LINES = UE['limit']['tableText'][1]     # of a long text before “Read more”
 TURN = 32                               # end of a turn -> your next message
 SHOW = {'on': False, 'c': 'blue'}       # draws the gaps on the spec
 
@@ -218,14 +223,72 @@ class Chat:
             out += line(i, r[1:], 'end' if i == len(rows) - 1 else i + 1 < len(rows) and bool(rows[i + 1][0]))
         return f'<table style="border-collapse: collapse; width: {w}px">{out}</table>'
 
-    def records(s, head, rows):
-        """It doesn't fit: one item per row. Title, the short column at the right, the rest under it."""
+    def texted(s, rows, head, text, num=(), w=358, fold=(), open_=(), zh=False):
+        """One long text, the last column, and the columns before it fit beside each other: they stay columns, the text goes
+        under its row, and its head under theirs. rows: as in table, without the text. head, text: its head, its cells."""
+        t, z, n = s.t, s.z, len(rows[0])
+        def line(i, cells):
+            top = not i
+            fs = f'font-size: {z["foot"]}px; line-height: {z["footl"]}px' if top else f'font-size: {z["ws"]}px; line-height: {z["cell"]}px'
+            td = lambda j, c: (f'<td style="padding: {0 if top else ITEM_Y}px 0 0; padding-right: {0 if j == n - 1 else 16}px; text-align: {"right" if j in num else "left"}; vertical-align: top; {fs}; color: {t["muted"] if top else t["ink"] if not j else t["body"]}; '
+                               f'{"font-weight: 600; " if not top and not j else ""}font-variant-numeric: tabular-nums">{c}</td>')
+            out = '<tr>' + ''.join(td(j, c) for j, c in enumerate(cells)) + '</tr>'
+            if top:
+                return out + f'<tr><td colspan="{n}" style="padding: 2px 0 8px; {fs}; color: {t["muted"]}; border-bottom: 1px solid {t["hair2"]}">{head}</td></tr>'
+            last = i == len(rows) - 1
+            under = s.long('', text[i - 1], i - 1 in fold, i - 1 in open_, zh)
+            return out + f'<tr><td colspan="{n}" style="padding: 0 0 {0 if last else ITEM_Y}px; border-bottom: {0 if last else 1}px solid {t["hair"]}">{under}</td></tr>'
+        return f'<table style="border-collapse: collapse; width: {w}px">{"".join(line(i, r) for i, r in enumerate(rows))}</table>'
+
+    def long(s, head, text, fold=False, open_=False, zh=False):
+        """A long text with its head over it, as wide as the reply. Without one if the table's head row has it. fold: its first
+        lines, the last one ends in “Read more”."""
         t, z = s.t, s.z
-        hd = (f'<div style="display: flex; justify-content: space-between; padding-bottom: 8px; font-size: {z["foot"]}px; line-height: {z["footl"]}px; color: {t["muted"]}; border-bottom: 1px solid {t["hair2"]}"><span>{head[0]}</span><span>{head[1]}</span></div>')
-        return '<div>' + hd + ''.join(
-            f'<div style="display: flex; flex-direction: column; gap: 2px; padding: 10px 0 {0 if i == len(rows) - 1 else 10}px; border-bottom: {"0" if i == len(rows) - 1 else "1px"} solid {t["hair"]}; font-size: {z["ws"]}px; line-height: {z["cell"]}px">'
-            f'<span style="display: flex; gap: 16px"><span style="flex: 1; min-width: 0; color: {t["ink"]}">{a}</span><span style="color: {t["body"]}; flex: none">{b}</span></span><span style="color: {t["sec"]}">{c}</span></div>'
-            for i, (a, b, c) in enumerate(rows)) + '</div>'
+        word = lambda k, st='': f'<button style="font-size: {z["ws"]}px; line-height: {z["cell"]}px; font-weight: 500; color: {s.blue}; white-space: nowrap; {st}">{UE["words"]["fixed"][k][1 if zh else 0]}</button>'
+        body = f'<span style="display: block; font-size: {z["ws"]}px; line-height: {z["cell"]}px; color: {t["body"]}'
+        if fold:
+            c, room = z['cell'], (48 if zh else 88)
+            m = f'linear-gradient(#000, #000) top / 100% {c * (LINES - 1)}px no-repeat, linear-gradient(90deg, #000 calc(100% - {room + 34}px), transparent calc(100% - {room}px)) bottom / 100% {c}px no-repeat'
+            txt = f'<span style="display: block; position: relative"><span style="display: block; height: {c * LINES}px; overflow: hidden; -webkit-mask: {m}; mask: {m}">{body}">{text}</span></span>{word("readMore", "position: absolute; right: 0; bottom: 0")}</span>'
+        else:
+            txt = f'{body}">{text}</span>' + (f'<span style="display: flex; justify-content: flex-end">{word("readLess")}</span>' if open_ else '')
+        over = f'<span style="display: block; font-size: {z["foot"]}px; line-height: {z["footl"]}px; color: {t["muted"]}">{head}</span>' if head else ''
+        return f'<span style="display: block; margin-top: {TO_TEXT if head else 2}px">{over}{txt}</span>'
+
+    def listed(s, heads, rows, side=False, long=(), fold=(), open_=(), zh=False):
+        """It doesn't fit: one item for each row, its columns in the order they were written. The first is the name. long: the
+        columns with long text. Every other value has its head beside it, a long text over it. Only if one column is left under
+        the name do all heads stand in the head row, which looks like every row then. side: of three columns the second is
+        short and stands at the right of the name, which leaves one."""
+        t, z = s.t, s.z
+        sm = f'font-size: {z["foot"]}px; color: {t["muted"]}'
+        first = 2 if side else 1
+        alone = len(heads) == first + 1
+        assert alone or not side, 'heads in two places'
+        hd = (f'<div style="padding-bottom: 8px; {sm}; line-height: {z["footl"]}px; border-bottom: 1px solid {t["hair2"]}"><span style="display: flex; justify-content: space-between"><span>{heads[0]}</span>{f"<span>{heads[1]}</span>" if side else ""}</span>'
+              + (f'<span style="display: block; margin-top: 2px">{heads[-1]}</span>' if alone else '') + '</div>')
+        def item(i, r):
+            last, out, run, up = i == len(rows) - 1, '', [], 2
+            def short(up=2):
+                if not run:
+                    return ''
+                x = ''.join(f'<span style="{sm}">{h}</span><span style="color: {t["body"]}; min-width: 0">{v}</span>' for h, v in run)
+                run.clear()
+                return f'<div style="display: grid; grid-template-columns: fit-content(33%) minmax(0, 1fr); column-gap: 16px; align-items: baseline; margin-top: {up}px">{x}</div>'
+            for j in range(first, len(heads)):
+                if not r[j]:
+                    continue
+                if j in long:
+                    out += short(up) + s.long('' if alone else heads[j], r[j], (i, j) in fold, (i, j) in open_, zh)
+                    up = TO_TEXT
+                elif alone:
+                    out += f'<span style="display: block; margin-top: 2px; color: {t["body"]}">{r[j]}</span>'
+                else:
+                    run.append((heads[j], r[j]))
+            out += short(up)
+            return (f'<div style="padding: {ITEM_Y}px 0 {0 if last else ITEM_Y}px; border-bottom: {0 if last else 1}px solid {t["hair"]}; font-size: {z["ws"]}px; line-height: {z["cell"]}px"><span style="display: flex; gap: 16px">'
+                    f'<span style="flex: 1; min-width: 0; font-weight: 600; color: {t["ink"]}">{r[0]}</span>{f"""<span style="flex: none; color: {t['body']}">{r[1]}</span>""" if side else ""}</span>{out}</div>')
+        return '<div>' + hd + ''.join(item(i, r) for i, r in enumerate(rows)) + '</div>'
 
     def pairs(s, *xs):
         return ''.join(f'<div style="display: flex; gap: 16px; padding: 3px 0; font-size: {s.z["ws"]}px; line-height: {s.z["cell"]}px"><span style="width: 72px; flex: none; color: {s.t["muted"]}">{a}</span><span style="color: {s.t["body"]}">{b}</span></div>' for a, b in xs)

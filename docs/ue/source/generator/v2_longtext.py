@@ -13,6 +13,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     import v2_android as A
     import v2_composer_budget as CB
     import v2_watch_kit as K
+import v2_attached as AT
 
 W, H, AW, AH = 390, 844, 412, 915
 D = T['dark']
@@ -32,15 +33,9 @@ def ctile(th, size, r):
             f'display: flex; align-items: center; justify-content: center; flex: none">{ic("doc", round(size * .5), sw=1.8)}</span>')
 
 
-def in_composer(th, title=TITLE, size=SIZE, cls='', w=204):
-    """56 high, radius 12: sits in the same strip as the picture tiles, with the same x."""
-    t = T[th]
-    return (f'<span class="{cls}" style="display: block; position: relative; width: {w}px; height: 56px; flex: none">'
-            f'<a href="#" aria-label="{title}. Text, {size}. Opens" style="position: absolute; inset: 0; display: flex; align-items: center; gap: 10px; padding: 0 16px 0 10px; border-radius: 12px; box-sizing: border-box; '
-            f'background: {rgba(t["ink"], 0.06)}; border: 1px solid {t["hair"]}; text-decoration: none">{ctile(th, 36, 9)}'
-            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 14.5px; font-weight: 600; line-height: 1.3; color: {t["ink"]}; {CUT}">{title}</span>'
-            f'<span style="font-size: 12.5px; line-height: 1.3; color: {t["sec"]}; {CUT}">Text · {size}</span></span></a>'
-            f'<button aria-label="Remove {title}" style="position: absolute; right: -5px; top: -5px; width: 20px; height: 20px; border-radius: 10px; background: #26272A; border: 0.75px solid rgba(255,255,255,0.25); color: #FFFFFF; display: flex; align-items: center; justify-content: center">{ic("close", 10, sw=2.8)}</button></span>')
+def in_composer(th, title=TITLE, size=SIZE, cls=''):
+    """56 high, as wide as two pictures: the beginning of the text, and how long it is."""
+    return AT.card(th, title, 'Text', size, cls)
 
 
 def sent(th, title=TITLE, size=SIZE, plat='ios', cls='', dim=False, w=264):
@@ -76,10 +71,10 @@ mine = lambda *x: f'<div style="display: flex; flex-direction: column; align-ite
 
 
 # ---------------------------------------------------------------- composers with the card
-def ios_composer(th, bottom, text=ASK, cards=None, cls=''):
+def ios_composer(th, bottom, text=ASK, cards=None, cls='', left=0):
     t = T[th]
     strip = ''.join([in_composer(th)] if cards is None else cards)
-    strip = f'<div style="display: flex; gap: 12px; margin: -6px -2px 0; padding: 6px 11px 0; overflow: hidden">{strip}</div>' if strip else ''
+    strip = AT.strip([in_composer(th)] if cards is None else cards, left) if strip else ''
     return (f'<div class="{cls}" style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; z-index: 4; border-radius: 29px; padding: 14px 10px 10px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; {glass(th)}">'
             f'{strip}'
             f'<div style="padding: 0 8px; min-height: 26px; font-size: 16px; line-height: 1.4; color: {t["ink"]}">{text}{CB.caret(th)}</div>'
@@ -88,8 +83,8 @@ def ios_composer(th, bottom, text=ASK, cards=None, cls=''):
             f'<button aria-label="Send" style="width: 36px; height: 36px; border-radius: 18px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; box-sizing: border-box">{ic("up", 20, sw=2.4)}</button></div></div>')
 
 
-def and_composer(bottom, text=ASK, card=True):
-    return A.input_bar_idle(text=text + CB.caret('dark'), top=f'<div style="display: flex; gap: 12px; padding: 0 12px; margin-bottom: 4px">{in_composer("dark")}</div>' if card else '', bottom=bottom)
+def and_composer(bottom, text=ASK, card=True, cards=None, left=0):
+    return A.input_bar_idle(text=text + CB.caret('dark') if text else None, top=AT.strip(cards or [in_composer('dark')], left, (16, 4), 28, 16, 4) if card else '', bottom=bottom, act='send')
 
 
 def and_keyboard(h=296):
@@ -293,7 +288,7 @@ def motion(th='light'):
              f'<span class="{k_full}" style="position: absolute; inset: 0; border-radius: 18px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; {glass_prominent(th)}">{ic("up", 18, sw=2.4)}</span></span></div>')
     comp = (f'<div class="{L.show((0, 4.4), (14.4, N), down=.2)}" style="position: absolute; inset: 0; z-index: 4; pointer-events: none"><div class="{k_grow}" style="position: absolute; left: 12px; right: 12px; bottom: {KBH + 8}px; border-radius: 25px; box-sizing: border-box; {glass(th)}">'
             f'<span class="{k_ph}" style="position: absolute; left: 15px; top: 14px; font-size: 16px; white-space: nowrap">{bar_txt}</span>'
-            f'<span class="{k_full}" style="position: absolute; left: 15px; right: 15px; top: 14px"><span class="{k_card}" style="display: block; width: 204px">{in_composer(th)}</span>'
+            f'<span class="{k_full}" style="position: absolute; left: 15px; right: 15px; top: 14px"><span class="{k_card}" style="display: block; width: 120px">{in_composer(th)}</span>'
             f'<span style="display: block; padding: 10px 0 0; font-size: 16px">{words}</span></span>{tools}</div></div>')
     paste = (f'<div class="{k_paste}" style="position: absolute; left: 20px; bottom: {KBH + 112}px; z-index: 6; height: 40px; border-radius: 20px; padding: 0 18px; display: flex; align-items: center; font-size: 15px; font-weight: 500; {glass(th, True)}">Paste</div>')
     msg = f'<div class="{k_msg}" style="position: absolute; left: 16px; right: 16px; top: {CY}px; z-index: 2">{mine(sent(th), bub(th, ASK))}</div>'
@@ -354,7 +349,7 @@ def spec():
                  f('A log or code', '', and_page(LOG, '386 lines', raw('dark'))),
                  f'<div style="flex: 1; display: flex; flex-direction: column; gap: 10px"><div style="min-height: 60px; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 13px; font-weight: 700">Apple Watch</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}">Same card, over 10 lines. It doesn’t open; a tap says where.</span></div>'
                  f'{WATCH}</div>', gap=22)
-    cards = row(swatch('light', 'Composer · 56 high, corner 12, like a picture tile', in_composer('light')), swatch('dark', 'Composer', in_composer('dark')),
+    cards = row(swatch('light', 'Composer · 56 high, as wide as two pictures', in_composer('light')), swatch('dark', 'Composer', in_composer('dark')),
                 swatch('light', 'Sent · 264 wide, the bubble’s colour and corners', sent('light', w=264)), swatch('dark', 'Title up to two lines', sent('dark', 'Postmortem: transfers slowed down for eleven minutes on Tuesday', '1,240 words')))
     cases = row(case('Up to 20 lines', 'Stays a bubble, whole', mine(bub('light', 'p99 is fine. Two things left:<br>– limits in limits.yaml<br>– Retry-After on every 429<br>Do both, then run the tests.'))),
                 case('Only the text', 'No words, no empty bubble', mine(sent('light'))),
@@ -367,14 +362,14 @@ def spec():
                  case('In one line elsewhere', 'Home, search, notification: your words, else the title',
                       f'<div style="border-radius: 18px; background: #FFFFFF; border: 1px solid {T["light"]["hair"]}; overflow: hidden">' + ''.join(
                           f'<div style="display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 14px; {"border-top: 1px solid " + T["light"]["hair"] if i else ""}">{ic("doc", 17, T["light"]["sec"], 1.8)}<span style="flex: 1; {CUT}">{s}</span></div>' for i, s in enumerate((ASK, TITLE))) + '</div>'),
-                 case('Two at once', 'The strip scrolls sideways', f'<div style="margin: 34px -4px 0; position: relative; height: 150px">{ios_composer("light", 0, "Compare these two", [in_composer("light"), in_composer("light", LOG, "386 lines")])}</div>'))
+                 case('Two at once', 'One row, it scrolls sideways', f'<div style="margin: 34px -4px 0; position: relative; height: 150px">{ios_composer("light", 0, "Compare these two", [in_composer("light"), in_composer("light", LOG, "386 lines")])}</div>'))
     rules = [('When', 'More than 20 lines, counted at 36 characters a line (18 for Chinese), so every phone and every text size agrees. On the Watch: more than 10, at 21 a line.'),
-             ('Title', 'The first line that has words, without its Markdown signs. One line in the composer, two in the conversation.'),
+             ('Title', 'The first line that has words, without its Markdown signs. Two lines, in the composer and in the conversation.'),
              ('Size', 'Lines when the text has more than 20 of them. Otherwise words, or characters for Chinese.'),
              ('Page', 'Markdown is laid out, files by name. Text without Markdown keeps its line breaks: with more than 20 lines it is set in mono, otherwise as prose.'),
              ('Copy, Share', 'On the page: this text only. Hold the message: Copy takes everything, Edit puts the card and your words back.'),
              ('The agent', 'Gets the text itself, word for word, before your words. The card is only how the phone shows it. A “/word” inside it never runs as a command.'),
-             ('The agent’s replies', 'Always whole on the phones: they are what you came to read. On the Watch: the first 10 lines, then a card. Files you attach keep their chips.')]
+             ('The agent’s replies', 'Always whole on the phones: they are what you came to read. On the Watch: the first 10 lines, then a card. Files you attach are cards in the same row.')]
     rl = '<div>' + ''.join(f'<div style="display: flex; gap: 24px; padding: 12px 0; border-top: 1px solid {D["hair"]}; font-size: 13.5px; line-height: 1.5"><span style="width: 150px; flex: none; font-weight: 700">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules) + '</div>'
     return (f'<div style="position: absolute; inset: 0; padding: 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 44px">'
             f'<div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Long text is a card</h1><span style="font-size: 15px; color: {D["sec"]}">Its first line and its size. A tap opens it on its own page. iPhone, Android, Watch.</span></div>'

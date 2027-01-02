@@ -84,7 +84,7 @@
    "x": 1800,
    "y": 0,
    "w": 1720,
-   "h": 5480,
+   "h": 5904,
    "title": "零件：每种只有一个组件",
    "page": "standard"
   },
@@ -524,8 +524,8 @@
    "x": 1800,
    "y": 0,
    "w": 1240,
-   "h": 1122,
-   "title": "3 条，再多进弹窗",
+   "h": 2420,
+   "title": "3 条，再多进弹窗；电脑离线时",
    "page": "home"
   },
   "v2-ios-home.dc.html": {
@@ -1534,7 +1534,7 @@
    "x": 0,
    "y": 0,
    "w": 3408,
-   "h": 5470,
+   "h": 6688,
    "title": "每一种内容",
    "page": "content"
   },
@@ -1908,7 +1908,7 @@
   },
   "v2-ds-turn-cards.dc.html": {
    "x": 0,
-   "y": 6090,
+   "y": 7308,
    "w": 1816,
    "h": 4466,
    "title": "做出来的东西和 PR 状态",
@@ -1916,7 +1916,7 @@
   },
   "v2-ds-turn-changes.dc.html": {
    "x": 1896,
-   "y": 6090,
+   "y": 7308,
    "w": 1816,
    "h": 3476,
    "title": "改了哪些文件，总在最后",
@@ -1924,7 +1924,7 @@
   },
   "v2-ios-chat-cards.dc.html": {
    "x": 3872,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "三样东西和改动 · iPhone",
@@ -1934,7 +1934,7 @@
   },
   "v2-ios-chat-plan.dc.html": {
    "x": 4364,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "计划等你点头 · iPhone",
@@ -1944,7 +1944,7 @@
   },
   "v2-ios-chat-changes.dc.html": {
    "x": 4856,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "改了哪些文件 · iPhone",
@@ -1954,7 +1954,7 @@
   },
   "v2-ios-chat-changes-open.dc.html": {
    "x": 5348,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "点开 · iPhone",
@@ -1964,7 +1964,7 @@
   },
   "v2-ios-chat-changes-motion.dc.html": {
    "x": 5840,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "点开、滑动、收起，会动 · iPhone",
@@ -1974,7 +1974,7 @@
   },
   "v2-ios-chat-cards-light.dc.html": {
    "x": 3872,
-   "y": 7054,
+   "y": 8272,
    "w": 390,
    "h": 844,
    "title": "三样东西和改动 · iPhone 浅色",
@@ -1984,7 +1984,7 @@
   },
   "v2-ios-chat-plan-light.dc.html": {
    "x": 4364,
-   "y": 7054,
+   "y": 8272,
    "w": 390,
    "h": 844,
    "title": "计划等你点头 · iPhone 浅色",
@@ -1994,7 +1994,7 @@
   },
   "v2-ios-chat-changes-light.dc.html": {
    "x": 4856,
-   "y": 7054,
+   "y": 8272,
    "w": 390,
    "h": 844,
    "title": "改了哪些文件 · iPhone 浅色",
@@ -2004,7 +2004,7 @@
   },
   "v2-ios-chat-changes-open-light.dc.html": {
    "x": 5348,
-   "y": 7054,
+   "y": 8272,
    "w": 390,
    "h": 844,
    "title": "点开 · iPhone 浅色",
@@ -2014,7 +2014,7 @@
   },
   "v2-and-chat-cards.dc.html": {
    "x": 3872,
-   "y": 8018,
+   "y": 9236,
    "w": 412,
    "h": 915,
    "title": "三样东西和改动 · Android",
@@ -2024,7 +2024,7 @@
   },
   "v2-and-chat-plan.dc.html": {
    "x": 4364,
-   "y": 8018,
+   "y": 9236,
    "w": 412,
    "h": 915,
    "title": "计划等你点头 · Android",
@@ -2034,7 +2034,7 @@
   },
   "v2-and-chat-changes.dc.html": {
    "x": 4856,
-   "y": 8018,
+   "y": 9236,
    "w": 412,
    "h": 915,
    "title": "改了哪些文件 · Android",
@@ -2044,7 +2044,7 @@
   },
   "v2-and-chat-changes-open.dc.html": {
    "x": 5348,
-   "y": 8018,
+   "y": 9236,
    "w": 412,
    "h": 915,
    "title": "点开 · Android",
@@ -2054,7 +2054,7 @@
   },
   "v2-and-chat-cards-light.dc.html": {
    "x": 3872,
-   "y": 9053,
+   "y": 10271,
    "w": 412,
    "h": 915,
    "title": "三样东西和改动 · Android 浅色",
@@ -2064,7 +2064,7 @@
   },
   "v2-and-chat-plan-light.dc.html": {
    "x": 4364,
-   "y": 9053,
+   "y": 10271,
    "w": 412,
    "h": 915,
    "title": "计划等你点头 · Android 浅色",
@@ -2074,7 +2074,7 @@
   },
   "v2-and-chat-changes-light.dc.html": {
    "x": 4856,
-   "y": 9053,
+   "y": 10271,
    "w": 412,
    "h": 915,
    "title": "改了哪些文件 · Android 浅色",
@@ -2084,7 +2084,7 @@
   },
   "v2-and-chat-changes-open-light.dc.html": {
    "x": 5348,
-   "y": 9053,
+   "y": 10271,
    "w": 412,
    "h": 915,
    "title": "点开 · Android 浅色",
@@ -2094,7 +2094,7 @@
   },
   "v2-ios-diff-review.dc.html": {
    "x": 7470,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "这次会话的改动 · iPhone",
@@ -2104,7 +2104,7 @@
   },
   "v2-ios-file-diff.dc.html": {
    "x": 7962,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "一个文件 · iPhone",
@@ -2114,7 +2114,7 @@
   },
   "v2-ios-diff-revert.dc.html": {
    "x": 8454,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "撤销 · iPhone",
@@ -2124,7 +2124,7 @@
   },
   "v2-ios-diff-states.dc.html": {
    "x": 8946,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "加载、失败、没有 · iPhone",
@@ -2134,7 +2134,7 @@
   },
   "v2-and-diff-review.dc.html": {
    "x": 7470,
-   "y": 7054,
+   "y": 8272,
    "w": 412,
    "h": 915,
    "title": "这次会话的改动 · Android",
@@ -2144,7 +2144,7 @@
   },
   "v2-and-file-diff.dc.html": {
    "x": 7962,
-   "y": 7054,
+   "y": 8272,
    "w": 412,
    "h": 915,
    "title": "一个文件 · Android",
@@ -2154,7 +2154,7 @@
   },
   "v2-and-diff-revert.dc.html": {
    "x": 8454,
-   "y": 7054,
+   "y": 8272,
    "w": 412,
    "h": 915,
    "title": "撤销 · Android",
@@ -2164,7 +2164,7 @@
   },
   "v2-and-diff-states.dc.html": {
    "x": 8946,
-   "y": 7054,
+   "y": 8272,
    "w": 412,
    "h": 915,
    "title": "加载、失败、没有 · Android",
@@ -2174,7 +2174,7 @@
   },
   "v2-ios-artifacts.dc.html": {
    "x": 10598,
-   "y": 6090,
+   "y": 7308,
    "w": 402,
    "h": 874,
    "title": "半屏 · iPhone",
@@ -2184,7 +2184,7 @@
   },
   "v2-ios-artifacts-full.dc.html": {
    "x": 11090,
-   "y": 6090,
+   "y": 7308,
    "w": 402,
    "h": 874,
    "title": "展开 · iPhone",
@@ -2194,7 +2194,7 @@
   },
   "v2-ios-artifacts-loading.dc.html": {
    "x": 11582,
-   "y": 6090,
+   "y": 7308,
    "w": 402,
    "h": 874,
    "title": "加载中 · iPhone",
@@ -2204,7 +2204,7 @@
   },
   "v2-ios-artifacts-empty.dc.html": {
    "x": 12074,
-   "y": 6090,
+   "y": 7308,
    "w": 402,
    "h": 874,
    "title": "还没有 · iPhone",
@@ -2214,7 +2214,7 @@
   },
   "v2-ios-artifacts-error.dc.html": {
    "x": 12566,
-   "y": 6090,
+   "y": 7308,
    "w": 402,
    "h": 874,
    "title": "加载失败 · iPhone",
@@ -2224,7 +2224,7 @@
   },
   "v2-ios-artifact-viewer.dc.html": {
    "x": 13058,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "打开一个 · iPhone",
@@ -2234,7 +2234,7 @@
   },
   "v2-ios-plan-review.dc.html": {
    "x": 13550,
-   "y": 6090,
+   "y": 7308,
    "w": 390,
    "h": 844,
    "title": "审计划 · iPhone",
@@ -2244,7 +2244,7 @@
   },
   "v2-ios-artifacts-light.dc.html": {
    "x": 10598,
-   "y": 7084,
+   "y": 8302,
    "w": 402,
    "h": 874,
    "title": "半屏 · iPhone 浅色",
@@ -2254,7 +2254,7 @@
   },
   "v2-ios-artifacts-full-light.dc.html": {
    "x": 11090,
-   "y": 7084,
+   "y": 8302,
    "w": 402,
    "h": 874,
    "title": "展开 · iPhone 浅色",
@@ -2264,7 +2264,7 @@
   },
   "v2-ios-artifacts-loading-light.dc.html": {
    "x": 11582,
-   "y": 7084,
+   "y": 8302,
    "w": 402,
    "h": 874,
    "title": "加载中 · iPhone 浅色",
@@ -2274,7 +2274,7 @@
   },
   "v2-ios-artifacts-empty-light.dc.html": {
    "x": 12074,
-   "y": 7084,
+   "y": 8302,
    "w": 402,
    "h": 874,
    "title": "还没有 · iPhone 浅色",
@@ -2284,7 +2284,7 @@
   },
   "v2-ios-artifacts-error-light.dc.html": {
    "x": 12566,
-   "y": 7084,
+   "y": 8302,
    "w": 402,
    "h": 874,
    "title": "加载失败 · iPhone 浅色",
@@ -2294,7 +2294,7 @@
   },
   "v2-and-artifacts.dc.html": {
    "x": 10598,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "半屏 · Android",
@@ -2304,7 +2304,7 @@
   },
   "v2-and-artifacts-full.dc.html": {
    "x": 11090,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "展开 · Android",
@@ -2314,7 +2314,7 @@
   },
   "v2-and-artifacts-loading.dc.html": {
    "x": 11582,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "加载中 · Android",
@@ -2324,7 +2324,7 @@
   },
   "v2-and-artifacts-empty.dc.html": {
    "x": 12074,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "还没有 · Android",
@@ -2334,7 +2334,7 @@
   },
   "v2-and-artifacts-error.dc.html": {
    "x": 12566,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "加载失败 · Android",
@@ -2344,7 +2344,7 @@
   },
   "v2-and-artifact-viewer.dc.html": {
    "x": 13058,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "打开一个 · Android",
@@ -2354,7 +2354,7 @@
   },
   "v2-and-plan-review.dc.html": {
    "x": 13550,
-   "y": 8078,
+   "y": 9296,
    "w": 412,
    "h": 915,
    "title": "审计划 · Android",
@@ -2364,7 +2364,7 @@
   },
   "v2-and-artifacts-light.dc.html": {
    "x": 10598,
-   "y": 9113,
+   "y": 10331,
    "w": 412,
    "h": 915,
    "title": "半屏 · Android 浅色",
@@ -2374,7 +2374,7 @@
   },
   "v2-and-artifacts-full-light.dc.html": {
    "x": 11090,
-   "y": 9113,
+   "y": 10331,
    "w": 412,
    "h": 915,
    "title": "展开 · Android 浅色",
@@ -2384,7 +2384,7 @@
   },
   "v2-and-artifacts-loading-light.dc.html": {
    "x": 11582,
-   "y": 9113,
+   "y": 10331,
    "w": 412,
    "h": 915,
    "title": "加载中 · Android 浅色",
@@ -2394,7 +2394,7 @@
   },
   "v2-and-artifacts-empty-light.dc.html": {
    "x": 12074,
-   "y": 9113,
+   "y": 10331,
    "w": 412,
    "h": 915,
    "title": "还没有 · Android 浅色",
@@ -2404,7 +2404,7 @@
   },
   "v2-and-artifacts-error-light.dc.html": {
    "x": 12566,
-   "y": 9113,
+   "y": 10331,
    "w": 412,
    "h": 915,
    "title": "加载失败 · Android 浅色",
@@ -2416,8 +2416,8 @@
    "x": 0,
    "y": 0,
    "w": 1680,
-   "h": 2640,
-   "title": "一行不动",
+   "h": 3960,
+   "title": "一行不动，多张图和长文本",
    "page": "composer"
   },
   "v2-ios-typing.dc.html": {
@@ -2570,7 +2570,7 @@
   },
   "v2-ds-queue.dc.html": {
    "x": 0,
-   "y": 3463,
+   "y": 4580,
    "w": 1560,
    "h": 1860,
    "title": "排队",
@@ -2578,7 +2578,7 @@
   },
   "v2-ios-queued.dc.html": {
    "x": 1720,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "排着 · iPhone",
@@ -2588,7 +2588,7 @@
   },
   "v2-ios-queued-menu.dc.html": {
    "x": 2212,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "长按 · iPhone",
@@ -2598,7 +2598,7 @@
   },
   "v2-ios-queued-edit.dc.html": {
    "x": 2704,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "改 · iPhone",
@@ -2608,7 +2608,7 @@
   },
   "v2-ios-queued-unsent.dc.html": {
    "x": 3196,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "撤回以后 · iPhone",
@@ -2618,7 +2618,7 @@
   },
   "v2-and-queued.dc.html": {
    "x": 1720,
-   "y": 4427,
+   "y": 5544,
    "w": 412,
    "h": 915,
    "title": "排着 · Android",
@@ -2628,7 +2628,7 @@
   },
   "v2-and-queued-menu.dc.html": {
    "x": 2212,
-   "y": 4427,
+   "y": 5544,
    "w": 412,
    "h": 915,
    "title": "长按 · Android",
@@ -2638,7 +2638,7 @@
   },
   "v2-and-queued-edit.dc.html": {
    "x": 2704,
-   "y": 4427,
+   "y": 5544,
    "w": 412,
    "h": 915,
    "title": "改 · Android",
@@ -2648,7 +2648,7 @@
   },
   "v2-and-queued-unsent.dc.html": {
    "x": 3196,
-   "y": 4427,
+   "y": 5544,
    "w": 412,
    "h": 915,
    "title": "撤回以后 · Android",
@@ -2658,7 +2658,7 @@
   },
   "v2-ds-approve-scopes.dc.html": {
    "x": 4848,
-   "y": 3463,
+   "y": 4580,
    "w": 1400,
    "h": 1300,
    "title": "批准一次、这个会话、一直",
@@ -2666,7 +2666,7 @@
   },
   "v2-ios-chat.dc.html": {
    "x": 6408,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "等你批准 · iPhone",
@@ -2676,7 +2676,7 @@
   },
   "v2-ios-approve-scopes.dc.html": {
    "x": 6900,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "三种范围 · iPhone",
@@ -2686,7 +2686,7 @@
   },
   "v2-ios-approve-scoped.dc.html": {
    "x": 7392,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "选了“这个会话” · iPhone",
@@ -2696,7 +2696,7 @@
   },
   "v2-ios-approval-long.dc.html": {
    "x": 7884,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "长命令 · iPhone",
@@ -2706,7 +2706,7 @@
   },
   "v2-ios-approval-long-open.dc.html": {
    "x": 8376,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "长命令，展开 · iPhone",
@@ -2716,7 +2716,7 @@
   },
   "v2-ios-chat-light.dc.html": {
    "x": 6408,
-   "y": 4427,
+   "y": 5544,
    "w": 390,
    "h": 844,
    "title": "等你批准 · iPhone 浅色",
@@ -2726,7 +2726,7 @@
   },
   "v2-and-chat.dc.html": {
    "x": 6408,
-   "y": 5391,
+   "y": 6508,
    "w": 412,
    "h": 915,
    "title": "等你批准 · Android",
@@ -2736,7 +2736,7 @@
   },
   "v2-and-approve-scopes.dc.html": {
    "x": 6900,
-   "y": 5391,
+   "y": 6508,
    "w": 412,
    "h": 915,
    "title": "三种范围 · Android",
@@ -2746,7 +2746,7 @@
   },
   "v2-and-approve-scoped.dc.html": {
    "x": 7392,
-   "y": 5391,
+   "y": 6508,
    "w": 412,
    "h": 915,
    "title": "选了“这个会话” · Android",
@@ -2756,7 +2756,7 @@
   },
   "v2-and-approval-long.dc.html": {
    "x": 7884,
-   "y": 5391,
+   "y": 6508,
    "w": 412,
    "h": 915,
    "title": "长命令 · Android",
@@ -2766,7 +2766,7 @@
   },
   "v2-and-approval-long-open.dc.html": {
    "x": 8376,
-   "y": 5391,
+   "y": 6508,
    "w": 412,
    "h": 915,
    "title": "长命令，展开 · Android",
@@ -2776,7 +2776,7 @@
   },
   "v2-ios-ask-question.dc.html": {
    "x": 10028,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "它问你 · iPhone",
@@ -2786,7 +2786,7 @@
   },
   "v2-ios-side-question.dc.html": {
    "x": 10520,
-   "y": 3463,
+   "y": 4580,
    "w": 390,
    "h": 844,
    "title": "/btw，你顺便问它 · iPhone",
@@ -2796,7 +2796,7 @@
   },
   "v2-and-ask-question.dc.html": {
    "x": 10028,
-   "y": 4427,
+   "y": 5544,
    "w": 412,
    "h": 915,
    "title": "它问你 · Android",
@@ -2806,7 +2806,7 @@
   },
   "v2-and-side-question.dc.html": {
    "x": 10520,
-   "y": 4427,
+   "y": 5544,
    "w": 412,
    "h": 915,
    "title": "/btw，你顺便问它 · Android",
@@ -5710,7 +5710,7 @@
   "content3": {
    "kind": "title1",
    "x": 0,
-   "y": 5790,
+   "y": 7008,
    "text": "一轮的结果",
    "maxW": 6230,
    "w": 240,
@@ -5719,7 +5719,7 @@
   "content4": {
    "kind": "title1",
    "x": 7470,
-   "y": 5790,
+   "y": 7008,
    "text": "改动",
    "maxW": 1888,
    "w": 240,
@@ -5728,7 +5728,7 @@
   "content5": {
    "kind": "title1",
    "x": 10598,
-   "y": 5790,
+   "y": 7008,
    "text": "Artifacts 和计划",
    "maxW": 3364,
    "w": 240,
@@ -5755,7 +5755,7 @@
   "composer2": {
    "kind": "title1",
    "x": 0,
-   "y": 3163,
+   "y": 4280,
    "text": "排队的消息",
    "maxW": 3608,
    "w": 240,
@@ -5764,7 +5764,7 @@
   "composer3": {
    "kind": "title1",
    "x": 4848,
-   "y": 3163,
+   "y": 4280,
    "text": "审批",
    "maxW": 3940,
    "w": 240,
@@ -5773,7 +5773,7 @@
   "composer4": {
    "kind": "title1",
    "x": 10028,
-   "y": 3163,
+   "y": 4280,
    "text": "提问",
    "maxW": 1200,
    "w": 240,
