@@ -43,6 +43,10 @@ internal class DemoMac(otherComputer: String? = null) {
     private val requests = MutableStateFlow(emptyList<String>())
     val stepReads: Int get() = requests.value.count { "/GetCascadeTrajectorySteps" in it }
     val listsSent: Int get() = requests.value.count { "/GetSidecars" in it }
+    val artifactReads: Int
+        get() = requests.value.count {
+            "/GetArtifactSnapshots" in it || "/GetTrajectoryFileDiffs" in it || "/GetTurnDiff" in it
+        }
 
     /** What was sent to do something with an automation: on, off, run now, delete. */
     val automationActions: List<String> get() = requests.value.filter { "/ManageSidecar" in it }

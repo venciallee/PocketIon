@@ -400,6 +400,9 @@ extension AntigravitySessionStore {
                 summaries = nextSummaries
             }
             stepsByCascadeId[optimisticId] = []
+            if !isVerificationMode {
+                resetConversationReviewAndOverviewState()
+            }
             activeCascadeId = optimisticId
             selectedProjectId = summaries.first(where: { $0.cascadeId == optimisticId })?.projectSlug ?? effectiveSlug
             selectedWorkspaceUri = draftWorkspaceUri
@@ -5124,11 +5127,14 @@ extension AntigravitySessionStore {
     public func refreshConversationOverview() async {
         guard !isVerificationMode else { return }
         let cid = activeCascadeId
-        if !cid.isEmpty {
-            await loadLiveArtifactsAndDiffs(for: cid)
-            // Another conversation was opened meanwhile: its artifacts must not mix with the steps of this one.
-            guard activeCascadeId == cid else { return }
+        if cid.isEmpty || Self.isOptimisticLocalDraftId(cid) {
+            resetConversationReviewAndOverviewState()
+            hasReadArtifacts = true
+            return
         }
+        await loadLiveArtifactsAndDiffs(for: cid)
+        // Another conversation was opened meanwhile: its artifacts must not mix with the steps of this one.
+        guard activeCascadeId == cid else { return }
         let steps = cid.isEmpty ? activeSteps : (stepsByCascadeId[cid] ?? activeSteps)
         let diffs = effectiveLiveTurnDiffs
         let visibleArtifacts = ArtifactSnapshot.mergeUserVisible(remote: activeArtifacts, steps: steps)

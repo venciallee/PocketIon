@@ -95,10 +95,22 @@ private data class ArtifactsSheetItems(
     }
 
     companion object {
-        fun of(review: ReviewAndVcsState, overview: ConversationOverviewSnapshot, steps: List<CascadeStep>, isVerify: Boolean): ArtifactsSheetItems {
-            val diffs = if (review.diffs.isNotEmpty() || isVerify) review.diffs else FilePatchDiff.synthesizeFromSteps(steps)
-            val artifacts = review.artifacts.filter { it.isUserVisibleArtifact }
-                .ifEmpty { overview.artifacts.filter { it.isUserVisibleArtifact } }
+        fun of(
+            review: ReviewAndVcsState,
+            overview: ConversationOverviewSnapshot,
+            steps: List<CascadeStep>,
+            isVerify: Boolean,
+            activeCascadeId: String = "",
+        ): ArtifactsSheetItems {
+            val isStaleConversation = !isVerify &&
+                activeCascadeId.isNotBlank() &&
+                review.cascadeId.isNotBlank() &&
+                !review.belongsTo(activeCascadeId)
+            val scopedReview = if (isStaleConversation) ReviewAndVcsState() else review
+            val scopedOverview = if (isStaleConversation) ConversationOverviewSnapshot() else overview
+            val diffs = if (scopedReview.diffs.isNotEmpty() || isVerify) scopedReview.diffs else FilePatchDiff.synthesizeFromSteps(steps)
+            val artifacts = scopedReview.artifacts.filter { it.isUserVisibleArtifact }
+                .ifEmpty { scopedOverview.artifacts.filter { it.isUserVisibleArtifact } }
             val (media, documents) = artifacts.partition {
                 it.kind == ArtifactKind.IMAGE_ASSET || it.kind == ArtifactKind.VIDEO_ASSET
             }
@@ -106,12 +118,12 @@ private data class ArtifactsSheetItems(
             val deletions = diffs.sumOf { it.deletions.coerceAtLeast(0) }
             return ArtifactsSheetItems(
                 documents = documents,
-                changedFiles = if (diffs.isNotEmpty()) diffs.map { it.filePath } else overview.modifiedFiles,
+                changedFiles = if (diffs.isNotEmpty()) diffs.map { it.filePath } else scopedOverview.modifiedFiles,
                 media = media,
-                pullRequests = overview.linkedPullRequests,
+                pullRequests = scopedOverview.linkedPullRequests,
                 diffs = diffs,
-                additions = if (additions > 0) additions else overview.totalAdditions.coerceAtLeast(0),
-                deletions = if (deletions > 0) deletions else overview.totalDeletions.coerceAtLeast(0),
+                additions = if (additions > 0) additions else scopedOverview.totalAdditions.coerceAtLeast(0),
+                deletions = if (deletions > 0) deletions else scopedOverview.totalDeletions.coerceAtLeast(0),
             )
         }
     }
@@ -147,8 +159,8 @@ fun ArtifactsSheet(
     )
     val isVerify = coordinator.isVerificationMode
     val activeCascadeId = chatSlice.first.ifBlank { if (isVerify) "cas-rate-limiter" else "" }
-    val made = remember(reviewState, orchState.overview, chatSlice.second, isVerify) {
-        ArtifactsSheetItems.of(reviewState, orchState.overview, chatSlice.second, isVerify)
+    val made = remember(reviewState, orchState.overview, chatSlice.second, isVerify, activeCascadeId) {
+        ArtifactsSheetItems.of(reviewState, orchState.overview, chatSlice.second, isVerify, activeCascadeId)
     }
     val summary by rememberSummary(coordinator, activeCascadeId)
     val conversationTitle = if (isVerify) "Add rate limiter" else summary?.title?.trim().orEmpty()
@@ -330,7 +342,8 @@ private fun rememberArtifactsLoad(
     val isOffline = remember(connection, summary, cascadeId) {
         coordinator.chatOfflinePresentationForSummary(summary = summary, cascadeId = cascadeId).isOfflineShown
     }
-    val canAsk = !coordinator.isVerificationMode && cascadeId.isNotBlank() &&
+    val isLocalDraft = cascadeId.isBlank() || coordinator.isLocalDraftCascadeId(cascadeId)
+    val canAsk = !coordinator.isVerificationMode && !isLocalDraft &&
         (connection.isConnected || connection.hasPairedBackend)
 
     var isLoading by remember(cascadeId) { mutableStateOf(canAsk && !hasRows && !isOffline) }
@@ -388,7 +401,7 @@ private fun rememberArtifactsLoad(
     }
 
     val failure = when {
-        coordinator.isVerificationMode -> null
+        coordinator.isVerificationMode || isLocalDraft -> null
         // Over the relay no computer can be asked before the next sign-in, so there is nothing to wait for either.
         connection.needsGoogleSignIn -> connection.failureWithoutClient
         // The changed files come with another request. Without a row its failure counts too: "No artifacts yet" would be a guess.
@@ -413,6 +426,6 @@ private fun rememberArtifactsLoad(
         ),
         retry = ::load,
         signIn = googleSignInFor(failure),
-        pull = pull.takeIf { !coordinator.isVerificationMode && connection.hasPairedBackend },
+        pull = pull.takeIf { !coordinator.isVerificationMode && !isLocalDraft && connection.hasPairedBackend },
     )
 }

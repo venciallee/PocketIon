@@ -4102,6 +4102,10 @@ public class AntigravityCoreCoordinator(
         if (resolvedIsCloud) {
             knownCloudCascadeIds.update { it + draftId }
         }
+        if (!isVerificationMode) {
+            reviewStore.resetForConversation()
+            orchestrationStore.resetForConversation()
+        }
         chatStore.setActiveCascade(draftId)
         return draftId
     }
@@ -4234,6 +4238,10 @@ public class AntigravityCoreCoordinator(
         )
         workspaceStore.clearComposerChips()
         stopLiveChatStream()
+        if (!isVerificationMode) {
+            reviewStore.resetForConversation()
+            orchestrationStore.resetForConversation()
+        }
         chatStore.setPendingDraftConversation(
             draft = draft,
             workflowCommand = "/automation",
@@ -4241,6 +4249,9 @@ public class AntigravityCoreCoordinator(
         )
         return draft
     }
+
+    /** Returns `true` when [cascadeId] is an unmaterialized client-only draft ID (`cascade-new-*` / `cas-<8hex>`). */
+    public fun isLocalDraftCascadeId(cascadeId: String): Boolean = isOptimisticLocalDraftId(cascadeId)
 
     /**
      * The page [cascadeId] stands for as long as nothing was sent from it: the draft (blank), or a new conversation that
@@ -17104,6 +17115,16 @@ public class AntigravityCoreCoordinator(
         val activeSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         val extractedFromSteps = extractPullRequestsFromSteps(activeSteps)
         if (!isVerificationMode) {
+            if (cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)) {
+                reviewStore.resetForConversation()
+                orchestrationStore.resetForConversation()
+                return orchestrationStore.state.value.overview
+            }
+            val currentReviewOwner = reviewStore.state.value.cascadeId
+            if (currentReviewOwner.isNotBlank() && !reviewStore.state.value.belongsTo(cascadeId)) {
+                reviewStore.resetForConversation()
+                orchestrationStore.resetForConversation()
+            }
             val client = connectionStore.activeClient()
             reviewStore.hydrateFromStepsIfEmpty(activeSteps)
             val matchedSummary = conversationSyncStore.state.value.summaries.firstOrNull {
@@ -17116,6 +17137,7 @@ public class AntigravityCoreCoordinator(
                         client = client,
                         cascadeId = cascadeId,
                         fallbackSteps = activeSteps,
+                        instanceUuidOverride = matchedSummary?.originInstanceUuid,
                     )
                 }
                 val diffsDeferred = async {

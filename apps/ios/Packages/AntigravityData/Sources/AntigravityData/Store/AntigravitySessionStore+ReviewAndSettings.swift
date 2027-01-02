@@ -1503,6 +1503,25 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Clears all per-conversation artifacts, turn diff, and overview state so switching to or creating
+    /// another conversation never leaks stale rows or errors from the previous chat.
+    internal func resetConversationReviewAndOverviewState() {
+        activeArtifacts = []
+        selectedArtifactPath = ""
+        planComments = []
+        conversationOverview = ConversationOverviewSnapshot()
+        activeTurnDiffs = []
+        turnDiffLoadFailure = nil
+        artifactsLoadFailure = nil
+        hasReadArtifacts = false
+        selectedDiffFileIndex = 0
+        selectedDiffTurn = 0
+        pendingSelectedDiffFilePath = nil
+        lastLiveTurnDiffFetchedCascadeId = ""
+        lastLiveTurnDiffFetchedAt = 0
+        artifactsOwnerCascadeId = ""
+    }
+
     public func loadLiveArtifactsAndDiffs(
         for cascadeId: String? = nil,
         includeArtifacts: Bool = true,
@@ -1511,6 +1530,17 @@ extension AntigravitySessionStore {
         guard !isVerificationMode else { return }
         let cid = cascadeId ?? activeCascadeId
         guard !cid.isEmpty else { return }
+        if Self.isOptimisticLocalDraftId(cid) {
+            resetConversationReviewAndOverviewState()
+            hasReadArtifacts = true
+            return
+        }
+        if !artifactsOwnerCascadeId.isEmpty,
+           artifactsOwnerCascadeId != cid,
+           !AntigravityCloudDetector.matchesCascadeIdentifier(artifactsOwnerCascadeId, cid) {
+            resetConversationReviewAndOverviewState()
+        }
+        artifactsOwnerCascadeId = cid
         let fallbackSteps = stepsByCascadeId[cid] ?? activeSteps
         guard let client = rpcClient else {
             if includeArtifacts {
@@ -1565,7 +1595,12 @@ extension AntigravitySessionStore {
         async let remoteArtifactsTask: Result<[ArtifactSnapshot], any Error>? = {
             guard includeArtifacts else { return nil }
             do {
-                return .success(try await client.getArtifactSnapshots(cascadeId: cid))
+                return .success(
+                    try await client.getArtifactSnapshots(
+                        cascadeId: cid,
+                        instanceUuidOverride: targetInstanceUuid
+                    )
+                )
             } catch {
                 return .failure(error)
             }

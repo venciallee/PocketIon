@@ -2039,14 +2039,9 @@ extension AntigravitySessionStore {
             knownCloudCascadeIds.removeAll()
             optimisticActiveUntilByCascadeId.removeAll()
             lastFailedSendByCascadeId.removeAll()
-            activeArtifacts = []
-            activeTurnDiffs = []
-            turnDiffLoadFailure = nil
-            artifactsLoadFailure = nil
+            resetConversationReviewAndOverviewState()
             modelCatalogFailure = nil
-            hasReadArtifacts = false
             planChanges = []
-            planComments = []
             composerAttachments = []
             clearAllComposerDrafts(clearPersisted: !wasInteractiveDemo)
             selectedProjectId = ""
@@ -5215,18 +5210,11 @@ extension AntigravitySessionStore {
         preloadAttemptedAtByCascadeId.removeAll()
         unreadablePreloadCascadeIds.removeAll()
         syncedConfigCascadeIds.removeAll()
-        activeArtifacts = []
-        selectedArtifactPath = ""
-        planComments = []
-        conversationOverview = ConversationOverviewSnapshot()
+        resetConversationReviewAndOverviewState()
         liveSwarmBoardByCascadeId = [:]
         isRefreshingSwarmBoard = false
         swarmBoardFailure = nil
-        activeTurnDiffs = []
-        turnDiffLoadFailure = nil
-        artifactsLoadFailure = nil
         modelCatalogFailure = nil
-        hasReadArtifacts = false
         let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
         if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil

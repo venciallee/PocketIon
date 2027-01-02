@@ -154,11 +154,20 @@ public struct ConversationOverviewSheetView: View {
 
     // MARK: - State
 
-    private var canAsk: Bool {
-        !store.isVerificationMode && (store.hasPairedBackend || store.isLiveBackendConnected)
+    private struct RefreshKey: Equatable, Sendable {
+        let cascadeId: String
+        let isOffline: Bool
     }
 
-    private var canPull: Bool { !store.isVerificationMode && store.hasPairedBackend }
+    private var isLocalDraft: Bool {
+        store.activeCascadeId.isEmpty || AntigravitySessionStore.isOptimisticLocalDraftId(store.activeCascadeId)
+    }
+
+    private var canAsk: Bool {
+        !store.isVerificationMode && !isLocalDraft && (store.hasPairedBackend || store.isLiveBackendConnected)
+    }
+
+    private var canPull: Bool { !store.isVerificationMode && !isLocalDraft && store.hasPairedBackend }
 
     private var isOffline: Bool {
         showcase == .offline || store.isOpenConversationOffline
@@ -183,7 +192,8 @@ public struct ConversationOverviewSheetView: View {
     }
 
     private var failure: SheetListFailure? {
-        store.artifactsSheetFailure(hasRows: hasAnyOverviewContent)
+        guard !isLocalDraft else { return nil }
+        return store.artifactsSheetFailure(hasRows: hasAnyOverviewContent)
     }
 
     private var signIn: (() -> Void)? {
@@ -246,9 +256,12 @@ public struct ConversationOverviewSheetView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet_conversation_overview")
-        // Again when the computer comes back while the sheet is open.
+        // Again when the computer comes back, or when a new conversation upgrades from its local draft ID.
         .pageNow()
-        .task(id: isOffline) { await refresh() }
+        .task(id: RefreshKey(cascadeId: store.activeCascadeId, isOffline: isOffline)) {
+            hasAsked = false
+            await refresh()
+        }
         .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
     }
 
