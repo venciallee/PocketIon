@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -402,6 +403,7 @@ private fun AntigravityAppShell(
             }
         }
         previousRoute = currentRoute
+        predictiveBackProgress = 0f
         activeChatOverlay = ChatOverlaySheet.NONE
         previewFileDiffTarget = null
         previewArtifactSnapshot = null
@@ -697,32 +699,7 @@ private fun AntigravityAppShell(
                         designProfile = designProfile,
                     ),
             ) {
-                AnimatedContent(
-                    // These open over the Home that is there. As pages of their own they would each need a second one.
-                    targetState = if (currentRoute.opensOverHome) AppRoute.NewConversationHome else currentRoute,
-                    transitionSpec = {
-                        // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
-                        if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
-                            ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
-                        } else {
-                            AntigravityMotion.routeTransition(designProfile, style.reducedMotion)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val p = if (style.reducedMotion) 0f else predictiveBackProgress.coerceIn(0f, 1f)
-                            if (p > 0.001f) {
-                                val minScale = AntigravityMotion.Navigation.PREDICTIVE_BACK_MIN_SCALE
-                                val s = 1f - (1f - minScale) * p
-                                scaleX = s
-                                scaleY = s
-                                shape = RoundedCornerShape(AntigravityMotion.Navigation.PredictiveBackCornerRadius * p)
-                                clip = true
-                            }
-                        },
-                    label = "antigravityRouteTransition",
-                ) { route ->
+                val renderRoute: @Composable (AppRoute) -> Unit = { route ->
                     AppRouteContent(
                         route = route,
                         currentRoute = currentRoute,
@@ -766,6 +743,35 @@ private fun AntigravityAppShell(
                         onBiometricPrompt = onBiometricPrompt,
                         onRequestNotificationPermission = onRequestNotificationPermission,
                     )
+                }
+
+                // Render CloudRelaySignIn directly without AnimatedContent or graphicsLayer wrappers:
+                // on Android 14/15 Vulkan HWUI, nesting AndroidView(WebView) inside a Compose
+                // RenderNode or fadeIn/scaleIn offscreen layer can render pure solid black (#000000).
+                val signInRoute = currentRoute as? AppRoute.CloudRelaySignIn
+                if (signInRoute != null) {
+                    key(signInRoute) {
+                        renderRoute(signInRoute)
+                    }
+                } else {
+                    AnimatedContent(
+                        // These open over the Home that is there. As pages of their own they would each need a second one.
+                        targetState = if (currentRoute.opensOverHome) AppRoute.NewConversationHome else currentRoute,
+                        transitionSpec = {
+                            // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
+                            if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
+                                ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+                            } else {
+                                AntigravityMotion.routeTransition(designProfile, style.reducedMotion)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .predictiveBackLayer(reducedMotion = style.reducedMotion) { predictiveBackProgress },
+                        label = "antigravityRouteTransition",
+                    ) { route ->
+                        renderRoute(route)
+                    }
                 }
 
                 // Interactive Slide-Over Left Sidebar Drawer Overlay (`UE01B_SIDEBAR_DRAWER`)
@@ -868,6 +874,33 @@ private fun AntigravityThemeAndClock(
     ProvidePageNow(clock = clock) {
         AntigravityTheme(darkTheme = darkTheme, useDynamicColor = useDynamicColor, language = language) {
             CompositionLocalProvider(LocalGoogleSignIn provides openGoogleSignIn, content = content)
+        }
+    }
+}
+
+/**
+ * Scales and rounds the route container only while an interactive predictive-back gesture is in flight.
+ * At rest (`progress <= 0.001f`) it uses plain `place(0, 0)` so no permanent Compose RenderNode layer
+ * wraps routes hosting native Android views.
+ */
+private fun Modifier.predictiveBackLayer(
+    reducedMotion: Boolean,
+    progress: () -> Float,
+): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        val p = if (reducedMotion) 0f else progress().coerceIn(0f, 1f)
+        if (p > 0.001f) {
+            placeable.placeWithLayer(0, 0) {
+                val minScale = AntigravityMotion.Navigation.PREDICTIVE_BACK_MIN_SCALE
+                val s = 1f - (1f - minScale) * p
+                scaleX = s
+                scaleY = s
+                shape = RoundedCornerShape(AntigravityMotion.Navigation.PredictiveBackCornerRadius * p)
+                clip = true
+            }
+        } else {
+            placeable.place(0, 0)
         }
     }
 }

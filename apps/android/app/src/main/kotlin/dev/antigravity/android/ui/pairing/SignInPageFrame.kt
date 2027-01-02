@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,6 +143,7 @@ internal fun SignInPageFrame(
     failureCode: String?,
     actions: SignInPageActions,
     modifier: Modifier = Modifier,
+    onPageRevealed: () -> Unit = {},
     web: @Composable () -> Unit,
 ) {
     val colors = LocalPocketIonStyle.current.colors
@@ -154,6 +156,7 @@ internal fun SignInPageFrame(
 
     val view = LocalView.current
     val focus = LocalFocusManager.current
+    val latestOnPageRevealed by rememberUpdatedState(onPageRevealed)
     LaunchedEffect(hasCover) {
         if (hasCover) {
             // Not Compose's own controller: it does nothing while a field on the web page has the keyboard.
@@ -161,6 +164,7 @@ internal fun SignInPageFrame(
             focus.clearFocus()
         }
         withUnscaledMotion { coverAlpha.animateTo(if (hasCover) 1f else 0f, CoverFade) }
+        if (!hasCover) latestOnPageRevealed()
     }
 
     Column(

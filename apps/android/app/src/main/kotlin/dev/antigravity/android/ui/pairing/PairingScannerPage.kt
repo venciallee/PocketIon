@@ -45,8 +45,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -135,13 +135,7 @@ internal fun PairingScannerPage(
     Surface(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                if (style.reducedMotion) {
-                    alpha = enter.value.coerceIn(0f, 1f)
-                } else {
-                    translationY = (1f - enter.value) * size.height
-                }
-            }
+            .scannerEnterLayer(reducedMotion = style.reducedMotion) { enter.value }
             .semantics { paneTitle = title }
             .testTag("dialog-remote-control-link"),
         color = style.colors.canvasObsidian,
@@ -464,6 +458,31 @@ private fun CardRow(
         onClick = onClick,
         leadingContent = { PocketIonLeadingIconBox(icon = icon, slot = PocketIonAccentSlot.NEUTRAL) },
     )
+}
+
+/**
+ * Animates the scanner entry using a hardware layer only while in motion; once settled, uses plain
+ * `place(0, 0)` so CameraX's `TextureView` is not permanently nested inside a Compose RenderNode.
+ */
+private fun Modifier.scannerEnterLayer(
+    reducedMotion: Boolean,
+    progress: () -> Float,
+): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        val value = progress().coerceIn(0f, 1f)
+        if (value < 0.999f) {
+            placeable.placeWithLayer(0, 0) {
+                if (reducedMotion) {
+                    alpha = value
+                } else {
+                    translationY = (1f - value) * size.height
+                }
+            }
+        } else {
+            placeable.place(0, 0)
+        }
+    }
 }
 
 /** One line at 100 %, up to this many at 200 %. */

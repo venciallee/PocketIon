@@ -7,13 +7,16 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -34,7 +37,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,6 +123,12 @@ fun CloudRelaySignInScreen(
     var hasCommittedPage by remember { mutableStateOf(false) }
     var loadErrorMeta by remember { mutableStateOf<WebViewLoadErrorMeta?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
+    var needsWebViewRecreation by remember { mutableStateOf(false) }
+    var renderProcessReclaimRecoveries by remember { mutableIntStateOf(0) }
+    var pendingStartUrl by remember(normalizedUrl) { mutableStateOf(normalizedUrl) }
+    var pendingBypassCache by remember { mutableStateOf(false) }
+    val visualStateRequestSeq = remember { longArrayOf(0L) }
 
     // Only what is shown. Nothing below reads it to decide how to sign in.
     var page by remember { mutableStateOf(CloudRelaySignInPage.start(targetHost, SystemClock.elapsedRealtime())) }
@@ -177,10 +188,26 @@ fun CloudRelaySignInScreen(
         mainHandler.postDelayed(runnable, NAVIGATION_STALL_TIMEOUT_MS)
     }
 
+    fun resumeAndRepaintWebView(webView: WebView?, requestVisualFrame: Boolean = true) {
+        if (webView == null) return
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            runCatching {
+                webView.onResume()
+                webView.resumeTimers()
+            }
+        }
+        requestSignInWebViewRepaint(
+            webView = webView,
+            requestId = ++visualStateRequestSeq[0],
+            requestVisualFrame = requestVisualFrame,
+        )
+    }
+
     fun triggerReload(resetAutoRetryBudget: Boolean, bypassCache: Boolean = true) {
         cancelPendingAutoRetry()
         if (resetAutoRetryBudget) {
             autoRetryGate.resetAfterManualActionOrSuccess()
+            renderProcessReclaimRecoveries = 0
         }
         val hadFailed = loadErrorMeta != null
         loadErrorMeta = null
@@ -196,22 +223,18 @@ fun CloudRelaySignInScreen(
         // New web views report the start of a load only when its page comes, so it is said here.
         if (hadFailed) tell(CloudRelaySignInPage.Event.Retry)
         tell(CloudRelaySignInPage.Event.Started(reloadHost))
+        if (needsWebViewRecreation || webViewRef == null) {
+            hasCommittedPage = false
+            pendingStartUrl = reloadTarget
+            pendingBypassCache = bypassCache
+            needsWebViewRecreation = false
+            webViewGeneration += 1
+            return
+        }
         scheduleLoadStallWatchdog(reloadHost)
         // Abort any stalled pre-VPN request before starting a fresh navigation over the new route.
         runCatching { webViewRef?.stopLoading() }
-        if (bypassCache) {
-            runCatching { webViewRef?.settings?.cacheMode = WebSettings.LOAD_NO_CACHE }
-            webViewRef?.loadUrl(
-                reloadTarget,
-                mapOf(
-                    "Cache-Control" to "no-cache",
-                    "Pragma" to "no-cache",
-                ),
-            )
-        } else {
-            runCatching { webViewRef?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
-            webViewRef?.loadUrl(reloadTarget)
-        }
+        webViewRef?.let { loadSignInWebViewUrl(it, reloadTarget, bypassCache) }
     }
 
     fun scheduleCoalescedAutoRetry(reason: String) {
@@ -251,8 +274,23 @@ fun CloudRelaySignInScreen(
         AndroidHeadlessCookieRenewer.beginInteractiveSignIn()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> autoRetryGate.recordOnPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    autoRetryGate.recordOnPause()
+                    // Per-WebView pause only; never call process-global pauseTimers() while other WebViews exist.
+                    runCatching { webViewRef?.onPause() }
+                }
                 Lifecycle.Event.ON_RESUME -> {
+                    webViewRef?.let { wv ->
+                        runCatching {
+                            wv.onResume()
+                            wv.resumeTimers()
+                        }
+                        requestSignInWebViewRepaint(
+                            webView = wv,
+                            requestId = ++visualStateRequestSeq[0],
+                            requestVisualFrame = true,
+                        )
+                    }
                     if (autoRetryGate.shouldAutoRetryOnResume(
                             hasActiveError = loadErrorMeta != null,
                             isLoading = isLoading,
@@ -326,8 +364,7 @@ fun CloudRelaySignInScreen(
             cancelLoadStallWatchdog()
             stateHolder.cancelPendingTimers(mainHandler)
             stateHolder.shutdown()
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
+            destroySignInWebView(webViewRef, detachFromParent = false)
             webViewRef = null
         }
     }
@@ -344,6 +381,12 @@ fun CloudRelaySignInScreen(
     BackHandler(enabled = !isClosing) { dismissSignIn() }
 
     val stage = rememberSignInStage(page)
+    LaunchedEffect(stage.hasCover, webViewRef) {
+        if (!stage.hasCover) {
+            resumeAndRepaintWebView(webViewRef, requestVisualFrame = true)
+        }
+    }
+
     SignInPageFrame(
         stage = stage,
         address = page.address,
@@ -352,6 +395,7 @@ fun CloudRelaySignInScreen(
         computer = hostName,
         failureCode = page.failure?.code,
         modifier = modifier,
+        onPageRevealed = { resumeAndRepaintWebView(webViewRef, requestVisualFrame = true) },
         actions = SignInPageActions(
             close = dismissSignIn,
             reload = { triggerReload(resetAutoRetryBudget = true) },
@@ -373,6 +417,7 @@ fun CloudRelaySignInScreen(
                 cancelPendingAutoRetry()
                 cancelLoadStallWatchdog()
                 autoRetryGate.resetAfterManualActionOrSuccess()
+                renderProcessReclaimRecoveries = 0
                 loadErrorMeta = null
                 hasCommittedPage = false
                 isLoading = true
@@ -381,243 +426,306 @@ fun CloudRelaySignInScreen(
                 CloudRelayCookieBridge.clearGoogleCookies {
                     mainHandler.post {
                         stateHolder.resetForRetry()
-                        scheduleLoadStallWatchdog(targetHost)
-                        webViewRef?.loadUrl(normalizedUrl)
+                        if (needsWebViewRecreation || webViewRef == null) {
+                            pendingStartUrl = normalizedUrl
+                            pendingBypassCache = false
+                            needsWebViewRecreation = false
+                            webViewGeneration += 1
+                        } else {
+                            scheduleLoadStallWatchdog(targetHost)
+                            webViewRef?.let { loadSignInWebViewUrl(it, normalizedUrl, bypassCache = false) }
+                        }
                     }
                 }
             },
         ),
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    webViewRef = this
-                    // Until the first page is there: no white in dark.
-                    setBackgroundColor(canvasColor)
-                    val cookieManager = CookieManager.getInstance()
-                    cookieManager.setAcceptCookie(true)
-                    cookieManager.setAcceptThirdPartyCookies(this, true)
+        if (!needsWebViewRecreation) {
+            key(webViewGeneration) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            webViewRef = this
+                            configureSignInWebView(this, canvasColor)
+                            runCatching {
+                                onResume()
+                                resumeTimers()
+                            }
 
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        @Suppress("DEPRECATION")
-                        allowFileAccessFromFileURLs = false
-                        @Suppress("DEPRECATION")
-                        allowUniversalAccessFromFileURLs = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        // Strip `; wv)` token so Google Accounts never blocks embedded login
-                        // with `403 disallowed_useragent`.
-                        userAgentString = sanitizeGoogleOAuthUserAgent(userAgentString)
-                        dev.antigravity.shared.protocol.PlatformRelayUserAgentRegistry.overrideUserAgent =
-                            userAgentString
-                    }
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun postSignal(kind: String?, apiKey: String?, authUser: String?) {
+                                        mainHandler.post {
+                                            val liveWebUrl = this@apply.url
+                                            if (!CloudRelayWebNavigationPolicy.isTrustedRelayBridgeUrl(liveWebUrl)) {
+                                                Log.w(
+                                                    CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                                    "Ignored JS bridge signal from untrusted origin host=${runCatching { Uri.parse(liveWebUrl.orEmpty()).host }.getOrNull() ?: "none"}",
+                                                )
+                                                return@post
+                                            }
+                                            val activeUrl = liveWebUrl!!.takeIf { it.isNotBlank() } ?: currentUrl
+                                            stateHolder.updateLatestUrl(activeUrl)
+                                            stateHolder.onJsSignal(
+                                                kind = kind.orEmpty(),
+                                                apiKey = apiKey.orEmpty(),
+                                                authUser = authUser.orEmpty(),
+                                                liveHost = runCatching { Uri.parse(activeUrl).host }
+                                                    .getOrNull()
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?: targetHost,
+                                                webView = this@apply,
+                                                handler = mainHandler,
+                                            )
+                                        }
+                                    }
+                                },
+                                ANDROID_JS_BRIDGE_NAME,
+                            )
 
-                    addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun postSignal(kind: String?, apiKey: String?, authUser: String?) {
-                                mainHandler.post {
-                                    val liveWebUrl = this@apply.url
-                                    if (!CloudRelayWebNavigationPolicy.isTrustedRelayBridgeUrl(liveWebUrl)) {
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    super.onProgressChanged(view, newProgress)
+                                    loadProgress = newProgress / FULL_PROGRESS.toFloat()
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                private var lastIntentFallbackUrl: String? = null
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val rawUrl = request?.url?.toString()
+                                    val isMainFrame = request?.isForMainFrame ?: true
+                                    return when (
+                                        val decision = CloudRelayWebNavigationPolicy.decide(
+                                            rawUrl = rawUrl,
+                                            isMainFrame = isMainFrame,
+                                        )
+                                    ) {
+                                        CloudRelayWebNavigationPolicy.Decision.Allow -> {
+                                            if (isMainFrame) tellStarted(rawUrl)
+                                            false
+                                        }
+                                        CloudRelayWebNavigationPolicy.Decision.Block -> {
+                                            Log.i(
+                                                CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                                "Blocked external-app navigation scheme=${request?.url?.scheme ?: "none"} host=${request?.url?.host ?: "none"} mainFrame=$isMainFrame",
+                                            )
+                                            true
+                                        }
+                                        is CloudRelayWebNavigationPolicy.Decision.LoadFallbackUrl -> {
+                                            if (lastIntentFallbackUrl != decision.url) {
+                                                lastIntentFallbackUrl = decision.url
+                                                Log.i(
+                                                    CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                                    "Redirecting Android intent:// handoff to browser fallback inside WebView",
+                                                )
+                                                tellStarted(decision.url)
+                                                view?.loadUrl(decision.url)
+                                            }
+                                            true
+                                        }
+                                    }
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    cancelPendingAutoRetry()
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrl = url
+                                        stateHolder.updateLatestUrl(url)
+                                    }
+                                    isLoading = true
+                                    loadErrorMeta = null
+                                    val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
+                                        .getOrNull()
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: targetHost
+                                    Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageStarted host=$liveHost")
+                                    tell(CloudRelaySignInPage.Event.Started(hostOf(url)))
+                                    scheduleLoadStallWatchdog(liveHost)
+                                    if (isRelayHostUrl(url)) {
+                                        view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
+                                        stateHolder.scheduleLoadingSafetyCapture(
+                                            liveHost = liveHost,
+                                            webView = view,
+                                            handler = mainHandler,
+                                        )
+                                    } else {
+                                        stateHolder.cancelPendingTimers(mainHandler)
+                                    }
+                                }
+
+                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                    super.onPageCommitVisible(view, url)
+                                    cancelLoadStallWatchdog()
+                                    runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+                                    if (loadErrorMeta == null) {
+                                        hasCommittedPage = true
+                                        cancelPendingAutoRetry()
+                                    }
+                                    val host = hostOf(url)
+                                    // Back to white: a page without a background of its own counts on it.
+                                    if (loadErrorMeta == null && host != null) {
+                                        view?.setBackgroundColor(Color.WHITE)
+                                        requestSignInWebViewRepaint(view)
+                                    }
+                                    tell(CloudRelaySignInPage.Event.Committed(host))
+                                    // A short page can have finished before it is seen for the first time.
+                                    if (view?.progress == FULL_PROGRESS) tell(CloudRelaySignInPage.Event.Loaded(host))
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    cancelPendingAutoRetry()
+                                    cancelLoadStallWatchdog()
+                                    runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+                                    if (loadErrorMeta == null) {
+                                        hasCommittedPage = true
+                                        autoRetryGate.resetAfterManualActionOrSuccess()
+                                        renderProcessReclaimRecoveries = 0
+                                        lastIntentFallbackUrl = null
+                                    }
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrl = url
+                                        stateHolder.updateLatestUrl(url)
+                                    }
+                                    isLoading = false
+                                    // Whole when it was the last load, less when the next one has already begun.
+                                    loadProgress = (view?.progress ?: FULL_PROGRESS) / FULL_PROGRESS.toFloat()
+                                    if (loadErrorMeta == null) {
+                                        val finishedHost = hostOf(url)
+                                        if (finishedHost != null && view?.progress == FULL_PROGRESS) {
+                                            view.setBackgroundColor(Color.WHITE)
+                                        }
+                                        requestSignInWebViewRepaint(
+                                            webView = view,
+                                            requestId = ++visualStateRequestSeq[0],
+                                            requestVisualFrame = true,
+                                        )
+                                        signInEventsAfterLoad(
+                                            hasPage = page.pageHost != null,
+                                            finishedHost = finishedHost,
+                                            hostThere = hostOf(view?.url),
+                                            isComplete = view?.progress == FULL_PROGRESS,
+                                        ).forEach(::tell)
+                                    }
+                                    val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
+                                        .getOrNull()
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: targetHost
+                                    Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageFinished host=$liveHost")
+                                    if (isRelayHostUrl(url) && loadErrorMeta == null) {
+                                        view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
+                                        stateHolder.onRelayPageFinished(
+                                            liveHost = liveHost,
+                                            webView = view,
+                                            handler = mainHandler,
+                                        )
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        cancelLoadStallWatchdog()
+                                        stateHolder.cancelPendingTimers(mainHandler)
+                                        isLoading = false
+                                        val meta = WebViewLoadErrorMeta(
+                                            errorCode = error?.errorCode,
+                                            rawDescription = error?.description?.toString(),
+                                        )
+                                        loadErrorMeta = meta
+                                        tellFailure(meta)
                                         Log.w(
                                             CLOUD_RELAY_SIGNIN_LOG_TAG,
-                                            "Ignored JS bridge signal from untrusted origin host=${runCatching { Uri.parse(liveWebUrl.orEmpty()).host }.getOrNull() ?: "none"}",
+                                            "WebView onReceivedError code=${error?.errorCode} desc=${error?.description}",
                                         )
-                                        return@post
                                     }
-                                    val activeUrl = liveWebUrl!!.takeIf { it.isNotBlank() } ?: currentUrl
-                                    stateHolder.updateLatestUrl(activeUrl)
-                                    stateHolder.onJsSignal(
-                                        kind = kind.orEmpty(),
-                                        apiKey = apiKey.orEmpty(),
-                                        authUser = authUser.orEmpty(),
-                                        liveHost = runCatching { Uri.parse(activeUrl).host }
-                                            .getOrNull()
-                                            ?.takeIf { it.isNotBlank() }
-                                            ?: targetHost,
-                                        webView = this@apply,
-                                        handler = mainHandler,
-                                    )
                                 }
-                            }
-                        },
-                        ANDROID_JS_BRIDGE_NAME,
-                    )
 
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            super.onProgressChanged(view, newProgress)
-                            loadProgress = newProgress / FULL_PROGRESS.toFloat()
-                        }
-                    }
-                    webViewClient = object : WebViewClient() {
-                        private var lastIntentFallbackUrl: String? = null
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val rawUrl = request?.url?.toString()
-                            val isMainFrame = request?.isForMainFrame ?: true
-                            return when (
-                                val decision = CloudRelayWebNavigationPolicy.decide(
-                                    rawUrl = rawUrl,
-                                    isMainFrame = isMainFrame,
-                                )
-                            ) {
-                                CloudRelayWebNavigationPolicy.Decision.Allow -> {
-                                    if (isMainFrame) tellStarted(rawUrl)
-                                    false
-                                }
-                                CloudRelayWebNavigationPolicy.Decision.Block -> {
-                                    Log.i(
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    val didCrash = detail?.didCrash()
+                                    Log.w(
                                         CLOUD_RELAY_SIGNIN_LOG_TAG,
-                                        "Blocked external-app navigation scheme=${request?.url?.scheme ?: "none"} host=${request?.url?.host ?: "none"} mainFrame=$isMainFrame",
+                                        "WebView onRenderProcessGone didCrash=$didCrash priority=${detail?.rendererPriorityAtExit()}",
                                     )
-                                    true
-                                }
-                                is CloudRelayWebNavigationPolicy.Decision.LoadFallbackUrl -> {
-                                    if (lastIntentFallbackUrl != decision.url) {
-                                        lastIntentFallbackUrl = decision.url
-                                        Log.i(
-                                            CLOUD_RELAY_SIGNIN_LOG_TAG,
-                                            "Redirecting Android intent:// handoff to browser fallback inside WebView",
-                                        )
-                                        tellStarted(decision.url)
-                                        view?.loadUrl(decision.url)
+                                    if (view != null && webViewRef != null && view !== webViewRef) {
+                                        destroySignInWebView(view, detachFromParent = true)
+                                        return true
                                     }
-                                    true
+                                    cancelPendingAutoRetry()
+                                    cancelLoadStallWatchdog()
+                                    stateHolder.cancelPendingTimers(mainHandler)
+                                    destroySignInWebView(view ?: webViewRef, detachFromParent = true)
+                                    webViewRef = null
+                                    hasCommittedPage = false
+                                    loadProgress = 0f
+                                    if (stateHolder.hasCompleted) {
+                                        needsWebViewRecreation = true
+                                        isLoading = false
+                                        return true
+                                    }
+
+                                    val recoveryUrl = currentUrl.takeIf {
+                                        it.startsWith("https://", ignoreCase = true) ||
+                                            it.startsWith("http://", ignoreCase = true)
+                                    } ?: normalizedUrl
+                                    when (decideRenderProcessGoneAction(didCrash, renderProcessReclaimRecoveries)) {
+                                        RenderProcessGoneAction.AUTO_RECREATE -> {
+                                            renderProcessReclaimRecoveries += 1
+                                            needsWebViewRecreation = false
+                                            loadErrorMeta = null
+                                            isLoading = true
+                                            pendingStartUrl = recoveryUrl
+                                            pendingBypassCache = true
+                                            tell(CloudRelaySignInPage.Event.Retry)
+                                            webViewGeneration += 1
+                                        }
+
+                                        RenderProcessGoneAction.SHOW_UNREACHABLE_AND_REQUIRE_RECREATION -> {
+                                            needsWebViewRecreation = true
+                                            isLoading = false
+                                            loadErrorMeta = WebViewLoadErrorMeta(errorCode = null, rawDescription = null)
+                                            tell(CloudRelaySignInPage.Event.Failed(null))
+                                        }
+                                    }
+                                    return true
                                 }
                             }
-                        }
 
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                            super.onPageStarted(view, url, favicon)
-                            cancelPendingAutoRetry()
-                            if (!url.isNullOrBlank()) {
-                                currentUrl = url
-                                stateHolder.updateLatestUrl(url)
-                            }
-                            isLoading = true
-                            loadErrorMeta = null
-                            val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
-                                .getOrNull()
-                                ?.takeIf { it.isNotBlank() }
-                                ?: targetHost
-                            Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageStarted host=$liveHost")
-                            tell(CloudRelaySignInPage.Event.Started(hostOf(url)))
-                            scheduleLoadStallWatchdog(liveHost)
-                            if (isRelayHostUrl(url)) {
-                                view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
-                                stateHolder.scheduleLoadingSafetyCapture(
-                                    liveHost = liveHost,
-                                    webView = view,
-                                    handler = mainHandler,
-                                )
-                            } else {
-                                stateHolder.cancelPendingTimers(mainHandler)
-                            }
+                            val startUrl = pendingStartUrl
+                            val startBypassCache = pendingBypassCache
+                            pendingBypassCache = false
+                            val startHost = hostOf(startUrl) ?: targetHost
+                            scheduleLoadStallWatchdog(startHost)
+                            loadSignInWebViewUrl(this, startUrl, startBypassCache)
+                            tell(CloudRelaySignInPage.Event.Started(startHost))
                         }
-
-                        override fun onPageCommitVisible(view: WebView?, url: String?) {
-                            super.onPageCommitVisible(view, url)
-                            cancelLoadStallWatchdog()
-                            runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
-                            if (loadErrorMeta == null) {
-                                hasCommittedPage = true
-                                cancelPendingAutoRetry()
-                            }
-                            val host = hostOf(url)
-                            // Back to white: a page without a background of its own counts on it.
-                            if (loadErrorMeta == null && host != null) view?.setBackgroundColor(Color.WHITE)
-                            tell(CloudRelaySignInPage.Event.Committed(host))
-                            // A short page can have finished before it is seen for the first time.
-                            if (view?.progress == FULL_PROGRESS) tell(CloudRelaySignInPage.Event.Loaded(host))
+                    },
+                    update = {
+                        // Under the cover nothing of the page is read out or typed into.
+                        if (stage.hasCover) {
+                            it.clearFocus()
+                            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        } else {
+                            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                         }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            cancelPendingAutoRetry()
-                            cancelLoadStallWatchdog()
-                            runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
-                            if (loadErrorMeta == null) {
-                                hasCommittedPage = true
-                                autoRetryGate.resetAfterManualActionOrSuccess()
-                                lastIntentFallbackUrl = null
-                            }
-                            if (!url.isNullOrBlank()) {
-                                currentUrl = url
-                                stateHolder.updateLatestUrl(url)
-                            }
-                            isLoading = false
-                            // Whole when it was the last load, less when the next one has already begun.
-                            loadProgress = (view?.progress ?: FULL_PROGRESS) / FULL_PROGRESS.toFloat()
-                            if (loadErrorMeta == null) {
-                                signInEventsAfterLoad(
-                                    hasPage = page.pageHost != null,
-                                    finishedHost = hostOf(url),
-                                    hostThere = hostOf(view?.url),
-                                    isComplete = view?.progress == FULL_PROGRESS,
-                                ).forEach(::tell)
-                            }
-                            val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
-                                .getOrNull()
-                                ?.takeIf { it.isNotBlank() }
-                                ?: targetHost
-                            Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageFinished host=$liveHost")
-                            if (isRelayHostUrl(url) && loadErrorMeta == null) {
-                                view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
-                                stateHolder.onRelayPageFinished(
-                                    liveHost = liveHost,
-                                    webView = view,
-                                    handler = mainHandler,
-                                )
-                            }
-                        }
-
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?,
-                        ) {
-                            super.onReceivedError(view, request, error)
-                            if (request?.isForMainFrame == true) {
-                                cancelLoadStallWatchdog()
-                                stateHolder.cancelPendingTimers(mainHandler)
-                                isLoading = false
-                                val meta = WebViewLoadErrorMeta(
-                                    errorCode = error?.errorCode,
-                                    rawDescription = error?.description?.toString(),
-                                )
-                                loadErrorMeta = meta
-                                tellFailure(meta)
-                                Log.w(
-                                    CLOUD_RELAY_SIGNIN_LOG_TAG,
-                                    "WebView onReceivedError code=${error?.errorCode} desc=${error?.description}",
-                                )
-                            }
-                        }
-                    }
-
-                    scheduleLoadStallWatchdog(targetHost)
-                    loadUrl(normalizedUrl)
-                    tell(CloudRelaySignInPage.Event.Started(targetHost))
-                }
-            },
-            update = {
-                // Under the cover nothing of the page is read out or typed into.
-                if (stage.hasCover) {
-                    it.clearFocus()
-                    it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                } else {
-                    it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                }
-            },
-        )
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -724,6 +832,138 @@ internal fun signInEventsAfterLoad(
 
 private fun hostOf(url: String?): String? =
     runCatching { Uri.parse(url.orEmpty()).host }.getOrNull()?.takeIf { it.isNotBlank() }
+
+internal enum class RenderProcessGoneAction {
+    AUTO_RECREATE,
+    SHOW_UNREACHABLE_AND_REQUIRE_RECREATION,
+}
+
+/**
+ * Bounded recovery policy for Android `WebViewClient.onRenderProcessGone`:
+ * - A single OS memory-reclaim (`didCrash == false`) auto-recreates the dead `WebView` once.
+ * - Any renderer crash (`didCrash == true`), unknown cause, or repeated reclaim surfaces
+ *   `Stage.UNREACHABLE` so Retry creates a fresh `WebView` instead of crash-looping or showing black.
+ */
+internal fun decideRenderProcessGoneAction(
+    didCrash: Boolean?,
+    reclaimRecoveriesSoFar: Int,
+): RenderProcessGoneAction =
+    if (didCrash == false && reclaimRecoveriesSoFar < MAX_RENDER_PROCESS_RECLAIM_RECOVERIES) {
+        RenderProcessGoneAction.AUTO_RECREATE
+    } else {
+        RenderProcessGoneAction.SHOW_UNREACHABLE_AND_REQUIRE_RECREATION
+    }
+
+@SuppressLint("SetJavaScriptEnabled")
+internal fun configureSignInWebView(webView: WebView, canvasColor: Int) {
+    // Explicit MATCH_PARENT ensures AndroidViewHolder measures with EXACTLY rather than WRAP_CONTENT.
+    webView.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
+    // Keep default LAYER_TYPE_NONE so Chromium's DrawWebViewFunctor renders cleanly on HWUI/Vulkan.
+    // Disable HWUI Force Dark & algorithmic darkening so dark Activity themes never invert or black out sign-in pages.
+    webView.isForceDarkAllowed = false
+    // Until the first page is there: no white in dark.
+    webView.setBackgroundColor(canvasColor)
+
+    val cookieManager = CookieManager.getInstance()
+    cookieManager.setAcceptCookie(true)
+    cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+    webView.settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        allowFileAccess = false
+        allowContentAccess = false
+        @Suppress("DEPRECATION")
+        allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        allowUniversalAccessFromFileURLs = false
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            isAlgorithmicDarkeningAllowed = false
+        }
+        // Strip `; wv)` token so Google Accounts never blocks embedded login
+        // with `403 disallowed_useragent`.
+        userAgentString = sanitizeGoogleOAuthUserAgent(userAgentString)
+        dev.antigravity.shared.protocol.PlatformRelayUserAgentRegistry.overrideUserAgent =
+            userAgentString
+    }
+}
+
+internal fun loadSignInWebViewUrl(webView: WebView, url: String, bypassCache: Boolean) {
+    if (bypassCache) {
+        runCatching { webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE }
+        webView.loadUrl(
+            url,
+            mapOf(
+                "Cache-Control" to "no-cache",
+                "Pragma" to "no-cache",
+            ),
+        )
+    } else {
+        runCatching { webView.settings.cacheMode = WebSettings.LOAD_DEFAULT }
+        webView.loadUrl(url)
+    }
+}
+
+/**
+ * Forces Android HWUI and (optionally) Chromium's Blink compositor to commit and present a fresh
+ * frame when a page commits/finishes, resumes, or is revealed from beneath `SignInCover`.
+ */
+internal fun requestSignInWebViewRepaint(
+    webView: WebView?,
+    requestId: Long = 0L,
+    requestVisualFrame: Boolean = false,
+) {
+    if (webView == null) return
+    runCatching {
+        webView.requestLayout()
+        webView.invalidate()
+        webView.postInvalidateOnAnimation()
+        webView.post {
+            if (webView.isAttachedToWindow) {
+                runCatching {
+                    webView.invalidate()
+                    webView.postInvalidateOnAnimation()
+                }
+            }
+        }
+        if (requestVisualFrame) {
+            webView.postVisualStateCallback(
+                requestId,
+                object : WebView.VisualStateCallback() {
+                    override fun onComplete(completedRequestId: Long) {
+                        if (webView.isAttachedToWindow) {
+                            runCatching {
+                                webView.invalidate()
+                                webView.postInvalidateOnAnimation()
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+internal fun destroySignInWebView(webView: WebView?, detachFromParent: Boolean) {
+    if (webView == null) return
+    runCatching {
+        webView.onPause()
+        webView.stopLoading()
+        webView.removeJavascriptInterface(ANDROID_JS_BRIDGE_NAME)
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = null
+        if (detachFromParent) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+        }
+        webView.destroy()
+    }
+}
+
+private const val MAX_RENDER_PROCESS_RECLAIM_RECOVERIES = 1
 
 /**
  * Bounded, loop-free auto-retry state machine mirroring iOS `CloudRelaySignInUXPolicy.AutoRetryGate`.

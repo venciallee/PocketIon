@@ -127,6 +127,7 @@ class SignInPageFrameUiTest {
         clock: () -> Long = { 0L },
         insets: WindowInsetsCompat? = null,
         withField: Boolean = false,
+        onPageRevealed: () -> Unit = {},
     ) {
         AnimatorScale.scaleFactor = if (reducedMotion) 0f else 1f
         composeRule.setContent {
@@ -143,6 +144,7 @@ class SignInPageFrameUiTest {
                             computer = computer,
                             failureCode = if (now != null) now.failure?.code else failureCode,
                             actions = actions,
+                            onPageRevealed = onPageRevealed,
                         ) {
                             Box(
                                 Modifier
@@ -630,6 +632,22 @@ class SignInPageFrameUiTest {
     fun theCoverFadesAlsoWithAnimationsOff() {
         show(reducedMotion = true)
         assertFadesIn200Ms()
+    }
+
+    @Test
+    fun onPageRevealedFiresAfterCoverFadeCompletes() {
+        var revealed = 0
+        show(onPageRevealed = { revealed += 1 })
+        assertEquals(0, revealed)
+        composeRule.mainClock.autoAdvance = false
+        turnToWithoutWaiting(Stage.PAGE)
+        composeRule.mainClock.advanceTimeBy(100)
+        assertEquals("not while the cover is still fading", 0, revealed)
+        composeRule.mainClock.advanceTimeBy(150)
+        assertEquals("once after the cover is gone", 1, revealed)
+        turnToWithoutWaiting(Stage.RETURNING)
+        composeRule.mainClock.advanceTimeBy(250)
+        assertEquals("not when the cover returns", 1, revealed)
     }
 
     private fun Bitmap.lineAt(area: DpRect): List<Int> {

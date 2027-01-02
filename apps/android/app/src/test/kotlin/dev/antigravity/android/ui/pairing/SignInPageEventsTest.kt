@@ -53,6 +53,26 @@ class SignInPageEventsTest {
         assertEquals("ERR", cloudRelayErrorCode(null, null))
     }
 
+    @Test
+    fun renderProcessGonePolicyAutoRecreatesOnceOnReclaimAndSurfacesErrorOnCrash() {
+        assertEquals(
+            RenderProcessGoneAction.AUTO_RECREATE,
+            decideRenderProcessGoneAction(didCrash = false, reclaimRecoveriesSoFar = 0),
+        )
+        assertEquals(
+            RenderProcessGoneAction.SHOW_UNREACHABLE_AND_REQUIRE_RECREATION,
+            decideRenderProcessGoneAction(didCrash = false, reclaimRecoveriesSoFar = 1),
+        )
+        assertEquals(
+            RenderProcessGoneAction.SHOW_UNREACHABLE_AND_REQUIRE_RECREATION,
+            decideRenderProcessGoneAction(didCrash = true, reclaimRecoveriesSoFar = 0),
+        )
+        assertEquals(
+            RenderProcessGoneAction.SHOW_UNREACHABLE_AND_REQUIRE_RECREATION,
+            decideRenderProcessGoneAction(didCrash = null, reclaimRecoveriesSoFar = 0),
+        )
+    }
+
     private companion object {
         const val RELAY = "antigravity.google.com"
         const val GOOGLE = "accounts.google.com"
