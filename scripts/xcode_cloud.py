@@ -114,6 +114,11 @@ def archive_problems(archive: Path, build_number: str = "") -> list[str]:
         problems.append(
             f"PocketIonWatch.app WKCompanionAppBundleIdentifier={watch_companion_id!r} differs from {app_bundle_id!r}"
         )
+    launch_attr_types = watch_plist.get("WKSupportsLiveActivityLaunchAttributeTypes")
+    if not isinstance(launch_attr_types, list) or "AntigravityActivityAttributes" not in launch_attr_types:
+        problems.append(
+            "PocketIonWatch.app WKSupportsLiveActivityLaunchAttributeTypes must include 'AntigravityActivityAttributes'"
+        )
     for bundle, plist in zip(bundles, plists):
         for key in ("CFBundleShortVersionString", "CFBundleVersion"):
             if plist.get(key) != plists[0].get(key):
@@ -188,6 +193,7 @@ def run_self_test() -> int:
             **good,
             "CFBundleIdentifier": "com.thousandtimes.pocketion.watchkitapp",
             "WKCompanionAppBundleIdentifier": "com.thousandtimes.pocketion",
+            "WKSupportsLiveActivityLaunchAttributeTypes": ["AntigravityActivityAttributes"],
         }
         assert archive_problems(archive), "an empty archive must fail"
         (archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": {}}))
@@ -210,6 +216,13 @@ def run_self_test() -> int:
             plistlib.dumps({**good_watch, "WKCompanionAppBundleIdentifier": "com.wrong.app"})
         )
         assert archive_problems(archive), "mismatched watch companion bundle id must fail"
+        (watch_app / "Info.plist").write_bytes(
+            plistlib.dumps({**good_watch, "WKSupportsLiveActivityLaunchAttributeTypes": []})
+        )
+        assert archive_problems(archive), "empty WKSupportsLiveActivityLaunchAttributeTypes must fail"
+        watch_without_la = {k: v for k, v in good_watch.items() if k != "WKSupportsLiveActivityLaunchAttributeTypes"}
+        (watch_app / "Info.plist").write_bytes(plistlib.dumps(watch_without_la))
+        assert archive_problems(archive), "missing WKSupportsLiveActivityLaunchAttributeTypes must fail"
         (watch_app / "Info.plist").write_bytes(plistlib.dumps(good_watch))
         (watch_widgets / "PrivacyInfo.xcprivacy").unlink()
         assert archive_problems(archive), "a missing watch widget privacy manifest must fail"

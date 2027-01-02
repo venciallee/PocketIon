@@ -155,7 +155,8 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: "$(ANTIGRAVITY_BUNDLE_PREFIX)"
         WKRunsIndependentlyOfCompanionApp: true
-        WKSupportsLiveActivityLaunchAttributeTypes: []
+        WKSupportsLiveActivityLaunchAttributeTypes:
+          - AntigravityActivityAttributes
     settings:
       base:
         PRODUCT_NAME: PocketIonWatch
