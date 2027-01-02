@@ -453,16 +453,21 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
     )
     private let detectionLock = NSLock()
     private var isDetectionPaused = false
+    private let zoomSnapshotLock = NSLock()
+    private var lockedDisplayZoomSnapshot: CGFloat = 1.0
     private var lastVisionScanTimestamp: TimeInterval = 0
+    private var lastCenterROIVisionTimestamp: TimeInterval = 0
 
     // Accessed strictly on `sessionQueue`
     private var videoDevice: AVCaptureDevice?
     private var base1xZoomFactor: CGFloat = 1.0
+    private var baselineDisplayZoom: CGFloat = 1.0
     private var currentDisplayZoom: CGFloat = 1.0
     private var maxDisplayZoom: CGFloat = 2.0
     private var isConfigured = false
     private var userManuallyAdjustedZoom = false
     private var lastAutoZoomTimestamp: TimeInterval = 0
+    private var lastCodeObservationTimestamp: TimeInterval = 0
     private var subjectAreaObserver: NSObjectProtocol?
     private var restoreContinuousAFWorkItem: DispatchWorkItem?
     private let rotationAngleLock = NSLock()
@@ -601,13 +606,23 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
                 device.autoFocusRangeRestriction = .none
             }
             device.unlockForConfiguration()
-            self.currentDisplayZoom = rawZoom / max(self.base1xZoomFactor, 0.01)
+            self.setCurrentDisplayZoom(rawZoom / max(self.base1xZoomFactor, 0.01))
             self.publishCapabilities(for: device)
         } catch {}
     }
 
+    private func setCurrentDisplayZoom(_ zoom: CGFloat) {
+        currentDisplayZoom = zoom
+        zoomSnapshotLock.lock()
+        lockedDisplayZoomSnapshot = zoom
+        zoomSnapshotLock.unlock()
+    }
+
     func currentDisplayZoomSnapshot() -> CGFloat {
-        sessionQueue.sync { currentDisplayZoom }
+        zoomSnapshotLock.lock()
+        let zoom = lockedDisplayZoomSnapshot
+        zoomSnapshotLock.unlock()
+        return zoom
     }
 
     func focusAndExpose(at devicePoint: CGPoint) {
@@ -664,15 +679,17 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
     private func maybeAutoZoom(forNormalizedCodeMaxSide maxSide: CGFloat) {
         sessionQueue.async { [weak self] in
             guard let self,
-                  !self.userManuallyAdjustedZoom,
                   !self.readDetectionPaused(),
                   self.captureSession.isRunning else {
                 return
             }
             let now = ProcessInfo.processInfo.systemUptime
+            self.lastCodeObservationTimestamp = now
+            guard !self.userManuallyAdjustedZoom else { return }
             guard now - self.lastAutoZoomTimestamp >= 0.9 else { return }
             guard let targetZoom = Self.computeAutoZoomDisplayTarget(
                 currentDisplayZoom: self.currentDisplayZoom,
+                baselineDisplayZoom: self.baselineDisplayZoom,
                 maxDisplayZoom: self.maxDisplayZoom,
                 normalizedCodeMaxSide: maxSide
             ) else {
@@ -683,24 +700,41 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
         }
     }
 
+    private func maybeResetAutoZoomAfterNoCode(at now: TimeInterval) {
+        sessionQueue.async { [weak self] in
+            guard let self,
+                  !self.userManuallyAdjustedZoom,
+                  !self.readDetectionPaused(),
+                  self.captureSession.isRunning else {
+                return
+            }
+            guard now - self.lastAutoZoomTimestamp >= 0.9 else { return }
+            let elapsed = now - self.lastCodeObservationTimestamp
+            guard let resetZoom = QRScannerCameraPolicy.computeNoCodeResetZoomTarget(
+                currentDisplayZoom: self.currentDisplayZoom,
+                baselineDisplayZoom: self.baselineDisplayZoom,
+                maxDisplayZoom: self.maxDisplayZoom,
+                secondsSinceLastCodeObservation: elapsed
+            ) else {
+                return
+            }
+            self.lastAutoZoomTimestamp = now
+            self.applyDisplayZoomOnSessionQueue(resetZoom, animated: true)
+        }
+    }
+
     static func computeAutoZoomDisplayTarget(
         currentDisplayZoom: CGFloat,
+        baselineDisplayZoom: CGFloat = 1.0,
         maxDisplayZoom: CGFloat,
         normalizedCodeMaxSide: CGFloat
     ) -> CGFloat? {
-        guard normalizedCodeMaxSide > 0.01, normalizedCodeMaxSide < 0.24 else {
-            return nil
-        }
-        let maxAutoZoom = min(2.5, maxDisplayZoom)
-        guard maxAutoZoom > currentDisplayZoom + 0.15 else {
-            return nil
-        }
-        let desiredScale = min(1.8, 0.30 / normalizedCodeMaxSide)
-        let candidate = min(maxAutoZoom, currentDisplayZoom * desiredScale)
-        guard candidate - currentDisplayZoom >= 0.15 else {
-            return nil
-        }
-        return candidate
+        QRScannerCameraPolicy.computeAutoZoomDisplayTarget(
+            currentDisplayZoom: currentDisplayZoom,
+            baselineDisplayZoom: baselineDisplayZoom,
+            maxDisplayZoom: maxDisplayZoom,
+            normalizedCodeMaxSide: normalizedCodeMaxSide
+        )
     }
 
     private func configureAndStartOnSessionQueue() {
@@ -761,6 +795,7 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
         self.videoDevice = videoDevice
         self.userManuallyAdjustedZoom = false
         self.lastAutoZoomTimestamp = 0
+        self.lastCodeObservationTimestamp = 0
         configureInitialOptics(on: videoDevice)
         observeSubjectAreaChanges(for: videoDevice)
         isConfigured = true
@@ -853,7 +888,9 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
             device.unlockForConfiguration()
         } catch {}
 
-        currentDisplayZoom = initialRawZoom / max(safeBase1x, 0.01)
+        let initialDisplayZoom = initialRawZoom / max(safeBase1x, 0.01)
+        baselineDisplayZoom = initialDisplayZoom
+        setCurrentDisplayZoom(initialDisplayZoom)
         configureContinuousAutofocus(on: device)
     }
 
@@ -906,9 +943,19 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
             guard let self else { return }
             self.sessionQueue.async { [weak self] in
                 guard let self, let activeDevice = self.videoDevice else { return }
-                // Only unlock back to continuous AF/AE when currently locked by a manual tap-to-focus.
-                guard activeDevice.focusMode != .continuousAutoFocus
-                    || activeDevice.exposureMode != .continuousAutoExposure else {
+                // Recenter AF/AE to (0.5, 0.5) when subject moves if locked by a tap or still metered off-center.
+                let focusPOI = activeDevice.isFocusPointOfInterestSupported
+                    ? activeDevice.focusPointOfInterest
+                    : nil
+                let exposurePOI = activeDevice.isExposurePointOfInterestSupported
+                    ? activeDevice.exposurePointOfInterest
+                    : nil
+                guard QRScannerCameraPolicy.shouldRecenterMeteringOnSubjectAreaChange(
+                    isContinuousFocus: activeDevice.focusMode == .continuousAutoFocus,
+                    isContinuousExposure: activeDevice.exposureMode == .continuousAutoExposure,
+                    focusPointOfInterest: focusPOI,
+                    exposurePointOfInterest: exposurePOI
+                ) else {
                     return
                 }
                 self.restoreContinuousAFWorkItem?.cancel()
@@ -972,15 +1019,36 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
         lastVisionScanTimestamp = now
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
+        let fullRequest = VNDetectBarcodesRequest()
+        fullRequest.symbologies = [.qr]
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: currentVisionImageOrientation(), options: [:])
         do {
-            try handler.perform([request])
-            let observations = request.results ?? []
-            let payloads = observations
+            try handler.perform([fullRequest])
+            var observations = fullRequest.results ?? []
+            var payloads = observations
                 .compactMap(\.payloadStringValue)
                 .filter { !$0.isEmpty }
+
+            // Throttled zero-copy center-ROI fallback improves detection of small desktop-monitor QRs.
+            if payloads.isEmpty,
+               !readDetectionPaused(),
+               now - lastCenterROIVisionTimestamp >= QRScannerCameraPolicy.centerROIFallbackThrottleSeconds {
+                lastCenterROIVisionTimestamp = now
+                let centerRequest = VNDetectBarcodesRequest()
+                centerRequest.symbologies = [.qr]
+                centerRequest.regionOfInterest = QRScannerCameraPolicy.centerVisionRegionOfInterest
+                try handler.perform([centerRequest])
+                let centerObservations = centerRequest.results ?? []
+                let centerPayloads = centerObservations
+                    .compactMap(\.payloadStringValue)
+                    .filter { !$0.isEmpty }
+                if !centerPayloads.isEmpty {
+                    payloads = centerPayloads
+                } else if observations.isEmpty {
+                    observations = centerObservations
+                }
+            }
+
             if !payloads.isEmpty {
                 onDetectedPayloads?(payloads)
             } else if let largestSide = observations
@@ -988,6 +1056,8 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
                 .max(),
                 largestSide > 0 {
                 maybeAutoZoom(forNormalizedCodeMaxSide: largestSide)
+            } else {
+                maybeResetAutoZoomAfterNoCode(at: now)
             }
         } catch {
             // Ignore transient Vision frame decode failures
