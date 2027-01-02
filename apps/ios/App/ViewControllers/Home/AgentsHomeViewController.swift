@@ -237,20 +237,16 @@ public struct AgentsHomeViewController: View {
         item: BatchApprovalItem?,
         failureReason: String?
     ) -> (subtitle: TimedText, spoken: String?) {
-        let isOffline = store.connectionLostText(for: summary, lang) != nil
         let place = homeRowPlace(for: summary)
-        if isOffline {
-            let needsCheck = store.approvalNeedsCheck(summary.cascadeId)
-            let detail: String = needsCheck
-                ? store.approvalCheckProgress(summary.cascadeId).text(lang, computer: store.computerName(of: summary, lang))
-                : approvalActionPreviewText(for: summary, item: item)
+        if let connectionLost = store.connectionLostText(for: summary, lang) {
+            if store.approvalNeedsCheck(summary.cascadeId) {
+                return (TimedText([connectionLost], nil, lang), nil)
+            }
+            let detail = approvalActionPreviewText(for: summary, item: item)
             if let place {
                 let prefix = HomeListActionLabel.whatOffline(place, language: lang)
                 let spoken = lang.t("\(prefix), \(detail)", "\(prefix)，\(detail)")
                 return (TimedText([prefix, detail], nil, lang), spoken)
-            }
-            if needsCheck {
-                return (TimedText([detail], nil, lang), nil)
             }
             return (TimedText([detail], summary.updatedAt, lang), nil)
         }
@@ -1125,11 +1121,13 @@ public struct AgentsHomeViewController: View {
         let cid = summary.cascadeId
         let approval = presentation.approvals[cid]
         let isConnectionLost = store.connectionLostText(for: summary, lang) != nil
+        let isTryingHost = store.displaySyncState(for: summary) == .reconnecting
+            || store.shownHostStatus(for: selectedHost).state == .trying
         let failureReason = approval == nil && !isConnectionLost ? presentation.failureReasons[cid] : nil
         // While an ask is on its way its row keeps the words it had at the tap.
         let picture = approval?.picture ?? approvalPicture(for: summary, failureReason: failureReason)
         let tone: PocketIonAccentSlot = failureReason != nil || picture.isRisky ? .coral : .amber
-        let isMutedLater = isConnectionLost && approval == nil
+        let isMutedLater = isConnectionLost && approval == nil && !isTryingHost
         let trailing: HomeNeedsYouRow.Trailing = {
             // A host that is gone cannot be asked. It is checked by itself once it is back.
             if approval != nil || isConnectionLost { return .chevron }

@@ -1236,7 +1236,16 @@ fun AgentsHomeScreen(
             derivedStateOf { approvals.markOf(summary.cascadeId) }
         }
         val computer = if (summary.isCloud) UeWords.cloud(lang) else summary.originHostName
+        val syncState = connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode)
+        val connectionLostText = syncState.connectionLostText(
+            lang,
+            connectionState,
+            summary.originInstanceUuid?.let { hostSyncHealthMap[it] },
+            computer,
+        )
         val isOffline = summary.cascadeId in waitingBreakdown.offlineIds
+        val isTryingHost = syncState == HostBusinessSyncState.RECONNECTING || shownStatus.state == HostShown.TRYING
+        val isMutedLater = isOffline && !isTryingHost
         val failureReason = if (isOffline) null else failedApprovalReasons[summary.cascadeId]
         val isCheckPending = summary.cascadeId in pendingChecks
         val checkProgress = approvalCheckProgress[summary.cascadeId]
@@ -1245,16 +1254,14 @@ fun AgentsHomeScreen(
             listOfNotNull(UeConversationState.FAILED.word(lang), it.ifEmpty { null }).joinToString(" · ")
         }
         val (displaySubtitle, spokenSubtitle) = when {
+            isOffline && isCheckPending && connectionLostText != null -> connectionLostText to null
             isOffline -> {
-                val detail = if (isCheckPending) checkProgress.text(lang, computer) else waitingReason
                 if (place != null) {
                     val prefix = HomeListActionLabel.whatOffline(place, lang)
-                    "$prefix · $detail" to tr("$prefix, $detail", "$prefix，$detail")
-                } else if (isCheckPending) {
-                    detail to null
+                    "$prefix · $waitingReason" to tr("$prefix, $waitingReason", "$prefix，$waitingReason")
                 } else {
-                    now.after(detail, summary.updatedAtEpochMs, lang) to
-                        now.spokenAfter(detail, summary.updatedAtEpochMs, lang)
+                    now.after(waitingReason, summary.updatedAtEpochMs, lang) to
+                        now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang)
                 }
             }
             isCheckPending -> checkProgress.text(lang, computer) to null
@@ -1275,7 +1282,7 @@ fun AgentsHomeScreen(
             waitingIcon = ask.glyph,
             motion = homeMotion,
             segmentPosition = pos,
-            isOffline = isOffline,
+            isOffline = isMutedLater,
             isRisky = isRisky && !isCheckPending && !isOffline,
             isChecking = isCheckPending && !isOffline && checkProgress?.isChecking == true,
             mark = mark,
