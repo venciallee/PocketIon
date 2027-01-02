@@ -729,4 +729,332 @@ class UnknownTotalAndHostOwnershipTest {
             }
         }
     }
+
+    @Test
+    fun nonVoterTimeoutsNeverPoisonPeerHostOrBlockFollowingStepsRead() = runTest {
+        withContext(Dispatchers.Default) {
+            val primaryUuid = "inst-voter-primary-a"
+            val peerUuid = "inst-voter-peer-b"
+            val nonVoterMethods = listOf(
+                "UpdateConversationAnnotations",
+                "GetTurnDiff",
+                "ListBackgroundTasks",
+                "GetAllCascadeTrajectories",
+            )
+            assertFalse(nonVoterMethods.any { it in AntigravityKmpRpcClient.HOST_HEALTH_VOTER_PROXY_METHODS })
+
+            val calls = mutableListOf<WireCall>()
+            val arbiter = SmartHeartbeatCoordinator()
+            val client = createRelayClient(
+                primaryUuid = primaryUuid,
+                primaryName = "mbp-primary-a1b2-dark-ray",
+                instances = listOf(
+                    primaryUuid to "mbp-primary-a1b2-dark-ray",
+                    peerUuid to "imac-peer-c3d4-blue-sky",
+                ),
+                recorded = calls,
+            ) { call ->
+                when (call.rpcMethod) {
+                    in nonVoterMethods ->
+                        HttpStatusCode.GatewayTimeout to """[4,"deadline_exceeded: timed out"]"""
+                    "GetCascadeTrajectorySteps" -> {
+                        val b64 = buildBinaryChatSteps(0 until 5).toByteString().base64()
+                        HttpStatusCode.OK to """["$b64",[["content-type","application/proto"]]]"""
+                    }
+                    else ->
+                        HttpStatusCode.OK to """["e30=",[["content-type","application/json"]]]"""
+                }
+            }
+            client.enableReadMicroCache = false
+            client.transportRetryDelayMs = 0L
+            client.transientTunnelRetryDelayMs = 0L
+            client.heartbeatArbiter = arbiter
+            client.isHostCircuitOpenCheck = { target ->
+                arbiter.effectiveCircuitState(target) == HostCircuitState.CIRCUIT_OPEN
+            }
+
+            try {
+                client.resolveCloudRelayInstance()
+                assertEquals(primaryUuid, client.currentResolvedInstanceUuid())
+
+                for (method in nonVoterMethods) {
+                    calls.clear()
+                    repeat(5) {
+                        assertFailsWith<AntigravityRpcError.HttpError> {
+                            client.callUnaryJson(
+                                method = method,
+                                instanceUuidOverride = peerUuid,
+                                allowCrossHostFailover = false,
+                                perCallTimeoutMs = 8_000L,
+                            )
+                        }
+                    }
+
+                    val peerInst = client.currentCachedRelayInstances().firstOrNull { it.uuid == peerUuid }
+                    assertNotNull(peerInst, "$method timeouts must keep peer in cached instances")
+                    assertTrue(
+                        peerInst.status.isReachable,
+                        "$method timeouts must keep peer reachable in currentCachedRelayInstances()",
+                    )
+                    assertFalse(
+                        client.isRelayInstanceInTimeoutCooldown(peerUuid),
+                        "$method timeouts must never put peer into timeout cooldown",
+                    )
+                    assertEquals(
+                        HostCircuitState.HEALTHY,
+                        arbiter.effectiveCircuitState(peerUuid),
+                        "$method timeouts must never move peer circuit away from HEALTHY",
+                    )
+
+                    val steps = client.fetchTrajectoryStepsProtobuf(
+                        cascadeId = "cas-peer-$method",
+                        startIndex = 0,
+                        endIndex = 5,
+                        instanceUuidOverride = peerUuid,
+                        allowCrossHostFailover = false,
+                        allowNonCriticalRepair = false,
+                        repairUnknownSteps = false,
+                    )
+                    assertEquals(5, steps.size)
+                    assertTrue(
+                        calls.any { it.rpcMethod == "GetCascadeTrajectorySteps" && it.targetUuid == peerUuid },
+                        "GetCascadeTrajectorySteps to peer must be sent on the wire after $method timeouts",
+                    )
+                }
+            } finally {
+                client.close()
+                arbiter.close()
+            }
+        }
+    }
+
+    @Test
+    fun primaryAndPeerShareSingleTransientVoterThreshold() = runTest {
+        withContext(Dispatchers.Default) {
+            assertEquals(setOf("GetWorkspaceInfos"), AntigravityKmpRpcClient.HOST_HEALTH_VOTER_PROXY_METHODS)
+            val primaryUuid = "inst-threshold-primary-a"
+            val peerUuid = "inst-threshold-peer-b"
+
+            for (targetUuid in listOf(primaryUuid, peerUuid)) {
+                val calls = mutableListOf<WireCall>()
+                val arbiter = SmartHeartbeatCoordinator()
+                val client = createRelayClient(
+                    primaryUuid = primaryUuid,
+                    primaryName = "mbp-primary-a1b2-dark-ray",
+                    instances = listOf(
+                        primaryUuid to "mbp-primary-a1b2-dark-ray",
+                        peerUuid to "imac-peer-c3d4-blue-sky",
+                    ),
+                    recorded = calls,
+                ) { _ ->
+                    HttpStatusCode.GatewayTimeout to """[4,"deadline_exceeded: timed out"]"""
+                }
+                client.enableReadMicroCache = false
+                client.transportRetryDelayMs = 0L
+                client.transientTunnelRetryDelayMs = 0L
+                client.heartbeatArbiter = arbiter
+                client.isHostCircuitOpenCheck = { target ->
+                    arbiter.effectiveCircuitState(target) == HostCircuitState.CIRCUIT_OPEN
+                }
+
+                try {
+                    client.resolveCloudRelayInstance()
+                    assertEquals(primaryUuid, client.currentResolvedInstanceUuid())
+
+                    // Strike 1 on voter method: leaves host out of cooldown and circuit not open.
+                    assertFailsWith<AntigravityRpcError.HttpError> {
+                        client.callUnaryJson(
+                            method = "GetWorkspaceInfos",
+                            instanceUuidOverride = targetUuid,
+                            allowCrossHostFailover = false,
+                            perCallTimeoutMs = 8_000L,
+                        )
+                    }
+                    assertFalse(
+                        client.isRelayInstanceInTimeoutCooldown(targetUuid),
+                        "1st voter timeout must leave $targetUuid out of cooldown",
+                    )
+                    assertFalse(
+                        arbiter.effectiveCircuitState(targetUuid) == HostCircuitState.CIRCUIT_OPEN,
+                        "1st voter timeout must not open circuit for $targetUuid",
+                    )
+
+                    // Strike 2 on voter method: enters cooldown and opens circuit equally for primary and peer.
+                    assertFailsWith<AntigravityRpcError.HttpError> {
+                        client.callUnaryJson(
+                            method = "GetWorkspaceInfos",
+                            instanceUuidOverride = targetUuid,
+                            allowCrossHostFailover = false,
+                            perCallTimeoutMs = 8_000L,
+                        )
+                    }
+                    assertTrue(
+                        client.isRelayInstanceInTimeoutCooldown(targetUuid),
+                        "2nd voter timeout must put $targetUuid into cooldown",
+                    )
+                    assertEquals(
+                        HostCircuitState.CIRCUIT_OPEN,
+                        arbiter.effectiveCircuitState(targetUuid),
+                        "2nd voter timeout must open circuit for $targetUuid",
+                    )
+                } finally {
+                    client.close()
+                    arbiter.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun tunnelUnavailableFromNonVoterImmediatelyMarksHostDisconnected() = runTest {
+        withContext(Dispatchers.Default) {
+            val primaryUuid = "inst-tunnel-primary-a"
+            val peerUuid = "inst-tunnel-peer-b"
+            val boqTunnelNotFound =
+                """[,[9,"tunnel not found",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]"""
+
+            val calls = mutableListOf<WireCall>()
+            val arbiter = SmartHeartbeatCoordinator()
+            val client = createRelayClient(
+                primaryUuid = primaryUuid,
+                primaryName = "mbp-primary-a1b2-dark-ray",
+                instances = listOf(
+                    primaryUuid to "mbp-primary-a1b2-dark-ray",
+                    peerUuid to "imac-peer-c3d4-blue-sky",
+                ),
+                recorded = calls,
+            ) { _ ->
+                HttpStatusCode.BadRequest to boqTunnelNotFound
+            }
+            client.enableReadMicroCache = false
+            client.transportRetryDelayMs = 0L
+            client.transientTunnelRetryDelayMs = 0L
+            client.heartbeatArbiter = arbiter
+
+            try {
+                client.resolveCloudRelayInstance()
+                assertFailsWith<AntigravityRpcError.HttpError> {
+                    client.callUnaryJson(
+                        method = "UpdateConversationAnnotations",
+                        instanceUuidOverride = peerUuid,
+                        allowCrossHostFailover = false,
+                        perCallTimeoutMs = 8_000L,
+                    )
+                }
+
+                val peerInst = client.currentCachedRelayInstances().firstOrNull { it.uuid == peerUuid }
+                assertNotNull(peerInst)
+                assertEquals(
+                    RelayInstanceStatus.DISCONNECTED,
+                    peerInst.status,
+                    "Single TUNNEL_UNAVAILABLE from non-voter must immediately mark peer DISCONNECTED",
+                )
+                assertFalse(peerInst.status.isReachable)
+                assertNull(
+                    client.selectReachableRelayUuid(preferred = peerUuid, allowCrossHostFailover = false),
+                    "Disconnected peer must not be selected as reachable",
+                )
+                val primaryInst = client.currentCachedRelayInstances().firstOrNull { it.uuid == primaryUuid }
+                assertEquals(RelayInstanceStatus.CONNECTED, primaryInst?.status)
+            } finally {
+                client.close()
+                arbiter.close()
+            }
+        }
+    }
+
+    @Test
+    fun slowHostShedsOptionalTrafficButStaysReachable() = runTest {
+        withContext(Dispatchers.Default) {
+            val primaryUuid = "inst-slow-primary-a"
+            val peerUuid = "inst-slow-peer-b"
+            val calls = mutableListOf<WireCall>()
+            val arbiter = SmartHeartbeatCoordinator()
+            val client = createRelayClient(
+                primaryUuid = primaryUuid,
+                primaryName = "mbp-primary-a1b2-dark-ray",
+                instances = listOf(
+                    primaryUuid to "mbp-primary-a1b2-dark-ray",
+                    peerUuid to "imac-peer-c3d4-blue-sky",
+                ),
+                recorded = calls,
+            ) { call ->
+                when (call.rpcMethod) {
+                    "GetAllCascadeTrajectories" ->
+                        HttpStatusCode.GatewayTimeout to """[4,"deadline_exceeded: timed out"]"""
+                    "GetCascadeTrajectorySteps" -> {
+                        val b64 = buildBinaryChatSteps(0 until 5).toByteString().base64()
+                        HttpStatusCode.OK to """["$b64",[["content-type","application/proto"]]]"""
+                    }
+                    else ->
+                        HttpStatusCode.OK to """["e30=",[["content-type","application/json"]]]"""
+                }
+            }
+            client.enableReadMicroCache = false
+            client.transportRetryDelayMs = 0L
+            client.transientTunnelRetryDelayMs = 0L
+            client.heartbeatArbiter = arbiter
+            client.isHostCircuitOpenCheck = { target ->
+                arbiter.effectiveCircuitState(target) == HostCircuitState.CIRCUIT_OPEN
+            }
+
+            try {
+                client.resolveCloudRelayInstance()
+                assertEquals(primaryUuid, client.currentResolvedInstanceUuid())
+
+                repeat(3) {
+                    assertFailsWith<AntigravityRpcError.HttpError> {
+                        client.callUnaryJson(
+                            method = "GetAllCascadeTrajectories",
+                            instanceUuidOverride = peerUuid,
+                            allowCrossHostFailover = false,
+                            perCallTimeoutMs = 8_000L,
+                        )
+                    }
+                }
+
+                // (a) Slowness evidence sheds optional metadata for the slow peer.
+                assertTrue(
+                    client.isMetadataSheddingActive(peerUuid),
+                    "Repeated GetAllCascadeTrajectories 504s must activate metadata shedding for peer",
+                )
+                // (b) Healthy primary is completely unaffected.
+                assertFalse(
+                    client.isMetadataSheddingActive(primaryUuid),
+                    "Peer slowness must not activate metadata shedding for primary",
+                )
+                // (c) Peer stays reachable, out of timeout cooldown, and its circuit is not open.
+                val peerInst = client.currentCachedRelayInstances().firstOrNull { it.uuid == peerUuid }
+                assertNotNull(peerInst)
+                assertTrue(peerInst.status.isReachable, "Slow peer must remain reachable")
+                assertFalse(
+                    client.isRelayInstanceInTimeoutCooldown(peerUuid),
+                    "Slow peer must remain out of timeout cooldown",
+                )
+                assertFalse(
+                    arbiter.effectiveCircuitState(peerUuid) == HostCircuitState.CIRCUIT_OPEN,
+                    "Slow peer circuit must not open from non-voter timeouts",
+                )
+                // (d) Essential conversation read to peer still reaches the wire.
+                calls.clear()
+                val steps = client.fetchTrajectoryStepsProtobuf(
+                    cascadeId = "cas-slow-peer",
+                    startIndex = 0,
+                    endIndex = 5,
+                    instanceUuidOverride = peerUuid,
+                    allowCrossHostFailover = false,
+                    allowNonCriticalRepair = false,
+                    repairUnknownSteps = false,
+                )
+                assertEquals(5, steps.size)
+                assertTrue(
+                    calls.any { it.rpcMethod == "GetCascadeTrajectorySteps" && it.targetUuid == peerUuid },
+                    "Essential GetCascadeTrajectorySteps to slow peer must reach the wire",
+                )
+            } finally {
+                client.close()
+                arbiter.close()
+            }
+        }
+    }
 }

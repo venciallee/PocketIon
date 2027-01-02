@@ -489,8 +489,7 @@ public actor AntigravityRPCClient {
         } else {
             let failures = (consecutiveTransientProbeFailuresByUuid[clean] ?? 0) + 1
             consecutiveTransientProbeFailuresByUuid[clean] = failures
-            let isNonPrimaryPeer = (resolvedInstanceUuid != nil && resolvedInstanceUuid != clean)
-            if isNonPrimaryPeer || failures >= Self.transientProbeOfflineThreshold {
+            if failures >= Self.transientProbeOfflineThreshold {
                 lastEndToEndVerifiedAtByUuid.removeValue(forKey: clean)
                 timedOutInstanceUntilByUuid[clean] = now.addingTimeInterval(Self.timedOutInstanceCooldownSeconds)
             }
@@ -1440,6 +1439,18 @@ public actor AntigravityRPCClient {
         "SearchFiles",
         "SearchWorkspaceFiles",
         "ReadDir"
+    ]
+
+    /// Closed allow-list of Cloud Relay `ProxyCommand` RPC methods whose transient transport
+    /// failures may count against Desktop host liveness.
+    ///
+    /// A transient failure may count against host liveness only when the request exists to
+    /// establish liveness (end-to-end reachability probes and heartbeats use `GetWorkspaceInfos`).
+    /// Business RPCs such as `GetAllCascadeTrajectories`, trajectory/step reads, `GetTurnDiff`,
+    /// `ListBackgroundTasks`, and `UpdateConversationAnnotations` are intentionally excluded so
+    /// Language Server load never poisons a healthy tunnel.
+    internal static let hostHealthVoterProxyMethods: Set<String> = [
+        "GetWorkspaceInfos"
     ]
 
     public init(
@@ -3254,23 +3265,18 @@ public actor AntigravityRPCClient {
                 || method == "GetArtifactSnapshots"
                 || method == "GetRevisionArtifact"
                 || method == "ListBackgroundTasks"
+            let isHostHealthVoter = Self.hostHealthVoterProxyMethods.contains(method)
             if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isBackgroundFallbackRpc && !isTightBudgetTimeout {
                 self.recordCoreRelayTransportFailure()
             }
             if isInstanceUnregistered && !ignoreCachedOfflineStatus {
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: true)
-            } else if isTransientRelayTransportError
+            } else if isHostHealthVoter
+                && isTransientRelayTransportError
                 && !ignoreCachedOfflineStatus
-                && !isHeavyInteractiveWrite
-                && !isNonCriticalMetadataRpc
-                && !isBestEffortSearchRpc
-                && !isBackgroundFallbackRpc
-                && !isTightBudgetTimeout
-                && !Self.trajectoryReadMethods.contains(method) {
-                // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
-                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads,
-                // best-effort workspace file searches, or sub-5s tight budget caps timing out over VPN
-                // poison overall Desktop host liveness.
+                && !isTightBudgetTimeout {
+                // Only opt-in liveness voter RPCs may count transient failures against host
+                // liveness; 2-strike tracking prevents a single edge blip from poisoning a host.
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: false)
             }
             if !isNonCriticalMetadataRpc {
