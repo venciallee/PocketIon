@@ -2399,11 +2399,11 @@ internal fun EvidenceGroupHeaderRow(
                     )
                 }
             } else {
-                val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isTurnUnfinished, isChinese) {
+                val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isTrailingItem, isTurnUnfinished, isChinese) {
                     item.formatFoldTitle(
                         resolvedOutcome = resolvedOutcome,
                         overrideSeconds = baseDurationSeconds,
-                        isUnfinished = isTurnUnfinished || item.isRunningWork,
+                        isUnfinished = isTrailingItem && (isTurnUnfinished || item.isRunningWork),
                         isChinese = isChinese,
                     )
                 }

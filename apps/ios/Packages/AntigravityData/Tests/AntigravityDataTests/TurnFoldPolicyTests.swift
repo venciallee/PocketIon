@@ -536,9 +536,10 @@ struct TurnFoldPolicyTests {
         #expect(line.title(isChinese: true) == "工作了 6 分钟 · 编辑 1 个文件，运行 14 条命令")
         #expect(line.meta.formatFoldTitle(durationSeconds: 360, isUnfinished: true) == "Worked for 6m so far · 1 edit, 14 commands")
         #expect(line.meta.formatFoldTitle(durationSeconds: 360, isUnfinished: true, isChinese: true) == "已工作 6 分钟 · 编辑 1 个文件，运行 14 条命令")
-        var unfinishedMeta = line.meta
-        unfinishedMeta.hasActiveWork = true
-        #expect(unfinishedMeta.formatFoldTitle(durationSeconds: 36 * 60) == "Worked for 36m so far · 1 edit, 14 commands")
+        #expect(line.meta.formatFoldTitle(durationSeconds: 36 * 60, isUnfinished: true) == "Worked for 36m so far · 1 edit, 14 commands")
+        var supersededMeta = line.meta
+        supersededMeta.hasActiveWork = true
+        #expect(supersededMeta.formatFoldTitle(durationSeconds: 36 * 60, isUnfinished: false) == "Worked for 36m · 1 edit, 14 commands")
         #expect(line.title(.failed) == "Failed after 6m · 1 edit, 14 commands")
         #expect(line.meta.formatFoldTitle(resolvedOutcome: .failed, durationSeconds: 360, isUnfinished: true) == "Failed after 6m · 1 edit, 14 commands")
         #expect(line.title(.failed, isChinese: true) == "运行失败 · 用时 6 分钟 · 编辑 1 个文件，运行 14 条命令")

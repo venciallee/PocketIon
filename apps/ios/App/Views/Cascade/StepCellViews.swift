@@ -2762,7 +2762,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 metadata.formatFoldTitle(
                     resolvedOutcome: resolvedOutcome,
                     durationSeconds: baseDurationSeconds,
-                    isUnfinished: hasActiveStep || metadata.hasActiveWork,
+                    isUnfinished: isTrailingItem && (hasActiveStep || metadata.hasActiveWork),
                     isChinese: lang == .zhHans
                 )
             )

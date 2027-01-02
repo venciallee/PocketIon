@@ -411,7 +411,11 @@ class TurnFoldPolicyTest {
         assertEquals("已工作 6 分钟 · 编辑 1 个文件，运行 14 条命令", group.formatFoldTitle(isUnfinished = true, isChinese = true))
         assertEquals(
             "Worked for 36m so far · 1 edit, 14 commands",
-            group.copy(hasActiveWork = true).formatFoldTitle(overrideSeconds = 36 * 60),
+            group.formatFoldTitle(overrideSeconds = 36 * 60, isUnfinished = true),
+        )
+        assertEquals(
+            "Worked for 36m · 1 edit, 14 commands",
+            group.copy(hasActiveWork = true).formatFoldTitle(overrideSeconds = 36 * 60, isUnfinished = false),
         )
         assertEquals("Failed after 6m · 1 edit, 14 commands", group.formatFoldTitle(CascadeDisplayItem.EvidenceGroupOutcome.FAILED))
         assertEquals("Failed after 6m · 1 edit, 14 commands", group.formatFoldTitle(CascadeDisplayItem.EvidenceGroupOutcome.FAILED, isUnfinished = true))

@@ -3018,7 +3018,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         let base: String
         switch effectiveOutcome {
         case .completed:
-            if isUnfinished || hasActiveWork {
+            if isUnfinished {
                 base = PocketIonWords.workedSoFar(dur, lang)
             } else {
                 base = isChinese ? "工作了 \(dur)" : "Worked for \(dur)"

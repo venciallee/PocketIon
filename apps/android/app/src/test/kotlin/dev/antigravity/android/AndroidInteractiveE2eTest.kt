@@ -4613,9 +4613,10 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Target host is offline even though Cloud Relay & MacBook Pro are online -> must hide "Send now"
-        composeRule.onNodeWithText("PocketAntigravity · Offline · $offlineHostUuid", useUnmergedTree = true)
+        // 1. Target host is offline even though Cloud Relay & MacBook Pro are online -> bar stays neutral and queued bubble hides "Send now"
+        composeRule.onNodeWithTag("btn-chat-header-host-info")
             .assertIsDisplayed()
+            .assertContentDescriptionContains("PocketAntigravity, main, $offlineHostUuid")
         composeRule.onNodeWithTag("step-user-queued-badge").assertIsDisplayed()
         composeRule.onNodeWithText("Queued · Waiting for connection", useUnmergedTree = true)
             .assertIsDisplayed()

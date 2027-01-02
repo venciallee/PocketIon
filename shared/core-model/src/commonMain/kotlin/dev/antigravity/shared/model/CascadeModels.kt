@@ -3250,7 +3250,7 @@ public sealed interface CascadeDisplayItem {
             val dur = UeTime.took(maxOf(1, sec).toLong(), lang)
             val base = when (resolvedOutcome) {
                 EvidenceGroupOutcome.COMPLETED ->
-                    if (isUnfinished || isRunningWork) UeWords.workedSoFar(dur, lang)
+                    if (isUnfinished) UeWords.workedSoFar(dur, lang)
                     else if (isChinese) "工作了 $dur" else "Worked for $dur"
                 EvidenceGroupOutcome.STOPPED ->
                     if (isChinese) "已停止 · 用时 $dur" else "Stopped after $dur"
