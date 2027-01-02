@@ -285,7 +285,7 @@ class EarlierMessagesRowTest {
 
     @Test
     fun theLineAtTheEndKeepsItsHeightInEveryState() {
-        val now = dev.antigravity.android.ui.time.PageNow(1_760_000_000_000L)
+        val now = dev.antigravity.android.ui.time.PageNow(1_760_000_000_000L, utcOffsetSeconds = 0)
         var status by mutableStateOf(dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.ONLINE))
         var retryClicks = 0
         var signInClicks = 0

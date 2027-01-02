@@ -26,6 +26,10 @@ extension AntigravityInteractiveUITests {
         }
     }
 
+    private static let endOfListStates = [
+        "online", "trying", "offline", "syncing", "slow", "no-internet", "sign-in",
+    ]
+
     func testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton() {
         let app = launchTopOfList()
         for words in ["Earlier messages", "Couldn’t load earlier messages, Retry"] {
@@ -39,10 +43,24 @@ extension AntigravityInteractiveUITests {
         }
         // The ring alone says the same as the ring with its words.
         XCTAssertEqual(rows(saying: "Getting earlier messages"), 2)
-        for words in ["Slow connection", "MacBook Pro is offline", "Beginning"] {
+        for words in ["Slow connection", "Earlier messages aren’t on this phone", "Beginning"] {
             XCTAssertEqual(rows(saying: words), 1, "“\(words)” must be said once")
             XCTAssertFalse(app.buttons[words].exists, "“\(words)” can’t be tapped")
         }
+    }
+
+    func testEndOfConversationStatesKeepTheSameHeight() throws {
+        let app = launchTopOfList(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
+        let tops = try Self.endOfListStates.map { state in
+            let message = app.staticTexts["showcase-end-message-\(state)"].firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 10), "\(state) end message is missing")
+            return message.frame.minY
+        }
+        let rooms = zip(tops.dropFirst(), tops).map { $0 - $1 }
+        let least = try XCTUnwrap(rooms.min())
+        let most = try XCTUnwrap(rooms.max())
+        XCTAssertLessThanOrEqual(most - least, 0.5, "An end state moves the message: \(rooms)")
+        attachScreenshot(named: "End_Of_List_States")
     }
 
     /// Nothing says that a pull worked. One that failed says so once, with Retry.
