@@ -6729,6 +6729,12 @@ extension AntigravitySessionStore {
                 }
                 let wasPromoted = speculativeBox?.promotedToReveal == true
                 let effectiveExplicit = isExplicit || wasPromoted
+                if !self.canAskForEarlierMessages(of: cascadeId) {
+                    historyEvent("cancelled=offline")
+                    releaseCancelledRequest(self)
+                    self.setHistoryPaginationTopState(pagingEngine.topStateFor(scope: scope), for: cascadeId)
+                    return
+                }
                 if effectiveExplicit {
                     self.recordConnectionDiagnostic(
                         code: "history-error",

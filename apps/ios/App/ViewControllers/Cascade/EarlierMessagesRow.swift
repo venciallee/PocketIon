@@ -11,7 +11,7 @@ struct EarlierMessagesPlace: View {
     var body: some View {
         ZStack {
             capsule(.failed)
-            capsule(.offline)
+            offlineNote(EarlierMessagesStatus.offline.words(computer: computer, language: language) ?? "")
         }
         .hidden()
         .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Top.place)
@@ -23,6 +23,14 @@ struct EarlierMessagesPlace: View {
             words: status.words(computer: computer, language: language) ?? "",
             language: language
         )
+    }
+
+    private func offlineNote(_ words: String) -> some View {
+        Text(words)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonTypography.Style.footnote.basePointSize * 2)
+            .foregroundStyle(AntigravityTheme.inkMuted)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
     }
 }
 
@@ -79,7 +87,11 @@ struct EarlierMessagesRow: View {
         case .failed:
             button(status, voice: voice, id: Self.serverId, action: onRetry)
         case .offline:
-            EarlierMessagesCapsule(status: status, words: voice, language: language)
+            Text(voice)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonTypography.Style.footnote.basePointSize * 2)
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(voice)
                 .accessibilityIdentifier(Self.serverId)

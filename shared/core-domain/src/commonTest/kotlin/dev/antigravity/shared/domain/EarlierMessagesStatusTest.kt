@@ -130,9 +130,12 @@ class EarlierMessagesStatusTest {
         assertEquals(listOf<String?>("Slow connection", "网络较慢"), both(EarlierMessagesStatus.SLOW))
         assertEquals(listOf<String?>("Earlier messages", "更早消息"), both(EarlierMessagesStatus.MORE))
         assertEquals(listOf<String?>("Couldn’t load earlier messages", "无法加载更早消息"), both(EarlierMessagesStatus.FAILED))
-        assertEquals(listOf<String?>("MacBook Pro is offline", "MacBook Pro 已离线"), both(EarlierMessagesStatus.OFFLINE))
+        assertEquals(
+            listOf<String?>("Earlier messages aren’t on this phone", "更早的消息不在这部手机上"),
+            both(EarlierMessagesStatus.OFFLINE),
+        )
         assertEquals(listOf<String?>("Beginning", "最早的消息"), both(EarlierMessagesStatus.BEGINNING))
-        assertEquals("Offline", EarlierMessagesStatus.OFFLINE.words(" ", AppLanguage.ENGLISH))
+        assertEquals("Earlier messages aren’t on this phone", EarlierMessagesStatus.OFFLINE.words(" ", AppLanguage.ENGLISH))
     }
 
     @Test

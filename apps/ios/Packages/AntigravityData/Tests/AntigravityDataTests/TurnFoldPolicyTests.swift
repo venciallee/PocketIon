@@ -534,7 +534,14 @@ struct TurnFoldPolicyTests {
         #expect(line.id == "\(cid)-turn-16")
         #expect(line.title() == "Worked for 6m · 1 edit, 14 commands")
         #expect(line.title(isChinese: true) == "工作了 6 分钟 · 编辑 1 个文件，运行 14 条命令")
+        #expect(line.meta.formatFoldTitle(durationSeconds: 360, isUnfinished: true) == "Worked for 6m so far · 1 edit, 14 commands")
+        #expect(line.meta.formatFoldTitle(durationSeconds: 360, isUnfinished: true, isChinese: true) == "已工作 6 分钟 · 编辑 1 个文件，运行 14 条命令")
+        #expect(line.meta.formatFoldTitle(durationSeconds: 36 * 60, isUnfinished: true) == "Worked for 36m so far · 1 edit, 14 commands")
+        var supersededMeta = line.meta
+        supersededMeta.hasActiveWork = true
+        #expect(supersededMeta.formatFoldTitle(durationSeconds: 36 * 60, isUnfinished: false) == "Worked for 36m · 1 edit, 14 commands")
         #expect(line.title(.failed) == "Failed after 6m · 1 edit, 14 commands")
+        #expect(line.meta.formatFoldTitle(resolvedOutcome: .failed, durationSeconds: 360, isUnfinished: true) == "Failed after 6m · 1 edit, 14 commands")
         #expect(line.title(.failed, isChinese: true) == "运行失败 · 用时 6 分钟 · 编辑 1 个文件，运行 14 条命令")
         #expect(line.meta.formatFoldFailedSuffix() == " · 3 failed")
         #expect(line.steps == steps.filter { $0.runCommand != nil || $0.codeAction != nil })

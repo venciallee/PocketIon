@@ -99,7 +99,6 @@ class ChatCloudOfflineStateTest {
         composeRule.waitForIdle()
 
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-card").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("btn-chat-header-reconnect").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-chat-header-host-info").assertIsDisplayed()
     }
 

@@ -39,7 +39,7 @@ public enum class EarlierMessagesStatus {
         SLOW -> UeWords.slowConnection(language)
         MORE -> UeWords.earlierMessages(language)
         FAILED -> UeWords.couldntLoadEarlier(language)
-        OFFLINE -> computer.trim().let { if (it.isEmpty()) UeWords.offline(language) else UeWords.isOffline(it, language) }
+        OFFLINE -> UeWords.earlierNotHere(language)
         BEGINNING -> UeWords.beginning(language)
     }
 

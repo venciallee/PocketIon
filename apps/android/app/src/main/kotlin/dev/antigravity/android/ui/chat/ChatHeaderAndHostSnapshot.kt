@@ -191,8 +191,9 @@ internal fun rememberChatHeaderAndHostSnapshot(
         originHostName = activePendingDraft?.originHostName ?: activeSummary?.originHostName,
         language = lang,
     )
-    val headerHostState = if (offlinePresentation.isOfflineShown) UeWords.offline(lang) else null
-    val effectiveHeaderHostLabel = listOfNotNull(headerHostState, computerLabel).joinToString(" · ")
+    // The end of the conversation says the computer's state; the bar keeps the project and branch without a state.
+    val headerHostState: String? = null
+    val effectiveHeaderHostLabel = computerLabel
     val fallbackProjectSlug = workspaceState.projects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: syncProjects.firstOrNull { it.id == workspaceState.selectedProjectId }?.id
         ?: if (coordinator.isVerificationMode) "ledger-svc" else AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME

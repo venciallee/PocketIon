@@ -236,7 +236,7 @@ class EarlierMessagesRowTest {
         node().assertIsNotEnabled()
 
         show(HistoryPaginationPhase.OFFLINE_CACHED_ONLY)
-        node().assertContentDescriptionEquals("MacBook Pro is offline").assertHasNoClickAction()
+        node().assertContentDescriptionEquals("Earlier messages aren’t on this phone").assertHasNoClickAction()
 
         show(HistoryPaginationPhase.EXHAUSTED_EARLIEST)
         node().assertDoesNotExist()
@@ -271,7 +271,7 @@ class EarlierMessagesRowTest {
         show(HistoryPaginationPhase.RETRYABLE_ERROR)
         assertSays("无法加载更早消息，重试")
         show(HistoryPaginationPhase.OFFLINE_CACHED_ONLY)
-        assertSays("MacBook Pro 已离线")
+        assertSays("更早的消息不在这部手机上")
         show(HistoryPaginationPhase.EXHAUSTED_EARLIEST)
         assertSays("最早的消息")
         show(HistoryPaginationPhase.LOADING_REMOTE)
@@ -281,6 +281,61 @@ class EarlierMessagesRowTest {
         assertSays("正在获取更早消息")
         composeRule.mainClock.advanceTimeBy(8_000)
         assertSays("网络较慢")
+    }
+
+    @Test
+    fun theLineAtTheEndKeepsItsHeightInEveryState() {
+        val now = dev.antigravity.android.ui.time.PageNow(1_760_000_000_000L, utcOffsetSeconds = 0)
+        var status by mutableStateOf(dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.ONLINE))
+        var retryClicks = 0
+        var signInClicks = 0
+        composeRule.setContent {
+            Page(AppLanguage.ENGLISH, fontScale = 1f) {
+                CompositionLocalProvider(dev.antigravity.android.ui.time.LocalPageNow provides now) {
+                    Text("All 214 tests pass.", Modifier.testTag("end-message-above"))
+                    dev.antigravity.android.ui.chat.OfflineReconnectingLiveLine(
+                        hostStatus = status,
+                        hostLabel = "MacBook Pro",
+                        lastSyncedAtMs = now.nowMs - 3_600_000L,
+                        animated = false,
+                        onRetry = { retryClicks += 1 },
+                        onSignIn = { signInClicks += 1 },
+                    )
+                    Text("composer-anchor", Modifier.testTag("end-anchor-below"))
+                }
+            }
+        }
+        val states = listOf(
+            "online" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.ONLINE),
+            "trying" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.TRYING, dev.antigravity.shared.domain.HostStatusReason.RECONNECTING),
+            "offline" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.OFFLINE),
+            "syncing" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.SYNCING),
+            "slow" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.DELAYED),
+            "no-internet" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.OFFLINE, dev.antigravity.shared.domain.HostStatusReason.NO_NETWORK),
+            "sign-in" to dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.OFFLINE, dev.antigravity.shared.domain.HostStatusReason.SIGN_IN),
+        )
+        val anchorTops = mutableMapOf<String, Float>()
+        for ((name, hostStatus) in states) {
+            composeRule.runOnIdle { status = hostStatus }
+            composeRule.waitForIdle()
+            val aboveBottom = composeRule.onNodeWithTag("end-message-above").getUnclippedBoundsInRoot().bottom.value
+            val belowTop = composeRule.onNodeWithTag("end-anchor-below").getUnclippedBoundsInRoot().top.value
+            anchorTops[name] = belowTop - aboveBottom
+            if (name == "slow") {
+                composeRule.onNodeWithTag("chat-offline-live-line")
+                    .assertContentDescriptionEquals("Slow connection, Retry")
+                    .performClick()
+            } else if (name == "sign-in") {
+                composeRule.onNodeWithTag("chat-offline-live-line")
+                    .assertContentDescriptionEquals("Sign in needed, Sign in to Google")
+                    .performClick()
+            }
+        }
+        assertEquals(7, anchorTops.size)
+        assertEquals("$anchorTops", anchorTops.values.min(), anchorTops.values.max(), 0.5f)
+        assertEquals("$anchorTops", UeSpec.Top.END.toFloat(), anchorTops.values.max(), 0.5f)
+        assertEquals(1, retryClicks)
+        assertEquals(1, signInClicks)
     }
 
     @Test

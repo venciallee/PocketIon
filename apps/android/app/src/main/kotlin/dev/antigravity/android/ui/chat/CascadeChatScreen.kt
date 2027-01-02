@@ -1,6 +1,8 @@
 package dev.antigravity.android.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -14,8 +16,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +48,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -59,10 +65,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,11 +93,15 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.android.ui.LocalGoogleSignIn
 import dev.antigravity.android.ui.rememberPageRetry
 import dev.antigravity.android.ui.time.LocalPageNow
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ConnectionState
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusReason
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.domain.SettingsState
 import dev.antigravity.shared.domain.WorkspaceAndAutomationState
 import dev.antigravity.shared.domain.conversationComputerName
@@ -100,6 +118,7 @@ import dev.antigravity.shared.model.ComputerWords
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LoadingPhase
 import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.MessageDeliveryStrategy
@@ -1394,11 +1413,6 @@ private fun ChatScreenBodyCanvas(
         ?.let { ChatLoadProblem(failure = chatState.stepLoadFailure, text = it) }
     val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE &&
         chatLoadRetry.retried == null
-    val shownPillKind = floatingPillKind.takeIf {
-        displayItems.isNotEmpty() &&
-            chatLoadRetry.retried == null &&
-            it != AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
-    } ?: AndroidChatFloatingPillKind.NONE
 
     KeyboardFriendlyBox(
         modifier = Modifier
@@ -1582,15 +1596,6 @@ private fun ChatScreenBodyCanvas(
                 onRetry = onLookForComputer,
             )
         }
-
-        ChatFloatingStatusPillHost(
-            coordinator = coordinator,
-            activeCascadeId = activeCascadeId,
-            shownPillKind = shownPillKind,
-            computerName = computerName,
-            scope = scope,
-            onRetryLoadSteps = onRetryLoadSteps,
-        )
 
         if (pagingSnapshot.pullToRefreshPolicy.canSupportPullToRefresh) {
             AntigravityPullToRefreshIndicator(
@@ -1938,92 +1943,198 @@ internal fun ChatComposerCard(
 internal fun lastSyncedAtMs(steps: List<CascadeStep>, summary: CascadeSummary?): Long? =
     steps.lastOrNull { it.createdAtEpochMs > 0L }?.createdAtEpochMs ?: summary?.updatedAtEpochMs
 
+private enum class ChatEndComputerStateKind {
+    ONLINE,
+    TRYING,
+    OFFLINE,
+    SYNCING_RING_ONLY,
+    SYNCING,
+    SLOW,
+    NO_INTERNET,
+    SIGN_IN_NEEDED,
+}
+
 /**
- * Quiet process-layer live line shown at the bottom of the chat stream when the host or device
- * network is offline (`v2-and-chat-offline`): spinner + `"Reconnecting to <Host>…"` and an
- * optional muted subtitle. No top banner and no Retry button — reconnection runs automatically.
+ * Fixed-height end-of-conversation computer state line (`v2-ds-top-of-list`, `v2-and-chat-offline`).
+ * Always at least [UeSpec.Top.END] (44dp) high whether online (empty) or showing a state,
+ * so no computer-state transition moves the messages above.
  */
 @Composable
 internal fun OfflineReconnectingLiveLine(
+    hostStatus: HostStatusShown,
     hostLabel: String,
-    isNoInternet: Boolean,
-    pendingOutboxCount: Int,
     lastSyncedAtMs: Long?,
     animated: Boolean,
     modifier: Modifier = Modifier,
+    isSyncingLatest: Boolean = false,
+    isDelayedRead: Boolean = false,
+    syncScopeKey: Any = Unit,
+    onRetry: (() -> Unit)? = null,
+    onSignIn: (() -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val now = LocalPageNow.current
     val language = LocalAppLanguage.current
-    val saysWhen = !isNoInternet && now.isKnown(lastSyncedAtMs)
-    fun lastSyncedText(timeStyle: UeTime.Style): String {
-        val ago = now.ago(lastSyncedAtMs, language, timeStyle).orEmpty()
-        return if (pendingOutboxCount > 0) {
-            language.t("$pendingOutboxCount queued for reconnect · last synced $ago", "$pendingOutboxCount 条消息将在重连后发送 · 上次同步 $ago")
-        } else {
-            language.t("Last synced $ago · showing state as of last sync", "上次同步 $ago · 当前展示为上次同步时的状态")
-        }
-    }
-    val subtitle = when {
-        saysWhen -> lastSyncedText(UeTime.Style.LINE)
-        isNoInternet && pendingOutboxCount > 0 -> tr(
-            "$pendingOutboxCount queued until back online",
-            "$pendingOutboxCount 条消息将在恢复联网后发送",
-        )
-        isNoInternet -> tr(
-            "Messages queue until back online",
-            "消息将在恢复联网后自动发送",
-        )
-        pendingOutboxCount > 0 -> tr(
-            "$pendingOutboxCount queued for reconnect · showing state as of last sync",
-            "$pendingOutboxCount 条消息将在重连后发送 · 当前展示为上次同步时的状态",
-        )
-        else -> tr(
-            "Offline · showing state as of last sync",
-            "离线 · 当前展示为上次同步时的状态",
-        )
+    val fallbackSignIn = LocalGoogleSignIn.current
+
+    val needsLocalSyncWait = (hostStatus.state == HostShown.ONLINE || hostStatus.state == HostShown.CATCHING_UP) &&
+        isSyncingLatest && !isDelayedRead
+    val syncWait = rememberPocketIonLoadingState(isLoading = needsLocalSyncWait, of = syncScopeKey)
+    val effectiveSyncPhase = when {
+        !needsLocalSyncWait -> LoadingPhase.NOTHING
+        animated -> syncWait.phase
+        else -> LoadingPhase.SAYS
     }
 
-    Column(
+    val kind = when (hostStatus.state) {
+        HostShown.OFFLINE -> when (hostStatus.reason) {
+            HostStatusReason.NO_NETWORK -> ChatEndComputerStateKind.NO_INTERNET
+            HostStatusReason.SIGN_IN -> ChatEndComputerStateKind.SIGN_IN_NEEDED
+            HostStatusReason.NONE, HostStatusReason.RECONNECTING -> ChatEndComputerStateKind.OFFLINE
+        }
+        HostShown.TRYING -> ChatEndComputerStateKind.TRYING
+        HostShown.DELAYED -> ChatEndComputerStateKind.SLOW
+        HostShown.SYNCING -> if (isDelayedRead) ChatEndComputerStateKind.SLOW else ChatEndComputerStateKind.SYNCING
+        HostShown.ONLINE, HostShown.CATCHING_UP -> when {
+            isDelayedRead -> ChatEndComputerStateKind.SLOW
+            effectiveSyncPhase == LoadingPhase.NOTHING -> ChatEndComputerStateKind.ONLINE
+            effectiveSyncPhase == LoadingPhase.SHOWS -> ChatEndComputerStateKind.SYNCING_RING_ONLY
+            effectiveSyncPhase == LoadingPhase.SAYS -> ChatEndComputerStateKind.SYNCING
+            else -> ChatEndComputerStateKind.SLOW
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("chat-offline-live-line"),
+            .heightIn(min = UeSpec.Top.END.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
-        ) {
-            PocketIonBrandRingSpinner(
-                size = UeSpec.Ring.INLINE.dp,
-                tint = colors.inkSecondary,
-                animated = animated && !isNoInternet,
-            )
-            Text(
-                text = if (isNoInternet) {
-                    UeWords.noInternet(language)
-                } else {
-                    ComputerWords.fill(UeWords.reconnectingTo("{name}", language), hostLabel, language)
-                },
-                style = style.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+        Crossfade(
+            targetState = kind,
+            animationSpec = tween(durationMillis = if (animated) UeSpec.Motion.Base.FADE.toInt() else 0),
+            label = "chat-end-computer-state",
+        ) { target ->
+            if (target == ChatEndComputerStateKind.ONLINE) {
+                Box(Modifier.fillMaxWidth().heightIn(min = UeSpec.Top.END.dp))
+            } else {
+                val usesRing = target == ChatEndComputerStateKind.TRYING ||
+                    target == ChatEndComputerStateKind.SYNCING_RING_ONLY ||
+                    target == ChatEndComputerStateKind.SYNCING ||
+                    target == ChatEndComputerStateKind.SLOW
+                val usesCoralDot = target == ChatEndComputerStateKind.OFFLINE ||
+                    target == ChatEndComputerStateKind.NO_INTERNET ||
+                    target == ChatEndComputerStateKind.SIGN_IN_NEEDED
+
+                fun formatPrimary(timeStyle: UeTime.Style): String {
+                    fun withLastSynced(base: String): String {
+                        val ago = if (now.isKnown(lastSyncedAtMs)) now.ago(lastSyncedAtMs, language, timeStyle) else null
+                        return if (ago != null) "$base · ${UeWords.lastSyncedPart(ago, language)}" else base
+                    }
+                    return when (target) {
+                        ChatEndComputerStateKind.ONLINE,
+                        ChatEndComputerStateKind.SYNCING_RING_ONLY,
+                        -> ""
+                        ChatEndComputerStateKind.TRYING ->
+                            withLastSynced(ComputerWords.fill(UeWords.reconnectingTo("{name}", language), hostLabel, language))
+                        ChatEndComputerStateKind.OFFLINE ->
+                            withLastSynced(ComputerWords.isOffline(hostLabel, language))
+                        ChatEndComputerStateKind.SYNCING -> UeWords.syncing(language)
+                        ChatEndComputerStateKind.SLOW -> UeWords.slowConnection(language)
+                        ChatEndComputerStateKind.NO_INTERNET -> withLastSynced(UeWords.noInternet(language))
+                        ChatEndComputerStateKind.SIGN_IN_NEEDED -> UeWords.signInNeeded(language)
+                    }
+                }
+
+                val actionTitle = when (target) {
+                    ChatEndComputerStateKind.SLOW -> UeWords.retry(language)
+                    ChatEndComputerStateKind.SIGN_IN_NEEDED -> UeWords.signInToGoogle(language)
+                    else -> null
+                }
+                val actionClick: (() -> Unit)? = when (target) {
+                    ChatEndComputerStateKind.SLOW -> onRetry?.let { retry ->
+                        {
+                            syncWait.startAgain()
+                            retry()
+                        }
+                    }
+                    ChatEndComputerStateKind.SIGN_IN_NEEDED -> onSignIn ?: fallbackSignIn
+                    else -> null
+                }
+                val lineText = formatPrimary(UeTime.Style.LINE)
+                val voiceText = when (target) {
+                    ChatEndComputerStateKind.SYNCING_RING_ONLY -> UeWords.syncing(language)
+                    ChatEndComputerStateKind.SLOW,
+                    ChatEndComputerStateKind.SIGN_IN_NEEDED,
+                    -> {
+                        val base = formatPrimary(UeTime.Style.VOICE)
+                        if (actionTitle != null) "$base${language.t(", ", "，")}$actionTitle" else base
+                    }
+                    else -> formatPrimary(UeTime.Style.VOICE)
+                }
+
+                val rowModifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = UeSpec.Top.END.dp)
+                    .then(
+                        if (actionClick != null) {
+                            Modifier.clickable(role = Role.Button, onClick = actionClick)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .testTag("chat-offline-live-line")
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = voiceText
+                        if (voiceText.isNotEmpty()) {
+                            liveRegion = LiveRegionMode.Polite
+                        }
+                    }
+
+                Row(
+                    modifier = rowModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
+                ) {
+                    if (usesRing) {
+                        PocketIonBrandRingSpinner(
+                            size = UeSpec.Top.RING.dp,
+                            tint = colors.inkMuted,
+                            animated = animated,
+                        )
+                    } else if (usesCoralDot) {
+                        Box(
+                            modifier = Modifier
+                                .size(UeSpec.Row.DOT.dp)
+                                .clip(CircleShape)
+                                .background(colors.slotCoral),
+                        )
+                    }
+                    if (target != ChatEndComputerStateKind.SYNCING_RING_ONLY) {
+                        if (actionTitle != null) {
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = colors.inkMuted)) { append(lineText) }
+                                    append("  ")
+                                    withStyle(SpanStyle(color = colors.inkReading, fontWeight = FontWeight.Medium)) {
+                                        append(actionTitle)
+                                    }
+                                },
+                                style = style.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Text(
+                                text = lineText,
+                                style = style.typography.bodyMedium,
+                                color = colors.inkMuted,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
         }
-        Text(
-            text = subtitle,
-            style = style.typography.bodySmall,
-            color = colors.inkMuted,
-            maxLines = if (LocalDensity.current.fontScale > 1f) Int.MAX_VALUE else 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .padding(start = UeSpec.Ring.INLINE.dp + style.spacing.s8, top = style.spacing.s2)
-                .spokenAs(subtitle, if (saysWhen) lastSyncedText(UeTime.Style.VOICE) else null),
-        )
     }
 }

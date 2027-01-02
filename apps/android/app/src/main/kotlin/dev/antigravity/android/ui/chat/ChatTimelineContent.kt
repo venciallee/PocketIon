@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -66,6 +67,7 @@ import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.design.DesignCanvasModalScreen
+import dev.antigravity.android.ui.rememberShownHostStatus
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
@@ -75,8 +77,11 @@ import dev.antigravity.shared.domain.ChatOpenScreenFillPolicy
 import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.HistoryPaginationPhase
+import dev.antigravity.shared.domain.HostShown
+import dev.antigravity.shared.domain.HostStatusShown
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.model.AgentPermissionPreset
+import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
@@ -96,6 +101,7 @@ import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.TopBarPolicy
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.model.UeWords
 import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
@@ -773,7 +779,7 @@ internal fun ChatTimelineListContent(
                     start = style.spacing.screenHorizontal,
                     end = style.spacing.screenHorizontal,
                     top = TopBarPolicy.contentTop().dp,
-                    bottom = RoomBelowMessages,
+                    bottom = style.spacing.s4,
                 ),
                 verticalArrangement = Arrangement.Bottom,
             ) {
@@ -992,25 +998,6 @@ internal fun ChatTimelineListContent(
                     }
                 }
 
-                if (isOfflineReconnecting) {
-                    item(
-                        key = "chat-offline-live-line",
-                        contentType = "offline_reconnecting_live_line",
-                    ) {
-                        OfflineReconnectingLiveLine(
-                            hostLabel = hostNameInSentences,
-                            isNoInternet = isNoInternet,
-                            pendingOutboxCount = chatState.pendingOutboxCount,
-                            lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
-                            animated = !coordinator.isPictureMode,
-                            modifier = Modifier.padding(
-                                top = ChatRowSpacingPolicy.WORK_LINE_TOP_DP.dp,
-                                bottom = ChatRowSpacingPolicy.WORK_LINE_BOTTOM_DP.dp,
-                            ),
-                        )
-                    }
-                }
-
                 if (pagingSnapshot.runningTaskCount > 0) {
                     item(key = "chat-background-tasks", contentType = "background_tasks") {
                         BackgroundTasksLine(
@@ -1019,6 +1006,29 @@ internal fun ChatTimelineListContent(
                             animated = !coordinator.isPictureMode,
                             onClick = onOpenActivityCenter,
                             modifier = Modifier.testTag("row-background-tasks"),
+                        )
+                    }
+                }
+
+                if (renderedRows.isNotEmpty() && activePendingDraft == null) {
+                    item(
+                        key = CHAT_OFFLINE_LIVE_LINE_KEY,
+                        contentType = "offline_reconnecting_live_line",
+                    ) {
+                        ChatEndComputerStateSlot(
+                            coordinator = coordinator,
+                            connectionState = connectionState,
+                            chatState = chatState,
+                            activeCascadeId = activeCascadeId,
+                            activeSummary = activeSummary,
+                            pagingState = pagingState,
+                            pagingSnapshot = pagingSnapshot,
+                            resolvedIsCloud = resolvedIsCloud,
+                            matchedHostForPopover = matchedHostForPopover,
+                            computerName = computerName,
+                            hostNameInSentences = hostNameInSentences,
+                            scope = scope,
+                            onRetryLoadSteps = onRetryLoadSteps,
                         )
                     }
                 }
@@ -2205,32 +2215,48 @@ private fun ChatTimelinePagingEffects(
     }
 
     var previousReachableForHistoryRetry by remember(activeCascadeId) {
-        mutableStateOf(connectionState.isDeviceNetworkReachable && connectionState.isConnected)
+        mutableStateOf(
+            connectionState.isDeviceNetworkReachable &&
+                connectionState.isConnected &&
+                (!connectionState.hasPairedBackend || pagingState.latestIsHostOnline),
+        )
     }
     LaunchedEffect(
         activeCascadeId,
         connectionState.isDeviceNetworkReachable,
         connectionState.isConnected,
+        connectionState.hasPairedBackend,
+        pagingState.latestIsHostOnline,
     ) {
-        val nowOnline = connectionState.isDeviceNetworkReachable && connectionState.isConnected
+        val nowOnline = connectionState.isDeviceNetworkReachable &&
+            connectionState.isConnected &&
+            (!connectionState.hasPairedBackend || pagingState.latestIsHostOnline)
         val recovered = !previousReachableForHistoryRetry && nowOnline
         previousReachableForHistoryRetry = nowOnline
-        if (recovered &&
-            !coordinator.isVerificationMode &&
-            (!isAutoScrollPinnedToBottomState.value || !pagingSnapshot.bodyCompleteness.hasReadableBody) &&
-            pagingSnapshot.hasUnloadedServerHistoryPrefix &&
-            pagingSnapshot.hiddenPrefixCount == 0 &&
-            !pagingState.isLoadingEarlierServerHistory &&
-            (pagingState.failedEarlierServerHistoryBeforeStepIndex != null ||
-                pagingState.remoteRelayTracker.failedBoundaryStepIndex != null)
-        ) {
-            pagingState.remoteRelayTracker.clearFailureBoundary()
-            coordinator.clearHistoryPagingFailureBoundary(activeCascadeId)
-            pagingState.failedEarlierServerHistoryBeforeStepIndex = null
-            pagingState.earlierServerHistoryErrorMessage = null
-            pagingState.requestRemoteHistoryPaging(
-                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
-            )
+        if (recovered && !coordinator.isVerificationMode) {
+            if (pagingState.openScreenFillState.isActive &&
+                (pagingState.failedEarlierServerHistoryBeforeStepIndex != null ||
+                    pagingState.remoteRelayTracker.failedBoundaryStepIndex != null)
+            ) {
+                pagingState.remoteRelayTracker.clearFailureBoundary()
+                coordinator.clearHistoryPagingFailureBoundary(activeCascadeId)
+                pagingState.failedEarlierServerHistoryBeforeStepIndex = null
+                pagingState.earlierServerHistoryErrorMessage = null
+            } else if ((!isAutoScrollPinnedToBottomState.value || !pagingSnapshot.bodyCompleteness.hasReadableBody) &&
+                pagingSnapshot.hasUnloadedServerHistoryPrefix &&
+                pagingSnapshot.hiddenPrefixCount == 0 &&
+                !pagingState.isLoadingEarlierServerHistory &&
+                (pagingState.failedEarlierServerHistoryBeforeStepIndex != null ||
+                    pagingState.remoteRelayTracker.failedBoundaryStepIndex != null)
+            ) {
+                pagingState.remoteRelayTracker.clearFailureBoundary()
+                coordinator.clearHistoryPagingFailureBoundary(activeCascadeId)
+                pagingState.failedEarlierServerHistoryBeforeStepIndex = null
+                pagingState.earlierServerHistoryErrorMessage = null
+                pagingState.requestRemoteHistoryPaging(
+                    triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                )
+            }
         }
     }
 
@@ -2267,6 +2293,86 @@ private fun ChatTimelinePagingEffects(
             triggerSource = ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE,
         )
     }
+}
+
+@Composable
+private fun ChatEndComputerStateSlot(
+    coordinator: AntigravityCoreCoordinator,
+    connectionState: ConnectionState,
+    chatState: CascadeChatState,
+    activeCascadeId: String,
+    activeSummary: CascadeSummary?,
+    pagingState: ChatHistoryPagingState,
+    pagingSnapshot: ChatPagingDerivedSnapshot,
+    resolvedIsCloud: Boolean,
+    matchedHostForPopover: RemoteHostInstance?,
+    computerName: String,
+    hostNameInSentences: String,
+    scope: CoroutineScope,
+    onRetryLoadSteps: () -> Unit,
+) {
+    val shownHostStatus = rememberShownHostStatus(coordinator)
+    val hostScope = remember(
+        resolvedIsCloud,
+        matchedHostForPopover?.instanceId,
+        activeSummary?.originInstanceUuid,
+        computerName,
+    ) {
+        if (resolvedIsCloud) {
+            AgentsHostFilterScope.AntigravityCloud
+        } else {
+            val id = matchedHostForPopover?.instanceId
+                ?: activeSummary?.originInstanceUuid
+                ?: ""
+            AgentsHostFilterScope.LocalHost(id = id, name = computerName)
+        }
+    }
+    val hostStatus = if (coordinator.isVerificationMode ||
+        !(connectionState.hasPairedBackend || connectionState.isConnected)
+    ) {
+        HostStatusShown(HostShown.ONLINE)
+    } else {
+        shownHostStatus(hostScope)
+    }
+    val timeoutSince = chatState.stepReadTimeoutSinceMs
+    val delayedRead by produceState(false, activeCascadeId, timeoutSince) {
+        value = false
+        if (timeoutSince != null) {
+            delay((UeSpec.Wait.WAY_OUT - (System.currentTimeMillis() - timeoutSince)).coerceIn(0L, UeSpec.Wait.WAY_OUT))
+            value = true
+        }
+    }
+    val isSendingActive = activeCascadeId in chatState.inFlightSendCascadeIds
+    val hasFailedSend = activeCascadeId in chatState.lastFailedSendByCascadeId
+    val isSyncingLatest = !coordinator.isVerificationMode &&
+        !pagingState.isPullRefreshing &&
+        !pagingSnapshot.isUnsentLocalDraft &&
+        !isSendingActive &&
+        !hasFailedSend &&
+        (connectionState.hasPairedBackend || connectionState.isConnected) &&
+        chatState.isSyncingLatestSteps
+    val isDelayed = !coordinator.isVerificationMode &&
+        !pagingState.isPullRefreshing &&
+        !isSendingActive &&
+        !hasFailedSend &&
+        delayedRead &&
+        timeoutSince != null
+    OfflineReconnectingLiveLine(
+        hostStatus = hostStatus,
+        hostLabel = hostNameInSentences,
+        lastSyncedAtMs = lastSyncedAtMs(chatState.activeSteps, activeSummary),
+        animated = !coordinator.isPictureMode,
+        isSyncingLatest = isSyncingLatest,
+        isDelayedRead = isDelayed,
+        syncScopeKey = activeCascadeId,
+        onRetry = {
+            if (hostStatus.state == HostShown.TRYING) {
+                scope.launch { coordinator.reconnectNow() }
+            } else {
+                onRetryLoadSteps()
+            }
+        },
+    )
 }
 
 private data class ChatMeasuredScrollability(
@@ -2322,6 +2428,7 @@ private fun ChatOpenScreenFillEffect(
         pagingSnapshot.hasUnloadedServerHistoryPrefix,
         oldestLoadedStepIndex,
         chatState.isLoadingSteps,
+        chatState.isSyncingLatestSteps,
         pagingSnapshot.isAwaitingHistoricalPrefix,
         isConnecting,
         pagingState.isLoadingEarlierServerHistory,
@@ -2350,7 +2457,8 @@ private fun ChatOpenScreenFillEffect(
             bufferedCachedSteps = bufferedCachedSteps,
             hasUnloadedServerHistoryPrefix = pagingSnapshot.hasUnloadedServerHistoryPrefix,
             oldestLoadedStepIndex = oldestLoadedStepIndex,
-            isInitialStepsLoading = chatState.isLoadingSteps,
+            // Wait for newest messages before fetching earlier pages so two rings never turn at once.
+            isInitialStepsLoading = chatState.isLoadingSteps || chatState.isSyncingLatestSteps,
             isAwaitingHistoricalPrefix = pagingSnapshot.isAwaitingHistoricalPrefix,
             isConnecting = isConnecting,
             isRemoteLoadInFlight = pagingState.isLoadingEarlierServerHistory,
@@ -2379,8 +2487,18 @@ private fun ChatOpenScreenFillEffect(
                     preserveBottomPin = true,
                 )
                 if (!started) {
+                    val connNow = coordinator.connectionState.value
+                    val canFetchNow = pagingState.isAppInForeground &&
+                        connNow.isDeviceNetworkReachable &&
+                        !connNow.isNetworkingSuspended &&
+                        (!connNow.hasPairedBackend || pagingState.latestIsHostOnline)
                     pagingState.openScreenFillState = decision.nextState.copy(
-                        isSettled = true,
+                        remotePagesFetched = if (canFetchNow) {
+                            decision.nextState.remotePagesFetched
+                        } else {
+                            (decision.nextState.remotePagesFetched - 1).coerceAtLeast(0)
+                        },
+                        isSettled = canFetchNow,
                         activeRemotePageBeforeStepIndex = null,
                     )
                 }

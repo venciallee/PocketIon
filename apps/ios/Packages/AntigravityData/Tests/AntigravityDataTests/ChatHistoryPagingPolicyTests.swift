@@ -749,9 +749,67 @@ struct ChatHistoryPagingPolicyTests {
         #expect(filled.nextState.isSettled)
 
         #expect(ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(isConnecting: true, canFetchFromServer: false)).action == .wait)
-        #expect(ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(isConnecting: false, canFetchFromServer: false)).action == .settle)
+
+        // Offline waits (never settles), even when dragging or not pinned to bottom.
+        let offline = ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(isConnecting: false, canFetchFromServer: false))
+        #expect(offline.action == .wait)
+        #expect(!offline.nextState.isSettled)
+        #expect(offline.nextState.remotePagesFetched == 0)
+
+        let offlineDragging = ChatOpenScreenFillPolicy.step(state: offline.nextState, input: makeInput(isUserDragging: true, canFetchFromServer: false))
+        #expect(offlineDragging.action == .wait)
+        #expect(!offlineDragging.nextState.isSettled)
+
+        let offlineUnpinned = ChatOpenScreenFillPolicy.step(state: offlineDragging.nextState, input: makeInput(isPinnedToBottom: false, canFetchFromServer: false))
+        #expect(offlineUnpinned.action == .wait)
+        #expect(!offlineUnpinned.nextState.isSettled)
+
+        // Local and cached reveals still happen immediately while offline.
+        let offlineLocal = ChatOpenScreenFillPolicy.step(state: offlineUnpinned.nextState, input: makeInput(hiddenLocalPrefixCount: 3, canFetchFromServer: false))
+        #expect(offlineLocal.action == .revealLocal)
+        #expect(!offlineLocal.nextState.isSettled)
+
+        let offlineCached = ChatOpenScreenFillPolicy.step(state: offlineLocal.nextState, input: makeInput(bufferedCachedSteps: 20, canFetchFromServer: false))
+        #expect(offlineCached.action == .revealCached)
+        #expect(!offlineCached.nextState.isSettled)
+
+        // When the computer comes back, filling resumes and fetches remote pages.
+        let resumed1 = ChatOpenScreenFillPolicy.step(state: offlineCached.nextState, input: makeInput(oldestLoadedStepIndex: 300, canFetchFromServer: true))
+        #expect(resumed1.action == .fetchRemotePage)
+        #expect(resumed1.nextState.remotePagesFetched == 1)
+
+        // A page asked for before the computer went away doesn't count as failed or as one of the three.
+        let droppedOffline = ChatOpenScreenFillPolicy.step(
+            state: resumed1.nextState,
+            input: makeInput(oldestLoadedStepIndex: 300, hasFailedBoundary: true, canFetchFromServer: false)
+        )
+        #expect(droppedOffline.action == .wait)
+        #expect(!droppedOffline.nextState.isSettled)
+        #expect(droppedOffline.nextState.remotePagesFetched == 0)
+        #expect(droppedOffline.nextState.activeRemotePageBeforeStepIndex == nil)
+
+        // Back online again: all 3 answered pages are still available.
+        var recoveredState = droppedOffline.nextState
+        for (expectedCount, oldest) in [(1, 300), (2, 220), (3, 140)] {
+            let step = ChatOpenScreenFillPolicy.step(state: recoveredState, input: makeInput(oldestLoadedStepIndex: oldest, canFetchFromServer: true))
+            #expect(step.action == .fetchRemotePage)
+            #expect(step.nextState.remotePagesFetched == expectedCount)
+            recoveredState = step.nextState
+        }
+        let cappedAfterRecovery = ChatOpenScreenFillPolicy.step(state: recoveredState, input: makeInput(oldestLoadedStepIndex: 60, canFetchFromServer: true))
+        #expect(cappedAfterRecovery.action == .settle)
+        #expect(cappedAfterRecovery.nextState.isSettled)
+
+        // Online failure and zero progress online still settle.
+        let failedOnline = ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(hasFailedBoundary: true, canFetchFromServer: true))
+        #expect(failedOnline.action == .settle)
+        #expect(failedOnline.nextState.isSettled)
+
         let stalled = ChatOpenScreenFillPolicy.step(state: started, input: makeInput(oldestLoadedStepIndex: 200))
         #expect(stalled.action == .settle)
         #expect(stalled.nextState.isSettled)
+
+        let draggingOnline = ChatOpenScreenFillPolicy.step(state: ChatOpenScreenFillState(), input: makeInput(isUserDragging: true, canFetchFromServer: true))
+        #expect(draggingOnline.action == .settle)
     }
 }

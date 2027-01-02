@@ -24,7 +24,24 @@ struct EarlierMessagesShowcase: View {
         Sample(id: "beginning", phase: .exhaustedEarliest),
     ]
 
+    private struct EndSample: Identifiable {
+        let id: String
+        let status: HostStatusShown
+        var syncedAgoSeconds: TimeInterval? = 3_600
+    }
+
+    private let endSamples: [EndSample] = [
+        EndSample(id: "online", status: HostStatusShown(.online)),
+        EndSample(id: "trying", status: HostStatusShown(.trying, .reconnecting)),
+        EndSample(id: "offline", status: HostStatusShown(.offline)),
+        EndSample(id: "syncing", status: HostStatusShown(.syncing), syncedAgoSeconds: nil),
+        EndSample(id: "slow", status: HostStatusShown(.delayed), syncedAgoSeconds: nil),
+        EndSample(id: "no-internet", status: HostStatusShown(.offline, .noNetwork)),
+        EndSample(id: "sign-in", status: HostStatusShown(.offline, .signIn), syncedAgoSeconds: nil),
+    ]
+
     var body: some View {
+        let now = Date()
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(samples) { sample in
@@ -36,10 +53,29 @@ struct EarlierMessagesShowcase: View {
                         .frame(height: 28)
                         .accessibilityIdentifier("showcase-message-\(sample.id)")
                 }
+                ForEach(endSamples) { sample in
+                    Text(verbatim: "All 214 tests pass.")
+                        .pocketIonFont(.subhead, maxPointSize: PocketIonTypography.Style.subhead.basePointSize)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 28)
+                        .accessibilityIdentifier("showcase-end-message-\(sample.id)")
+                    ChatOfflineReconnectingLiveLine(
+                        hostStatus: sample.status,
+                        hostDisplayName: "MacBook Pro",
+                        lastUpdatedAt: sample.syncedAgoSeconds.map { now.addingTimeInterval(-$0) },
+                        isSyncingLatest: false,
+                        isDelayedRead: false,
+                        shouldAnimateLive: false,
+                        lang: language
+                    )
+                    .accessibilityIdentifier("showcase-end-\(sample.id)")
+                }
             }
             .padding(.horizontal, PocketIonSpacing.s16)
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .pageNow()
     }
 
     private struct SampleRow: View {

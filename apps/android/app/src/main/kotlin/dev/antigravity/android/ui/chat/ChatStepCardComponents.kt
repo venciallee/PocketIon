@@ -2287,6 +2287,7 @@ internal fun EvidenceGroupHeaderRow(
     isOpen: Boolean = expanded,
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
+    isTurnUnfinished: Boolean = false,
     isVerificationMode: Boolean = false,
     resolvedOutcome: CascadeDisplayItem.EvidenceGroupOutcome = item.outcome,
     workspacePath: String? = null,
@@ -2398,10 +2399,11 @@ internal fun EvidenceGroupHeaderRow(
                     )
                 }
             } else {
-                val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isChinese) {
+                val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isTrailingItem, isTurnUnfinished, isChinese) {
                     item.formatFoldTitle(
                         resolvedOutcome = resolvedOutcome,
                         overrideSeconds = baseDurationSeconds,
+                        isUnfinished = isTrailingItem && (isTurnUnfinished || item.isRunningWork),
                         isChinese = isChinese,
                     )
                 }

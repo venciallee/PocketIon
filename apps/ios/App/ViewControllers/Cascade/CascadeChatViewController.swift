@@ -130,6 +130,7 @@ public struct CascadeChatViewController: View {
     @State private var isTurnStopped: Bool = false
     @State private var earlierMessagesTimer = EarlierMessagesTimer()
     @State private var delayedReadSince: Date?
+    @State private var isShowingEndLineSignIn: Bool = false
 
     private var activeReadTimeout: Date? {
         store.stepReadTimeoutCascadeId == store.activeCascadeId ? store.stepReadTimeoutSince : nil
@@ -304,12 +305,9 @@ public struct CascadeChatViewController: View {
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
-    /// What VoiceOver says after the project and the branch, the only place that says where the conversation runs.
+    /// What VoiceOver says after the project and the branch: where the conversation runs (the end says its state).
     private var activeHostAccessibilityName: String {
-        let name = PocketIonComputerWords.label(activeHostDisplayName, lang)
-        let presentation = chatOfflinePresentation
-        guard presentation.isOfflineShown || presentation.isConnecting else { return name }
-        return "\(presentation.isConnecting ? PocketIonWords.connecting(lang) : PocketIonWords.offline(lang)) · \(name)"
+        PocketIonComputerWords.label(activeHostDisplayName, lang)
     }
 
     /// The computer as it was stored, or Cloud. Said through `PocketIonComputerWords`: it may be no name.
@@ -444,43 +442,51 @@ public struct CascadeChatViewController: View {
         return store.isLoadingInitialChat && (!store.isCascadeStreaming || isAwaitingHistoricalPrefix)
     }
 
-    private var floatingHistoryLoadingPillState: CascadeFloatingSyncPillModel? {
-        if isPullRefreshing {
-            return nil
+    private var activeHostStatusScope: AgentsHostFilterScope {
+        if isActiveSessionCloud { return .antigravityCloud }
+        let host = resolvedActiveRemoteHost()
+        let id = host?.instanceId ?? activeOriginInstanceId ?? ""
+        return .localHost(id: id, name: activeHostDisplayName)
+    }
+
+    private var activeHostShownStatus: HostStatusShown {
+        guard (store.hasPairedBackend || store.isLiveBackendConnected),
+              !store.isVerificationMode,
+              !isStaticESDDFixtureView,
+              activePendingDraft == nil else {
+            return HostStatusShown(.online)
         }
-        // Strictly separate initial load, latest sync, and earlier history pagination:
-        // earlier-history pagination renders exclusively in the constant-height top slot
-        // (`historyTopStatusSlot`) — never in the floating pill, and never clobbering latest sync.
-        if !store.displayItems.isEmpty
-            && !store.isSyncingLatestSteps
-            && !isActivelyConnectingForChat
-            && (isLoadingEarlierServerHistoryForActiveCascade
-                || store.activeHistoryPaginationTopState.shouldShowTopLoading) {
-            return nil
+        return store.shownHostStatus(for: activeHostStatusScope)
+    }
+
+    private var isTurnOpenOnHost: Bool {
+        guard !isTurnStopped, store.activeTurnTerminalOutcome == .completed else { return false }
+        switch store.activeSummary?.status {
+        case .inProgress, .pending, .waiting, .blocked:
+            return !store.activeSteps.isEmpty
+        default:
+            return false
         }
-        if let since = delayedReadSince, since == activeReadTimeout, !store.displayItems.isEmpty,
-           !isActivelyConnectingForChat, !store.isSendingActiveMessage, store.activeFailedSend == nil {
-            return .init(title: PocketIonWords.slowConnection(lang), accessibilityId: "chat-sync-delayed", canRetryNow: true)
+    }
+
+    private var isEndLineSyncingLatest: Bool {
+        guard !isPullRefreshing, !isRetryingLoad, activePendingDraft == nil, !isStaticESDDFixtureView else { return false }
+        guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
+        guard !store.isUnsentLocalNewConversation(store.activeCascadeId) else { return false }
+        guard !store.isSendingActiveMessage, store.activeFailedSend == nil else { return false }
+        return store.isSyncingLatestSteps
+    }
+
+    private var isEndLineDelayedRead: Bool {
+        guard !isPullRefreshing, !isRetryingLoad, activePendingDraft == nil, !isStaticESDDFixtureView else { return false }
+        guard !store.isSendingActiveMessage, store.activeFailedSend == nil else { return false }
+        if let since = delayedReadSince, since == activeReadTimeout {
+            return true
         }
-        // Without a message the page itself waits, with grey bars.
-        guard isShowingHistoryLoadPill, !store.displayItems.isEmpty else { return nil }
-        if isActivelyConnectingForChat {
-            return .init(title: PocketIonComputerWords.connectingTo(activeHostDisplayName, lang), accessibilityId: "chat-loading-steps")
-        }
-        if store.isSyncingLatestSteps {
-            return .init(title: PocketIonWords.syncing(lang), accessibilityId: "chat-syncing-latest-pill")
-        }
-        if isAwaitingHistoricalPrefix {
-            return .init(title: PocketIonWords.gettingEarlier(lang), accessibilityId: "chat-loading-steps")
-        }
-        if CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps)
+        return CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps)
             && store.activeSummary?.status != .cancelled
             && !store.isCascadeStreaming
-            && !store.isSendingActiveMessage
-            && store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
-            return .init(title: PocketIonWords.slowConnection(lang), accessibilityId: "chat-loading-steps")
-        }
-        return .init(title: PocketIonWords.syncing(lang), accessibilityId: "chat-loading-steps")
+            && store.isFirstOpenSlowHintVisible(for: store.activeCascadeId)
     }
 
     /// Resolves the unified `HistoryPaginationTopState` for the constant-height top status slot.
@@ -1413,12 +1419,9 @@ public struct CascadeChatViewController: View {
             hasBackgroundTasksLine: effectiveBackgroundCount > 0
         )
         let queuedInlineSlots = isStaticESDDFixtureView ? [] : mappedQueuedInlineSlots()
-        let showsOfflineLine = isHeaderOffline
-            && unsentPage == nil && !isStaticESDDFixtureView
         let endsWithMessages = subagentWaitings.isEmpty
             && trailingLiveEntry == nil
             && queuedInlineSlots.isEmpty
-            && !showsOfflineLine
             && effectiveBackgroundCount == 0
         var spacing = ChatRowSpacingPolicy()
         let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
@@ -1596,6 +1599,9 @@ public struct CascadeChatViewController: View {
                 // "Worked for" header directly above the amber "Waiting for you" row (Android parity).
                 let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreamingForDisplay && !isTurnWaitingForApproval
                 var headerMetadata = metadata
+                if isTrailingItem && isTurnOpenOnHost {
+                    headerMetadata.hasActiveWork = true
+                }
                 if isActivelyStreamingTrailing, currentStep == nil, headerMetadata.latestFocus == nil {
                     // A plan and no step yet: the turn's focus came with an earlier group.
                     headerMetadata.latestFocus = store.activeTurnLatestFocus
@@ -1705,21 +1711,20 @@ public struct CascadeChatViewController: View {
                 )
             )
         }
-        if showsOfflineLine {
-            entries.append(
-                .offlineReconnecting(
-                    isNoInternet: store.hasPairedBackend && !store.isDeviceNetworkReachable,
-                    hostName: activeHostDisplayName,
-                    lastUpdatedAt: resolvedOfflineLastUpdatedAt,
-                    pendingOutboxCount: store.pendingOutboxCount,
-                    isUncachedEmpty: !store.isBrandNewEmptyCascade(store.activeCascadeId) && store.activeSteps.isEmpty
-                )
-            )
-            spacing.passBlock()
-        }
-        // Tasks that go on after the turn always sit last.
+        // Tasks that go on after the turn sit above the computer's end slot.
         if effectiveBackgroundCount > 0 {
             entries.append(.backgroundSummary(effectiveBackgroundCount, topSpacing: spacing.gapAboveTaskLine()))
+        }
+        if !renderedRows.isEmpty && unsentPage == nil && !isStaticESDDFixtureView {
+            entries.append(
+                .offlineReconnecting(
+                    hostStatus: activeHostShownStatus,
+                    hostName: activeHostDisplayName,
+                    lastUpdatedAt: resolvedOfflineLastUpdatedAt,
+                    isSyncingLatest: isEndLineSyncingLatest,
+                    isDelayedRead: isEndLineDelayedRead
+                )
+            )
         }
         return (entries, inlineSubagentWaitings.count, assistantReplyContextsByStepId)
     }
@@ -2379,6 +2384,7 @@ public struct CascadeChatViewController: View {
         let oldestLoadedStepIndex: Int
         let timelineEntryCount: Int
         let isInitialStepsLoading: Bool
+        let isSyncingLatestSteps: Bool
         let isAwaitingHistoricalPrefix: Bool
         let isConnecting: Bool
         let isRemoteLoadInFlight: Bool
@@ -2407,6 +2413,7 @@ public struct CascadeChatViewController: View {
             oldestLoadedStepIndex: store.activeSteps.first?.stepIndex ?? 0,
             timelineEntryCount: timelineEntryCount,
             isInitialStepsLoading: store.isLoadingSteps,
+            isSyncingLatestSteps: store.isSyncingLatestSteps,
             isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
             isConnecting: isActivelyConnectingForChat,
             isRemoteLoadInFlight: isLoadingEarlierServerHistoryForActiveCascade,
@@ -2450,7 +2457,8 @@ public struct CascadeChatViewController: View {
             bufferedCachedSteps: bufferedCachedSteps,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             oldestLoadedStepIndex: oldestStep,
-            isInitialStepsLoading: store.isLoadingSteps,
+            // Wait for newest messages before fetching earlier pages so two rings never turn at once.
+            isInitialStepsLoading: store.isLoadingSteps || store.isSyncingLatestSteps,
             isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
             isConnecting: isActivelyConnectingForChat,
             isRemoteLoadInFlight: isLoadingEarlierServerHistoryForActiveCascade,
@@ -2529,10 +2537,14 @@ public struct CascadeChatViewController: View {
         guard let loadTask else {
             scrollBookkeeping.endTopRevealWindow(token: revealToken)
             if openScreenFillCascadeId == cascadeId {
+                let canFetchNow = store.isAppInForegroundForPaging
+                    && store.canAskForEarlierMessages(of: cascadeId)
                 openScreenFillState = ChatOpenScreenFillState(
-                    remotePagesFetched: openScreenFillState.remotePagesFetched,
+                    remotePagesFetched: canFetchNow
+                        ? openScreenFillState.remotePagesFetched
+                        : max(0, openScreenFillState.remotePagesFetched - 1),
                     localRevealsUsed: openScreenFillState.localRevealsUsed,
-                    isSettled: true,
+                    isSettled: canFetchNow,
                     activeRemotePageBeforeStepIndex: nil
                 )
             }
@@ -2956,22 +2968,23 @@ public struct CascadeChatViewController: View {
                 .equatable()
                 .accessibilityIdentifier("chat-trailing-stopped-line")
         case .offlineReconnecting(
-            let isNoInternet,
+            let hostStatus,
             let hostName,
             let lastUpdatedAt,
-            let pendingOutboxCount,
-            let isUncachedEmpty
+            let isSyncingLatest,
+            let isDelayedRead
         ):
             ChatOfflineReconnectingLiveLine(
-                isNoInternet: isNoInternet,
+                hostStatus: hostStatus,
                 hostDisplayName: hostName,
                 lastUpdatedAt: lastUpdatedAt,
-                pendingOutboxCount: pendingOutboxCount,
-                isUncachedEmpty: isUncachedEmpty,
+                isSyncingLatest: isSyncingLatest,
+                isDelayedRead: isDelayedRead,
                 shouldAnimateLive: shouldAnimateLive,
-                lang: lang
+                lang: lang,
+                onRetry: retryWaitInPill,
+                onSignIn: { isShowingEndLineSignIn = true }
             )
-            .padding(.top, PocketIonSpacing.s12)
         case .queuedInlineSection(let slots, let editingItemId, let captionState, let topSpacing):
             QueuedInlineBubblesView(
                 slots: slots,
@@ -3302,10 +3315,6 @@ public struct CascadeChatViewController: View {
             hasUnloadedPrefixOnShortList: hasUnloadedServerHistoryPrefix
                 && (!hasReadableBodyInDisplayItems || !isTimelineContentScrollable)
         )
-        let activeFloatingPillModel: CascadeFloatingSyncPillModel? =
-            (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil && !isRetryingLoad)
-                ? floatingHistoryLoadingPillState
-                : nil
         let effectiveTopInset = max(PocketIonSpec.Bar.height, topFloatingChromeHeight)
         let isAskDocked = !isStaticESDDFixtureView && activePendingDraft == nil && isTurnWaitingForApproval
         let isMiddleInFront = !isStaticESDDFixtureView && (allDisplayItems.isEmpty || areMessageBarsShowing)
@@ -4026,24 +4035,14 @@ public struct CascadeChatViewController: View {
                 }
             }
 
-            // The page's bar lies over the timeline (v3 Simple: no top status strip in any state).
-            VStack(spacing: PocketIonSpacing.s8) {
-                conversationBar
-                    .antigravityDismissKeyboardOnTap()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                        if newHeight > 1, abs(topFloatingChromeHeight - newHeight) > 1 {
-                            topFloatingChromeHeight = newHeight
-                        }
+            // The page's bar lies over the timeline (no floating status strip or pill over messages).
+            conversationBar
+                .antigravityDismissKeyboardOnTap()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                    if newHeight > 1, abs(topFloatingChromeHeight - newHeight) > 1 {
+                        topFloatingChromeHeight = newHeight
                     }
-
-                CascadeFloatingSyncPillHost(
-                    pill: activeFloatingPillModel,
-                    isAnimated: shouldAnimateLive,
-                    retryTitle: PocketIonWords.retry(lang),
-                    onRetry: retryWaitInPill
-                )
-                .id(store.activeCascadeId)
-            }
+                }
         }
         // Also behind the keyboard: its top corners are round and show what is under them.
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
@@ -4144,10 +4143,16 @@ public struct CascadeChatViewController: View {
             }
     }
 
-    /// The network or the computer is back, and the reader is still at the top: what didn't come then comes now.
+    /// The network or the computer is back: clear any offline failure so waiting open-fill resumes after latest sync,
+    /// and if the reader is already scrolled to the top, ask again for earlier messages.
     private func askAgainForEarlierMessages() {
-        guard !store.activeCascadeId.isEmpty, !store.isAutoScrollPinnedToBottom, hasUnloadedServerHistoryPrefix,
+        guard !store.activeCascadeId.isEmpty, hasUnloadedServerHistoryPrefix,
               store.canAskForEarlierMessages(of: store.activeCascadeId) else { return }
+        if !openScreenFillState.isSettled {
+            store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+            return
+        }
+        guard !store.isAutoScrollPinnedToBottom else { return }
         let phase = store.activeHistoryPaginationTopState.phase
         guard phase == .retryableError || phase == .offlineCachedOnly else { return }
         store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
@@ -4343,6 +4348,9 @@ public struct CascadeChatViewController: View {
                 Color.clear
                     .frame(width: 0, height: 0)
                     .remoteArtifactCover(uri: $inspectedArtifactURI, store: store)
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .googleSignInSheet(isPresented: $isShowingEndLineSignIn, store: store, onSignedIn: triggerRetryOrReconnect)
             }
             .background {
                 #if os(iOS)
@@ -4805,15 +4813,16 @@ public struct CascadeChatViewController: View {
                 offlineCard(isNoInternet: isNoInternet)
             } else if isOfflineShown {
                 ChatOfflineReconnectingLiveLine(
-                    isNoInternet: isNoInternet,
+                    hostStatus: activeHostShownStatus,
                     hostDisplayName: activeHostDisplayName,
                     lastUpdatedAt: resolvedOfflineLastUpdatedAt,
-                    pendingOutboxCount: store.pendingOutboxCount,
-                    isUncachedEmpty: false,
+                    isSyncingLatest: false,
+                    isDelayedRead: false,
                     shouldAnimateLive: shouldAnimateLive,
-                    lang: lang
+                    lang: lang,
+                    onRetry: retryWaitInPill,
+                    onSignIn: { isShowingEndLineSignIn = true }
                 )
-                .padding(.top, PocketIonSpacing.s12)
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && (store.stepLoadErrorText != nil || isRetryingLoad) {
                 loadFailedCard
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && !isBrandNewEmpty {
@@ -5072,7 +5081,6 @@ public struct CascadeChatViewController: View {
         }()
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
         let hasPersistedConversation = !targetCascadeId.isEmpty
-        let isHeaderOffline = chatOfflinePresentation.isOfflineShown
 
         return PocketIonPageBar(backdropFadeHeight: CascadeChatBar.fade) {
             VStack(alignment: .leading, spacing: PocketIonSpec.Distance.lines) {
@@ -5080,17 +5088,14 @@ public struct CascadeChatViewController: View {
 
                 // Nothing under the name until it was sent: the pills above the composer say where it goes.
                 if unsentPage == nil {
-                    // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`), opens Where it runs
+                    // Clean tappable subtitle (`repo · ⎇ branch ⌄`), opens Where it runs. The end says the computer's state.
                     Button {
                         isHostInfoPopoverPresented = true
                     } label: {
                         HStack(spacing: PocketIonSpacing.s4) {
-                            if isHeaderOffline {
-                                PocketIonStatusDot(slot: .coral, diameter: 7)
-                            }
                             Text(projectLabel)
                                 .pocketIonPageBarDetailFont()
-                                .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
 
@@ -5448,72 +5453,6 @@ private struct CascadeScrollToBottomOverlayHost: ViewModifier {
             isAnimated: isAnimated,
             onScrollToBottom: action
         )
-    }
-}
-
-struct CascadeFloatingSyncPillModel: Equatable, Sendable {
-    let title: String
-    let accessibilityId: String
-    var canRetryNow = false
-}
-
-/// What the pill over the chat shows of a wait (`LoadingWait`): nothing, a ring, words, Retry. Its own view, so that a new
-/// phase doesn't draw the chat again.
-struct CascadeFloatingSyncPillHost: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// `nil`: nothing is waited for.
-    let pill: CascadeFloatingSyncPillModel?
-    let isAnimated: Bool
-    let retryTitle: String
-    let onRetry: () -> Void
-
-    @State private var wait = LoadingWait()
-    /// It stays a moment after the wait, and goes with what it said.
-    @State private var lastPill: CascadeFloatingSyncPillModel?
-
-    private struct TaskKey: Hashable {
-        let isWaiting: Bool
-        let attempt: Int
-    }
-
-    /// A picture has no time to wait: it shows the words.
-    private var phase: LoadingPhase {
-        if pill?.canRetryNow == true { return .wayOut }
-        return isAnimated ? wait.phase : (pill == nil ? .nothing : .says)
-    }
-
-    var body: some View {
-        let shown = phase == .nothing ? nil : (pill ?? lastPill)
-        // `.task` needs a view that is always there, also while nothing shows.
-        ZStack {
-            Color.clear
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-
-            if let shown {
-                AntigravityFloatingLoadingPill(
-                    title: phase >= .says ? shown.title : nil,
-                    isAnimated: isAnimated,
-                    retryTitle: retryTitle,
-                    onRetry: phase == .wayOut ? {
-                        wait.startAgain()
-                        onRetry()
-                    } : nil
-                )
-                .accessibilityLabel(shown.title)
-                .padding(.horizontal, PocketIonSpec.Distance.edge)
-                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                .accessibilityIdentifier(shown.accessibilityId)
-            }
-        }
-        .allowsHitTesting(phase == .wayOut)
-        .animation(isAnimated ? AntigravityMotion.disclosure(reduceMotion: reduceMotion) : nil, value: phase)
-        .onChange(of: pill, initial: true) { _, new in
-            if let new { lastPill = new }
-        }
-        .task(id: TaskKey(isWaiting: pill != nil, attempt: wait.attempt)) {
-            if pill != nil { await wait.run() } else { await wait.finish() }
-        }
     }
 }
 
@@ -6358,11 +6297,11 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
     case trailingStoppedLine
     case offlineReconnecting(
-        isNoInternet: Bool,
+        hostStatus: HostStatusShown,
         hostName: String,
         lastUpdatedAt: Date?,
-        pendingOutboxCount: Int,
-        isUncachedEmpty: Bool
+        isSyncingLatest: Bool,
+        isDelayedRead: Bool
     )
     case queuedInlineSection(
         slots: [QueuedInlineSlot],
@@ -6809,7 +6748,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: TopBarPolicy.contentTop(),
                 leading: PocketIonSpacing.pageMargin,
-                bottom: AntigravityScrollOcclusionMetrics.roomBelowContent,
+                bottom: PocketIonSpacing.s4,
                 trailing: PocketIonSpacing.pageMargin
             )
             return section
@@ -8596,103 +8535,234 @@ private struct ChatScrollViewPullToRefreshBridge: View {
 }
 #endif
 
-/// Calm in-stream live-line status row rendered at the end of the chat stream when the host
-/// or device network is offline (`v2-ios-chat-offline`): spinner + `"Reconnecting to <Host>…"`
-/// + subtle last-update subtitle, with zero banner card and zero Retry button.
-private struct ChatOfflineReconnectingLiveLine: View {
-    let isNoInternet: Bool
+/// Fixed-height end-of-conversation computer state line (`v2-ds-top-of-list`, `v2-ios-chat-offline`).
+/// Always `PocketIonSpec.Top.end` (44pt) high at 100% text whether online (empty) or showing a state,
+/// so no computer-state transition moves the messages above.
+internal struct ChatOfflineReconnectingLiveLine: View {
+    let hostStatus: HostStatusShown
     let hostDisplayName: String
     let lastUpdatedAt: Date?
-    let pendingOutboxCount: Int
-    let isUncachedEmpty: Bool
+    let isSyncingLatest: Bool
+    let isDelayedRead: Bool
     let shouldAnimateLive: Bool
     let lang: AppLanguage
+    var onRetry: (() -> Void)? = nil
+    var onSignIn: (() -> Void)? = nil
 
-    private var titleText: String {
-        if isNoInternet { return PocketIonWords.noInternet(lang) }
-        let sentence = PocketIonWords.reconnectingTo(PocketIonComputerWords.place, lang)
-        return PocketIonComputerWords.fill(sentence, hostDisplayName, lang)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PageNow.self) private var pageNow: PageNow?
+    @State private var syncWait = LoadingWait()
+
+    private enum DisplayKind: Equatable {
+        case online
+        case trying
+        case offline
+        case syncingRingOnly
+        case syncing
+        case slow
+        case noInternet
+        case signInNeeded
     }
 
-    private var subtitle: TimedText {
-        TimedText(lastUpdatedAt, lang) { subtitleText(lastSynced: $0) }
+    private struct SyncTaskKey: Hashable {
+        let isWaiting: Bool
+        let attempt: Int
     }
 
-    private func subtitleText(lastSynced: String?) -> String {
-        if isUncachedEmpty {
-            return isNoInternet
-                ? lang.t("Messages come when back online", "恢复联网后自动加载消息")
-                : lang.t("Messages come after reconnecting", "重连后自动加载消息")
-        }
-        if isNoInternet {
-            if pendingOutboxCount > 0 {
-                return lang.t(
-                    "\(pendingOutboxCount) queued until back online",
-                    "\(pendingOutboxCount) 条消息将在恢复联网后发送"
-                )
+    private var needsLocalSyncWait: Bool {
+        (hostStatus.state == .online || hostStatus.state == .catchingUp) && isSyncingLatest && !isDelayedRead
+    }
+
+    private var effectiveSyncPhase: LoadingPhase {
+        guard needsLocalSyncWait else { return .nothing }
+        return shouldAnimateLive ? syncWait.phase : .says
+    }
+
+    private var kind: DisplayKind {
+        switch hostStatus.state {
+        case .offline:
+            switch hostStatus.reason {
+            case .noNetwork: return .noInternet
+            case .signIn: return .signInNeeded
+            case .none, .reconnecting: return .offline
             }
-            return lang.t(
-                "Messages queue until back online",
-                "消息将在恢复联网后自动发送"
-            )
-        }
-        if pendingOutboxCount > 0 {
-            if let relative = lastSynced {
-                return lang.t(
-                    "\(pendingOutboxCount) queued for reconnect · last synced \(relative)",
-                    "\(pendingOutboxCount) 条消息将在重连后发送 · 上次同步 \(relative)"
-                )
+        case .trying:
+            return .trying
+        case .delayed:
+            return .slow
+        case .syncing:
+            return isDelayedRead ? .slow : .syncing
+        case .online, .catchingUp:
+            if isDelayedRead { return .slow }
+            switch effectiveSyncPhase {
+            case .nothing: return .online
+            case .shows: return .syncingRingOnly
+            case .says: return .syncing
+            case .wayOut: return .slow
             }
-            return lang.t(
-                "\(pendingOutboxCount) queued for reconnect · showing state as of last sync",
-                "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示为上次同步时的状态"
-            )
         }
-        if let relative = lastSynced {
-            return lang.t(
-                "Last synced \(relative) · showing state as of last sync",
-                "上次同步 \(relative) · 当前展示为上次同步时的状态"
-            )
+    }
+
+    private func primaryText(ago: String?) -> String {
+        func withLastSynced(_ base: String) -> String {
+            guard let ago else { return base }
+            return "\(base) · \(PocketIonWords.lastSyncedPart(ago, lang))"
         }
-        return lang.t("Offline · showing state as of last sync", "离线 · 当前展示为上次同步时的状态")
+        switch kind {
+        case .online, .syncingRingOnly:
+            return ""
+        case .trying:
+            let sentence = PocketIonWords.reconnectingTo(PocketIonComputerWords.place, lang)
+            return withLastSynced(PocketIonComputerWords.fill(sentence, hostDisplayName, lang))
+        case .offline:
+            return withLastSynced(PocketIonComputerWords.isOffline(hostDisplayName, lang))
+        case .syncing:
+            return PocketIonWords.syncing(lang)
+        case .slow:
+            return PocketIonWords.slowConnection(lang)
+        case .noInternet:
+            return withLastSynced(PocketIonWords.noInternet(lang))
+        case .signInNeeded:
+            return PocketIonWords.signInNeeded(lang)
+        }
+    }
+
+    private var actionTitle: String? {
+        switch kind {
+        case .slow: return PocketIonWords.retry(lang)
+        case .signInNeeded: return PocketIonWords.signInToGoogle(lang)
+        default: return nil
+        }
+    }
+
+    private func voiceText() -> String {
+        let ago = lastUpdatedAt.flatMap { pageNow?.ago($0, .voice, lang) }
+        switch kind {
+        case .online:
+            return ""
+        case .syncingRingOnly:
+            return PocketIonWords.syncing(lang)
+        case .slow, .signInNeeded:
+            let base = primaryText(ago: ago)
+            if let actionTitle {
+                return "\(base)\(lang.t(", ", "，"))\(actionTitle)"
+            }
+            return base
+        case .trying, .offline, .syncing, .noInternet:
+            return primaryText(ago: ago)
+        }
+    }
+
+    private var usesRing: Bool {
+        switch kind {
+        case .trying, .syncingRingOnly, .syncing, .slow: return true
+        default: return false
+        }
+    }
+
+    private var usesCoralDot: Bool {
+        switch kind {
+        case .offline, .noInternet, .signInNeeded: return true
+        default: return false
+        }
+    }
+
+    private var actionHandler: (() -> Void)? {
+        switch kind {
+        case .slow:
+            return {
+                syncWait.startAgain()
+                onRetry?()
+            }
+        case .signInNeeded:
+            return onSignIn
+        default:
+            return nil
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                if isNoInternet {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: 16, height: 16)
-                        .accessibilityHidden(true)
-                } else {
-                    PocketIonRingSpinner(
-                        isAnimated: shouldAnimateLive,
-                        size: PocketIonSpec.Ring.inline,
-                        tint: AntigravityTheme.inkSecondary
-                    )
-                    .frame(width: 16, height: 16)
-                }
+        ZStack(alignment: .leading) {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
 
-                Text(titleText)
-                    .pocketIonFont(.footnoteSemibold)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            if kind != .online {
+                rowContent
+                    .transition(.opacity)
             }
-            .frame(minHeight: 24, alignment: .leading)
-
-            subtitle
-                .pocketIonFont(.caption1)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, PocketIonSpacing.s24)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, PocketIonSpacing.s4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("chat-offline-reconnecting-line")
+        .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Top.end, alignment: .leading)
+        .animation(
+            shouldAnimateLive ? AntigravityMotion.fade(PocketIonSpec.Motion.Base.fade, reduceMotion: reduceMotion) : nil,
+            value: kind
+        )
+        .task(id: SyncTaskKey(isWaiting: needsLocalSyncWait, attempt: syncWait.attempt)) {
+            if needsLocalSyncWait {
+                await syncWait.run()
+            } else {
+                await syncWait.finish()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var rowContent: some View {
+        let content = HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
+            if usesRing {
+                PocketIonRingSpinner(
+                    isAnimated: shouldAnimateLive,
+                    size: PocketIonSpec.Top.ring,
+                    tint: AntigravityTheme.inkMuted
+                )
+                .frame(width: PocketIonSpec.Top.ring, height: PocketIonSpec.Top.ring)
+                .accessibilityHidden(true)
+            } else if usesCoralDot {
+                PocketIonStatusDot(slot: .coral, diameter: PocketIonSpec.Row.dot)
+                    .accessibilityHidden(true)
+            }
+
+            if kind != .syncingRingOnly {
+                lineText
+                    .pocketIonFont(.footnote)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: PocketIonSpec.Top.end, alignment: .leading)
+        .contentShape(Rectangle())
+
+        if let actionHandler {
+            Button(action: actionHandler) {
+                content
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(voiceText())
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("chat-offline-reconnecting-line")
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(voiceText())
+                .accessibilityIdentifier("chat-offline-reconnecting-line")
+        }
+    }
+
+    @ViewBuilder
+    private var lineText: some View {
+        if let actionTitle {
+            let statusPart = Text(primaryText(ago: lastUpdatedAt.flatMap { pageNow?.ago($0, .line, lang) }))
+                .foregroundStyle(AntigravityTheme.inkMuted)
+            let actionPart = Text(actionTitle)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .fontWeight(.medium)
+            Text("\(statusPart)  \(actionPart)")
+        } else {
+            TimedText(lastUpdatedAt, lang) { ago in
+                primaryText(ago: ago)
+            }
+            .foregroundStyle(AntigravityTheme.inkMuted)
+        }
     }
 }

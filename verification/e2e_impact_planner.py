@@ -179,6 +179,7 @@ ALL_XCUITESTS: list[str] = [
     # AntigravityTopOfListUITests.swift, an extension of the same class
     "testEarlierMessagesTakeTheSameRoomInEveryState",
     "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+    "testEndOfConversationStatesKeepTheSameHeight",
     "testPullOnHomeSaysOnlyThatItFailed",
     "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
     # PocketIonButtonUITests.swift, an extension of the same class
@@ -1011,6 +1012,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testAMessageWithASkillThatIsGoneCanBeEdited",
             "testEarlierMessagesTakeTheSameRoomInEveryState",
             "testEarlierMessagesSayWhatTheyDoAndWhatCanBeDoneIsAButton",
+            "testEndOfConversationStatesKeepTheSameHeight",
             "testArtifactsCanBePulledAndSayInTheLastRowThatItFailed",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]

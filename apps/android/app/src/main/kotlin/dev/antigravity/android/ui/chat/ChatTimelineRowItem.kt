@@ -180,12 +180,23 @@ internal fun ChatTimelineRowItem(
                 }
                 if (turnFocus == null) group else group.copy(latestFocus = turnFocus)
             }
+            val isTurnUnfinished = row.isTrailingItem &&
+                resolvedOutcome == CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED &&
+                when (activeSummary?.status) {
+                    CortexStepStatus.IN_PROGRESS,
+                    CortexStepStatus.PENDING,
+                    CortexStepStatus.WAITING,
+                    CortexStepStatus.BLOCKED,
+                    -> true
+                    else -> false
+                }
             EvidenceGroupHeaderRow(
                 item = shownGroup,
                 expanded = row.isExpanded,
                 isOpen = isOpen || row.isExpanded,
                 isTrailingItem = row.isTrailingItem,
                 isSessionStreaming = isGroupStreaming,
+                isTurnUnfinished = isTurnUnfinished,
                 isVerificationMode = coordinator.isPictureMode,
                 resolvedOutcome = resolvedOutcome,
                 workspacePath = activeSummary?.workspaceUri,

@@ -193,38 +193,49 @@ class TimesInPlaceUiTest {
     fun aChatWhoseComputerIsAwaySaysWhenItWasLastInSync() {
         var language by mutableStateOf(AppLanguage.ENGLISH)
         var syncedAtMs by mutableStateOf<Long?>(now.nowMs - 300_000)
-        var queued by mutableStateOf(0)
-        var isNoInternet by mutableStateOf(false)
+        var hostStatus by mutableStateOf(
+            dev.antigravity.shared.domain.HostStatusShown(
+                dev.antigravity.shared.domain.HostShown.TRYING,
+                dev.antigravity.shared.domain.HostStatusReason.RECONNECTING,
+            ),
+        )
         composeRule.setContent {
             AntigravityTheme(darkTheme = true, language = language) {
                 CompositionLocalProvider(LocalPageNow provides now) {
                     OfflineReconnectingLiveLine(
-                        hostLabel = "MacBook Pro", isNoInternet = isNoInternet, pendingOutboxCount = queued,
-                        lastSyncedAtMs = syncedAtMs, animated = false,
+                        hostStatus = hostStatus,
+                        hostLabel = "MacBook Pro",
+                        lastSyncedAtMs = syncedAtMs,
+                        animated = false,
                     )
                 }
             }
         }
-        composeRule.onNodeWithText("Last synced 5m ago · showing state as of last sync")
-            .assertContentDescriptionEquals("Last synced 5 minutes ago · showing state as of last sync")
+        composeRule.onNodeWithText("Reconnecting to MacBook Pro · last synced 5m ago", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-offline-live-line")
+            .assertContentDescriptionEquals("Reconnecting to MacBook Pro · last synced 5 minutes ago")
 
-        queued = 2
+        hostStatus = dev.antigravity.shared.domain.HostStatusShown(dev.antigravity.shared.domain.HostShown.OFFLINE)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("2 queued for reconnect · last synced 5m ago").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro is offline · last synced 5m ago", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-offline-live-line")
+            .assertContentDescriptionEquals("MacBook Pro is offline · last synced 5 minutes ago")
 
         language = AppLanguage.ZH_HANS
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("2 条消息将在重连后发送 · 上次同步 5 分钟前").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro 已离线 · 上次同步 5 分钟前", useUnmergedTree = true).assertIsDisplayed()
 
-        queued = 0
         syncedAtMs = null
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("离线 · 当前展示为上次同步时的状态").assertIsDisplayed()
+        composeRule.onNodeWithText("MacBook Pro 已离线", useUnmergedTree = true).assertIsDisplayed()
 
         syncedAtMs = now.nowMs - 300_000
-        isNoInternet = true
+        hostStatus = dev.antigravity.shared.domain.HostStatusShown(
+            dev.antigravity.shared.domain.HostShown.OFFLINE,
+            dev.antigravity.shared.domain.HostStatusReason.NO_NETWORK,
+        )
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("消息将在恢复联网后自动发送").assertIsDisplayed()
+        composeRule.onNodeWithText("无网络连接 · 上次同步 5 分钟前", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

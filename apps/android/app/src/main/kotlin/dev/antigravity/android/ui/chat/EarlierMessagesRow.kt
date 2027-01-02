@@ -111,12 +111,25 @@ internal fun EarlierMessagesRow(
         contentAlignment = Alignment.Center,
     ) {
         EarlierMessagesCapsule(EarlierMessagesStatus.FAILED, computer, Modifier.onlyRoom())
-        EarlierMessagesCapsule(EarlierMessagesStatus.OFFLINE, computer, Modifier.onlyRoom())
+        OfflineNote(computer, Modifier.onlyRoom())
 
         val isLocal = phase == HistoryPaginationPhase.LOADING_LOCAL_DELAYED ||
             (status == EarlierMessagesStatus.MORE && hasHiddenMessages)
         when {
             status == EarlierMessagesStatus.BEGINNING -> Beginning(computer)
+            status == EarlierMessagesStatus.OFFLINE ->
+                Box(Modifier.testTag(CHAT_TOP_SERVER_HISTORY_KEY)) {
+                    val voice = status.voice(computer, LocalAppLanguage.current).orEmpty()
+                    OfflineNote(
+                        computer = computer,
+                        modifier = Modifier
+                            .testTag(SERVER_TAG)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = voice
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                    )
+                }
             status != EarlierMessagesStatus.NOTHING ->
                 Box(Modifier.testTag(if (isLocal) CHAT_TOP_SENTINEL_KEY else CHAT_TOP_SERVER_HISTORY_KEY)) {
                     Status(
@@ -135,6 +148,21 @@ internal fun EarlierMessagesRow(
             hasHiddenMessages && phase == HistoryPaginationPhase.IDLE -> TapForMore(computer, canTap, onLoad)
         }
     }
+}
+
+@Composable
+private fun OfflineNote(computer: String, modifier: Modifier = Modifier) {
+    val style = LocalPocketIonStyle.current
+    val words = EarlierMessagesStatus.OFFLINE.words(computer, LocalAppLanguage.current).orEmpty()
+    Text(
+        text = words,
+        modifier = modifier.padding(horizontal = style.spacing.s12, vertical = style.spacing.s6),
+        style = style.typography.bodyMedium,
+        color = style.colors.inkMuted,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

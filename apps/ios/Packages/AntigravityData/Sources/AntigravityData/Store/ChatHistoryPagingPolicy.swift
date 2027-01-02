@@ -178,8 +178,25 @@ public enum ChatOpenScreenFillPolicy {
         if input.isVerificationMode {
             return settle(state)
         }
+        // A page asked for before the computer went away didn't get an answer: refund it instead of counting or settling.
+        let baseState: ChatOpenScreenFillState
+        if let activeBefore = state.activeRemotePageBeforeStepIndex,
+           !input.isRemoteLoadInFlight,
+           !input.canFetchFromServer,
+           input.hasFailedBoundary || input.oldestLoadedStepIndex >= activeBefore {
+            baseState = ChatOpenScreenFillState(
+                remotePagesFetched: max(0, state.remotePagesFetched - 1),
+                localRevealsUsed: state.localRevealsUsed,
+                isSettled: false,
+                activeRemotePageBeforeStepIndex: nil
+            )
+        } else {
+            baseState = state
+        }
         if input.isUserDragging || !input.isPinnedToBottom {
-            return settle(state)
+            return input.canFetchFromServer
+                ? settle(baseState)
+                : ChatOpenScreenFillDecision(action: .wait, nextState: baseState)
         }
         if !input.hasRenderedItems
             || !input.hasSettledInitialScroll
@@ -187,28 +204,28 @@ public enum ChatOpenScreenFillPolicy {
             || input.isInitialStepsLoading
             || input.isAwaitingHistoricalPrefix
             || input.isPullRefreshing {
-            return ChatOpenScreenFillDecision(action: .wait, nextState: state)
+            return ChatOpenScreenFillDecision(action: .wait, nextState: baseState)
         }
         if input.isContentScrollable {
-            return settle(state)
+            return settle(baseState)
         }
         if input.isLocalExpandInFlight || input.isRemoteLoadInFlight {
-            return ChatOpenScreenFillDecision(action: .wait, nextState: state)
+            return ChatOpenScreenFillDecision(action: .wait, nextState: baseState)
         }
 
         let workingState: ChatOpenScreenFillState
-        if let activeBefore = state.activeRemotePageBeforeStepIndex {
+        if let activeBefore = baseState.activeRemotePageBeforeStepIndex {
             if input.hasFailedBoundary || input.oldestLoadedStepIndex >= activeBefore {
-                return settle(state)
+                return settle(baseState)
             }
             workingState = ChatOpenScreenFillState(
-                remotePagesFetched: state.remotePagesFetched,
-                localRevealsUsed: state.localRevealsUsed,
+                remotePagesFetched: baseState.remotePagesFetched,
+                localRevealsUsed: baseState.localRevealsUsed,
                 isSettled: false,
                 activeRemotePageBeforeStepIndex: nil
             )
         } else {
-            workingState = state
+            workingState = baseState
         }
 
         if input.hiddenLocalPrefixCount > 0
@@ -239,10 +256,10 @@ public enum ChatOpenScreenFillPolicy {
         if !input.hasUnloadedServerHistoryPrefix || input.oldestLoadedStepIndex <= 0 {
             return settle(workingState)
         }
-        if input.isConnecting && !input.canFetchFromServer {
+        if !input.canFetchFromServer {
             return ChatOpenScreenFillDecision(action: .wait, nextState: workingState)
         }
-        if input.hasFailedBoundary || !input.canFetchFromServer {
+        if input.hasFailedBoundary {
             return settle(workingState)
         }
         if workingState.remotePagesFetched >= ChatHistoryPagingConstants.maxOpenFillPages {
