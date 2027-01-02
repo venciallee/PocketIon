@@ -4,7 +4,103 @@ import Foundation
 extension AntigravityRPCClient {
     // MARK: - Artifacts & Turn Diff RPC (`UE11`, `UE12` + Git VCS)
 
-    public func getArtifactSnapshots(cascadeId: String, instanceUuidOverride: String? = nil) async throws -> [ArtifactSnapshot] {
+    internal func recordStreamedArtifactSnapshots(cascadeId: String, snapshots: [ArtifactSnapshot]) {
+        let bare = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = bare.isEmpty ? cascadeId.trimmingCharacters(in: .whitespacesAndNewlines) : bare
+        guard !key.isEmpty else { return }
+        streamedArtifactSnapshotsOrder.removeAll { $0 == key }
+        streamedArtifactSnapshotsOrder.append(key)
+        streamedArtifactSnapshotsByCascadeId[key] = snapshots
+        while streamedArtifactSnapshotsOrder.count > 64 {
+            let oldest = streamedArtifactSnapshotsOrder.removeFirst()
+            streamedArtifactSnapshotsByCascadeId.removeValue(forKey: oldest)
+        }
+    }
+
+    internal func cachedStreamedArtifactSnapshots(cascadeId: String) -> [ArtifactSnapshot]? {
+        let bare = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = bare.isEmpty ? cascadeId.trimmingCharacters(in: .whitespacesAndNewlines) : bare
+        guard !key.isEmpty else { return nil }
+        return streamedArtifactSnapshotsByCascadeId[key]
+    }
+
+    internal func directCloudUnaryError(
+        detail: String?,
+        defaultMessage: String,
+        sawNotFound: Bool = false
+    ) -> AntigravityRPCError {
+        let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.hasPrefix("auth-401") {
+            return .unauthorized(trimmed)
+        }
+        if trimmed.hasPrefix("auth-403") {
+            return .httpError(statusCode: 403, body: trimmed)
+        }
+        return .httpError(
+            statusCode: sawNotFound ? 404 : 503,
+            body: trimmed.isEmpty ? defaultMessage : trimmed
+        )
+    }
+
+    public func getArtifactSnapshots(
+        cascadeId: String,
+        instanceUuidOverride: String? = nil,
+        isCloudHint: Bool = false
+    ) async throws -> [ArtifactSnapshot] {
+        let trimmedCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isCloud = channel == .cloudRelay
+            && !trimmedCid.isEmpty
+            && isKnownCloudCascade(trimmedCid, isCloudHint: isCloudHint)
+        if isCloud {
+            if directOnePlatformCloudUnsupported {
+                if let cached = cachedStreamedArtifactSnapshots(cascadeId: trimmedCid) {
+                    return cached
+                }
+                throw AntigravityRPCError.httpError(statusCode: 503, body: "Cloud GetConversation unavailable")
+            }
+            let candidates = buildDirectCloudConversationCandidates(for: trimmedCid)
+            var lastErrorDetail: String?
+            var sawNotFound = false
+            candidateLoop: for candidate in candidates {
+                let reqBytes = ProtobufStepCodec.encodeGetConversationRequest(
+                    conversationId: candidate,
+                    pageToken: nil,
+                    pageSize: 1
+                )
+                let directRes = try await callDirectOnePlatformUnary(
+                    rpcMethod: "GetConversation",
+                    requestBody: reqBytes,
+                    timeoutInterval: 15.0,
+                    allowNotFoundOn400: true
+                )
+                switch directRes {
+                case .ok(let data):
+                    if !candidate.isEmpty {
+                        recordDirectCloudConversationMatch(bareOrRawId: trimmedCid, matchedId: candidate)
+                    }
+                    let page = ProtobufStepCodec.decodeGetConversationResponse(data, cascadeId: trimmedCid)
+                    if page.hasArtifactSnapshotsUpdate {
+                        recordStreamedArtifactSnapshots(cascadeId: trimmedCid, snapshots: page.artifactSnapshots)
+                        return page.artifactSnapshots
+                    }
+                    return cachedStreamedArtifactSnapshots(cascadeId: trimmedCid) ?? []
+                case .notFound(let detail):
+                    sawNotFound = true
+                    lastErrorDetail = detail
+                    continue
+                case .unavailable(let detail):
+                    lastErrorDetail = detail
+                    break candidateLoop
+                }
+            }
+            throw directCloudUnaryError(
+                detail: lastErrorDetail,
+                defaultMessage: "Cloud artifact snapshots unavailable",
+                sawNotFound: sawNotFound
+            )
+        }
         let res = try await callUnaryJSON(
             method: "GetArtifactSnapshots",
             body: ["cascadeId": .string(cascadeId)],
@@ -13,6 +109,7 @@ extension AntigravityRPCClient {
         )
         let arr = res["artifacts"]?.arrayValue
             ?? res["artifactSnapshots"]?.arrayValue
+            ?? res["artifact_snapshots"]?.arrayValue
             ?? res["snapshots"]?.arrayValue
             ?? []
         return arr.compactMap { item -> ArtifactSnapshot? in
@@ -418,11 +515,15 @@ extension AntigravityRPCClient {
             }
         }
 
-        // 4. Upstream `LanguageServerService/GetArtifactSnapshots` (works over Direct LAN & Official Cloud Relay!)
+        // 4. Upstream `LanguageServerService/GetArtifactSnapshots` (or Direct Cloud `GetConversation` for Cloud conversations)
         if !cascadeId.isEmpty {
             var snapshots: [ArtifactSnapshot] = []
             do {
-                snapshots = try await getArtifactSnapshots(cascadeId: cascadeId, instanceUuidOverride: instanceUuidOverride)
+                snapshots = try await getArtifactSnapshots(
+                    cascadeId: cascadeId,
+                    instanceUuidOverride: instanceUuidOverride,
+                    isCloudHint: triedDirectCloud
+                )
                 signIn.accepted()
             } catch {
                 try Task.checkCancellation()
@@ -537,10 +638,14 @@ extension AntigravityRPCClient {
             && isKnownCloudCascade(trimmedCid, isCloudHint: isCloudHint)
 
         // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/GetTurnDiff` (`stats_only = true`)
-        if isCloud && !directOnePlatformCloudUnsupported {
+        if isCloud {
+            if directOnePlatformCloudUnsupported {
+                throw AntigravityRPCError.httpError(statusCode: 503, body: "Cloud GetTurnDiff unavailable")
+            }
             let candidates = buildDirectCloudConversationCandidates(for: trimmedCid)
             var lastErrorDetail: String?
-            for candidate in candidates {
+            var sawNotFound = false
+            turnChangesLoop: for candidate in candidates {
                 let reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
                     conversationId: candidate,
                     stepIndex: stepIndex,
@@ -580,23 +685,19 @@ extension AntigravityRPCClient {
                         totalDeletions: files.reduce(0) { $0 + $1.deletions }
                     )
                 case .notFound(let detail):
+                    sawNotFound = true
                     lastErrorDetail = detail
                     continue
                 case .unavailable(let detail):
                     lastErrorDetail = detail
-                    break
+                    break turnChangesLoop
                 }
             }
-            let hasReachableDesktop = selectReachableRelayUuid(
-                preferred: instanceUuidOverride,
-                allowCrossHostFailover: true
-            ) != nil
-            if !hasReachableDesktop {
-                throw AntigravityRPCError.httpError(
-                    statusCode: 503,
-                    body: lastErrorDetail ?? "Cloud GetTurnDiff unavailable"
-                )
-            }
+            throw directCloudUnaryError(
+                detail: lastErrorDetail,
+                defaultMessage: "Cloud GetTurnDiff unavailable",
+                sawNotFound: sawNotFound
+            )
         }
 
         // 2. Upstream Desktop `LanguageServerService/GetTurnDiff` (`statsOnly = true`, never `GetTrajectoryFileDiffs`)
@@ -611,7 +712,7 @@ extension AntigravityRPCClient {
             method: "GetTurnDiff",
             body: body,
             instanceUuidOverride: instanceUuidOverride,
-            allowCrossHostFailover: isCloud
+            allowCrossHostFailover: false
         )
         return Self.parseTurnChangesSummary(
             from: res,
@@ -637,11 +738,72 @@ extension AntigravityRPCClient {
             && !trimmedCid.isEmpty
             && isKnownCloudCascade(trimmedCid, isCloudHint: isCloudHint)
 
-        // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/GetTurnDiff` for Cloud conversations
-        if isCloud && !directOnePlatformCloudUnsupported {
+        // 1. Direct Cloud OnePlatform for Cloud conversations (`GetTrajectoryFileDiffs` for full conversation,
+        //    `GetTurnDiff` for per-turn or targeted files). Never fall back to Desktop `ProxyCommand`.
+        if isCloud {
+            if directOnePlatformCloudUnsupported {
+                throw AntigravityRPCError.httpError(statusCode: 503, body: "Cloud GetTurnDiff unavailable")
+            }
             let candidates = buildDirectCloudConversationCandidates(for: trimmedCid)
             var lastErrorDetail: String?
-            for candidate in candidates {
+            var sawNotFound = false
+
+            if stepIndex == nil && cleanedFileUris.isEmpty {
+                var trajectoryUnavailable = false
+                trajectoryDiffLoop: for candidate in candidates {
+                    let reqBytes = DirectOnePlatformCodec.encodeGetTrajectoryFileDiffsRequest(
+                        conversationId: candidate
+                    )
+                    let directRes = try await callDirectOnePlatformUnary(
+                        rpcMethod: "GetTrajectoryFileDiffs",
+                        requestBody: reqBytes,
+                        timeoutInterval: 15.0,
+                        allowNotFoundOn400: true
+                    )
+                    switch directRes {
+                    case .ok(let data):
+                        if !candidate.isEmpty {
+                            recordDirectCloudConversationMatch(bareOrRawId: trimmedCid, matchedId: candidate)
+                        }
+                        let decoded = DirectOnePlatformCodec.decodeGetTrajectoryFileDiffsResponse(data)
+                        return decoded.diffs.compactMap { entry -> FilePatchDiff? in
+                            guard !entry.isArtifactFile, !entry.isKnowledgeFile, !entry.isNoop else { return nil }
+                            guard !(entry.originalContent.isEmpty && entry.modifiedContent.isEmpty) else { return nil }
+                            return Self.buildFilePatchDiffFromContents(
+                                path: entry.uri,
+                                originalContents: entry.originalContent,
+                                modifiedContents: entry.modifiedContent,
+                                defaultTurn: turnNumber ?? 1,
+                                defaultScope: compareMode
+                            )
+                        }
+                    case .notFound(let detail):
+                        sawNotFound = true
+                        lastErrorDetail = detail
+                        continue
+                    case .unavailable(let detail):
+                        lastErrorDetail = detail
+                        if detail.hasPrefix("auth-401") || detail.hasPrefix("auth-403") {
+                            throw directCloudUnaryError(
+                                detail: detail,
+                                defaultMessage: "Cloud GetTrajectoryFileDiffs unauthorized"
+                            )
+                        }
+                        trajectoryUnavailable = true
+                        break trajectoryDiffLoop
+                    }
+                }
+                if !trajectoryUnavailable {
+                    throw directCloudUnaryError(
+                        detail: lastErrorDetail,
+                        defaultMessage: "Cloud GetTrajectoryFileDiffs unavailable",
+                        sawNotFound: sawNotFound
+                    )
+                }
+            }
+
+            sawNotFound = false
+            turnDiffLoop: for candidate in candidates {
                 let reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
                     conversationId: candidate,
                     stepIndex: stepIndex,
@@ -673,23 +835,19 @@ extension AntigravityRPCClient {
                         )
                     }
                 case .notFound(let detail):
+                    sawNotFound = true
                     lastErrorDetail = detail
                     continue
                 case .unavailable(let detail):
                     lastErrorDetail = detail
-                    break
+                    break turnDiffLoop
                 }
             }
-            let hasReachableDesktop = selectReachableRelayUuid(
-                preferred: instanceUuidOverride,
-                allowCrossHostFailover: true
-            ) != nil
-            if !hasReachableDesktop {
-                throw AntigravityRPCError.httpError(
-                    statusCode: 503,
-                    body: lastErrorDetail ?? "Cloud GetTurnDiff unavailable"
-                )
-            }
+            throw directCloudUnaryError(
+                detail: lastErrorDetail,
+                defaultMessage: "Cloud GetTurnDiff unavailable",
+                sawNotFound: sawNotFound
+            )
         }
 
         // 2. Upstream Desktop `LanguageServerService/GetTrajectoryFileDiffs` for full-conversation changed files
@@ -699,7 +857,7 @@ extension AntigravityRPCClient {
                     method: "GetTrajectoryFileDiffs",
                     body: ["conversationId": .string(trimmedCid)],
                     instanceUuidOverride: instanceUuidOverride,
-                    allowCrossHostFailover: isCloud
+                    allowCrossHostFailover: false
                 )
                 return Self.parseFilePatchDiffs(
                     from: trajectoryRes,
@@ -730,7 +888,7 @@ extension AntigravityRPCClient {
             method: "GetTurnDiff",
             body: body,
             instanceUuidOverride: instanceUuidOverride,
-            allowCrossHostFailover: isCloud
+            allowCrossHostFailover: false
         )
         return Self.parseFilePatchDiffs(from: res, defaultTurn: turnNumber ?? 1, defaultScope: compareMode)
     }

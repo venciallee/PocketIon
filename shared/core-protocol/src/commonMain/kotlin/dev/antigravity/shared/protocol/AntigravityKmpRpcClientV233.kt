@@ -1207,66 +1207,93 @@ internal object V233RpcPayloadCodec {
     fun parseArtifactSnapshots(res: JsonObject): List<ArtifactSnapshot> {
         val arr = res.arr("artifacts")
             ?: res.arr("artifactSnapshots")
+            ?: res.arr("artifact_snapshots")
             ?: res.arr("snapshots")
             ?: return emptyList()
 
         return arr.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
-            val path = nonEmpty(obj.str("artifactAbsoluteUri"))
-                ?: nonEmpty(obj.str("artifactPath"))
-                ?: nonEmpty(obj.str("path"))
-                ?: nonEmpty(obj.str("fileUri"))
-                ?: nonEmpty(obj.str("uri"))
-                ?: nonEmpty(obj.str("artifactName"))
-                ?: return@mapNotNull null
-
-            val metadata = obj["artifactMetadata"] as? JsonObject
-            val urlPayload = obj["urlArtifactPayload"] as? JsonObject
-            val rawKindStr = nonEmpty(obj.str("kind"))
-            val (kind, rawKindName) = if (rawKindStr == null && urlPayload != null) {
-                ArtifactKind.URL_BOOKMARK to null
-            } else {
-                resolveArtifactKind(rawKindStr, path)
-            }
-            val content = obj.str("content")
-                ?: obj.str("textContent")
-                ?: obj.str("body")
-                ?: urlPayload?.str("url")
-                ?: ""
-            val title = nonEmpty(obj.str("title"))
-                ?: nonEmpty(urlPayload?.str("title"))
-                ?: nonEmpty(obj.str("artifactName"))
-                ?: pathBaseName(path)
-            val summary = nonEmpty(obj.str("summary"))
-                ?: nonEmpty(metadata?.str("summary"))
-                ?: ""
-            val requestFeedback = obj.bool("requestFeedback")
-                ?: metadata?.bool("requestFeedback")
-                ?: false
-            val rawUserFacing = obj.bool("userFacing")
-                ?: metadata?.bool("userFacing")
-                ?: true
-            val userFacing = rawUserFacing && !ArtifactSnapshot.isInternalOrUploadedPath(path)
-            val version = obj.int("version")
-                ?: metadata?.int("version")
-                ?: 1
-
-            ArtifactSnapshot(
-                artifactPath = path,
-                title = title,
-                summary = summary,
-                kind = kind,
-                content = content,
-                requestFeedback = requestFeedback,
-                userFacing = userFacing,
-                version = version,
-                rawKindName = rawKindName,
-            )
+            parseArtifactSnapshotObject(obj)
         }
+    }
+
+    internal fun parseArtifactSnapshotObject(obj: JsonObject): ArtifactSnapshot? {
+        val path = nonEmpty(obj.str("artifactAbsoluteUri"))
+            ?: nonEmpty(obj.str("artifact_absolute_uri"))
+            ?: nonEmpty(obj.str("artifactPath"))
+            ?: nonEmpty(obj.str("artifact_path"))
+            ?: nonEmpty(obj.str("path"))
+            ?: nonEmpty(obj.str("fileUri"))
+            ?: nonEmpty(obj.str("file_uri"))
+            ?: nonEmpty(obj.str("uri"))
+            ?: nonEmpty(obj.str("artifactName"))
+            ?: nonEmpty(obj.str("artifact_name"))
+            ?: return null
+
+        val metadata = (obj["artifactMetadata"] as? JsonObject) ?: (obj["artifact_metadata"] as? JsonObject)
+        val urlPayload = (obj["urlArtifactPayload"] as? JsonObject) ?: (obj["url_artifact_payload"] as? JsonObject)
+        val rawKindStr = nonEmpty(obj.str("kind"))
+            ?: nonEmpty(metadata?.str("artifactType"))
+            ?: nonEmpty(metadata?.str("artifact_type"))
+        val (kind, rawKindName) = if (rawKindStr == null && urlPayload != null) {
+            ArtifactKind.URL_BOOKMARK to null
+        } else {
+            resolveArtifactKind(rawKindStr, path)
+        }
+        val content = obj.str("content")
+            ?: obj.str("textContent")
+            ?: obj.str("text_content")
+            ?: obj.str("body")
+            ?: urlPayload?.str("url")
+            ?: ""
+        val title = nonEmpty(obj.str("title"))
+            ?: nonEmpty(urlPayload?.str("title"))
+            ?: nonEmpty(obj.str("artifactName"))
+            ?: nonEmpty(obj.str("artifact_name"))
+            ?: pathBaseName(path)
+        val summary = nonEmpty(obj.str("summary"))
+            ?: nonEmpty(metadata?.str("summary"))
+            ?: ""
+        val requestFeedback = obj.bool("requestFeedback")
+            ?: obj.bool("request_feedback")
+            ?: metadata?.bool("requestFeedback")
+            ?: metadata?.bool("request_feedback")
+            ?: false
+        val rawUserFacing = obj.bool("userFacing")
+            ?: obj.bool("user_facing")
+            ?: metadata?.bool("userFacing")
+            ?: metadata?.bool("user_facing")
+            ?: true
+        val userFacing = rawUserFacing && !ArtifactSnapshot.isInternalOrUploadedPath(path)
+        val version = obj.int("version")
+            ?: metadata?.int("version")
+            ?: 1
+        val updatedAtMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(
+            obj["lastEdited"] ?: obj["last_edited"] ?: metadata?.get("updatedAt") ?: metadata?.get("updated_at"),
+        ) ?: 0L
+
+        return ArtifactSnapshot(
+            artifactPath = path,
+            title = title,
+            summary = summary,
+            kind = kind,
+            content = content,
+            requestFeedback = requestFeedback,
+            userFacing = userFacing,
+            version = version,
+            updatedAtEpochMs = updatedAtMs,
+            rawKindName = rawKindName,
+        )
     }
 
     private fun resolveArtifactKind(rawKindStr: String?, path: String): Pair<ArtifactKind, String?> {
         if (rawKindStr != null) {
+            when (rawKindStr.trim().uppercase()) {
+                "ARTIFACT_TYPE_IMPLEMENTATION_PLAN" -> return ArtifactKind.IMPLEMENTATION_PLAN to null
+                "ARTIFACT_TYPE_WALKTHROUGH" -> return ArtifactKind.WALKTHROUGH to null
+                "ARTIFACT_TYPE_TASK" -> return ArtifactKind.TASK_LIST to null
+                "ARTIFACT_TYPE_UNSPECIFIED", "ARTIFACT_TYPE_OTHER" -> return ArtifactSnapshot.inferKindFromPath(path)
+            }
             val parsed = decodeResilientEnumOrDefault(
                 raw = rawKindStr,
                 values = ArtifactKind.entries,
@@ -1275,6 +1302,44 @@ internal object V233RpcPayloadCodec {
             return parsed to (if (parsed == ArtifactKind.UNKNOWN) rawKindStr else null)
         }
         return ArtifactSnapshot.inferKindFromPath(path)
+    }
+
+    internal fun parseTrajectoryFileDiffObject(obj: JsonObject): FilePatchDiff? {
+        if (obj.bool("isArtifactFile") == true ||
+            obj.bool("is_artifact_file") == true ||
+            obj.bool("isKnowledgeFile") == true ||
+            obj.bool("is_knowledge_file") == true ||
+            obj.bool("isNoop") == true ||
+            obj.bool("is_noop") == true
+        ) {
+            return null
+        }
+        val path = nonEmpty(obj.str("uri"))
+            ?: nonEmpty(obj.str("filePath"))
+            ?: nonEmpty(obj.str("file_path"))
+            ?: nonEmpty(obj.str("path"))
+            ?: return null
+        val orig = obj.str("originalContent")
+            ?: obj.str("original_content")
+            ?: obj.str("originalContents")
+            ?: obj.str("original_contents")
+            ?: ""
+        val mod = obj.str("modifiedContent")
+            ?: obj.str("modified_content")
+            ?: obj.str("modifiedContents")
+            ?: obj.str("modified_contents")
+            ?: ""
+        // Lazy metadata stub from `TrajectoryFileDiffsUpdate` whose full contents are fetched on-demand via `GetTrajectoryFileDiffs`.
+        if (orig.isEmpty() && mod.isEmpty()) return null
+        return buildFilePatchDiffFromContents(
+            path = path,
+            originalContents = orig,
+            modifiedContents = mod,
+            explicitAdditions = obj.int("additions"),
+            explicitDeletions = obj.int("deletions"),
+            defaultTurn = 1,
+            defaultScope = DiffCompareMode.TURN,
+        )
     }
 
     fun parseReadArtifactFileResponse(

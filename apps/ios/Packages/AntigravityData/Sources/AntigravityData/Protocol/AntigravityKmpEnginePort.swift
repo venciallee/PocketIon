@@ -327,6 +327,10 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
     public let hasWaitingStepsUpdate: Bool
     public let pendingAgentMessages: [PendingAgentMessage]
     public let hasPendingAgentMessagesUpdate: Bool
+    public let artifactSnapshots: [ArtifactSnapshot]
+    public let hasArtifactSnapshotsUpdate: Bool
+    public let trajectoryFileDiffs: [FilePatchDiff]
+    public let hasTrajectoryFileDiffsUpdate: Bool
 
     public init(
         cascadeId: String,
@@ -337,7 +341,11 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
         pendingWaitingSteps: [CascadeStep] = [],
         hasWaitingStepsUpdate: Bool = false,
         pendingAgentMessages: [PendingAgentMessage] = [],
-        hasPendingAgentMessagesUpdate: Bool = false
+        hasPendingAgentMessagesUpdate: Bool = false,
+        artifactSnapshots: [ArtifactSnapshot] = [],
+        hasArtifactSnapshotsUpdate: Bool = false,
+        trajectoryFileDiffs: [FilePatchDiff] = [],
+        hasTrajectoryFileDiffsUpdate: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.steps = steps
@@ -348,6 +356,10 @@ public struct KmpLiveChatUpdate: Sendable, Equatable {
         self.hasWaitingStepsUpdate = hasWaitingStepsUpdate
         self.pendingAgentMessages = pendingAgentMessages
         self.hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate
+        self.artifactSnapshots = artifactSnapshots
+        self.hasArtifactSnapshotsUpdate = hasArtifactSnapshotsUpdate
+        self.trajectoryFileDiffs = trajectoryFileDiffs
+        self.hasTrajectoryFileDiffsUpdate = hasTrajectoryFileDiffsUpdate
     }
 }
 

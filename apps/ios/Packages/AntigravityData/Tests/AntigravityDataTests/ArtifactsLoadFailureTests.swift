@@ -198,6 +198,119 @@ final class ArtifactsLoadFailureTests: XCTestCase {
         XCTAssertNil(store.artifactsLoadFailure)
     }
 
+    func testPendingLocalDraftSkipsRemoteArtifactAndDiffRpcs() async {
+        let store = makeStore()
+        store.activeCascadeId = "cas-a1b2c3d4"
+        store.stepsByCascadeId["cas-a1b2c3d4"] = [
+            CascadeStep(
+                cascadeId: "cas-a1b2c3d4",
+                stepIndex: 0,
+                type: .userInput,
+                status: .pending,
+                userInput: "Hello from brand new cloud draft"
+            )
+        ]
+        ArtifactsHost.answer.set(404, #"[5,"not_found: trajectory not found"]"#)
+        ArtifactsHost.changedFiles.set(404, #"[5,"not_found: trajectory not found"]"#)
+        defer {
+            ArtifactsHost.answer.set(200, "{}")
+            ArtifactsHost.changedFiles.set(200, "{}")
+        }
+
+        await store.refreshConversationOverview()
+        XCTAssertNil(store.artifactsLoadFailure, "Pending local draft must not fail with 404")
+        XCTAssertNil(store.turnDiffLoadFailure, "Pending local draft must not fail diff load with 404")
+        XCTAssertNil(store.artifactsSheetFailure(hasRows: false))
+    }
+
+    func testStreamedArtifactsAndDiffsPopulateStoreAndClearStaleFailures() async {
+        let store = makeStore()
+        ArtifactsHost.answer.set(504, "host error")
+        await store.refreshConversationOverview()
+        XCTAssertEqual(store.artifactsLoadFailure?.kind, .noAnswer)
+
+        let streamedArtifact = ArtifactSnapshot(
+            artifactPath: "file:///brain/implementation_plan.md",
+            title: "implementation_plan.md",
+            summary: "Streamed plan",
+            kind: .implementationPlan,
+            content: "# Streamed",
+            userFacing: true
+        )
+        let streamedDiff = FilePatchDiff(
+            filePath: "src/App.swift",
+            additions: 3,
+            deletions: 1,
+            lines: []
+        )
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: "cas-1",
+                steps: [],
+                artifactSnapshots: [streamedArtifact],
+                hasArtifactSnapshotsUpdate: true,
+                trajectoryFileDiffs: [streamedDiff],
+                hasTrajectoryFileDiffsUpdate: true
+            )
+        )
+
+        XCTAssertEqual(store.activeArtifacts.count, 1)
+        XCTAssertEqual(store.activeArtifacts.first?.summary, "Streamed plan")
+        XCTAssertNil(store.artifactsLoadFailure)
+        XCTAssertEqual(store.activeTurnDiffs.count, 1)
+        XCTAssertEqual(store.activeTurnDiffs.first?.filePath, "src/App.swift")
+        XCTAssertNil(store.turnDiffLoadFailure)
+    }
+
+    func testDraftMigrationClearsStaleArtifactAndDiffFailures() {
+        let store = makeStore()
+        store.activeCascadeId = "cas-a1b2c3d4"
+        store.artifactsLoadFailure = SheetListFailure(kind: .other, detail: "HTTP 404")
+        store.turnDiffLoadFailure = DiffLoadFailure(kind: .other, detail: "HTTP 404")
+
+        store.migrateCascadeSession(
+            from: "cas-a1b2c3d4",
+            to: "v1/default/jetski_remote_agents_3p_devbox/real-1"
+        )
+
+        XCTAssertEqual(store.activeCascadeId, "v1/default/jetski_remote_agents_3p_devbox/real-1")
+        XCTAssertNil(store.artifactsLoadFailure)
+        XCTAssertNil(store.turnDiffLoadFailure)
+    }
+
+    func testDirectCloudGetTrajectoryFileDiffsCodecRoundTrips() {
+        let req = DirectOnePlatformCodec.encodeGetTrajectoryFileDiffsRequest(
+            conversationId: "v1/default/jetski_remote_agents_3p_devbox/real-1",
+            fileUris: ["file:///repo/App.swift"]
+        )
+        XCTAssertFalse(req.isEmpty)
+
+        // Build TrajectoryFileDiff { uri = 1, original_content = 2, modified_content = 3 } wrapped in field 1
+        var diffMsg = Data()
+        func appendString(_ field: UInt8, _ value: String, to target: inout Data) {
+            let bytes = Data(value.utf8)
+            target.append((field << 3) | 2)
+            target.append(UInt8(bytes.count))
+            target.append(bytes)
+        }
+        appendString(1, "file:///repo/App.swift", to: &diffMsg)
+        appendString(2, "let a = 1\n", to: &diffMsg)
+        appendString(3, "let a = 2\n", to: &diffMsg)
+
+        var resp = Data()
+        resp.append((1 << 3) | 2)
+        resp.append(UInt8(diffMsg.count))
+        resp.append(diffMsg)
+        appendString(2, "file:///repo/Gone.swift", to: &resp)
+
+        let decoded = DirectOnePlatformCodec.decodeGetTrajectoryFileDiffsResponse(resp)
+        XCTAssertEqual(decoded.diffs.count, 1)
+        XCTAssertEqual(decoded.diffs[0].uri, "file:///repo/App.swift")
+        XCTAssertEqual(decoded.diffs[0].originalContent, "let a = 1\n")
+        XCTAssertEqual(decoded.diffs[0].modifiedContent, "let a = 2\n")
+        XCTAssertEqual(decoded.unavailableUris, ["file:///repo/Gone.swift"])
+    }
+
     private func makeStore(channel: RemoteConnectionChannel = .directHost) -> AntigravitySessionStore {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ArtifactsHost.self]

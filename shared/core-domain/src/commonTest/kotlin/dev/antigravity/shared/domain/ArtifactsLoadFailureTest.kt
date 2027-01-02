@@ -166,6 +166,69 @@ class ArtifactsLoadFailureTest {
         }
     }
 
+    @Test
+    fun streamedArtifactsAndDiffsPopulateStoreAndClearFailures() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = ReviewAndVcsStore()
+            store.refreshArtifacts(clientResponding(HttpStatusCode.GatewayTimeout), "conv-live")
+            assertEquals(SheetListFailure.Kind.NO_ANSWER, store.state.value.artifactsLoadFailure?.kind)
+
+            val snap = dev.antigravity.shared.model.ArtifactSnapshot(
+                artifactPath = "file:///brain/implementation_plan.md",
+                title = "implementation_plan.md",
+                summary = "Live plan",
+                kind = dev.antigravity.shared.model.ArtifactKind.IMPLEMENTATION_PLAN,
+                content = "# Live",
+                userFacing = true,
+            )
+            store.applyStreamedArtifacts("conv-live", listOf(snap))
+            assertEquals(1, store.state.value.artifacts.size)
+            assertNull(store.state.value.artifactsLoadFailure, "Live stream artifact update must clear stale error")
+
+            // Update for another conversation must be ignored.
+            store.applyStreamedArtifacts("conv-other", emptyList())
+            assertEquals(1, store.state.value.artifacts.size)
+
+            val diff = dev.antigravity.shared.model.FilePatchDiff(
+                filePath = "src/App.kt",
+                additions = 2,
+                deletions = 1,
+                lines = emptyList(),
+            )
+            store.applyStreamedTrajectoryFileDiffs("conv-live", listOf(diff))
+            assertEquals(1, store.state.value.diffs.size)
+            assertEquals("src/App.kt", store.state.value.diffs[0].filePath)
+        }
+    }
+
+    @Test
+    fun draftMigrationClearsStaleArtifactAndDiffFailures() = runTest {
+        withContext(Dispatchers.Default) {
+            val store = ReviewAndVcsStore()
+            store.refreshArtifacts(
+                clientResponding(HttpStatusCode.NotFound, """[5,"not_found: trajectory not found"]"""),
+                "cas-a1b2c3d4",
+            )
+            assertNotNull(store.state.value.artifactsLoadFailure)
+
+            store.migrateCascadeId("cas-a1b2c3d4", "v1/default/jetski_remote_agents_3p_devbox/real-1")
+            assertEquals("v1/default/jetski_remote_agents_3p_devbox/real-1", store.state.value.cascadeId)
+            assertNull(store.state.value.artifactsLoadFailure)
+            assertNull(store.state.value.turnDiffLoadFailure)
+        }
+    }
+
+    @Test
+    fun pendingLocalDraftGuardMatchesOnlyClientDraftIds() {
+        val chatStore = CascadeChatDomainStore(projectionStorage = InMemoryProjectionStorage())
+        assertTrue(chatStore.isPendingLocalDraftConversation(""))
+        assertTrue(chatStore.isPendingLocalDraftConversation("cas-a1b2c3d4"))
+        assertTrue(chatStore.isPendingLocalDraftConversation("cascade-new-1234"))
+        assertEquals(false, chatStore.isPendingLocalDraftConversation("cas-1"))
+        assertEquals(false, chatStore.isPendingLocalDraftConversation("v1/default/jetski_remote_agents_3p_devbox/real-1"))
+        assertEquals(false, chatStore.isPendingLocalDraftConversation("11111111-2222-3333-4444-555555555555"))
+    }
+
     private val host = RemoteHostInstance(
         instanceId = "lan-dev",
         hostname = "dev-mac",

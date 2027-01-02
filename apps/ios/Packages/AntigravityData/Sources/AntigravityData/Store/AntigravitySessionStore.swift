@@ -3977,6 +3977,10 @@ public final class AntigravitySessionStore {
             var hadWaitingUpdate = false
             var latestPendingAgentMessages: [PendingAgentMessage] = []
             var hadPendingAgentMessagesUpdate = false
+            var latestArtifactSnapshots: [ArtifactSnapshot] = []
+            var hadArtifactSnapshotsUpdate = false
+            var latestTrajectoryFileDiffs: [FilePatchDiff] = []
+            var hadTrajectoryFileDiffsUpdate = false
             var retainedOthers: [(generation: UInt64, update: KmpLiveChatUpdate)] = []
             for entry in deferredKmpLiveChatUpdates {
                 if entry.update.cascadeId == update.cascadeId && entry.generation == generation {
@@ -3990,6 +3994,14 @@ public final class AntigravitySessionStore {
                     if entry.update.hasPendingAgentMessagesUpdate {
                         hadPendingAgentMessagesUpdate = true
                         latestPendingAgentMessages = entry.update.pendingAgentMessages
+                    }
+                    if entry.update.hasArtifactSnapshotsUpdate {
+                        hadArtifactSnapshotsUpdate = true
+                        latestArtifactSnapshots = entry.update.artifactSnapshots
+                    }
+                    if entry.update.hasTrajectoryFileDiffsUpdate {
+                        hadTrajectoryFileDiffsUpdate = true
+                        latestTrajectoryFileDiffs = entry.update.trajectoryFileDiffs
                     }
                 } else {
                     retainedOthers.append(entry)
@@ -4005,7 +4017,11 @@ public final class AntigravitySessionStore {
                 pendingWaitingSteps: update.hasWaitingStepsUpdate ? update.pendingWaitingSteps : latestWaitingSteps,
                 hasWaitingStepsUpdate: update.hasWaitingStepsUpdate || hadWaitingUpdate,
                 pendingAgentMessages: update.hasPendingAgentMessagesUpdate ? update.pendingAgentMessages : latestPendingAgentMessages,
-                hasPendingAgentMessagesUpdate: update.hasPendingAgentMessagesUpdate || hadPendingAgentMessagesUpdate
+                hasPendingAgentMessagesUpdate: update.hasPendingAgentMessagesUpdate || hadPendingAgentMessagesUpdate,
+                artifactSnapshots: update.hasArtifactSnapshotsUpdate ? update.artifactSnapshots : latestArtifactSnapshots,
+                hasArtifactSnapshotsUpdate: update.hasArtifactSnapshotsUpdate || hadArtifactSnapshotsUpdate,
+                trajectoryFileDiffs: update.hasTrajectoryFileDiffsUpdate ? update.trajectoryFileDiffs : latestTrajectoryFileDiffs,
+                hasTrajectoryFileDiffsUpdate: update.hasTrajectoryFileDiffsUpdate || hadTrajectoryFileDiffsUpdate
             )
             deferredKmpLiveChatUpdates = retainedOthers
             deferredKmpLiveChatUpdates.append((generation: generation, update: mergedUpdate))
@@ -4169,6 +4185,12 @@ public final class AntigravitySessionStore {
             } else {
                 serverPendingSteersByCascadeId[cid] = serverSteers
             }
+        }
+        if update.hasArtifactSnapshotsUpdate {
+            applyStreamedArtifacts(update.artifactSnapshots, for: cid)
+        }
+        if update.hasTrajectoryFileDiffsUpdate {
+            applyStreamedTrajectoryFileDiffs(update.trajectoryFileDiffs, for: cid)
         }
         let incomingSteps = update.steps
         let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)

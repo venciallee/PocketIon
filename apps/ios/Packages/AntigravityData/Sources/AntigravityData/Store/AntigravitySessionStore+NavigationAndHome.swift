@@ -311,6 +311,26 @@ extension AntigravitySessionStore {
         return true
     }
 
+    /// True for client-generated local optimistic draft IDs (`cas-<8 hex>` / `cascade-new-*`) that
+    /// have not yet been assigned a server conversation ID (1:1 parity with KMP `isOptimisticLocalDraftId`).
+    internal static func isOptimisticLocalDraftId(_ cascadeId: String) -> Bool {
+        if cascadeId.hasPrefix("cascade-new-") { return true }
+        if cascadeId.count == 12 && cascadeId.hasPrefix("cas-") {
+            for ch in cascadeId.dropFirst(4) {
+                let isHex = (ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "f") || (ch >= "A" && ch <= "F")
+                if !isHex { return false }
+            }
+            return true
+        }
+        return false
+    }
+
+    /// True while a conversation still holds a local draft ID before the server assigns a real conversation ID
+    /// (both unsent drafts and brand-new conversations while `StartCascade` / `CloudStartSend` is in flight).
+    public func isPendingLocalDraftConversation(_ cascadeId: String) -> Bool {
+        cascadeId.isEmpty || Self.isOptimisticLocalDraftId(cascadeId)
+    }
+
     /// Cancels any active conversation step polling task and clears stale loading/error indicators.
     internal func cancelActiveStepSyncAndResetLoading() {
         stepPollingTask?.cancel()

@@ -2295,6 +2295,116 @@ public object DirectOnePlatformCodec {
         )
     }
 
+    /**
+     * Encodes `GetTrajectoryFileDiffsRequest` (`LanguageServerService` & `JetskiRemoteAgentProxyService`):
+     * - field 1 (`string`): `conversation_id`
+     * - field 2 (`repeated string`): `file_uris`
+     */
+    public fun encodeGetTrajectoryFileDiffsRequest(
+        conversationId: String,
+        fileUris: List<String> = emptyList(),
+    ): ByteArray = ProtoWriter().apply {
+        writeStringField(1, conversationId)
+        for (uri in fileUris) {
+            if (uri.isNotEmpty()) {
+                writeStringField(2, uri)
+            }
+        }
+    }.toByteArray()
+
+    public data class DecodedTrajectoryFileDiff(
+        public val uri: String,
+        public val originalContent: String = "",
+        public val modifiedContent: String = "",
+        public val isArtifactFile: Boolean = false,
+        public val isKnowledgeFile: Boolean = false,
+        public val isNoop: Boolean = false,
+        public val firstTouchedStepIndex: Int? = null,
+        public val lastTouchedStepIndex: Int? = null,
+    )
+
+    public data class DecodedGetTrajectoryFileDiffsResponse(
+        public val diffs: List<DecodedTrajectoryFileDiff> = emptyList(),
+        public val unavailableUris: List<String> = emptyList(),
+    )
+
+    /**
+     * Decodes `GetTrajectoryFileDiffsResponse` (`LanguageServerService` & `JetskiRemoteAgentProxyService`):
+     * - field 1 (`repeated TrajectoryFileDiff`): `diffs`
+     * - field 2 (`repeated string`): `unavailable_uris`
+     */
+    public fun decodeGetTrajectoryFileDiffsResponse(data: ByteArray): DecodedGetTrajectoryFileDiffsResponse {
+        val r = Reader(data)
+        val diffs = mutableListOf<DecodedTrajectoryFileDiff>()
+        val unavailable = mutableListOf<String>()
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> {
+                    val itemBytes = r.readLengthDelimited() ?: continue
+                    decodeTrajectoryFileDiff(itemBytes)?.let { diffs.add(it) }
+                }
+                field == 2 && wire == 2 -> {
+                    r.readString()?.takeIf { it.isNotEmpty() }?.let { unavailable.add(it) }
+                }
+                else -> r.skipField(wire)
+            }
+        }
+        return DecodedGetTrajectoryFileDiffsResponse(
+            diffs = diffs,
+            unavailableUris = unavailable,
+        )
+    }
+
+    /**
+     * Decodes `exa.cortex_pb.TrajectoryFileDiff`:
+     * - field 1 (`string`): `uri`
+     * - field 2 (`string`): `original_content`
+     * - field 3 (`string`): `modified_content`
+     * - field 4 (`bool`): `is_artifact_file`
+     * - field 5 (`bool`): `is_knowledge_file`
+     * - field 8 (`uint32`): `first_touched_step_index`
+     * - field 9 (`uint32`): `last_touched_step_index`
+     * - field 10 (`bool`): `is_noop`
+     */
+    internal fun decodeTrajectoryFileDiff(data: ByteArray): DecodedTrajectoryFileDiff? {
+        val r = Reader(data)
+        var uri = ""
+        var originalContent = ""
+        var modifiedContent = ""
+        var isArtifactFile = false
+        var isKnowledgeFile = false
+        var isNoop = false
+        var firstTouchedStepIndex: Int? = null
+        var lastTouchedStepIndex: Int? = null
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> uri = r.readString() ?: ""
+                field == 2 && wire == 2 -> originalContent = r.readString() ?: ""
+                field == 3 && wire == 2 -> modifiedContent = r.readString() ?: ""
+                field == 4 && wire == 0 -> isArtifactFile = (r.readVarint() ?: 0UL) != 0UL
+                field == 5 && wire == 0 -> isKnowledgeFile = (r.readVarint() ?: 0UL) != 0UL
+                field == 8 && wire == 0 -> firstTouchedStepIndex = r.readVarint()?.toInt()
+                field == 9 && wire == 0 -> lastTouchedStepIndex = r.readVarint()?.toInt()
+                field == 10 && wire == 0 -> isNoop = (r.readVarint() ?: 0UL) != 0UL
+                else -> r.skipField(wire)
+            }
+        }
+        val cleanUri = uri.trim()
+        if (cleanUri.isEmpty()) return null
+        return DecodedTrajectoryFileDiff(
+            uri = cleanUri,
+            originalContent = originalContent,
+            modifiedContent = modifiedContent,
+            isArtifactFile = isArtifactFile,
+            isKnowledgeFile = isKnowledgeFile,
+            isNoop = isNoop,
+            firstTouchedStepIndex = firstTouchedStepIndex,
+            lastTouchedStepIndex = lastTouchedStepIndex,
+        )
+    }
+
     public data class DecodedReadFileResponse(
         public val content: ByteArray,
         public val truncated: Boolean,

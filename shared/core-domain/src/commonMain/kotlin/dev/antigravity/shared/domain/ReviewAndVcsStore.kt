@@ -172,18 +172,110 @@ public class ReviewAndVcsStore(
         _state.update { it.copy(selectedArtifactPath = artifactPath) }
     }
 
+    /**
+     * Applies `ArtifactSnapshotsUpdate` pushed on `AgentStateUpdate` (field 10) by either Desktop
+     * or Direct Cloud `StreamAgentStateUpdates`, mirroring Antigravity Browser's zero-RPC live list.
+     */
+    public fun applyStreamedArtifacts(
+        cascadeId: String,
+        snapshots: List<ArtifactSnapshot>,
+        fallbackSteps: List<CascadeStep> = emptyList(),
+    ) {
+        if (cascadeId.isBlank()) return
+        val merged = ArtifactSnapshot.mergeUserVisible(remote = snapshots, steps = fallbackSteps)
+        _state.update { prev ->
+            if (!prev.belongsTo(cascadeId) && prev.cascadeId.isNotBlank()) return@update prev
+            val nextSelected = when {
+                merged.any { it.artifactPath == prev.selectedArtifactPath } -> prev.selectedArtifactPath
+                merged.isNotEmpty() -> merged.first().artifactPath
+                else -> ""
+            }
+            prev.copy(
+                cascadeId = cascadeId,
+                artifacts = merged,
+                selectedArtifactPath = nextSelected,
+                artifactsLoadFailure = null,
+            )
+        }
+    }
+
+    /**
+     * Applies materialized `TrajectoryFileDiffsUpdate` pushed on `AgentStateUpdate` (field 11).
+     * Non-empty materialized diffs update the live diff list immediately; empty lazy stubs leave
+     * any already-loaded diffs intact so `GetTrajectoryFileDiffs` can populate them on demand.
+     */
+    public fun applyStreamedTrajectoryFileDiffs(
+        cascadeId: String,
+        diffs: List<FilePatchDiff>,
+    ) {
+        if (cascadeId.isBlank() || diffs.isEmpty()) return
+        _state.update { prev ->
+            if (!prev.belongsTo(cascadeId) && prev.cascadeId.isNotBlank()) return@update prev
+            val prevPath = prev.selectedDiffFile?.filePath
+            val matchedIdx = prevPath?.let { path ->
+                diffs.indexOfFirst { FilePatchDiff.matchesFilePath(it.filePath, path) }
+            }?.takeIf { it >= 0 } ?: 0
+            prev.copy(
+                cascadeId = cascadeId,
+                diffs = diffs,
+                selectedDiffFileIndex = matchedIdx.coerceIn(0, diffs.lastIndex),
+                turnDiffLoadFailure = null,
+            )
+        }
+    }
+
+    /** Re-scopes review state when a local draft ID upgrades to its server-assigned conversation ID. */
+    public fun migrateCascadeId(oldId: String, newId: String) {
+        if (oldId.isBlank() || newId.isBlank() || oldId == newId) return
+        _state.update { prev ->
+            if (!prev.belongsTo(oldId)) return@update prev
+            prev.copy(
+                cascadeId = newId,
+                artifactsLoadFailure = null,
+                turnDiffLoadFailure = null,
+            )
+        }
+    }
+
+    /** Clears remote failures for a local draft conversation that has no server trajectory yet. */
+    public fun clearForPendingLocalDraft(
+        cascadeId: String,
+        fallbackSteps: List<CascadeStep> = emptyList(),
+    ) {
+        startLoadFor(cascadeId)
+        val mergedArtifacts = ArtifactSnapshot.mergeUserVisible(remote = emptyList(), steps = fallbackSteps)
+        val synthesizedDiffs = FilePatchDiff.synthesizeFromSteps(fallbackSteps)
+        updateFor(cascadeId) { prev ->
+            prev.copy(
+                artifacts = mergedArtifacts,
+                selectedArtifactPath = mergedArtifacts.firstOrNull()?.artifactPath.orEmpty(),
+                diffs = synthesizedDiffs,
+                selectedDiffFileIndex = 0,
+                isLoadingTurnDiff = false,
+                artifactsLoadFailure = null,
+                turnDiffLoadFailure = null,
+            )
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun refreshArtifacts(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
         fallbackSteps: List<CascadeStep> = emptyList(),
+        instanceUuidOverride: String? = null,
+        isCloudHint: Boolean = false,
     ): List<ArtifactSnapshot> {
         startLoadFor(cascadeId)
         var failure: SheetListFailure? = null
         // null: nothing new came, what is there stays.
         val remote = try {
             if (client == null) failure = failureWithoutClient()
-            client?.getArtifactSnapshots(cascadeId)
+            client?.getArtifactSnapshots(
+                cascadeId = cascadeId,
+                instanceUuidOverride = instanceUuidOverride,
+                isCloudHint = isCloudHint,
+            )
         } catch (c: CancellationException) {
             throw c
         } catch (e: Throwable) {
@@ -390,11 +482,7 @@ public class ReviewAndVcsStore(
             }
             return _state.value.diffs
         }
-        val effectiveStepIndex = stepIndex ?: if (isCloudHint) {
-            fallbackSteps.lastOrNull { it.type == CortexStepType.USER_INPUT }?.stepIndex
-        } else {
-            null
-        }
+        val effectiveStepIndex = stepIndex
         updateFor(cascadeId) { it.copy(isLoadingTurnDiff = true, turnDiffLoadFailure = null) }
         return try {
             val fetched = client.getTurnDiff(

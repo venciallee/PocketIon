@@ -181,14 +181,27 @@ fun ImplementationPlanReviewScreen(
 
     val loadPlan: suspend () -> Unit = {
         try {
-            val client = coordinator.connectionStore.activeClient()
-            coordinator.reviewStore.refreshArtifacts(
-                client = client,
-                cascadeId = activeCascadeId,
-                fallbackSteps = coordinator.chatState.value.activeSteps,
-            )
-            hasReadArtifacts = hasReadArtifacts ||
-                (client != null && coordinator.reviewStore.state.value.artifactsLoadFailure == null)
+            if (coordinator.chatStore.isPendingLocalDraftConversation(activeCascadeId)) {
+                coordinator.reviewStore.clearForPendingLocalDraft(
+                    cascadeId = activeCascadeId,
+                    fallbackSteps = coordinator.chatState.value.activeSteps,
+                )
+            } else {
+                val client = coordinator.connectionStore.activeClient()
+                val matchedSummary = coordinator.conversationSyncStore.state.value.summaries.firstOrNull {
+                    it.cascadeId == activeCascadeId ||
+                        dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                }
+                coordinator.reviewStore.refreshArtifacts(
+                    client = client,
+                    cascadeId = activeCascadeId,
+                    fallbackSteps = coordinator.chatState.value.activeSteps,
+                    instanceUuidOverride = matchedSummary?.originInstanceUuid,
+                    isCloudHint = coordinator.isSummaryCloudRuntime(activeCascadeId, matchedSummary),
+                )
+                hasReadArtifacts = hasReadArtifacts ||
+                    (client != null && coordinator.reviewStore.state.value.artifactsLoadFailure == null)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

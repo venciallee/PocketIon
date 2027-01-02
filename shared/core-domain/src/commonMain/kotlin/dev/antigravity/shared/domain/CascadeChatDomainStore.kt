@@ -1761,6 +1761,14 @@ public class CascadeChatDomainStore(
         return current.stepsByCascadeId[cascadeId].isNullOrEmpty()
     }
 
+    /**
+     * True while a conversation still holds a client-generated local draft ID (`cas-<8 hex>` / `cascade-new-*`)
+     * that has not yet been assigned a server conversation ID (both before first send and while `StartCascade`
+     * / `CloudStartSend` is in flight). Mirrors Antigravity Browser's `_new` / `startingConversationIds` guard.
+     */
+    public fun isPendingLocalDraftConversation(cascadeId: String): Boolean =
+        cascadeId.isBlank() || isOptimisticLocalDraftId(cascadeId)
+
     public fun setActiveCascade(
         cascadeId: String,
         markLoadingIfEmpty: Boolean = false,

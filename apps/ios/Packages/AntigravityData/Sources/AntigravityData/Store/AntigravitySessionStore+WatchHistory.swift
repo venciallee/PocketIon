@@ -158,13 +158,19 @@ extension AntigravitySessionStore {
         guard !isVerificationMode, let client = rpcClient,
               let summary = summaries.first(where: { $0.cascadeId == cascadeId }) else { return }
         if await prepareWatchRead(of: summary) != nil { return }
-        let origin = summary.isCloud
+        if isPendingLocalDraftConversation(cascadeId) { return }
+        let isCloud = isSummaryCloudRuntime(summary)
+        let origin = isCloud
             ? summary.originInstanceUuid
             : resolveLiveRelayTargetUuid(rawUuid: summary.originInstanceUuid, hintHostName: summary.originHostName)
         let generation = hostSwitchGeneration
         let read: WatchFilesRead
         do {
-            let artifacts = try await client.getArtifactSnapshots(cascadeId: cascadeId, instanceUuidOverride: origin)
+            let artifacts = try await client.getArtifactSnapshots(
+                cascadeId: cascadeId,
+                instanceUuidOverride: origin,
+                isCloudHint: isCloud
+            )
             read = WatchFilesRead(artifacts: artifacts, failure: nil, stepCount: summary.stepCount)
         } catch {
             recordConnectionDiagnostic(code: "watch-files", detail: "error=\(DrawerRefreshJournal.failure(error))")

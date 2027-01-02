@@ -2316,6 +2316,113 @@ public enum DirectOnePlatformCodec: Sendable {
         )
     }
 
+    /// Encodes `GetTrajectoryFileDiffsRequest` (`LanguageServerService` & `JetskiRemoteAgentProxyService`):
+    /// - field 1 (`string`): `conversation_id`
+    /// - field 2 (`repeated string`): `file_uris`
+    public static func encodeGetTrajectoryFileDiffsRequest(
+        conversationId: String,
+        fileUris: [String] = []
+    ) -> Data {
+        var w = ProtoWriter()
+        w.writeStringField(1, conversationId)
+        for uri in fileUris where !uri.isEmpty {
+            w.writeStringField(2, uri)
+        }
+        return w.data
+    }
+
+    public struct DecodedTrajectoryFileDiff: Sendable, Equatable {
+        public let uri: String
+        public let originalContent: String
+        public let modifiedContent: String
+        public let isArtifactFile: Bool
+        public let isKnowledgeFile: Bool
+        public let isNoop: Bool
+        public let firstTouchedStepIndex: Int?
+        public let lastTouchedStepIndex: Int?
+    }
+
+    public struct DecodedGetTrajectoryFileDiffsResponse: Sendable, Equatable {
+        public let diffs: [DecodedTrajectoryFileDiff]
+        public let unavailableUris: [String]
+    }
+
+    /// Decodes `GetTrajectoryFileDiffsResponse` (`LanguageServerService` & `JetskiRemoteAgentProxyService`):
+    /// - field 1 (`repeated TrajectoryFileDiff`): `diffs`
+    /// - field 2 (`repeated string`): `unavailable_uris`
+    public static func decodeGetTrajectoryFileDiffsResponse(_ data: Data) -> DecodedGetTrajectoryFileDiffsResponse {
+        var r = Reader(data: data)
+        var diffs: [DecodedTrajectoryFileDiff] = []
+        var unavailable: [String] = []
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            switch (field, wire) {
+            case (1, 2):
+                if let itemBytes = r.readLengthDelimited(),
+                   let decoded = decodeTrajectoryFileDiff(itemBytes) {
+                    diffs.append(decoded)
+                }
+            case (2, 2):
+                if let s = r.readString(), !s.isEmpty {
+                    unavailable.append(s)
+                }
+            default:
+                r.skipField(wireType: wire)
+            }
+        }
+        return DecodedGetTrajectoryFileDiffsResponse(
+            diffs: diffs,
+            unavailableUris: unavailable
+        )
+    }
+
+    /// Decodes `exa.cortex_pb.TrajectoryFileDiff`:
+    /// - field 1 (`string`): `uri`
+    /// - field 2 (`string`): `original_content`
+    /// - field 3 (`string`): `modified_content`
+    /// - field 4 (`bool`): `is_artifact_file`
+    /// - field 5 (`bool`): `is_knowledge_file`
+    /// - field 8 (`uint32`): `first_touched_step_index`
+    /// - field 9 (`uint32`): `last_touched_step_index`
+    /// - field 10 (`bool`): `is_noop`
+    internal static func decodeTrajectoryFileDiff(_ data: Data) -> DecodedTrajectoryFileDiff? {
+        var r = Reader(data: data)
+        var uri = ""
+        var originalContent = ""
+        var modifiedContent = ""
+        var isArtifactFile = false
+        var isKnowledgeFile = false
+        var isNoop = false
+        var firstTouchedStepIndex: Int? = nil
+        var lastTouchedStepIndex: Int? = nil
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            switch (field, wire) {
+            case (1, 2): uri = r.readString() ?? ""
+            case (2, 2): originalContent = r.readString() ?? ""
+            case (3, 2): modifiedContent = r.readString() ?? ""
+            case (4, 0): isArtifactFile = (r.readVarint() ?? 0) != 0
+            case (5, 0): isKnowledgeFile = (r.readVarint() ?? 0) != 0
+            case (8, 0): firstTouchedStepIndex = r.readVarint().map { Int($0) }
+            case (9, 0): lastTouchedStepIndex = r.readVarint().map { Int($0) }
+            case (10, 0): isNoop = (r.readVarint() ?? 0) != 0
+            default: r.skipField(wireType: wire)
+            }
+        }
+        let cleanUri = uri.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUri.isEmpty else { return nil }
+        return DecodedTrajectoryFileDiff(
+            uri: cleanUri,
+            originalContent: originalContent,
+            modifiedContent: modifiedContent,
+            isArtifactFile: isArtifactFile,
+            isKnowledgeFile: isKnowledgeFile,
+            isNoop: isNoop,
+            firstTouchedStepIndex: firstTouchedStepIndex,
+            lastTouchedStepIndex: lastTouchedStepIndex
+        )
+    }
+
     public struct DecodedReadFileResponse: Sendable, Equatable {
         public let content: Data
         public let truncated: Bool

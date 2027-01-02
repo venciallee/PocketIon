@@ -246,9 +246,9 @@ public struct ConversationOverviewSheetView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet_conversation_overview")
-        // Again when the computer comes back while the sheet is open.
+        // Again when the computer comes back or a starting draft receives its server ID while the sheet is open.
         .pageNow()
-        .task(id: isOffline) { await refresh() }
+        .task(id: "\(isOffline)|\(store.activeCascadeId)") { await refresh() }
         .googleSignInSheet(isPresented: $isShowingSignIn, store: store, onSignedIn: retry)
     }
 

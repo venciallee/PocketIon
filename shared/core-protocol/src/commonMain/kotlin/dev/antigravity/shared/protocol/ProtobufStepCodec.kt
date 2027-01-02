@@ -1,6 +1,8 @@
 package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.ArtifactKind
+import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
@@ -13,10 +15,12 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextScopeKind
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.DiffCompareMode
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.ErrorMessagePayload
 import dev.antigravity.shared.model.ExecuteUrlInteractionSpec
+import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
@@ -279,6 +283,14 @@ public object ProtobufStepCodec {
         public val pendingAgentMessagesIndices: List<Int> = emptyList(),
         public val pendingAgentMessagesTotalLength: Int? = null,
         public val hasPendingAgentMessagesUpdate: Boolean = false,
+        public val artifactSnapshots: List<ArtifactSnapshot> = emptyList(),
+        public val artifactSnapshotsIndices: List<Int> = emptyList(),
+        public val artifactSnapshotsTotalLength: Int? = null,
+        public val hasArtifactSnapshotsUpdate: Boolean = false,
+        public val trajectoryFileDiffs: List<FilePatchDiff> = emptyList(),
+        public val trajectoryFileDiffsIndices: List<Int> = emptyList(),
+        public val trajectoryFileDiffsTotalLength: Int? = null,
+        public val hasTrajectoryFileDiffsUpdate: Boolean = false,
     )
 
     public data class DecodedAgentStateUpdate(
@@ -295,6 +307,14 @@ public object ProtobufStepCodec {
         public val pendingAgentMessagesIndices: List<Int> = emptyList(),
         public val pendingAgentMessagesTotalLength: Int? = null,
         public val hasPendingAgentMessagesUpdate: Boolean = false,
+        public val artifactSnapshots: List<ArtifactSnapshot> = emptyList(),
+        public val artifactSnapshotsIndices: List<Int> = emptyList(),
+        public val artifactSnapshotsTotalLength: Int? = null,
+        public val hasArtifactSnapshotsUpdate: Boolean = false,
+        public val trajectoryFileDiffs: List<FilePatchDiff> = emptyList(),
+        public val trajectoryFileDiffsIndices: List<Int> = emptyList(),
+        public val trajectoryFileDiffsTotalLength: Int? = null,
+        public val hasTrajectoryFileDiffsUpdate: Boolean = false,
     )
 
     /**
@@ -362,6 +382,14 @@ public object ProtobufStepCodec {
         var pendingAgentMessagesIndices: List<Int> = emptyList()
         var pendingAgentMessagesTotalLength: Int? = null
         var hasPendingAgentMessagesUpdate = false
+        var artifactSnapshots: List<ArtifactSnapshot> = emptyList()
+        var artifactSnapshotsIndices: List<Int> = emptyList()
+        var artifactSnapshotsTotalLength: Int? = null
+        var hasArtifactSnapshotsUpdate = false
+        var trajectoryFileDiffs: List<FilePatchDiff> = emptyList()
+        var trajectoryFileDiffsIndices: List<Int> = emptyList()
+        var trajectoryFileDiffsTotalLength: Int? = null
+        var hasTrajectoryFileDiffsUpdate = false
 
         while (cursor.offset < data.size) {
             val tag = readVarint(data, cursor) ?: break
@@ -393,6 +421,18 @@ public object ProtobufStepCodec {
                         pendingAgentMessagesIndices = parsed.pendingAgentMessagesIndices
                         pendingAgentMessagesTotalLength = parsed.pendingAgentMessagesTotalLength
                     }
+                    if (parsed.hasArtifactSnapshotsUpdate) {
+                        hasArtifactSnapshotsUpdate = true
+                        artifactSnapshots = parsed.artifactSnapshots
+                        artifactSnapshotsIndices = parsed.artifactSnapshotsIndices
+                        artifactSnapshotsTotalLength = parsed.artifactSnapshotsTotalLength
+                    }
+                    if (parsed.hasTrajectoryFileDiffsUpdate) {
+                        hasTrajectoryFileDiffsUpdate = true
+                        trajectoryFileDiffs = parsed.trajectoryFileDiffs
+                        trajectoryFileDiffsIndices = parsed.trajectoryFileDiffsIndices
+                        trajectoryFileDiffsTotalLength = parsed.trajectoryFileDiffsTotalLength
+                    }
                 }
                 fieldNumber == 3 && wireType == 2 -> {
                     val sub = readLengthDelimited(data, cursor) ?: break
@@ -422,6 +462,14 @@ public object ProtobufStepCodec {
             pendingAgentMessagesIndices = pendingAgentMessagesIndices,
             pendingAgentMessagesTotalLength = pendingAgentMessagesTotalLength,
             hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate,
+            artifactSnapshots = artifactSnapshots,
+            artifactSnapshotsIndices = artifactSnapshotsIndices,
+            artifactSnapshotsTotalLength = artifactSnapshotsTotalLength,
+            hasArtifactSnapshotsUpdate = hasArtifactSnapshotsUpdate,
+            trajectoryFileDiffs = trajectoryFileDiffs,
+            trajectoryFileDiffsIndices = trajectoryFileDiffsIndices,
+            trajectoryFileDiffsTotalLength = trajectoryFileDiffsTotalLength,
+            hasTrajectoryFileDiffsUpdate = hasTrajectoryFileDiffsUpdate,
         )
     }
 
@@ -457,6 +505,14 @@ public object ProtobufStepCodec {
         var pendingAgentMessagesIndices: List<Int> = emptyList()
         var pendingAgentMessagesTotalLength: Int? = null
         var hasPendingAgentMessagesUpdate = false
+        var artifactSnapshots: List<ArtifactSnapshot> = emptyList()
+        var artifactSnapshotsIndices: List<Int> = emptyList()
+        var artifactSnapshotsTotalLength: Int? = null
+        var hasArtifactSnapshotsUpdate = false
+        var trajectoryFileDiffs: List<FilePatchDiff> = emptyList()
+        var trajectoryFileDiffsIndices: List<Int> = emptyList()
+        var trajectoryFileDiffsTotalLength: Int? = null
+        var hasTrajectoryFileDiffsUpdate = false
         while (cursor.offset < data.size) {
             val tag = readVarint(data, cursor) ?: break
             val fieldNumber = (tag shr 3).toInt()
@@ -532,6 +588,22 @@ public object ProtobufStepCodec {
                         }
                     }
                 }
+                fieldNumber == 10 && wireType == 2 -> {
+                    val artBytes = readLengthDelimited(data, cursor) ?: break
+                    val parsedArtifacts = decodeArtifactSnapshotsUpdate(artBytes)
+                    hasArtifactSnapshotsUpdate = true
+                    artifactSnapshots = parsedArtifacts.snapshots
+                    artifactSnapshotsIndices = parsedArtifacts.indices
+                    artifactSnapshotsTotalLength = parsedArtifacts.totalLength
+                }
+                fieldNumber == 11 && wireType == 2 -> {
+                    val diffsBytes = readLengthDelimited(data, cursor) ?: break
+                    val parsedDiffs = decodeTrajectoryFileDiffsUpdate(diffsBytes)
+                    hasTrajectoryFileDiffsUpdate = true
+                    trajectoryFileDiffs = parsedDiffs.diffs
+                    trajectoryFileDiffsIndices = parsedDiffs.indices
+                    trajectoryFileDiffsTotalLength = parsedDiffs.totalLength
+                }
                 fieldNumber == 18 && wireType == 0 -> {
                     val v = readVarint(data, cursor) ?: break
                     if (v != 0UL) {
@@ -564,6 +636,274 @@ public object ProtobufStepCodec {
             pendingAgentMessagesIndices = pendingAgentMessagesIndices,
             pendingAgentMessagesTotalLength = pendingAgentMessagesTotalLength,
             hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate,
+            artifactSnapshots = artifactSnapshots,
+            artifactSnapshotsIndices = artifactSnapshotsIndices,
+            artifactSnapshotsTotalLength = artifactSnapshotsTotalLength,
+            hasArtifactSnapshotsUpdate = hasArtifactSnapshotsUpdate,
+            trajectoryFileDiffs = trajectoryFileDiffs,
+            trajectoryFileDiffsIndices = trajectoryFileDiffsIndices,
+            trajectoryFileDiffsTotalLength = trajectoryFileDiffsTotalLength,
+            hasTrajectoryFileDiffsUpdate = hasTrajectoryFileDiffsUpdate,
+        )
+    }
+
+    private data class DecodedArtifactSnapshotsUpdate(
+        val indices: List<Int>,
+        val snapshots: List<ArtifactSnapshot>,
+        val totalLength: Int?,
+    )
+
+    /**
+     * Decodes `exa.jetski_cortex_pb.ArtifactSnapshotsUpdate` (AgentStateUpdate field 10):
+     * - `1`: `repeated uint32 indices`
+     * - `2`: `repeated .exa.cortex_pb.ArtifactSnapshot artifact_snapshots`
+     * - `3`: `optional uint32 total_length`
+     */
+    private fun decodeArtifactSnapshotsUpdate(data: ByteArray): DecodedArtifactSnapshotsUpdate {
+        val cursor = Cursor(0)
+        val rawIndices = mutableListOf<Int>()
+        val rawPayloads = mutableListOf<ByteArray>()
+        var totalLength: Int? = null
+        while (cursor.offset < data.size) {
+            val tag = readVarint(data, cursor) ?: break
+            val fieldNumber = (tag shr 3).toInt()
+            val wireType = (tag and 0x07UL).toInt()
+            when {
+                fieldNumber == 1 && wireType == 0 -> {
+                    val v = readVarint(data, cursor) ?: break
+                    rawIndices.add(v.toInt())
+                }
+                fieldNumber == 1 && wireType == 2 -> {
+                    val packed = readLengthDelimited(data, cursor) ?: break
+                    val pCursor = Cursor(0)
+                    while (pCursor.offset < packed.size) {
+                        val v = readVarint(packed, pCursor) ?: break
+                        rawIndices.add(v.toInt())
+                    }
+                }
+                fieldNumber == 2 && wireType == 2 -> {
+                    val sub = readLengthDelimited(data, cursor) ?: break
+                    rawPayloads.add(sub)
+                }
+                fieldNumber == 3 && wireType == 0 -> {
+                    val v = readVarint(data, cursor) ?: break
+                    totalLength = v.toInt()
+                }
+                else -> skipField(wireType, data, cursor)
+            }
+        }
+        val useExplicitIndices = rawIndices.size == rawPayloads.size
+        val decodedIndices = ArrayList<Int>(rawPayloads.size)
+        val decodedSnapshots = ArrayList<ArtifactSnapshot>(rawPayloads.size)
+        for (i in rawPayloads.indices) {
+            val snap = decodeArtifactSnapshotProto(rawPayloads[i]) ?: continue
+            decodedSnapshots.add(snap)
+            if (useExplicitIndices) {
+                decodedIndices.add(rawIndices[i])
+            }
+        }
+        return DecodedArtifactSnapshotsUpdate(
+            indices = if (useExplicitIndices) decodedIndices else emptyList(),
+            snapshots = decodedSnapshots,
+            totalLength = totalLength,
+        )
+    }
+
+    /**
+     * Decodes `exa.cortex_pb.ArtifactSnapshot`:
+     * - `1`: `string artifact_name`
+     * - `2`: `string content`
+     * - `3`: `string artifact_absolute_uri`
+     * - `4`: `google.protobuf.Timestamp last_edited`
+     * - `6`: `exa.codeium_common_pb.ArtifactMetadata artifact_metadata`
+     *   - `1`: `ArtifactType artifact_type` (`1`=IMPLEMENTATION_PLAN, `2`=WALKTHROUGH, `3`=TASK, `4`=OTHER)
+     *   - `2`: `string summary`
+     *   - `4`: `Timestamp updated_at`
+     *   - `5`: `int64 version`
+     *   - `6`: `bool request_feedback`
+     *   - `7`: `bool user_facing`
+     * - `7`: `exa.cortex_pb.UrlArtifactPayload url_artifact_payload` (`1`: `url`, `2`: `title`)
+     */
+    internal fun decodeArtifactSnapshotProto(data: ByteArray): ArtifactSnapshot? {
+        val cursor = Cursor(0)
+        var artifactName: String? = null
+        var content: String? = null
+        var absoluteUri: String? = null
+        var lastEditedMs = 0L
+        var hasMetadata = false
+        var metadataType = 0
+        var metadataSummary = ""
+        var metadataUpdatedAtMs = 0L
+        var metadataVersion = 1
+        var metadataRequestFeedback = false
+        var metadataUserFacing = false
+        var urlPayloadUrl: String? = null
+        var urlPayloadTitle: String? = null
+
+        while (cursor.offset < data.size) {
+            val tag = readVarint(data, cursor) ?: break
+            val fieldNumber = (tag shr 3).toInt()
+            val wireType = (tag and 0x07UL).toInt()
+            when {
+                fieldNumber == 1 && wireType == 2 -> {
+                    artifactName = nonEmpty(readLengthDelimited(data, cursor)?.decodeToString())
+                }
+                fieldNumber == 2 && wireType == 2 -> {
+                    content = readLengthDelimited(data, cursor)?.decodeToString()
+                }
+                fieldNumber == 3 && wireType == 2 -> {
+                    absoluteUri = nonEmpty(readLengthDelimited(data, cursor)?.decodeToString())
+                }
+                fieldNumber == 4 && wireType == 2 -> {
+                    readLengthDelimited(data, cursor)?.let { ts ->
+                        val seconds = extractVarintField(ts, 1)?.toLong() ?: 0L
+                        val nanos = extractVarintField(ts, 2)?.toLong() ?: 0L
+                        val ms = seconds * 1000L + (nanos / 1_000_000L)
+                        if (ms > 0L) lastEditedMs = ms
+                    }
+                }
+                fieldNumber == 6 && wireType == 2 -> {
+                    readLengthDelimited(data, cursor)?.let { meta ->
+                        hasMetadata = true
+                        val mc = Cursor(0)
+                        while (mc.offset < meta.size) {
+                            val mTag = readVarint(meta, mc) ?: break
+                            val mField = (mTag shr 3).toInt()
+                            val mWire = (mTag and 0x07UL).toInt()
+                            when {
+                                mField == 1 && mWire == 0 -> metadataType = (readVarint(meta, mc) ?: 0UL).toInt()
+                                mField == 2 && mWire == 2 -> metadataSummary = readLengthDelimited(meta, mc)?.decodeToString()?.trim().orEmpty()
+                                mField == 4 && mWire == 2 -> {
+                                    readLengthDelimited(meta, mc)?.let { ts ->
+                                        val seconds = extractVarintField(ts, 1)?.toLong() ?: 0L
+                                        val nanos = extractVarintField(ts, 2)?.toLong() ?: 0L
+                                        val ms = seconds * 1000L + (nanos / 1_000_000L)
+                                        if (ms > 0L) metadataUpdatedAtMs = ms
+                                    }
+                                }
+                                mField == 5 && mWire == 0 -> {
+                                    val v = (readVarint(meta, mc) ?: 1UL).toInt()
+                                    if (v > 0) metadataVersion = v
+                                }
+                                mField == 6 && mWire == 0 -> metadataRequestFeedback = (readVarint(meta, mc) ?: 0UL) != 0UL
+                                mField == 7 && mWire == 0 -> metadataUserFacing = (readVarint(meta, mc) ?: 0UL) != 0UL
+                                else -> skipField(mWire, meta, mc)
+                            }
+                        }
+                    }
+                }
+                fieldNumber == 7 && wireType == 2 -> {
+                    readLengthDelimited(data, cursor)?.let { up ->
+                        urlPayloadUrl = nonEmpty(extractStringField(up, 1))
+                        urlPayloadTitle = nonEmpty(extractStringField(up, 2))
+                    }
+                }
+                else -> skipField(wireType, data, cursor)
+            }
+        }
+        val path = absoluteUri ?: artifactName ?: return null
+        val hasUrlPayload = urlPayloadUrl != null || urlPayloadTitle != null
+        val (kind, rawKindName) = when {
+            hasUrlPayload -> ArtifactKind.URL_BOOKMARK to null
+            metadataType == 1 -> ArtifactKind.IMPLEMENTATION_PLAN to null
+            metadataType == 2 -> ArtifactKind.WALKTHROUGH to null
+            metadataType == 3 -> ArtifactKind.TASK_LIST to null
+            else -> ArtifactSnapshot.inferKindFromPath(path)
+        }
+        val resolvedContent = content ?: urlPayloadUrl ?: ""
+        val baseName = path.trim().trimEnd('/').substringAfterLast('/').ifBlank { path }
+        val resolvedTitle = urlPayloadTitle ?: artifactName ?: baseName
+        val rawUserFacing = when {
+            hasUrlPayload -> true
+            hasMetadata -> metadataUserFacing
+            else -> true
+        }
+        val userFacing = rawUserFacing && !ArtifactSnapshot.isInternalOrUploadedPath(path)
+        val updatedAtMs = if (lastEditedMs > 0L) lastEditedMs else metadataUpdatedAtMs
+        return ArtifactSnapshot(
+            artifactPath = path,
+            title = resolvedTitle,
+            summary = metadataSummary,
+            kind = kind,
+            content = resolvedContent,
+            requestFeedback = metadataRequestFeedback,
+            userFacing = userFacing,
+            version = metadataVersion,
+            updatedAtEpochMs = updatedAtMs,
+            rawKindName = rawKindName,
+        )
+    }
+
+    private data class DecodedTrajectoryFileDiffsUpdate(
+        val indices: List<Int>,
+        val diffs: List<FilePatchDiff>,
+        val totalLength: Int?,
+    )
+
+    /**
+     * Decodes `exa.jetski_cortex_pb.TrajectoryFileDiffsUpdate` (AgentStateUpdate field 11):
+     * - `1`: `repeated uint32 indices`
+     * - `2`: `repeated .exa.cortex_pb.TrajectoryFileDiff trajectory_file_diffs`
+     * - `3`: `optional uint32 total_length`
+     */
+    private fun decodeTrajectoryFileDiffsUpdate(data: ByteArray): DecodedTrajectoryFileDiffsUpdate {
+        val cursor = Cursor(0)
+        val rawIndices = mutableListOf<Int>()
+        val rawPayloads = mutableListOf<ByteArray>()
+        var totalLength: Int? = null
+        while (cursor.offset < data.size) {
+            val tag = readVarint(data, cursor) ?: break
+            val fieldNumber = (tag shr 3).toInt()
+            val wireType = (tag and 0x07UL).toInt()
+            when {
+                fieldNumber == 1 && wireType == 0 -> {
+                    val v = readVarint(data, cursor) ?: break
+                    rawIndices.add(v.toInt())
+                }
+                fieldNumber == 1 && wireType == 2 -> {
+                    val packed = readLengthDelimited(data, cursor) ?: break
+                    val pCursor = Cursor(0)
+                    while (pCursor.offset < packed.size) {
+                        val v = readVarint(packed, pCursor) ?: break
+                        rawIndices.add(v.toInt())
+                    }
+                }
+                fieldNumber == 2 && wireType == 2 -> {
+                    val sub = readLengthDelimited(data, cursor) ?: break
+                    rawPayloads.add(sub)
+                }
+                fieldNumber == 3 && wireType == 0 -> {
+                    val v = readVarint(data, cursor) ?: break
+                    totalLength = v.toInt()
+                }
+                else -> skipField(wireType, data, cursor)
+            }
+        }
+        val useExplicitIndices = rawIndices.size == rawPayloads.size
+        val decodedIndices = ArrayList<Int>(rawPayloads.size)
+        val decodedDiffs = ArrayList<FilePatchDiff>(rawPayloads.size)
+        for (i in rawPayloads.indices) {
+            val rawDiff = DirectOnePlatformCodec.decodeTrajectoryFileDiff(rawPayloads[i]) ?: continue
+            if (rawDiff.isArtifactFile || rawDiff.isKnowledgeFile || rawDiff.isNoop) continue
+            // Antigravity browser treats entries with empty original+modified as lazy metadata stubs
+            // whose full contents are fetched on-demand via `GetTrajectoryFileDiffs`.
+            if (rawDiff.originalContent.isEmpty() && rawDiff.modifiedContent.isEmpty()) continue
+            val patch = V233RpcPayloadCodec.buildFilePatchDiffFromContents(
+                path = rawDiff.uri,
+                originalContents = rawDiff.originalContent,
+                modifiedContents = rawDiff.modifiedContent,
+                defaultTurn = 1,
+                defaultScope = DiffCompareMode.TURN,
+            ) ?: continue
+            decodedDiffs.add(patch)
+            if (useExplicitIndices) {
+                decodedIndices.add(rawIndices[i])
+            }
+        }
+        return DecodedTrajectoryFileDiffsUpdate(
+            indices = if (useExplicitIndices) decodedIndices else emptyList(),
+            diffs = decodedDiffs,
+            totalLength = totalLength,
         )
     }
 

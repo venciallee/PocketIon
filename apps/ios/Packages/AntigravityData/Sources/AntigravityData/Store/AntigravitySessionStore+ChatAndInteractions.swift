@@ -2061,6 +2061,8 @@ extension AntigravitySessionStore {
         migrateDraft(from: oldId, to: newId)
         if activeCascadeId == oldId || activeCascadeId.isEmpty {
             activeCascadeId = newId
+            artifactsLoadFailure = nil
+            turnDiffLoadFailure = nil
             if case .cascadeChat = activeRoute {
                 activeRoute = .cascadeChat(newId)
             }

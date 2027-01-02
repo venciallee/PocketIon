@@ -7272,6 +7272,19 @@ public class AntigravityCoreCoordinator(
                                         }
                                         val effectiveSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                                             .ifEmpty { update.steps }
+                                        if (update.hasArtifactSnapshotsUpdate) {
+                                            reviewStore.applyStreamedArtifacts(
+                                                cascadeId = cascadeId,
+                                                snapshots = update.artifactSnapshots,
+                                                fallbackSteps = effectiveSteps,
+                                            )
+                                        }
+                                        if (update.hasTrajectoryFileDiffsUpdate) {
+                                            reviewStore.applyStreamedTrajectoryFileDiffs(
+                                                cascadeId = cascadeId,
+                                                diffs = update.trajectoryFileDiffs,
+                                            )
+                                        }
                                         val currentSubagentWaitings = chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()
                                         val waitingChanged = currentSubagentWaitings != prevSubagentWaitings
                                         val stepsChanged = effectiveSteps.isNotEmpty() && effectiveSteps != prevSteps
@@ -7282,7 +7295,7 @@ public class AntigravityCoreCoordinator(
                                             pendingWaitingSteps = currentSubagentWaitings,
                                             hasWaitingStepsUpdate = update.hasWaitingStepsUpdate,
                                         )
-                                        if (stepsChanged || waitingChanged || pendingAgentMessagesChanged || !stillRunningAfterFrame) {
+                                        if (stepsChanged || waitingChanged || pendingAgentMessagesChanged || update.hasArtifactSnapshotsUpdate || update.hasTrajectoryFileDiffsUpdate || !stillRunningAfterFrame) {
                                             monitor.lastMeaningfulUpdateMs = nowMs
                                         }
                                         val effectiveExtent = CascadeStep.coveredStepExtent(effectiveSteps)
@@ -7312,7 +7325,7 @@ public class AntigravityCoreCoordinator(
                                             .firstOrNull { it.cascadeId == cascadeId }
                                         val statusChanged = nextSummary?.status != prevSummaryStatus
                                         val totalAdvanced = (emittedUpdate.totalLength ?: 0) > maxOf(prevExtent, prevSummaryStepCount)
-                                        if (stepsChanged || waitingChanged || pendingAgentMessagesChanged || update.hasPendingAgentMessagesUpdate || statusChanged || totalAdvanced || update.isSnapshotComplete) {
+                                        if (stepsChanged || waitingChanged || pendingAgentMessagesChanged || update.hasPendingAgentMessagesUpdate || update.hasArtifactSnapshotsUpdate || update.hasTrajectoryFileDiffsUpdate || statusChanged || totalAdvanced || update.isSnapshotComplete) {
                                             _liveChatUpdates.tryEmit(emittedUpdate)
                                         }
 
@@ -11082,6 +11095,7 @@ public class AntigravityCoreCoordinator(
                         originInstanceUuid = pinnedLocalInstanceUuid,
                     )
                     orchestrationStore.migrateCascadeId(oldId, newId)
+                    reviewStore.migrateCascadeId(oldId, newId)
                     settingsStore.migrateConversationModelSelection(oldId, newId)
                     optimisticSendActiveUntilMsByCascadeId.update { prev ->
                         val carried = prev[oldId] ?: (currentTimeMillis() + optimisticWindowMs)
@@ -11697,6 +11711,7 @@ public class AntigravityCoreCoordinator(
         if (outcome.resolvedCascadeId.isNotBlank() && outcome.resolvedCascadeId != originalCascadeId) {
             conversationSyncStore.replaceCascadeId(originalCascadeId, outcome.resolvedCascadeId)
             orchestrationStore.migrateCascadeId(originalCascadeId, outcome.resolvedCascadeId)
+            reviewStore.migrateCascadeId(originalCascadeId, outcome.resolvedCascadeId)
             settingsStore.migrateConversationModelSelection(originalCascadeId, outcome.resolvedCascadeId)
             optimisticSendActiveUntilMsByCascadeId.update { prev ->
                 val carried = prev[originalCascadeId]
@@ -14055,6 +14070,7 @@ public class AntigravityCoreCoordinator(
                 }
                 conversationSyncStore.replaceCascadeId(oldId, newId)
                 orchestrationStore.migrateCascadeId(oldId, newId)
+                reviewStore.migrateCascadeId(oldId, newId)
                 settingsStore.migrateConversationModelSelection(oldId, newId)
                 if (isCloud || oldId in knownCloudCascadeIds.value) {
                     knownCloudCascadeIds.update { (it - oldId) + newId }
@@ -17104,18 +17120,47 @@ public class AntigravityCoreCoordinator(
         val activeSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         val extractedFromSteps = extractPullRequestsFromSteps(activeSteps)
         if (!isVerificationMode) {
+            if (chatStore.isPendingLocalDraftConversation(cascadeId)) {
+                reviewStore.clearForPendingLocalDraft(
+                    cascadeId = cascadeId,
+                    fallbackSteps = activeSteps,
+                )
+                val draftArtifacts = reviewStore.state.value.artifacts
+                val draftDiffs = reviewStore.state.value.diffs
+                val allExtractedPrs = collectUniquePullRequests(
+                    extractedFromSteps,
+                    extractPullRequestsFromArtifacts(draftArtifacts),
+                )
+                val snapshot = ConversationOverviewSnapshot(
+                    goals = emptyList(),
+                    activeSubagents = emptyList(),
+                    backgroundTasks = emptyList(),
+                    linkedPullRequests = allExtractedPrs,
+                    changedFilesCount = draftDiffs.size,
+                    totalAdditions = draftDiffs.sumOf { it.additions.coerceAtLeast(0) },
+                    totalDeletions = draftDiffs.sumOf { it.deletions.coerceAtLeast(0) },
+                    modifiedFiles = draftDiffs.map { it.filePath },
+                    artifacts = draftArtifacts,
+                    documentLinks = emptyList(),
+                )
+                orchestrationStore.updateLiveOverview(snapshot)
+                return orchestrationStore.state.value.overview
+            }
             val client = connectionStore.activeClient()
             reviewStore.hydrateFromStepsIfEmpty(activeSteps)
             val matchedSummary = conversationSyncStore.state.value.summaries.firstOrNull {
                 it.cascadeId == cascadeId ||
                     AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
             }
+            val isCloudConversation = isSummaryCloudRuntime(cascadeId, matchedSummary)
             val (artifacts, diffs) = coroutineScope {
                 val artifactsDeferred = async {
                     reviewStore.refreshArtifacts(
                         client = client,
                         cascadeId = cascadeId,
                         fallbackSteps = activeSteps,
+                        instanceUuidOverride = matchedSummary?.originInstanceUuid,
+                        isCloudHint = isCloudConversation,
                     )
                 }
                 val diffsDeferred = async {
@@ -17124,7 +17169,7 @@ public class AntigravityCoreCoordinator(
                         cascadeId = cascadeId,
                         fallbackSteps = activeSteps,
                         instanceUuidOverride = matchedSummary?.originInstanceUuid,
-                        isCloudHint = matchedSummary?.isCloud == true,
+                        isCloudHint = isCloudConversation,
                     ).ifEmpty {
                         FilePatchDiff.synthesizeFromSteps(activeSteps)
                     }

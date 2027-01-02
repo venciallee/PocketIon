@@ -251,6 +251,10 @@ public data class AgentStateLiveUpdate(
     public val hasWaitingStepsUpdate: Boolean = false,
     public val pendingAgentMessages: List<PendingAgentMessage> = emptyList(),
     public val hasPendingAgentMessagesUpdate: Boolean = false,
+    public val artifactSnapshots: List<ArtifactSnapshot> = emptyList(),
+    public val hasArtifactSnapshotsUpdate: Boolean = false,
+    public val trajectoryFileDiffs: List<FilePatchDiff> = emptyList(),
+    public val hasTrajectoryFileDiffsUpdate: Boolean = false,
 )
 
 /**
@@ -1731,6 +1735,7 @@ public class AntigravityKmpRpcClient(
             cachedCloudDefaultUpstreamModel = null
             cachedCloudGroupedModels = emptyList()
             cachedCloudModelsFetchedAtMs = 0L
+            streamedArtifactSnapshotsByCascadeId.clear()
         }
     }
     private val unsupportedDirectOnePlatformMethods: MutableSet<String> = linkedSetOf()
@@ -1739,6 +1744,7 @@ public class AntigravityKmpRpcClient(
     private val authoritativeCloudIds: LinkedHashSet<String> = linkedSetOf()
     private val directCloudMissingCascadeIds: LinkedHashSet<String> = linkedSetOf()
     private val knownCloudHintIds: LinkedHashSet<String> = linkedSetOf()
+    private val streamedArtifactSnapshotsByCascadeId: LinkedHashMap<String, List<ArtifactSnapshot>> = linkedMapOf()
     private var pendingCloudNextPageToken: String? = null
     private val knownViewTimeTrackedBuckets: MutableSet<String> = linkedSetOf()
     private val cachedDirectCloudTriggerIds: MutableSet<String> = linkedSetOf()
@@ -11864,6 +11870,9 @@ public class AntigravityKmpRpcClient(
                 ) {
                     is DirectOnePlatformUnaryResult.Ok -> {
                         val page = ProtobufStepCodec.decodeGetConversationResponse(res.payload, cascadeId)
+                        if (page.hasArtifactSnapshotsUpdate) {
+                            recordStreamedArtifactSnapshots(cascadeId, page.artifactSnapshots)
+                        }
                         Triple(candidate, page, "")
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
@@ -13009,6 +13018,8 @@ public class AntigravityKmpRpcClient(
                     val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                     var latestMainWaiting: List<CascadeStep> = emptyList()
                     val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
+                    val artifactSnapshotsByIndex = linkedMapOf<Int, ArtifactSnapshot>()
+                    val trajectoryFileDiffsByIndex = linkedMapOf<Int, FilePatchDiff>()
 
                     fun buildMergedPendingWaiting(sortedSteps: List<CascadeStep>): List<CascadeStep> {
                         val existingMainKeys = sortedSteps
@@ -13105,17 +13116,42 @@ public class AntigravityKmpRpcClient(
                                     val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
                                     val waitingUpdated = upd.hasSubtrajectoryUpdates || upd.mainWaitingSteps.isNotEmpty() || mainWaitingChanged
                                     if (upd.hasPendingAgentMessagesUpdate) {
-                                        mergeSparsePendingAgentMessages(
+                                        mergeSparseIndexedItems(
                                             target = pendingAgentMessagesByIndex,
                                             indices = upd.pendingAgentMessagesIndices,
                                             incoming = upd.pendingAgentMessages,
                                             totalLength = upd.pendingAgentMessagesTotalLength,
                                         )
                                     }
+                                    if (upd.hasArtifactSnapshotsUpdate) {
+                                        mergeSparseIndexedItems(
+                                            target = artifactSnapshotsByIndex,
+                                            indices = upd.artifactSnapshotsIndices,
+                                            incoming = upd.artifactSnapshots,
+                                            totalLength = upd.artifactSnapshotsTotalLength,
+                                        )
+                                    }
+                                    if (upd.hasTrajectoryFileDiffsUpdate) {
+                                        mergeSparseIndexedItems(
+                                            target = trajectoryFileDiffsByIndex,
+                                            indices = upd.trajectoryFileDiffsIndices,
+                                            incoming = upd.trajectoryFileDiffs,
+                                            totalLength = upd.trajectoryFileDiffsTotalLength,
+                                        )
+                                    }
                                     val pendingMessagesSnapshot = pendingAgentMessagesByIndex.entries
                                         .sortedBy { it.key }
                                         .map { it.value }
-                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated || upd.hasPendingAgentMessagesUpdate) {
+                                    val artifactSnapshotsSnapshot = artifactSnapshotsByIndex.entries
+                                        .sortedBy { it.key }
+                                        .map { it.value }
+                                    val trajectoryFileDiffsSnapshot = trajectoryFileDiffsByIndex.entries
+                                        .sortedBy { it.key }
+                                        .map { it.value }
+                                    if (upd.hasArtifactSnapshotsUpdate) {
+                                        recordStreamedArtifactSnapshots(cascadeId, artifactSnapshotsSnapshot)
+                                    }
+                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated || upd.hasPendingAgentMessagesUpdate || upd.hasArtifactSnapshotsUpdate || upd.hasTrajectoryFileDiffsUpdate) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
@@ -13139,6 +13175,10 @@ public class AntigravityKmpRpcClient(
                                                 hasWaitingStepsUpdate = waitingUpdated || upd.sawMainTrajectory,
                                                 pendingAgentMessages = pendingMessagesSnapshot,
                                                 hasPendingAgentMessagesUpdate = upd.hasPendingAgentMessagesUpdate,
+                                                artifactSnapshots = artifactSnapshotsSnapshot,
+                                                hasArtifactSnapshotsUpdate = upd.hasArtifactSnapshotsUpdate,
+                                                trajectoryFileDiffs = trajectoryFileDiffsSnapshot,
+                                                hasTrajectoryFileDiffsUpdate = upd.hasTrajectoryFileDiffsUpdate,
                                             )
                                         )
                                     }
@@ -13175,14 +13215,35 @@ public class AntigravityKmpRpcClient(
                                     if (upd.totalLength != null) reportedTotalLength = upd.totalLength
                                     for (s in upd.steps) stepsByIndex[s.stepIndex] = s
                                     if (upd.hasPendingAgentMessagesUpdate) {
-                                        mergeSparsePendingAgentMessages(
+                                        mergeSparseIndexedItems(
                                             target = pendingAgentMessagesByIndex,
                                             indices = upd.pendingAgentMessagesIndices,
                                             incoming = upd.pendingAgentMessages,
                                             totalLength = upd.pendingAgentMessagesTotalLength,
                                         )
                                     }
-                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || upd.hasPendingAgentMessagesUpdate) {
+                                    if (upd.hasArtifactSnapshotsUpdate) {
+                                        mergeSparseIndexedItems(
+                                            target = artifactSnapshotsByIndex,
+                                            indices = upd.artifactSnapshotsIndices,
+                                            incoming = upd.artifactSnapshots,
+                                            totalLength = upd.artifactSnapshotsTotalLength,
+                                        )
+                                    }
+                                    if (upd.hasTrajectoryFileDiffsUpdate) {
+                                        mergeSparseIndexedItems(
+                                            target = trajectoryFileDiffsByIndex,
+                                            indices = upd.trajectoryFileDiffsIndices,
+                                            incoming = upd.trajectoryFileDiffs,
+                                            totalLength = upd.trajectoryFileDiffsTotalLength,
+                                        )
+                                    }
+                                    val artifactSnapshotsSnapshot = artifactSnapshotsByIndex.entries.sortedBy { it.key }.map { it.value }
+                                    val trajectoryFileDiffsSnapshot = trajectoryFileDiffsByIndex.entries.sortedBy { it.key }.map { it.value }
+                                    if (upd.hasArtifactSnapshotsUpdate) {
+                                        recordStreamedArtifactSnapshots(cascadeId, artifactSnapshotsSnapshot)
+                                    }
+                                    if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || upd.hasPendingAgentMessagesUpdate || upd.hasArtifactSnapshotsUpdate || upd.hasTrajectoryFileDiffsUpdate) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
@@ -13198,6 +13259,10 @@ public class AntigravityKmpRpcClient(
                                                     (upd.sawMainTrajectory && (reportedTotalLength == 0 || (reportedTotalLength == null && sorted.isEmpty()))),
                                                 pendingAgentMessages = pendingAgentMessagesByIndex.entries.sortedBy { it.key }.map { it.value },
                                                 hasPendingAgentMessagesUpdate = upd.hasPendingAgentMessagesUpdate,
+                                                artifactSnapshots = artifactSnapshotsSnapshot,
+                                                hasArtifactSnapshotsUpdate = upd.hasArtifactSnapshotsUpdate,
+                                                trajectoryFileDiffs = trajectoryFileDiffsSnapshot,
+                                                hasTrajectoryFileDiffsUpdate = upd.hasTrajectoryFileDiffsUpdate,
                                             )
                                         )
                                     }
@@ -16496,6 +16561,8 @@ public class AntigravityKmpRpcClient(
                 val subtrajWaitingByKey = linkedMapOf<String, List<CascadeStep>>()
                 var latestMainWaiting: List<CascadeStep> = emptyList()
                 val pendingAgentMessagesByIndex = linkedMapOf<Int, PendingAgentMessage>()
+                val artifactSnapshotsByIndex = linkedMapOf<Int, ArtifactSnapshot>()
+                val trajectoryFileDiffsByIndex = linkedMapOf<Int, FilePatchDiff>()
                 try {
                     subscribeEnvelopeStream(
                         method = "StreamAgentStateUpdates",
@@ -16612,17 +16679,42 @@ public class AntigravityKmpRpcClient(
                         val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
                         val waitingUpdated = decoded.hasSubtrajectoryUpdates || decoded.hasMainWaitingStepsField || mainWaitingChanged
                         if (decoded.hasPendingAgentMessagesUpdate) {
-                            mergeSparsePendingAgentMessages(
+                            mergeSparseIndexedItems(
                                 target = pendingAgentMessagesByIndex,
                                 indices = decoded.pendingAgentMessagesIndices,
                                 incoming = decoded.pendingAgentMessages,
                                 totalLength = decoded.pendingAgentMessagesTotalLength,
                             )
                         }
+                        if (decoded.hasArtifactSnapshotsUpdate) {
+                            mergeSparseIndexedItems(
+                                target = artifactSnapshotsByIndex,
+                                indices = decoded.artifactSnapshotsIndices,
+                                incoming = decoded.artifactSnapshots,
+                                totalLength = decoded.artifactSnapshotsTotalLength,
+                            )
+                        }
+                        if (decoded.hasTrajectoryFileDiffsUpdate) {
+                            mergeSparseIndexedItems(
+                                target = trajectoryFileDiffsByIndex,
+                                indices = decoded.trajectoryFileDiffsIndices,
+                                incoming = decoded.trajectoryFileDiffs,
+                                totalLength = decoded.trajectoryFileDiffsTotalLength,
+                            )
+                        }
                         val pendingMessagesSnapshot = pendingAgentMessagesByIndex.entries
                             .sortedBy { it.key }
                             .map { it.value }
-                        if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated || decoded.hasPendingAgentMessagesUpdate) {
+                        val artifactSnapshotsSnapshot = artifactSnapshotsByIndex.entries
+                            .sortedBy { it.key }
+                            .map { it.value }
+                        val trajectoryFileDiffsSnapshot = trajectoryFileDiffsByIndex.entries
+                            .sortedBy { it.key }
+                            .map { it.value }
+                        if (decoded.hasArtifactSnapshotsUpdate) {
+                            recordStreamedArtifactSnapshots(cascadeId, artifactSnapshotsSnapshot)
+                        }
+                        if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated || decoded.hasPendingAgentMessagesUpdate || decoded.hasArtifactSnapshotsUpdate || decoded.hasTrajectoryFileDiffsUpdate) {
                             if (!emittedAnyFrame) {
                                 emittedAnyFrame = true
                                 mutateCapabilityProfile(targetUuid) { it.recordMethodSupported("StreamAgentStateUpdates") }
@@ -16665,6 +16757,10 @@ public class AntigravityKmpRpcClient(
                                     hasWaitingStepsUpdate = waitingUpdated,
                                     pendingAgentMessages = pendingMessagesSnapshot,
                                     hasPendingAgentMessagesUpdate = decoded.hasPendingAgentMessagesUpdate,
+                                    artifactSnapshots = artifactSnapshotsSnapshot,
+                                    hasArtifactSnapshotsUpdate = decoded.hasArtifactSnapshotsUpdate,
+                                    trajectoryFileDiffs = trajectoryFileDiffsSnapshot,
+                                    hasTrajectoryFileDiffsUpdate = decoded.hasTrajectoryFileDiffsUpdate,
                                 )
                             )
                         }
@@ -18983,10 +19079,10 @@ public class AntigravityKmpRpcClient(
         )
     }
 
-    private fun mergeSparsePendingAgentMessages(
-        target: MutableMap<Int, PendingAgentMessage>,
+    private fun <T> mergeSparseIndexedItems(
+        target: MutableMap<Int, T>,
         indices: List<Int>,
-        incoming: List<PendingAgentMessage>,
+        incoming: List<T>,
         totalLength: Int?,
     ) {
         if (indices.isNotEmpty() && indices.size == incoming.size) {
@@ -18999,12 +19095,36 @@ public class AntigravityKmpRpcClient(
             }
         } else {
             target.clear()
-            incoming.forEachIndexed { idx, msg ->
-                target[idx] = msg
+            incoming.forEachIndexed { idx, item ->
+                target[idx] = item
             }
         }
         if (totalLength != null && totalLength >= 0) {
             target.keys.removeAll { it >= totalLength }
+        }
+    }
+
+    private suspend fun recordStreamedArtifactSnapshots(
+        cascadeId: String,
+        snapshots: List<ArtifactSnapshot>,
+    ) {
+        val bareKey = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId).trim().ifEmpty { cascadeId.trim() }
+        if (bareKey.isEmpty()) return
+        stateMutex.withLock {
+            streamedArtifactSnapshotsByCascadeId.remove(bareKey)
+            streamedArtifactSnapshotsByCascadeId[bareKey] = snapshots
+            while (streamedArtifactSnapshotsByCascadeId.size > 64) {
+                val oldest = streamedArtifactSnapshotsByCascadeId.keys.firstOrNull() ?: break
+                streamedArtifactSnapshotsByCascadeId.remove(oldest)
+            }
+        }
+    }
+
+    internal suspend fun cachedStreamedArtifactSnapshots(cascadeId: String): List<ArtifactSnapshot>? {
+        val bareKey = AntigravityCloudDetector.bareCascadeIdentifier(cascadeId).trim().ifEmpty { cascadeId.trim() }
+        if (bareKey.isEmpty()) return null
+        return stateMutex.withLock {
+            streamedArtifactSnapshotsByCascadeId[bareKey]
         }
     }
 
@@ -20103,10 +20223,82 @@ public class AntigravityKmpRpcClient(
 
     // MARK: - Artifacts, Plan Review, Turn Diff Review & Git VCS (`UE11`, `UE12`)
 
+    private fun directCloudUnaryError(
+        detail: String?,
+        defaultMessage: String,
+        sawNotFound: Boolean = false,
+    ): AntigravityRpcError {
+        val trimmed = detail?.trim().orEmpty()
+        if (trimmed.startsWith("auth-401")) {
+            return AntigravityRpcError.Unauthorized(trimmed)
+        }
+        if (trimmed.startsWith("auth-403")) {
+            return AntigravityRpcError.HttpError(403, trimmed)
+        }
+        return AntigravityRpcError.HttpError(
+            if (sawNotFound) 404 else 503,
+            trimmed.ifEmpty { defaultMessage },
+        )
+    }
+
     public suspend fun getArtifactSnapshots(
         cascadeId: String,
         instanceUuidOverride: String? = null,
+        isCloudHint: Boolean = false,
     ): List<ArtifactSnapshot> {
+        val trimmedCid = cascadeId.trim()
+        val isCloud = channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            trimmedCid.isNotEmpty() &&
+            isKnownCloudCascade(trimmedCid, isCloud = isCloudHint)
+        if (isCloud) {
+            if (stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+                return cachedStreamedArtifactSnapshots(trimmedCid)
+                    ?: throw AntigravityRpcError.HttpError(503, "Cloud GetConversation unavailable")
+            }
+            val candidates = buildDirectCloudConversationCandidates(trimmedCid)
+            var lastErrorDetail: String? = null
+            var sawNotFound = false
+            for (candidate in candidates) {
+                val reqBytes = ProtobufStepCodec.encodeGetConversationRequest(
+                    conversationId = candidate,
+                    pageToken = null,
+                    pageSize = 1,
+                )
+                val directRes = callDirectOnePlatformUnary(
+                    rpcMethod = "GetConversation",
+                    requestBody = reqBytes,
+                    perCallTimeoutMs = 15_000L,
+                    allowNotFoundOn400 = true,
+                )
+                when (directRes) {
+                    is DirectOnePlatformUnaryResult.Ok -> {
+                        if (candidate.isNotEmpty()) {
+                            recordDirectCloudConversationMatch(trimmedCid, candidate)
+                        }
+                        val page = ProtobufStepCodec.decodeGetConversationResponse(directRes.payload, trimmedCid)
+                        if (page.hasArtifactSnapshotsUpdate) {
+                            recordStreamedArtifactSnapshots(trimmedCid, page.artifactSnapshots)
+                            return page.artifactSnapshots
+                        }
+                        return cachedStreamedArtifactSnapshots(trimmedCid).orEmpty()
+                    }
+                    is DirectOnePlatformUnaryResult.NotFound -> {
+                        sawNotFound = true
+                        lastErrorDetail = directRes.detail
+                        continue
+                    }
+                    is DirectOnePlatformUnaryResult.Unavailable -> {
+                        lastErrorDetail = directRes.reason
+                        break
+                    }
+                }
+            }
+            throw directCloudUnaryError(
+                detail = lastErrorDetail,
+                defaultMessage = "Cloud artifact snapshots unavailable",
+                sawNotFound = sawNotFound,
+            )
+        }
         val res = callUnaryJson(
             method = "GetArtifactSnapshots",
             body = buildJsonObject { put("cascadeId", cascadeId) },
@@ -20506,9 +20698,11 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        // 4. Upstream `GetArtifactSnapshots`
+        // 4. Upstream `GetArtifactSnapshots` (or Direct Cloud `GetConversation` snapshots for Cloud conversations)
         if (cascadeId.isNotEmpty()) {
-            val snapshots = tryFileRead(signIn) { getArtifactSnapshots(cascadeId, instanceUuidOverride) }.orEmpty()
+            val snapshots = tryFileRead(signIn) {
+                getArtifactSnapshots(cascadeId, instanceUuidOverride, isCloudHint = triedDirectCloud)
+            }.orEmpty()
             val matched = snapshots.firstOrNull { snap ->
                 val snapNorm = ResolvedEmbedResource.normalizePath(snap.artifactPath)
                 snapNorm == normalizedTarget ||
@@ -20610,9 +20804,13 @@ public class AntigravityKmpRpcClient(
             isKnownCloudCascade(trimmedCid, isCloud = isCloudHint)
 
         // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/GetTurnDiff` (`stats_only = true`)
-        if (isCloud && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+        if (isCloud) {
+            if (stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+                throw AntigravityRpcError.HttpError(503, "Cloud GetTurnDiff unavailable")
+            }
             val candidates = buildDirectCloudConversationCandidates(trimmedCid)
             var lastErrorDetail: String? = null
+            var sawNotFound = false
             for (candidate in candidates) {
                 val reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
                     conversationId = candidate,
@@ -20653,6 +20851,7 @@ public class AntigravityKmpRpcClient(
                         )
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
+                        sawNotFound = true
                         lastErrorDetail = directRes.detail
                         continue
                     }
@@ -20662,13 +20861,11 @@ public class AntigravityKmpRpcClient(
                     }
                 }
             }
-            val hasReachableDesktop = selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
-            if (!hasReachableDesktop) {
-                throw AntigravityRpcError.HttpError(
-                    503,
-                    lastErrorDetail ?: "Cloud GetTurnDiff unavailable",
-                )
-            }
+            throw directCloudUnaryError(
+                detail = lastErrorDetail,
+                defaultMessage = "Cloud GetTurnDiff unavailable",
+                sawNotFound = sawNotFound,
+            )
         }
 
         // 2. Upstream Desktop `LanguageServerService/GetTurnDiff` (`statsOnly = true`, never `GetTrajectoryFileDiffs`)
@@ -20683,7 +20880,7 @@ public class AntigravityKmpRpcClient(
             method = "GetTurnDiff",
             body = body,
             instanceUuidOverride = instanceUuidOverride,
-            allowCrossHostFailover = isCloud,
+            allowCrossHostFailover = false,
         )
         return V233RpcPayloadCodec.parseTurnChangesSummary(
             response = res,
@@ -20707,10 +20904,74 @@ public class AntigravityKmpRpcClient(
             trimmedCid.isNotEmpty() &&
             isKnownCloudCascade(trimmedCid, isCloud = isCloudHint)
 
-        // 1. Direct Cloud OnePlatform `JetskiRemoteAgentProxyService/GetTurnDiff` for Cloud conversations
-        if (isCloud && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+        // 1. Direct Cloud OnePlatform for Cloud conversations (`GetTrajectoryFileDiffs` for full conversation,
+        //    `GetTurnDiff` for per-turn or targeted files). Never fall back to Desktop `ProxyCommand`.
+        if (isCloud) {
+            if (stateMutex.withLock { directOnePlatformCloudUnsupported }) {
+                throw AntigravityRpcError.HttpError(503, "Cloud GetTurnDiff unavailable")
+            }
             val candidates = buildDirectCloudConversationCandidates(trimmedCid)
             var lastErrorDetail: String? = null
+            var sawNotFound = false
+
+            if (stepIndex == null && cleanedFileUris.isEmpty()) {
+                var trajectoryUnavailable = false
+                for (candidate in candidates) {
+                    val reqBytes = DirectOnePlatformCodec.encodeGetTrajectoryFileDiffsRequest(
+                        conversationId = candidate,
+                    )
+                    val directRes = callDirectOnePlatformUnary(
+                        rpcMethod = "GetTrajectoryFileDiffs",
+                        requestBody = reqBytes,
+                        perCallTimeoutMs = 15_000L,
+                        allowNotFoundOn400 = true,
+                    )
+                    when (directRes) {
+                        is DirectOnePlatformUnaryResult.Ok -> {
+                            if (candidate.isNotEmpty()) {
+                                recordDirectCloudConversationMatch(trimmedCid, candidate)
+                            }
+                            val decoded = DirectOnePlatformCodec.decodeGetTrajectoryFileDiffsResponse(directRes.payload)
+                            return decoded.diffs.mapNotNull { entry ->
+                                if (entry.isArtifactFile || entry.isKnowledgeFile || entry.isNoop) return@mapNotNull null
+                                if (entry.originalContent.isEmpty() && entry.modifiedContent.isEmpty()) return@mapNotNull null
+                                V233RpcPayloadCodec.buildFilePatchDiffFromContents(
+                                    path = entry.uri,
+                                    originalContents = entry.originalContent,
+                                    modifiedContents = entry.modifiedContent,
+                                    defaultTurn = turnNumber ?: 1,
+                                    defaultScope = mode,
+                                )
+                            }
+                        }
+                        is DirectOnePlatformUnaryResult.NotFound -> {
+                            sawNotFound = true
+                            lastErrorDetail = directRes.detail
+                            continue
+                        }
+                        is DirectOnePlatformUnaryResult.Unavailable -> {
+                            lastErrorDetail = directRes.reason
+                            if (directRes.reason.startsWith("auth-401") || directRes.reason.startsWith("auth-403")) {
+                                throw directCloudUnaryError(
+                                    detail = directRes.reason,
+                                    defaultMessage = "Cloud GetTrajectoryFileDiffs unauthorized",
+                                )
+                            }
+                            trajectoryUnavailable = true
+                            break
+                        }
+                    }
+                }
+                if (!trajectoryUnavailable) {
+                    throw directCloudUnaryError(
+                        detail = lastErrorDetail,
+                        defaultMessage = "Cloud GetTrajectoryFileDiffs unavailable",
+                        sawNotFound = sawNotFound,
+                    )
+                }
+            }
+
+            sawNotFound = false
             for (candidate in candidates) {
                 val reqBytes = DirectOnePlatformCodec.encodeGetTurnDiffRequest(
                     conversationId = candidate,
@@ -20744,6 +21005,7 @@ public class AntigravityKmpRpcClient(
                         }
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
+                        sawNotFound = true
                         lastErrorDetail = directRes.detail
                         continue
                     }
@@ -20753,13 +21015,11 @@ public class AntigravityKmpRpcClient(
                     }
                 }
             }
-            val hasReachableDesktop = selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
-            if (!hasReachableDesktop) {
-                throw AntigravityRpcError.HttpError(
-                    503,
-                    lastErrorDetail ?: "Cloud GetTurnDiff unavailable",
-                )
-            }
+            throw directCloudUnaryError(
+                detail = lastErrorDetail,
+                defaultMessage = "Cloud GetTurnDiff unavailable",
+                sawNotFound = sawNotFound,
+            )
         }
 
         // 2. Upstream Desktop `LanguageServerService/GetTrajectoryFileDiffs` for full-conversation changed files
@@ -20771,7 +21031,7 @@ public class AntigravityKmpRpcClient(
                         put("conversationId", trimmedCid)
                     },
                     instanceUuidOverride = instanceUuidOverride,
-                    allowCrossHostFailover = isCloud,
+                    allowCrossHostFailover = false,
                 )
                 return V233RpcPayloadCodec.parseFilePatchDiffs(
                     trajectoryRes,
@@ -20802,7 +21062,7 @@ public class AntigravityKmpRpcClient(
             method = "GetTurnDiff",
             body = body,
             instanceUuidOverride = instanceUuidOverride,
-            allowCrossHostFailover = isCloud,
+            allowCrossHostFailover = false,
         )
         return V233RpcPayloadCodec.parseFilePatchDiffs(res, defaultTurn = turnNumber ?: 1, defaultScope = mode)
     }

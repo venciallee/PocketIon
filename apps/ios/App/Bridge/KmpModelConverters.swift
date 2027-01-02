@@ -858,6 +858,83 @@ enum KmpModelConverters {
         )
     }
 
+    static func toSwiftArtifactSnapshot(
+        _ kmp: AntigravityShared.ArtifactSnapshot
+    ) -> AntigravityData.ArtifactSnapshot {
+        let kind: AntigravityData.ArtifactKind = switch kmp.kind.name {
+        case "IMPLEMENTATION_PLAN": .implementationPlan
+        case "WALKTHROUGH": .walkthrough
+        case "TASK_LIST": .taskList
+        case "GENERATIVE_UI_HTML": .generativeUIHTML
+        case "URL_BOOKMARK": .urlBookmark
+        case "PDF_DOCUMENT": .pdfDocument
+        case "JUPYTER_NOTEBOOK": .jupyterNotebook
+        case "IMAGE_ASSET": .imageAsset
+        case "VIDEO_ASSET": .videoAsset
+        default: .unsupportedAsset
+        }
+        let updatedAt = kmp.updatedAtEpochMs > 0
+            ? Date(timeIntervalSince1970: Double(kmp.updatedAtEpochMs) / 1000.0)
+            : Date(timeIntervalSince1970: 0)
+        return AntigravityData.ArtifactSnapshot(
+            artifactPath: native(kmp.artifactPath),
+            title: native(kmp.title),
+            summary: native(kmp.summary),
+            kind: kind,
+            content: native(kmp.content),
+            requestFeedback: kmp.requestFeedback,
+            userFacing: kmp.userFacing,
+            version: Int(kmp.version),
+            updatedAt: updatedAt,
+            rawKindName: kmp.rawKindName.map(native)
+        )
+    }
+
+    static func toSwiftFilePatchDiff(
+        _ kmp: AntigravityShared.FilePatchDiff
+    ) -> AntigravityData.FilePatchDiff {
+        let status: AntigravityData.GitFileStatusLetter = switch kmp.statusLetter.code {
+        case "A": .added
+        case "D": .deleted
+        case "R": .renamed
+        case "U": .untracked
+        default: .modified
+        }
+        let scope: AntigravityData.DiffCompareMode = switch kmp.compareScope.name {
+        case "WORKING_TREE", "STAGED": .uncommitted
+        case "BRANCH_BASE": .branch
+        default: .turn
+        }
+        let lines = kmp.lines.map { line -> AntigravityData.DiffLine in
+            let lineKind: AntigravityData.DiffLine.Kind = switch line.kind.name {
+            case "ADDITION": .addition
+            case "DELETION": .deletion
+            case "HUNK_HEADER": .hunkHeader
+            default: .context
+            }
+            return AntigravityData.DiffLine(
+                id: Int(line.id),
+                kind: lineKind,
+                oldLineNumber: line.oldLineNumber?.intValue,
+                newLineNumber: line.newLineNumber?.intValue,
+                text: native(line.text),
+                wordHighlightRange: line.wordHighlightRange.map(native)
+            )
+        }
+        return AntigravityData.FilePatchDiff(
+            turnNumber: Int(kmp.turnNumber),
+            filePath: native(kmp.filePath),
+            additions: Int(kmp.additions),
+            deletions: Int(kmp.deletions),
+            hunkHeader: native(kmp.hunkHeader),
+            isReviewed: kmp.isReviewed,
+            statusLetter: status,
+            isStaged: kmp.isStaged,
+            compareScope: scope,
+            lines: lines
+        )
+    }
+
     static func toSwiftFailedSend(_ req: AntigravityShared.FailedSendRequest) -> AntigravityData.PersistedFailedSendRecord {
         AntigravityData.PersistedFailedSendRecord(
             cascadeId: req.cascadeId,

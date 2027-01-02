@@ -793,6 +793,8 @@ public actor AntigravityRPCClient {
     internal var qualifiedCloudIdByBareId: [String: String] = [:]
     internal var authoritativeCloudIds: Set<String> = []
     internal var directCloudMissingCascadeIds: Set<String> = []
+    internal var streamedArtifactSnapshotsByCascadeId: [String: [ArtifactSnapshot]] = [:]
+    internal var streamedArtifactSnapshotsOrder: [String] = []
     internal var knownCloudHintIds: Set<String> = []
     internal var pendingCloudNextPageToken: String? = nil
     internal var knownViewTimeTrackedBuckets: Set<String> = []

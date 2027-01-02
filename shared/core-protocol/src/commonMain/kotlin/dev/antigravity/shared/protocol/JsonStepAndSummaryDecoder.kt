@@ -2,6 +2,7 @@ package dev.antigravity.shared.protocol
 
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
 import dev.antigravity.shared.model.BrowserUploadInteractionSpec
 import dev.antigravity.shared.model.CascadeExecutionMode
@@ -16,6 +17,7 @@ import dev.antigravity.shared.model.DownloadUrlInteractionSpec
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.ErrorMessagePayload
 import dev.antigravity.shared.model.ExecuteUrlInteractionSpec
+import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.McpToolCallPayload
 import dev.antigravity.shared.model.MessageDeliveryStrategy
@@ -1183,6 +1185,14 @@ public object JsonStepAndSummaryDecoder {
         public val pendingAgentMessagesIndices: List<Int> = emptyList(),
         public val pendingAgentMessagesTotalLength: Int? = null,
         public val hasPendingAgentMessagesUpdate: Boolean = false,
+        public val artifactSnapshots: List<ArtifactSnapshot> = emptyList(),
+        public val artifactSnapshotsIndices: List<Int> = emptyList(),
+        public val artifactSnapshotsTotalLength: Int? = null,
+        public val hasArtifactSnapshotsUpdate: Boolean = false,
+        public val trajectoryFileDiffs: List<FilePatchDiff> = emptyList(),
+        public val trajectoryFileDiffsIndices: List<Int> = emptyList(),
+        public val trajectoryFileDiffsTotalLength: Int? = null,
+        public val hasTrajectoryFileDiffsUpdate: Boolean = false,
     )
 
     /**
@@ -1451,6 +1461,58 @@ public object JsonStepAndSummaryDecoder {
             }
         }
 
+        val artifactsUpdateObj = updateObj.obj("artifactSnapshotsUpdate")
+            ?: updateObj.obj("artifact_snapshots_update")
+        val hasArtifactSnapshotsUpdate = artifactsUpdateObj != null
+        val artifactIndices = mutableListOf<Int>()
+        val artifactSnapshots = mutableListOf<ArtifactSnapshot>()
+        val artifactsTotalLength = artifactsUpdateObj?.int("totalLength")
+            ?: artifactsUpdateObj?.int("total_length")
+        if (artifactsUpdateObj != null) {
+            val rawArtifactsArr = artifactsUpdateObj.arr("artifactSnapshots")
+                ?: artifactsUpdateObj.arr("artifact_snapshots")
+                ?: artifactsUpdateObj.arr("artifacts")
+                ?: JsonArray(emptyList())
+            val rawArtifactIndices = artifactsUpdateObj.arr("indices")
+                ?.mapNotNull { el -> (el as? JsonPrimitive)?.fastIntOrNull() }
+                .orEmpty()
+            val useArtifactExplicitIndices = rawArtifactIndices.size == rawArtifactsArr.size
+            rawArtifactsArr.forEachIndexed { idx, artEl ->
+                val artObj = artEl as? JsonObject ?: return@forEachIndexed
+                val parsed = V233RpcPayloadCodec.parseArtifactSnapshotObject(artObj) ?: return@forEachIndexed
+                artifactSnapshots.add(parsed)
+                if (useArtifactExplicitIndices) {
+                    artifactIndices.add(rawArtifactIndices[idx])
+                }
+            }
+        }
+
+        val diffsUpdateObj = updateObj.obj("trajectoryFileDiffsUpdate")
+            ?: updateObj.obj("trajectory_file_diffs_update")
+        val hasTrajectoryFileDiffsUpdate = diffsUpdateObj != null
+        val diffIndices = mutableListOf<Int>()
+        val trajectoryFileDiffs = mutableListOf<FilePatchDiff>()
+        val diffsTotalLength = diffsUpdateObj?.int("totalLength")
+            ?: diffsUpdateObj?.int("total_length")
+        if (diffsUpdateObj != null) {
+            val rawDiffsArr = diffsUpdateObj.arr("trajectoryFileDiffs")
+                ?: diffsUpdateObj.arr("trajectory_file_diffs")
+                ?: diffsUpdateObj.arr("diffs")
+                ?: JsonArray(emptyList())
+            val rawDiffIndices = diffsUpdateObj.arr("indices")
+                ?.mapNotNull { el -> (el as? JsonPrimitive)?.fastIntOrNull() }
+                .orEmpty()
+            val useDiffExplicitIndices = rawDiffIndices.size == rawDiffsArr.size
+            rawDiffsArr.forEachIndexed { idx, diffEl ->
+                val diffObj = diffEl as? JsonObject ?: return@forEachIndexed
+                val parsed = V233RpcPayloadCodec.parseTrajectoryFileDiffObject(diffObj) ?: return@forEachIndexed
+                trajectoryFileDiffs.add(parsed)
+                if (useDiffExplicitIndices) {
+                    diffIndices.add(rawDiffIndices[idx])
+                }
+            }
+        }
+
         return AgentStateStepsUpdate(
             steps = decoded,
             totalLength = totalLength,
@@ -1464,6 +1526,14 @@ public object JsonStepAndSummaryDecoder {
             pendingAgentMessagesIndices = pendingIndices,
             pendingAgentMessagesTotalLength = pendingTotalLength,
             hasPendingAgentMessagesUpdate = hasPendingAgentMessagesUpdate,
+            artifactSnapshots = artifactSnapshots,
+            artifactSnapshotsIndices = artifactIndices,
+            artifactSnapshotsTotalLength = artifactsTotalLength,
+            hasArtifactSnapshotsUpdate = hasArtifactSnapshotsUpdate,
+            trajectoryFileDiffs = trajectoryFileDiffs,
+            trajectoryFileDiffsIndices = diffIndices,
+            trajectoryFileDiffsTotalLength = diffsTotalLength,
+            hasTrajectoryFileDiffsUpdate = hasTrajectoryFileDiffsUpdate,
         )
     }
 

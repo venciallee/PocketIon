@@ -1104,6 +1104,8 @@ extension AntigravityRPCClient {
                 prewarmedCloudTask = nil
                 self.cachedCloudProjectsById.removeAll()
                 self.directCloudMissingCascadeIds.removeAll()
+                self.streamedArtifactSnapshotsByCascadeId.removeAll()
+                self.streamedArtifactSnapshotsOrder.removeAll()
                 self.pendingCloudNextPageToken = nil
                 self.knownViewTimeTrackedBuckets.removeAll()
                 self.lastCloudListHadMorePages = false

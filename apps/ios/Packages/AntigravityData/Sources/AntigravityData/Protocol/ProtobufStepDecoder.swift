@@ -215,6 +215,14 @@ public enum ProtobufStepCodec {
         public let sawMainTrajectory: Bool
         public let runStatus: CortexStepStatus?
         public let fullyIdle: Bool
+        public let artifactSnapshots: [ArtifactSnapshot]
+        public let artifactSnapshotsIndices: [Int]
+        public let artifactSnapshotsTotalLength: Int?
+        public let hasArtifactSnapshotsUpdate: Bool
+        public let trajectoryFileDiffs: [FilePatchDiff]
+        public let trajectoryFileDiffsIndices: [Int]
+        public let trajectoryFileDiffsTotalLength: Int?
+        public let hasTrajectoryFileDiffsUpdate: Bool
 
         public init(
             conversationId: String,
@@ -224,7 +232,15 @@ public enum ProtobufStepCodec {
             resumeToken: String,
             sawMainTrajectory: Bool,
             runStatus: CortexStepStatus? = nil,
-            fullyIdle: Bool = false
+            fullyIdle: Bool = false,
+            artifactSnapshots: [ArtifactSnapshot] = [],
+            artifactSnapshotsIndices: [Int] = [],
+            artifactSnapshotsTotalLength: Int? = nil,
+            hasArtifactSnapshotsUpdate: Bool = false,
+            trajectoryFileDiffs: [FilePatchDiff] = [],
+            trajectoryFileDiffsIndices: [Int] = [],
+            trajectoryFileDiffsTotalLength: Int? = nil,
+            hasTrajectoryFileDiffsUpdate: Bool = false
         ) {
             self.conversationId = conversationId
             self.steps = steps
@@ -234,6 +250,14 @@ public enum ProtobufStepCodec {
             self.sawMainTrajectory = sawMainTrajectory
             self.runStatus = runStatus
             self.fullyIdle = fullyIdle
+            self.artifactSnapshots = artifactSnapshots
+            self.artifactSnapshotsIndices = artifactSnapshotsIndices
+            self.artifactSnapshotsTotalLength = artifactSnapshotsTotalLength
+            self.hasArtifactSnapshotsUpdate = hasArtifactSnapshotsUpdate
+            self.trajectoryFileDiffs = trajectoryFileDiffs
+            self.trajectoryFileDiffsIndices = trajectoryFileDiffsIndices
+            self.trajectoryFileDiffsTotalLength = trajectoryFileDiffsTotalLength
+            self.hasTrajectoryFileDiffsUpdate = hasTrajectoryFileDiffsUpdate
         }
     }
 
@@ -244,6 +268,14 @@ public enum ProtobufStepCodec {
         public let sawMainTrajectory: Bool
         public let runStatus: CortexStepStatus?
         public let fullyIdle: Bool
+        public let artifactSnapshots: [ArtifactSnapshot]
+        public let artifactSnapshotsIndices: [Int]
+        public let artifactSnapshotsTotalLength: Int?
+        public let hasArtifactSnapshotsUpdate: Bool
+        public let trajectoryFileDiffs: [FilePatchDiff]
+        public let trajectoryFileDiffsIndices: [Int]
+        public let trajectoryFileDiffsTotalLength: Int?
+        public let hasTrajectoryFileDiffsUpdate: Bool
 
         public init(
             conversationId: String,
@@ -251,7 +283,15 @@ public enum ProtobufStepCodec {
             totalLength: Int?,
             sawMainTrajectory: Bool,
             runStatus: CortexStepStatus?,
-            fullyIdle: Bool
+            fullyIdle: Bool,
+            artifactSnapshots: [ArtifactSnapshot] = [],
+            artifactSnapshotsIndices: [Int] = [],
+            artifactSnapshotsTotalLength: Int? = nil,
+            hasArtifactSnapshotsUpdate: Bool = false,
+            trajectoryFileDiffs: [FilePatchDiff] = [],
+            trajectoryFileDiffsIndices: [Int] = [],
+            trajectoryFileDiffsTotalLength: Int? = nil,
+            hasTrajectoryFileDiffsUpdate: Bool = false
         ) {
             self.conversationId = conversationId
             self.steps = steps
@@ -259,6 +299,14 @@ public enum ProtobufStepCodec {
             self.sawMainTrajectory = sawMainTrajectory
             self.runStatus = runStatus
             self.fullyIdle = fullyIdle
+            self.artifactSnapshots = artifactSnapshots
+            self.artifactSnapshotsIndices = artifactSnapshotsIndices
+            self.artifactSnapshotsTotalLength = artifactSnapshotsTotalLength
+            self.hasArtifactSnapshotsUpdate = hasArtifactSnapshotsUpdate
+            self.trajectoryFileDiffs = trajectoryFileDiffs
+            self.trajectoryFileDiffsIndices = trajectoryFileDiffsIndices
+            self.trajectoryFileDiffsTotalLength = trajectoryFileDiffsTotalLength
+            self.hasTrajectoryFileDiffsUpdate = hasTrajectoryFileDiffsUpdate
         }
     }
 
@@ -311,6 +359,14 @@ public enum ProtobufStepCodec {
         var sawMainTrajectory = false
         var runStatus: CortexStepStatus? = nil
         var fullyIdle = false
+        var artifactSnapshots: [ArtifactSnapshot] = []
+        var artifactSnapshotsIndices: [Int] = []
+        var artifactSnapshotsTotalLength: Int? = nil
+        var hasArtifactSnapshotsUpdate = false
+        var trajectoryFileDiffs: [FilePatchDiff] = []
+        var trajectoryFileDiffsIndices: [Int] = []
+        var trajectoryFileDiffsTotalLength: Int? = nil
+        var hasTrajectoryFileDiffsUpdate = false
 
         while offset < data.count {
             guard let tag = readVarint(from: data, offset: &offset) else { break }
@@ -341,6 +397,18 @@ public enum ProtobufStepCodec {
                     if parsed.fullyIdle {
                         fullyIdle = true
                     }
+                    if parsed.hasArtifactSnapshotsUpdate {
+                        hasArtifactSnapshotsUpdate = true
+                        artifactSnapshots = parsed.artifactSnapshots
+                        artifactSnapshotsIndices = parsed.artifactSnapshotsIndices
+                        artifactSnapshotsTotalLength = parsed.artifactSnapshotsTotalLength
+                    }
+                    if parsed.hasTrajectoryFileDiffsUpdate {
+                        hasTrajectoryFileDiffsUpdate = true
+                        trajectoryFileDiffs = parsed.trajectoryFileDiffs
+                        trajectoryFileDiffsIndices = parsed.trajectoryFileDiffsIndices
+                        trajectoryFileDiffsTotalLength = parsed.trajectoryFileDiffsTotalLength
+                    }
                 }
             case (3, 2):
                 if let sub = readLengthDelimited(from: data, offset: &offset),
@@ -365,7 +433,15 @@ public enum ProtobufStepCodec {
             resumeToken: resumeToken,
             sawMainTrajectory: sawMainTrajectory,
             runStatus: runStatus,
-            fullyIdle: fullyIdle
+            fullyIdle: fullyIdle,
+            artifactSnapshots: artifactSnapshots,
+            artifactSnapshotsIndices: artifactSnapshotsIndices,
+            artifactSnapshotsTotalLength: artifactSnapshotsTotalLength,
+            hasArtifactSnapshotsUpdate: hasArtifactSnapshotsUpdate,
+            trajectoryFileDiffs: trajectoryFileDiffs,
+            trajectoryFileDiffsIndices: trajectoryFileDiffsIndices,
+            trajectoryFileDiffsTotalLength: trajectoryFileDiffsTotalLength,
+            hasTrajectoryFileDiffsUpdate: hasTrajectoryFileDiffsUpdate
         )
     }
 
@@ -380,6 +456,14 @@ public enum ProtobufStepCodec {
         var sawMainTrajectory = false
         var runStatus: CortexStepStatus? = nil
         var fullyIdle = false
+        var artifactSnapshots: [ArtifactSnapshot] = []
+        var artifactSnapshotsIndices: [Int] = []
+        var artifactSnapshotsTotalLength: Int? = nil
+        var hasArtifactSnapshotsUpdate = false
+        var trajectoryFileDiffs: [FilePatchDiff] = []
+        var trajectoryFileDiffsIndices: [Int] = []
+        var trajectoryFileDiffsTotalLength: Int? = nil
+        var hasTrajectoryFileDiffsUpdate = false
         while offset < data.count {
             guard let tag = readVarint(from: data, offset: &offset) else { break }
             let fieldNumber = Int(tag >> 3)
@@ -406,6 +490,22 @@ public enum ProtobufStepCodec {
                     if let t = parsed.totalLength { totalLength = t }
                     if !parsed.steps.isEmpty { steps = parsed.steps }
                 }
+            case (10, 2):
+                if let artBytes = readLengthDelimited(from: data, offset: &offset) {
+                    let parsedArtifacts = decodeArtifactSnapshotsUpdate(artBytes)
+                    hasArtifactSnapshotsUpdate = true
+                    artifactSnapshots = parsedArtifacts.snapshots
+                    artifactSnapshotsIndices = parsedArtifacts.indices
+                    artifactSnapshotsTotalLength = parsedArtifacts.totalLength
+                }
+            case (11, 2):
+                if let diffsBytes = readLengthDelimited(from: data, offset: &offset) {
+                    let parsedDiffs = decodeTrajectoryFileDiffsUpdate(diffsBytes)
+                    hasTrajectoryFileDiffsUpdate = true
+                    trajectoryFileDiffs = parsedDiffs.diffs
+                    trajectoryFileDiffsIndices = parsedDiffs.indices
+                    trajectoryFileDiffsTotalLength = parsedDiffs.totalLength
+                }
             case (18, 0):
                 if let v = readVarint(from: data, offset: &offset), v != 0 {
                     fullyIdle = true
@@ -421,7 +521,302 @@ public enum ProtobufStepCodec {
             totalLength: totalLength,
             sawMainTrajectory: sawMainTrajectory,
             runStatus: runStatus,
-            fullyIdle: fullyIdle
+            fullyIdle: fullyIdle,
+            artifactSnapshots: artifactSnapshots,
+            artifactSnapshotsIndices: artifactSnapshotsIndices,
+            artifactSnapshotsTotalLength: artifactSnapshotsTotalLength,
+            hasArtifactSnapshotsUpdate: hasArtifactSnapshotsUpdate,
+            trajectoryFileDiffs: trajectoryFileDiffs,
+            trajectoryFileDiffsIndices: trajectoryFileDiffsIndices,
+            trajectoryFileDiffsTotalLength: trajectoryFileDiffsTotalLength,
+            hasTrajectoryFileDiffsUpdate: hasTrajectoryFileDiffsUpdate
+        )
+    }
+
+    private struct DecodedArtifactSnapshotsUpdate {
+        let indices: [Int]
+        let snapshots: [ArtifactSnapshot]
+        let totalLength: Int?
+    }
+
+    private static func decodeArtifactSnapshotsUpdate(_ data: Data) -> DecodedArtifactSnapshotsUpdate {
+        var offset = 0
+        var rawIndices: [Int] = []
+        var rawPayloads: [Data] = []
+        var totalLength: Int? = nil
+        while offset < data.count {
+            guard let tag = readVarint(from: data, offset: &offset) else { break }
+            let fieldNumber = Int(tag >> 3)
+            let wireType = Int(tag & 0x07)
+            switch (fieldNumber, wireType) {
+            case (1, 0):
+                if let v = readVarint(from: data, offset: &offset) {
+                    rawIndices.append(Int(v))
+                }
+            case (1, 2):
+                if let packed = readLengthDelimited(from: data, offset: &offset) {
+                    var pOffset = 0
+                    while pOffset < packed.count {
+                        guard let v = readVarint(from: packed, offset: &pOffset) else { break }
+                        rawIndices.append(Int(v))
+                    }
+                }
+            case (2, 2):
+                if let sub = readLengthDelimited(from: data, offset: &offset) {
+                    rawPayloads.append(sub)
+                }
+            case (3, 0):
+                if let v = readVarint(from: data, offset: &offset) {
+                    totalLength = Int(v)
+                }
+            default:
+                skipField(wireType: wireType, data: data, offset: &offset)
+            }
+        }
+        let useExplicitIndices = rawIndices.count == rawPayloads.count
+        var decodedIndices: [Int] = []
+        var decodedSnapshots: [ArtifactSnapshot] = []
+        for (i, payload) in rawPayloads.enumerated() {
+            guard let snap = decodeArtifactSnapshotProto(payload) else { continue }
+            decodedSnapshots.append(snap)
+            if useExplicitIndices {
+                decodedIndices.append(rawIndices[i])
+            }
+        }
+        return DecodedArtifactSnapshotsUpdate(
+            indices: useExplicitIndices ? decodedIndices : [],
+            snapshots: decodedSnapshots,
+            totalLength: totalLength
+        )
+    }
+
+    internal static func decodeArtifactSnapshotProto(_ data: Data) -> ArtifactSnapshot? {
+        var offset = 0
+        var artifactName: String? = nil
+        var content: String? = nil
+        var absoluteUri: String? = nil
+        var lastEditedMs: Int64 = 0
+        var hasMetadata = false
+        var metadataType = 0
+        var metadataSummary = ""
+        var metadataUpdatedAtMs: Int64 = 0
+        var metadataVersion = 1
+        var metadataRequestFeedback = false
+        var metadataUserFacing = false
+        var urlPayloadUrl: String? = nil
+        var urlPayloadTitle: String? = nil
+
+        func decodeTimestampMs(_ ts: Data) -> Int64 {
+            var tsOffset = 0
+            var seconds: Int64 = 0
+            var nanos: Int64 = 0
+            while tsOffset < ts.count {
+                guard let tTag = readVarint(from: ts, offset: &tsOffset) else { break }
+                let tField = Int(tTag >> 3)
+                let tWire = Int(tTag & 0x07)
+                switch (tField, tWire) {
+                case (1, 0):
+                    if let v = readVarint(from: ts, offset: &tsOffset) { seconds = Int64(bitPattern: v) }
+                case (2, 0):
+                    if let v = readVarint(from: ts, offset: &tsOffset) { nanos = Int64(bitPattern: v) }
+                default:
+                    skipField(wireType: tWire, data: ts, offset: &tsOffset)
+                }
+            }
+            return seconds * 1000 + (nanos / 1_000_000)
+        }
+
+        while offset < data.count {
+            guard let tag = readVarint(from: data, offset: &offset) else { break }
+            let fieldNumber = Int(tag >> 3)
+            let wireType = Int(tag & 0x07)
+            switch (fieldNumber, wireType) {
+            case (1, 2):
+                if let sub = readLengthDelimited(from: data, offset: &offset),
+                   let s = String(data: sub, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !s.isEmpty {
+                    artifactName = s
+                }
+            case (2, 2):
+                if let sub = readLengthDelimited(from: data, offset: &offset),
+                   let s = String(data: sub, encoding: .utf8) {
+                    content = s
+                }
+            case (3, 2):
+                if let sub = readLengthDelimited(from: data, offset: &offset),
+                   let s = String(data: sub, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !s.isEmpty {
+                    absoluteUri = s
+                }
+            case (4, 2):
+                if let ts = readLengthDelimited(from: data, offset: &offset) {
+                    let ms = decodeTimestampMs(ts)
+                    if ms > 0 { lastEditedMs = ms }
+                }
+            case (6, 2):
+                if let meta = readLengthDelimited(from: data, offset: &offset) {
+                    hasMetadata = true
+                    var mOffset = 0
+                    while mOffset < meta.count {
+                        guard let mTag = readVarint(from: meta, offset: &mOffset) else { break }
+                        let mField = Int(mTag >> 3)
+                        let mWire = Int(mTag & 0x07)
+                        switch (mField, mWire) {
+                        case (1, 0):
+                            metadataType = Int(readVarint(from: meta, offset: &mOffset) ?? 0)
+                        case (2, 2):
+                            if let sub = readLengthDelimited(from: meta, offset: &mOffset),
+                               let s = String(data: sub, encoding: .utf8) {
+                                metadataSummary = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        case (4, 2):
+                            if let ts = readLengthDelimited(from: meta, offset: &mOffset) {
+                                let ms = decodeTimestampMs(ts)
+                                if ms > 0 { metadataUpdatedAtMs = ms }
+                            }
+                        case (5, 0):
+                            let v = Int(readVarint(from: meta, offset: &mOffset) ?? 1)
+                            if v > 0 { metadataVersion = v }
+                        case (6, 0):
+                            metadataRequestFeedback = (readVarint(from: meta, offset: &mOffset) ?? 0) != 0
+                        case (7, 0):
+                            metadataUserFacing = (readVarint(from: meta, offset: &mOffset) ?? 0) != 0
+                        default:
+                            skipField(wireType: mWire, data: meta, offset: &mOffset)
+                        }
+                    }
+                }
+            case (7, 2):
+                if let up = readLengthDelimited(from: data, offset: &offset) {
+                    var uOffset = 0
+                    while uOffset < up.count {
+                        guard let uTag = readVarint(from: up, offset: &uOffset) else { break }
+                        let uField = Int(uTag >> 3)
+                        let uWire = Int(uTag & 0x07)
+                        switch (uField, uWire) {
+                        case (1, 2):
+                            if let sub = readLengthDelimited(from: up, offset: &uOffset),
+                               let s = String(data: sub, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !s.isEmpty {
+                                urlPayloadUrl = s
+                            }
+                        case (2, 2):
+                            if let sub = readLengthDelimited(from: up, offset: &uOffset),
+                               let s = String(data: sub, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !s.isEmpty {
+                                urlPayloadTitle = s
+                            }
+                        default:
+                            skipField(wireType: uWire, data: up, offset: &uOffset)
+                        }
+                    }
+                }
+            default:
+                skipField(wireType: wireType, data: data, offset: &offset)
+            }
+        }
+        guard let path = absoluteUri ?? artifactName, !path.isEmpty else { return nil }
+        let hasUrlPayload = urlPayloadUrl != nil || urlPayloadTitle != nil
+        let resolvedKind: (kind: ArtifactKind, rawKindName: String?) = {
+            if hasUrlPayload { return (.urlBookmark, nil) }
+            switch metadataType {
+            case 1: return (.implementationPlan, nil)
+            case 2: return (.walkthrough, nil)
+            case 3: return (.taskList, nil)
+            default: return ArtifactSnapshot.inferKind(rawKindStr: nil, path: path, hasUrlPayload: false)
+            }
+        }()
+        let resolvedContent = content ?? urlPayloadUrl ?? ""
+        let resolvedTitle = urlPayloadTitle ?? artifactName ?? (path as NSString).lastPathComponent
+        let rawUserFacing: Bool = hasUrlPayload ? true : (hasMetadata ? metadataUserFacing : true)
+        let userFacing = rawUserFacing && !ArtifactSnapshot.isInternalOrUploadedPath(path)
+        let updatedAtMs = lastEditedMs > 0 ? lastEditedMs : metadataUpdatedAtMs
+        let updatedAt = updatedAtMs > 0
+            ? Date(timeIntervalSince1970: Double(updatedAtMs) / 1000.0)
+            : Date(timeIntervalSince1970: 0)
+        return ArtifactSnapshot(
+            artifactPath: path,
+            title: resolvedTitle,
+            summary: metadataSummary,
+            kind: resolvedKind.kind,
+            content: resolvedContent,
+            requestFeedback: metadataRequestFeedback,
+            userFacing: userFacing,
+            version: metadataVersion,
+            updatedAt: updatedAt,
+            rawKindName: resolvedKind.rawKindName
+        )
+    }
+
+    private struct DecodedTrajectoryFileDiffsUpdate {
+        let indices: [Int]
+        let diffs: [FilePatchDiff]
+        let totalLength: Int?
+    }
+
+    private static func decodeTrajectoryFileDiffsUpdate(_ data: Data) -> DecodedTrajectoryFileDiffsUpdate {
+        var offset = 0
+        var rawIndices: [Int] = []
+        var rawPayloads: [Data] = []
+        var totalLength: Int? = nil
+        while offset < data.count {
+            guard let tag = readVarint(from: data, offset: &offset) else { break }
+            let fieldNumber = Int(tag >> 3)
+            let wireType = Int(tag & 0x07)
+            switch (fieldNumber, wireType) {
+            case (1, 0):
+                if let v = readVarint(from: data, offset: &offset) {
+                    rawIndices.append(Int(v))
+                }
+            case (1, 2):
+                if let packed = readLengthDelimited(from: data, offset: &offset) {
+                    var pOffset = 0
+                    while pOffset < packed.count {
+                        guard let v = readVarint(from: packed, offset: &pOffset) else { break }
+                        rawIndices.append(Int(v))
+                    }
+                }
+            case (2, 2):
+                if let sub = readLengthDelimited(from: data, offset: &offset) {
+                    rawPayloads.append(sub)
+                }
+            case (3, 0):
+                if let v = readVarint(from: data, offset: &offset) {
+                    totalLength = Int(v)
+                }
+            default:
+                skipField(wireType: wireType, data: data, offset: &offset)
+            }
+        }
+        let useExplicitIndices = rawIndices.count == rawPayloads.count
+        var decodedIndices: [Int] = []
+        var decodedDiffs: [FilePatchDiff] = []
+        for (i, payload) in rawPayloads.enumerated() {
+            guard let rawDiff = DirectOnePlatformCodec.decodeTrajectoryFileDiff(payload),
+                  !rawDiff.isArtifactFile,
+                  !rawDiff.isKnowledgeFile,
+                  !rawDiff.isNoop,
+                  !(rawDiff.originalContent.isEmpty && rawDiff.modifiedContent.isEmpty) else {
+                continue
+            }
+            guard let patch = AntigravityRPCClient.buildFilePatchDiffFromContents(
+                path: rawDiff.uri,
+                originalContents: rawDiff.originalContent,
+                modifiedContents: rawDiff.modifiedContent,
+                defaultTurn: 1,
+                defaultScope: .turn
+            ) else {
+                continue
+            }
+            decodedDiffs.append(patch)
+            if useExplicitIndices {
+                decodedIndices.append(rawIndices[i])
+            }
+        }
+        return DecodedTrajectoryFileDiffsUpdate(
+            indices: useExplicitIndices ? decodedIndices : [],
+            diffs: decodedDiffs,
+            totalLength: totalLength
         )
     }
 

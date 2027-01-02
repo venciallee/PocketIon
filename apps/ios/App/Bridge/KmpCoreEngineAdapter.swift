@@ -363,6 +363,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                     let mappedSteps = update.steps.map(KmpModelConverters.toSwiftStep)
                     let mappedWaiting = update.pendingWaitingSteps.map(KmpModelConverters.toSwiftStep)
                     let mappedPending = update.pendingAgentMessages.map(KmpModelConverters.toSwiftPendingAgentMessage)
+                    let mappedArtifacts = update.hasArtifactSnapshotsUpdate
+                        ? update.artifactSnapshots.map(KmpModelConverters.toSwiftArtifactSnapshot)
+                        : []
+                    let mappedDiffs = update.hasTrajectoryFileDiffsUpdate
+                        ? update.trajectoryFileDiffs.map(KmpModelConverters.toSwiftFilePatchDiff)
+                        : []
                     continuation.yield(
                         AntigravityData.KmpLiveChatUpdate(
                             cascadeId: update.cascadeId,
@@ -373,7 +379,11 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                             pendingWaitingSteps: mappedWaiting,
                             hasWaitingStepsUpdate: update.hasWaitingStepsUpdate,
                             pendingAgentMessages: mappedPending,
-                            hasPendingAgentMessagesUpdate: update.hasPendingAgentMessagesUpdate
+                            hasPendingAgentMessagesUpdate: update.hasPendingAgentMessagesUpdate,
+                            artifactSnapshots: mappedArtifacts,
+                            hasArtifactSnapshotsUpdate: update.hasArtifactSnapshotsUpdate,
+                            trajectoryFileDiffs: mappedDiffs,
+                            hasTrajectoryFileDiffsUpdate: update.hasTrajectoryFileDiffsUpdate
                         )
                     )
                 }

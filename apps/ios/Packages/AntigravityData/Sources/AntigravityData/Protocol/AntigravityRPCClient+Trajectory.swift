@@ -2248,6 +2248,9 @@ extension AntigravityRPCClient {
             switch res {
             case .ok(let payload):
                 let page = ProtobufStepCodec.decodeGetConversationResponse(payload, cascadeId: cascadeId)
+                if page.hasArtifactSnapshotsUpdate {
+                    recordStreamedArtifactSnapshots(cascadeId: cascadeId, snapshots: page.artifactSnapshots)
+                }
                 return .loaded(candidate: candidate, page: page)
             case .notFound(let detail):
                 return .notFound(detail)

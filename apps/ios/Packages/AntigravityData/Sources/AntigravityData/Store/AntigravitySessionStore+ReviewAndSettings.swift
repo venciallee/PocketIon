@@ -1481,6 +1481,32 @@ extension AntigravitySessionStore {
         }
     }
 
+    internal func applyStreamedArtifacts(_ snapshots: [ArtifactSnapshot], for cascadeId: String) {
+        guard !isVerificationMode,
+              !cascadeId.isEmpty,
+              cascadeId == activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(cascadeId, activeCascadeId) else {
+            return
+        }
+        artifactsLoadFailure = nil
+        hasReadArtifacts = true
+        let steps = stepsByCascadeId[activeCascadeId] ?? activeSteps
+        showArtifacts(remote: snapshots, steps: steps)
+    }
+
+    internal func applyStreamedTrajectoryFileDiffs(_ diffs: [FilePatchDiff], for cascadeId: String) {
+        guard !isVerificationMode,
+              !diffs.isEmpty,
+              !cascadeId.isEmpty,
+              cascadeId == activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(cascadeId, activeCascadeId) else {
+            return
+        }
+        turnDiffLoadFailure = nil
+        activeTurnDiffs = diffs
+        lastLiveTurnDiffFetchedCascadeId = activeCascadeId
+        lastLiveTurnDiffFetchedAt = ProcessInfo.processInfo.systemUptime
+        applyPendingSelectedDiffFileSelection()
+    }
+
     /// A request that failed keeps the artifacts that are there and says why. A computer without this list has none of
     /// its own: only those of the steps.
     private func applyArtifacts(_ answer: Result<[ArtifactSnapshot], any Error>, steps: [CascadeStep]) {
@@ -1512,6 +1538,17 @@ extension AntigravitySessionStore {
         let cid = cascadeId ?? activeCascadeId
         guard !cid.isEmpty else { return }
         let fallbackSteps = stepsByCascadeId[cid] ?? activeSteps
+        if isPendingLocalDraftConversation(cid) {
+            if includeArtifacts {
+                artifactsLoadFailure = nil
+                hasReadArtifacts = true
+                showArtifacts(remote: [], steps: fallbackSteps)
+            }
+            turnDiffLoadFailure = nil
+            activeTurnDiffs = FilePatchDiff.synthesizeFromSteps(fallbackSteps)
+            applyPendingSelectedDiffFileSelection()
+            return
+        }
         guard let client = rpcClient else {
             if includeArtifacts {
                 // Nothing was asked: what is there stays, with what the steps add, and none isn't "none".
@@ -1541,10 +1578,8 @@ extension AntigravitySessionStore {
         let matchedSummary = summaries.first(where: {
             $0.cascadeId == cid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cid)
         }) ?? activeSummary
-        let isCloudConversation = matchedSummary?.isCloud == true
-        let cloudLatestTurnStepIndex: Int? = isCloudConversation
-            ? fallbackSteps.last(where: { $0.type == .userInput })?.stepIndex
-            : nil
+        let isCloudConversation = matchedSummary.map { isSummaryCloudRuntime($0) }
+            ?? (knownCloudCascadeIds.contains(cid) || AntigravityRPCClient.isRemoteCloudCascade(cascadeId: cid, isCloud: false))
         let targetTurnNumber = diffCompareMode == .turn && selectedDiffTurn > 0 ? selectedDiffTurn : nil
         let targetCompareMode = diffCompareMode
         let targetInstanceUuid = matchedSummary?.originInstanceUuid
@@ -1560,12 +1595,18 @@ extension AntigravitySessionStore {
             )
         }
 
-        // Run `GetArtifactSnapshots` and `GetTurnDiff` concurrently so Artifacts + Diff loading
-        // never pays a serial 2x RPC waterfall.
+        // Run artifacts fetch (`GetConversation` on Cloud / `GetArtifactSnapshots` on Desktop) and
+        // full-conversation diffs (`GetTrajectoryFileDiffs`) concurrently.
         async let remoteArtifactsTask: Result<[ArtifactSnapshot], any Error>? = {
             guard includeArtifacts else { return nil }
             do {
-                return .success(try await client.getArtifactSnapshots(cascadeId: cid))
+                return .success(
+                    try await client.getArtifactSnapshots(
+                        cascadeId: cid,
+                        instanceUuidOverride: targetInstanceUuid,
+                        isCloudHint: isCloudConversation
+                    )
+                )
             } catch {
                 return .failure(error)
             }
@@ -1577,7 +1618,7 @@ extension AntigravitySessionStore {
                 turnNumber: targetTurnNumber,
                 compareMode: targetCompareMode,
                 instanceUuidOverride: targetInstanceUuid,
-                stepIndex: cloudLatestTurnStepIndex,
+                stepIndex: nil,
                 isCloudHint: isCloudConversation
             )
             let artifactsAnswer = await remoteArtifactsTask
