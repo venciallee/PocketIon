@@ -1197,6 +1197,40 @@ extension AntigravitySessionStore {
         set { stepsByCascadeId[activeCascadeId] = newValue }
     }
 
+    /// True when `displayItems` is temporarily serving a bounded synchronous tail slice while
+    /// an off-main full projection of `activeSteps` is still running.
+    public var isShowingTailFallbackProjection: Bool {
+        _ = displayItemsRevisionByCascadeId[activeCascadeId]
+        return tailFallbackProjectionCascadeIds.contains(activeCascadeId)
+    }
+
+    /// Selects a bounded synchronous tail slice (`40...160` steps) on a `> 40`-step projection
+    /// cache miss so tool-heavy trailing turns do not collapse to a single turn with white space above.
+    internal static func boundedTailFallbackSteps(
+        from steps: [CascadeStep],
+        minSteps: Int = 40,
+        maxSteps: Int = 160,
+        targetReadableBodySteps: Int = 4
+    ) -> [CascadeStep] {
+        guard steps.count > minSteps else { return steps }
+        let cap = min(steps.count, max(minSteps, maxSteps))
+        var readableBodyCount = 0
+        var chosenCount = minSteps
+        for offset in 0..<cap {
+            let step = steps[steps.count - 1 - offset]
+            if CascadeTimelineCompleteness.hasReadableBodyStep(step) {
+                readableBodyCount += 1
+            }
+            if offset + 1 >= minSteps {
+                chosenCount = offset + 1
+                if readableBodyCount >= targetReadableBodySteps {
+                    break
+                }
+            }
+        }
+        return Array(steps.suffix(chosenCount))
+    }
+
     public var displayItems: [CascadeDisplayItem] {
         let cid = activeCascadeId
         _ = displayItemsRevisionByCascadeId[cid]
@@ -1218,18 +1252,21 @@ extension AntigravitySessionStore {
                     expectedIdentityKey: identityKey
                 )
             }
-            // Never flash `[]` on a >40-step cache miss: build a fast bounded tail window
-            // synchronously (<1ms) while off-main projection computes the full timeline.
+            // Never flash `[]` on a >40-step cache miss: build a bounded readable tail slice
+            // synchronously while off-main projection computes the full timeline. Do NOT advance
+            // `shownContentRevisionByCascadeId[cid]` here so an already in-flight full projection
+            // from an earlier revision is never rejected by this temporary fallback.
             let tailFallback = CascadeDisplayItem.buildDisplayItems(
-                from: CascadeStep.canonicalizeSteps(Array(steps.suffix(40)))
+                from: CascadeStep.canonicalizeSteps(Self.boundedTailFallbackSteps(from: steps))
             )
             displayItemsCacheByCascadeId[cid] = tailFallback
-            shownContentRevisionByCascadeId[cid] = stepContentRevisionByCascadeId[cid] ?? 0
+            tailFallbackProjectionCascadeIds.insert(cid)
             lastProjectionIdentityByCascadeId[cid] = identityKey
             return tailFallback
         }
         let built = CascadeDisplayItem.buildDisplayItems(from: CascadeStep.canonicalizeSteps(steps))
         displayItemsCacheByCascadeId[cid] = built
+        tailFallbackProjectionCascadeIds.remove(cid)
         lastProjectionIdentityByCascadeId[cid] = identityKey
         return built
     }

@@ -5694,6 +5694,7 @@ extension AntigravitySessionStore {
         prefetchedHistoryStepsByCascadeId.removeValue(forKey: cascadeId)
         earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
         displayItemsCacheByCascadeId.removeValue(forKey: cascadeId)
+        tailFallbackProjectionCascadeIds.remove(cascadeId)
         lastProjectionIdentityByCascadeId.removeValue(forKey: cascadeId)
         verifiedTailDedupKeysByCascadeId.removeValue(forKey: cascadeId)
         localExpandDelayTaskByCascadeId.removeValue(forKey: cascadeId)?.cancel()

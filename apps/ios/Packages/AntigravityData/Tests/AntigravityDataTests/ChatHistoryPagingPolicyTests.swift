@@ -754,4 +754,84 @@ struct ChatHistoryPagingPolicyTests {
         #expect(stalled.action == .settle)
         #expect(stalled.nextState.isSettled)
     }
+
+    @Test("Open screen fill re-arms once when disjoint fresh tail replaces stale cache without restarting on live news")
+    func openScreenFillRearmsOnceWhenDisjointFreshTailReplacesStaleCache() {
+        func makeInput(
+            isContentScrollable: Bool = false,
+            oldestLoadedStepIndex: Int = 320,
+            hasUnloadedServerHistoryPrefix: Bool = true,
+            isPinnedToBottom: Bool = true,
+            isUserDragging: Bool = false,
+            canFetchFromServer: Bool = true
+        ) -> ChatOpenScreenFillInput {
+            ChatOpenScreenFillInput(
+                hasRenderedItems: true,
+                hasSettledInitialScroll: true,
+                hasMeasuredScrollability: true,
+                isContentScrollable: isContentScrollable,
+                isPinnedToBottom: isPinnedToBottom,
+                isUserDragging: isUserDragging,
+                hiddenLocalPrefixCount: 0,
+                bufferedCachedSteps: 0,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                oldestLoadedStepIndex: oldestLoadedStepIndex,
+                isInitialStepsLoading: false,
+                isAwaitingHistoricalPrefix: false,
+                isConnecting: false,
+                isRemoteLoadInFlight: false,
+                isLocalExpandInFlight: false,
+                isPullRefreshing: false,
+                hasFailedBoundary: false,
+                canFetchFromServer: canFetchFromServer,
+                isVerificationMode: false
+            )
+        }
+
+        // 1. Stale cache [0, 120) fills screen on open -> settles remembering floor 0.
+        let settledOnCache = ChatOpenScreenFillPolicy.step(
+            state: ChatOpenScreenFillState(),
+            input: makeInput(isContentScrollable: true, oldestLoadedStepIndex: 0, hasUnloadedServerHistoryPrefix: false)
+        )
+        #expect(settledOnCache.action == .settle)
+        #expect(settledOnCache.nextState.settledAtOldestStepIndex == 0)
+
+        // 2. Normal live update / turn fold at the same floor must NOT restart open-fill.
+        let settledAt200 = ChatOpenScreenFillPolicy.step(
+            state: ChatOpenScreenFillState(),
+            input: makeInput(isContentScrollable: true, oldestLoadedStepIndex: 200)
+        ).nextState
+        let foldedSameFloor = ChatOpenScreenFillPolicy.step(
+            state: settledAt200,
+            input: makeInput(isContentScrollable: false, oldestLoadedStepIndex: 200)
+        )
+        #expect(foldedSameFloor.action == .settle)
+        #expect(foldedSameFloor.nextState.isSettled)
+
+        // 3. Disjoint fresh tail [320, 370) replaces stale cache [0, 120) -> floor jumps 0 -> 320.
+        #expect(settledOnCache.nextState.canRearmForDisjointTail(
+            oldestLoadedStepIndex: 320,
+            hasUnloadedServerHistoryPrefix: true,
+            isPinnedToBottom: true,
+            canFetchFromServer: true
+        ))
+        let rearmed = ChatOpenScreenFillPolicy.step(
+            state: settledOnCache.nextState,
+            input: makeInput(isContentScrollable: false, oldestLoadedStepIndex: 320)
+        )
+        #expect(rearmed.action == .fetchRemotePage)
+        #expect(rearmed.nextState.remotePagesFetched == 1)
+        #expect(!rearmed.nextState.isSettled)
+
+        // 4. Settling due to user drag/unpin never re-arms on disjoint tail.
+        let settledByDrag = ChatOpenScreenFillPolicy.step(
+            state: ChatOpenScreenFillState(),
+            input: makeInput(oldestLoadedStepIndex: 0, isUserDragging: true)
+        ).nextState
+        #expect(settledByDrag.settledAtOldestStepIndex == nil)
+        #expect(ChatOpenScreenFillPolicy.step(
+            state: settledByDrag,
+            input: makeInput(oldestLoadedStepIndex: 320)
+        ).action == .settle)
+    }
 }

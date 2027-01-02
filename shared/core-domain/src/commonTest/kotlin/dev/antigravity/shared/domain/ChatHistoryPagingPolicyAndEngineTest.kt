@@ -1585,4 +1585,84 @@ class ChatHistoryPagingPolicyAndEngineTest {
         val dragging = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isUserDragging = true))
         assertEquals(ChatOpenScreenFillAction.SETTLE, dragging.action)
     }
+
+    @Test
+    fun chatOpenScreenFillRearmsOnceWhenDisjointFreshTailReplacesStaleCache() {
+        fun input(
+            isContentScrollable: Boolean = false,
+            oldestLoadedStepIndex: Int = 320,
+            hasUnloadedServerHistoryPrefix: Boolean = true,
+            isPinnedToBottom: Boolean = true,
+            isUserDragging: Boolean = false,
+            canFetchFromServer: Boolean = true,
+        ) = ChatOpenScreenFillInput(
+            hasRenderedItems = true,
+            hasSettledInitialScroll = true,
+            hasMeasuredScrollability = true,
+            isContentScrollable = isContentScrollable,
+            isPinnedToBottom = isPinnedToBottom,
+            isUserDragging = isUserDragging,
+            hiddenLocalPrefixCount = 0,
+            bufferedCachedSteps = 0,
+            hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex = oldestLoadedStepIndex,
+            isInitialStepsLoading = false,
+            isAwaitingHistoricalPrefix = false,
+            isConnecting = false,
+            isRemoteLoadInFlight = false,
+            isLocalExpandInFlight = false,
+            isPullRefreshing = false,
+            hasFailedBoundary = false,
+            canFetchFromServer = canFetchFromServer,
+            isVerificationMode = false,
+        )
+
+        // 1. Stale cache [0, 120) fills screen on open -> settles remembering floor 0.
+        val settledOnCache = ChatOpenScreenFillPolicy.step(
+            ChatOpenScreenFillState(),
+            input(isContentScrollable = true, oldestLoadedStepIndex = 0, hasUnloadedServerHistoryPrefix = false),
+        )
+        assertEquals(ChatOpenScreenFillAction.SETTLE, settledOnCache.action)
+        assertEquals(0, settledOnCache.nextState.settledAtOldestStepIndex)
+
+        // 2. Normal live update / turn fold at the same floor must NOT restart open-fill.
+        val settledAt200 = ChatOpenScreenFillPolicy.step(
+            ChatOpenScreenFillState(),
+            input(isContentScrollable = true, oldestLoadedStepIndex = 200),
+        ).nextState
+        val foldedSameFloor = ChatOpenScreenFillPolicy.step(
+            settledAt200,
+            input(isContentScrollable = false, oldestLoadedStepIndex = 200),
+        )
+        assertEquals(ChatOpenScreenFillAction.SETTLE, foldedSameFloor.action)
+        assertTrue(foldedSameFloor.nextState.isSettled)
+
+        // 3. Disjoint fresh tail [320, 370) replaces stale cache [0, 120) -> floor jumps 0 -> 320.
+        assertTrue(
+            settledOnCache.nextState.canRearmForDisjointTail(
+                oldestLoadedStepIndex = 320,
+                hasUnloadedServerHistoryPrefix = true,
+                isPinnedToBottom = true,
+                canFetchFromServer = true,
+            ),
+        )
+        val rearmed = ChatOpenScreenFillPolicy.step(
+            settledOnCache.nextState,
+            input(isContentScrollable = false, oldestLoadedStepIndex = 320),
+        )
+        assertEquals(ChatOpenScreenFillAction.FETCH_REMOTE_PAGE, rearmed.action)
+        assertEquals(1, rearmed.nextState.remotePagesFetched)
+        assertFalse(rearmed.nextState.isSettled)
+
+        // 4. Settling due to user drag/unpin or offline never re-arms on disjoint tail.
+        val settledByDrag = ChatOpenScreenFillPolicy.step(
+            ChatOpenScreenFillState(),
+            input(isUserDragging = true, oldestLoadedStepIndex = 0),
+        ).nextState
+        assertEquals(null, settledByDrag.settledAtOldestStepIndex)
+        assertEquals(
+            ChatOpenScreenFillAction.SETTLE,
+            ChatOpenScreenFillPolicy.step(settledByDrag, input(oldestLoadedStepIndex = 320)).action,
+        )
+    }
 }

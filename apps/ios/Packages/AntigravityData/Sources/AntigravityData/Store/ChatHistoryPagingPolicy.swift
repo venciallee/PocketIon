@@ -139,20 +139,45 @@ public struct ChatOpenScreenFillState: Sendable, Equatable {
     public let localRevealsUsed: Int
     public let isSettled: Bool
     public let activeRemotePageBeforeStepIndex: Int?
+    /// Oldest loaded step index at the time open-fill settled because the viewport looked full or
+    /// had no earlier server prefix (e.g. stale local cache `[0, 120)`). `nil` when settled for a
+    /// terminal reason (user drag/unpin, failure, offline, or 3-page cap) that must never re-arm.
+    public let settledAtOldestStepIndex: Int?
 
     public init(
         remotePagesFetched: Int = 0,
         localRevealsUsed: Int = 0,
         isSettled: Bool = false,
-        activeRemotePageBeforeStepIndex: Int? = nil
+        activeRemotePageBeforeStepIndex: Int? = nil,
+        settledAtOldestStepIndex: Int? = nil
     ) {
         self.remotePagesFetched = remotePagesFetched
         self.localRevealsUsed = localRevealsUsed
         self.isSettled = isSettled
         self.activeRemotePageBeforeStepIndex = activeRemotePageBeforeStepIndex
+        self.settledAtOldestStepIndex = settledAtOldestStepIndex
     }
 
     public var isActive: Bool { !isSettled }
+
+    /// True when a previously full/origin-settled open-fill state can re-arm once because a
+    /// disjoint fresh tail replaced the stale cached prefix (`oldestLoadedStepIndex` jumped forward).
+    public func canRearmForDisjointTail(
+        oldestLoadedStepIndex: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isPinnedToBottom: Bool,
+        canFetchFromServer: Bool
+    ) -> Bool {
+        guard isSettled,
+              hasUnloadedServerHistoryPrefix,
+              isPinnedToBottom,
+              canFetchFromServer,
+              let prevFloor = settledAtOldestStepIndex else {
+            return false
+        }
+        return oldestLoadedStepIndex > prevFloor
+            && remotePagesFetched < ChatHistoryPagingConstants.maxOpenFillPages
+    }
 }
 
 public struct ChatOpenScreenFillDecision: Sendable, Equatable {
@@ -173,7 +198,33 @@ public enum ChatOpenScreenFillPolicy {
         input: ChatOpenScreenFillInput
     ) -> ChatOpenScreenFillDecision {
         if state.isSettled {
-            return ChatOpenScreenFillDecision(action: .settle, nextState: state)
+            let canRearm = state.canRearmForDisjointTail(
+                oldestLoadedStepIndex: input.oldestLoadedStepIndex,
+                hasUnloadedServerHistoryPrefix: input.hasUnloadedServerHistoryPrefix,
+                isPinnedToBottom: input.isPinnedToBottom,
+                canFetchFromServer: input.canFetchFromServer
+            )
+            if !canRearm
+                || input.isVerificationMode
+                || input.isUserDragging
+                || !input.hasRenderedItems
+                || !input.hasSettledInitialScroll
+                || !input.hasMeasuredScrollability
+                || input.isContentScrollable
+                || input.isInitialStepsLoading
+                || input.isAwaitingHistoricalPrefix
+                || input.isPullRefreshing
+                || input.hasFailedBoundary {
+                return ChatOpenScreenFillDecision(action: .settle, nextState: state)
+            }
+            let rearmed = ChatOpenScreenFillState(
+                remotePagesFetched: state.remotePagesFetched,
+                localRevealsUsed: state.localRevealsUsed,
+                isSettled: false,
+                activeRemotePageBeforeStepIndex: nil,
+                settledAtOldestStepIndex: nil
+            )
+            return step(state: rearmed, input: input)
         }
         if input.isVerificationMode {
             return settle(state)
@@ -190,7 +241,7 @@ public enum ChatOpenScreenFillPolicy {
             return ChatOpenScreenFillDecision(action: .wait, nextState: state)
         }
         if input.isContentScrollable {
-            return settle(state)
+            return settle(state, settledAtOldestStepIndex: input.oldestLoadedStepIndex)
         }
         if input.isLocalExpandInFlight || input.isRemoteLoadInFlight {
             return ChatOpenScreenFillDecision(action: .wait, nextState: state)
@@ -205,7 +256,8 @@ public enum ChatOpenScreenFillPolicy {
                 remotePagesFetched: state.remotePagesFetched,
                 localRevealsUsed: state.localRevealsUsed,
                 isSettled: false,
-                activeRemotePageBeforeStepIndex: nil
+                activeRemotePageBeforeStepIndex: nil,
+                settledAtOldestStepIndex: nil
             )
         } else {
             workingState = state
@@ -219,7 +271,8 @@ public enum ChatOpenScreenFillPolicy {
                     remotePagesFetched: workingState.remotePagesFetched,
                     localRevealsUsed: workingState.localRevealsUsed + 1,
                     isSettled: false,
-                    activeRemotePageBeforeStepIndex: nil
+                    activeRemotePageBeforeStepIndex: nil,
+                    settledAtOldestStepIndex: nil
                 )
             )
         }
@@ -231,13 +284,14 @@ public enum ChatOpenScreenFillPolicy {
                     remotePagesFetched: workingState.remotePagesFetched,
                     localRevealsUsed: workingState.localRevealsUsed + 1,
                     isSettled: false,
-                    activeRemotePageBeforeStepIndex: nil
+                    activeRemotePageBeforeStepIndex: nil,
+                    settledAtOldestStepIndex: nil
                 )
             )
         }
 
         if !input.hasUnloadedServerHistoryPrefix || input.oldestLoadedStepIndex <= 0 {
-            return settle(workingState)
+            return settle(workingState, settledAtOldestStepIndex: input.oldestLoadedStepIndex)
         }
         if input.isConnecting && !input.canFetchFromServer {
             return ChatOpenScreenFillDecision(action: .wait, nextState: workingState)
@@ -255,19 +309,24 @@ public enum ChatOpenScreenFillPolicy {
                 remotePagesFetched: workingState.remotePagesFetched + 1,
                 localRevealsUsed: workingState.localRevealsUsed,
                 isSettled: false,
-                activeRemotePageBeforeStepIndex: input.oldestLoadedStepIndex
+                activeRemotePageBeforeStepIndex: input.oldestLoadedStepIndex,
+                settledAtOldestStepIndex: nil
             )
         )
     }
 
-    private static func settle(_ state: ChatOpenScreenFillState) -> ChatOpenScreenFillDecision {
+    private static func settle(
+        _ state: ChatOpenScreenFillState,
+        settledAtOldestStepIndex: Int? = nil
+    ) -> ChatOpenScreenFillDecision {
         ChatOpenScreenFillDecision(
             action: .settle,
             nextState: ChatOpenScreenFillState(
                 remotePagesFetched: state.remotePagesFetched,
                 localRevealsUsed: state.localRevealsUsed,
                 isSettled: true,
-                activeRemotePageBeforeStepIndex: nil
+                activeRemotePageBeforeStepIndex: nil,
+                settledAtOldestStepIndex: settledAtOldestStepIndex
             )
         )
     }

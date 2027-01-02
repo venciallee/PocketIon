@@ -964,7 +964,25 @@ internal fun computeChatPagingDerivedSnapshot(
     }
 
     val allItemIds = remember(projectionVersionKey) { displayItems.map { it.id } }
-    val isOpenFillActive = !coordinator.isVerificationMode && pagingState.openScreenFillState.isActive
+    val activeOldestStepIndex = activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0
+    val isCloudSessionForOpenFill = coordinator.isSummaryCloudRuntime(activeCascadeId, activeSummary)
+    val canFetchOpenFillFromServer = pagingState.isAppInForeground &&
+        connectionState.isDeviceNetworkReachable &&
+        !connectionState.isNetworkingSuspended &&
+        (!connectionState.hasPairedBackend || isActiveSessionHostOnline) &&
+        !isCloudSessionForOpenFill &&
+        !coordinator.isVerificationMode
+    val canRearmOpenFill = pagingState.openScreenFillState.canRearmForDisjointTail(
+        oldestLoadedStepIndex = activeOldestStepIndex,
+        hasUnloadedServerHistoryPrefix = activeOldestStepIndex > 0 &&
+            activePendingDraft == null &&
+            !coordinator.isVerificationMode &&
+            (connectionState.hasPairedBackend || connectionState.isConnected),
+        isPinnedToBottom = isAutoScrollPinnedToBottom,
+        canFetchFromServer = canFetchOpenFillFromServer,
+    )
+    val isOpenFillActive = !coordinator.isVerificationMode &&
+        (pagingState.openScreenFillState.isActive || canRearmOpenFill)
     val tailWindow = remember(
         allItemIds,
         pagingState.anchoredTopItemId,

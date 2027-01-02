@@ -2298,13 +2298,21 @@ private fun ChatOpenScreenFillEffect(
         0
     }
     val isCloudNow = coordinator.isSummaryCloudRuntime(activeCascadeId, pagingState.latestActiveSummary)
-    val isConnecting = !connectionState.isConnected && connectionState.isConnecting
+    val isConnecting = (!connectionState.isConnected && connectionState.isConnecting) ||
+        !pagingState.isAppInForeground ||
+        connectionState.isNetworkingSuspended
     val canFetchFromServer = pagingState.isAppInForeground &&
         connectionState.isDeviceNetworkReachable &&
         !connectionState.isNetworkingSuspended &&
         (!connectionState.hasPairedBackend || pagingState.latestIsHostOnline) &&
         !isCloudNow &&
         !coordinator.isVerificationMode
+    val canRearmOnDisjointTail = pagingState.openScreenFillState.canRearmForDisjointTail(
+        oldestLoadedStepIndex = oldestLoadedStepIndex,
+        hasUnloadedServerHistoryPrefix = pagingSnapshot.hasUnloadedServerHistoryPrefix,
+        isPinnedToBottom = isAutoScrollPinnedToBottom,
+        canFetchFromServer = canFetchFromServer,
+    )
 
     LaunchedEffect(
         activeCascadeId,
@@ -2330,7 +2338,9 @@ private fun ChatOpenScreenFillEffect(
         pagingState.failedEarlierServerHistoryBeforeStepIndex,
         canFetchFromServer,
     ) {
-        if (activeCascadeId.isBlank() || pagingState.openScreenFillState.isSettled) return@LaunchedEffect
+        if (activeCascadeId.isBlank() || (pagingState.openScreenFillState.isSettled && !canRearmOnDisjointTail)) {
+            return@LaunchedEffect
+        }
         withFrameNanos { }
         val info = listState.layoutInfo
         val hasMeasuredCurrentLayout = pagingState.measuredScrollabilityCascadeId == activeCascadeId &&
