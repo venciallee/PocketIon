@@ -1572,10 +1572,80 @@ class ChatHistoryPagingPolicyAndEngineTest {
 
         val connecting = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isConnecting = true, canFetchFromServer = false))
         assertEquals(ChatOpenScreenFillAction.WAIT, connecting.action)
+        assertFalse(connecting.nextState.isSettled)
 
+        // Offline waits (never settles), even when dragging or not pinned to bottom.
         val offline = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isConnecting = false, canFetchFromServer = false))
-        assertEquals(ChatOpenScreenFillAction.SETTLE, offline.action)
+        assertEquals(ChatOpenScreenFillAction.WAIT, offline.action)
+        assertFalse(offline.nextState.isSettled)
         assertEquals(0, offline.nextState.remotePagesFetched)
+
+        val offlineDragging = ChatOpenScreenFillPolicy.step(
+            offline.nextState,
+            input(isUserDragging = true, canFetchFromServer = false),
+        )
+        assertEquals(ChatOpenScreenFillAction.WAIT, offlineDragging.action)
+        assertFalse(offlineDragging.nextState.isSettled)
+
+        val offlineUnpinned = ChatOpenScreenFillPolicy.step(
+            offlineDragging.nextState,
+            input(isPinnedToBottom = false, canFetchFromServer = false),
+        )
+        assertEquals(ChatOpenScreenFillAction.WAIT, offlineUnpinned.action)
+        assertFalse(offlineUnpinned.nextState.isSettled)
+
+        // What the phone has locally still reveals immediately while offline.
+        val offlineLocal = ChatOpenScreenFillPolicy.step(
+            offlineUnpinned.nextState,
+            input(hiddenLocalPrefixCount = 3, canFetchFromServer = false),
+        )
+        assertEquals(ChatOpenScreenFillAction.REVEAL_LOCAL, offlineLocal.action)
+        assertFalse(offlineLocal.nextState.isSettled)
+
+        val offlineCached = ChatOpenScreenFillPolicy.step(
+            offlineLocal.nextState,
+            input(bufferedCachedSteps = 20, canFetchFromServer = false),
+        )
+        assertEquals(ChatOpenScreenFillAction.REVEAL_CACHED, offlineCached.action)
+        assertFalse(offlineCached.nextState.isSettled)
+
+        // When the computer comes back (even an hour later), filling starts again and fetches up to 3 answered pages.
+        val resumed1 = ChatOpenScreenFillPolicy.step(
+            offlineCached.nextState,
+            input(oldestLoadedStepIndex = 300, canFetchFromServer = true),
+        )
+        assertEquals(ChatOpenScreenFillAction.FETCH_REMOTE_PAGE, resumed1.action)
+        assertEquals(1, resumed1.nextState.remotePagesFetched)
+
+        // A page asked for before the computer went away doesn't count as failed or as one of the three.
+        val droppedOffline = ChatOpenScreenFillPolicy.step(
+            resumed1.nextState,
+            input(oldestLoadedStepIndex = 300, hasFailedBoundary = true, canFetchFromServer = false),
+        )
+        assertEquals(ChatOpenScreenFillAction.WAIT, droppedOffline.action)
+        assertFalse(droppedOffline.nextState.isSettled)
+        assertEquals(0, droppedOffline.nextState.remotePagesFetched)
+        assertEquals(null, droppedOffline.nextState.activeRemotePageBeforeStepIndex)
+
+        // Back online again: all 3 answered pages are still available.
+        var recoveredState = droppedOffline.nextState
+        for ((expectedCount, oldest) in listOf(1 to 300, 2 to 220, 3 to 140)) {
+            val step = ChatOpenScreenFillPolicy.step(recoveredState, input(oldestLoadedStepIndex = oldest, canFetchFromServer = true))
+            assertEquals(ChatOpenScreenFillAction.FETCH_REMOTE_PAGE, step.action)
+            assertEquals(expectedCount, step.nextState.remotePagesFetched)
+            recoveredState = step.nextState
+        }
+        val cappedAfterRecovery = ChatOpenScreenFillPolicy.step(recoveredState, input(oldestLoadedStepIndex = 60, canFetchFromServer = true))
+        assertEquals(ChatOpenScreenFillAction.SETTLE, cappedAfterRecovery.action)
+        assertTrue(cappedAfterRecovery.nextState.isSettled)
+
+        // Online failure and zero progress online still settle.
+        val failedOnline = ChatOpenScreenFillPolicy.step(
+            ChatOpenScreenFillState(),
+            input(hasFailedBoundary = true, canFetchFromServer = true),
+        )
+        assertEquals(ChatOpenScreenFillAction.SETTLE, failedOnline.action)
+        assertTrue(failedOnline.nextState.isSettled)
 
         val noProgressState = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(oldestLoadedStepIndex = 200)).nextState
         val stalled = ChatOpenScreenFillPolicy.step(noProgressState, input(oldestLoadedStepIndex = 200))

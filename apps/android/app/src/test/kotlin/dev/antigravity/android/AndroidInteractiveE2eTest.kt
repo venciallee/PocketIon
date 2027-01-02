@@ -4388,8 +4388,8 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Offline header subtitle opens Where-This-Runs popover with Reconnect action, and Queued strip stays visible while offline
-        composeRule.onNodeWithTag("btn-chat-header-reconnect").assertIsDisplayed().performClick()
+        // 1. Header subtitle opens Where-This-Runs popover with Reconnect action, and Queued strip stays visible while offline
+        composeRule.onNodeWithTag("btn-chat-header-host-info").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-host-popover-reconnect").assertIsDisplayed().performClick()
@@ -5996,14 +5996,12 @@ class AndroidInteractiveE2eTest {
             errorMessage = "devstation-mac-mini-long-relay-slug is offline",
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-chat-header-reconnect")
+        composeRule.onNodeWithTag("btn-chat-header-host-info")
             .assertIsDisplayed()
-            .assert(hasStateDescription("Offline"))
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-env-badge", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
-        // What is said about a computer waits a moment, so that a short loss isn't shown. The sheet follows it.
+        // What is said about a computer waits a moment, so that a short loss isn't shown. The sheet and end line follow it.
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithTag("btn-host-popover-reconnect").fetchSemanticsNodes().isNotEmpty()
         }
@@ -6011,7 +6009,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertEquals(1, reconnectClicks)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
-        // UE v3 Simple: offline state renders as the quiet live line ("Reconnecting…") with no top banner or Retry button
+        // Offline state renders in the fixed-height end line with no top banner or Retry button
         composeRule.onNodeWithTag("chat-offline-live-line", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Retry", useUnmergedTree = true).assertDoesNotExist()
 
@@ -9942,19 +9940,18 @@ class AndroidInteractiveE2eTest {
                 fetchStarted.count == 0L
             }
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithTag("chat-syncing-latest-pill").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("chat-offline-live-line").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("chat-syncing-latest-pill").assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-offline-live-line").assertIsDisplayed()
             composeRule.mainClock.advanceTimeBy(dev.antigravity.shared.model.UeSpec.Wait.SAY)
             composeRule.onNodeWithText("Syncing", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-pill-retry", useUnmergedTree = true).assertDoesNotExist()
             composeRule.mainClock.advanceTimeBy(UeSpec.Wait.WAY_OUT - UeSpec.Wait.SAY)
-            composeRule.onNodeWithTag("btn-pill-retry", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Retry", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-            // Release fresh server response -> pill clears and latest message appears
+            // Release fresh server response -> end line clears and latest message appears
             stepGate.countDown()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithTag("chat-syncing-latest-pill").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("chat-offline-live-line").fetchSemanticsNodes().isEmpty() &&
                     composeRule.onAllNodesWithText("Divider restored cleanly.", useUnmergedTree = true)
                         .fetchSemanticsNodes()
                         .isNotEmpty()

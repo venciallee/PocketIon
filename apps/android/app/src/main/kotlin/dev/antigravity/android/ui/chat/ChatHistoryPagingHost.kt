@@ -578,23 +578,35 @@ internal class ChatHistoryPagingState(
             }
             throw e
         } catch (t: Throwable) {
-            val formatted = ProtocolCompatibilityEngine
-                .formatUserFacingRpcError(t)
-                .takeIf { it.isNotBlank() }
-                ?: "Failed to load earlier messages"
-            remoteLatencyTracker.recordFailure(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
-            val accepted = remoteRelayTracker.completeFailure(
-                requestScopeKey = scopeKey,
-                beforeStepIndex = beforeIdx,
-                formattedError = formatted,
-            )
-            if (isActiveToken()) {
+            val connNow = coordinator.connectionState.value
+            val isOfflineFailure = !connNow.isDeviceNetworkReachable ||
+                connNow.isNetworkingSuspended ||
+                (connNow.hasPairedBackend && !latestIsHostOnline)
+            if (isOfflineFailure) {
+                remoteRelayTracker.completeCancelled(scopeKey, beforeIdx)
+                remoteLatencyTracker.recordCancel(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
                 if (activeExplicitEarlierPageToken == requestToken) {
                     isExplicitRemoteRevealPending = false
                 }
-                if (accepted) {
-                    failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
-                    earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
+            } else {
+                val formatted = ProtocolCompatibilityEngine
+                    .formatUserFacingRpcError(t)
+                    .takeIf { it.isNotBlank() }
+                    ?: "Failed to load earlier messages"
+                remoteLatencyTracker.recordFailure(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
+                val accepted = remoteRelayTracker.completeFailure(
+                    requestScopeKey = scopeKey,
+                    beforeStepIndex = beforeIdx,
+                    formattedError = formatted,
+                )
+                if (isActiveToken()) {
+                    if (activeExplicitEarlierPageToken == requestToken) {
+                        isExplicitRemoteRevealPending = false
+                    }
+                    if (accepted) {
+                        failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
+                        earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
+                    }
                 }
             }
         } finally {

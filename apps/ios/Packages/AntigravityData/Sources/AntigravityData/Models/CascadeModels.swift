@@ -3003,19 +3003,26 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         return combined.joined(separator: isChinese ? "，" : ", ")
     }
 
-    /// The work line: `"Worked for 6m · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
+    /// The work line: `"Worked for 6m · 1 edit, 14 commands"`, or `"Worked for 36m so far · ..."` when the turn
+    /// hadn't ended when the phone last heard of it. Time, then the two biggest kinds of work, never a
     /// failed count: a step that failed and was retried is counted inside the line (`EvidenceWorkSummary`).
     public func formatFoldTitle(
         resolvedOutcome: CascadeEvidenceGroupOutcome? = nil,
         durationSeconds: Int,
+        isUnfinished: Bool = false,
         isChinese: Bool = false
     ) -> String {
         let effectiveOutcome = resolvedOutcome ?? outcome
-        let dur = PocketIonTime.took(Swift.max(1, durationSeconds), isChinese ? .zhHans : .english)
+        let lang: AppLanguage = isChinese ? .zhHans : .english
+        let dur = PocketIonTime.took(Swift.max(1, durationSeconds), lang)
         let base: String
         switch effectiveOutcome {
         case .completed:
-            base = isChinese ? "工作了 \(dur)" : "Worked for \(dur)"
+            if isUnfinished || hasActiveWork {
+                base = PocketIonWords.workedSoFar(dur, lang)
+            } else {
+                base = isChinese ? "工作了 \(dur)" : "Worked for \(dur)"
+            }
         case .stopped:
             base = isChinese ? "已停止 · 用时 \(dur)" : "Stopped after \(dur)"
         case .failed:

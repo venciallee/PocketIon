@@ -3235,19 +3235,23 @@ public sealed interface CascadeDisplayItem {
             )
 
         /**
-         * The work line: `"Worked for 6m · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
+         * The work line: `"Worked for 6m · 1 edit, 14 commands"`, or `"Worked for 36m so far · ..."` when the turn
+         * hadn't ended when the phone last heard of it. Time, then the two biggest kinds of work, never a
          * failed count: a step that failed and was retried is counted inside the line ([CascadeTimelineRow.EvidenceWorkRow]).
          */
         public fun formatFoldTitle(
             resolvedOutcome: EvidenceGroupOutcome = outcome,
             overrideSeconds: Int? = null,
+            isUnfinished: Boolean = false,
             isChinese: Boolean = false,
         ): String {
             val sec = overrideSeconds ?: resolveWorkedDurationSeconds()
-            val dur = UeTime.took(maxOf(1, sec).toLong(), if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH)
+            val lang = if (isChinese) AppLanguage.ZH_HANS else AppLanguage.ENGLISH
+            val dur = UeTime.took(maxOf(1, sec).toLong(), lang)
             val base = when (resolvedOutcome) {
                 EvidenceGroupOutcome.COMPLETED ->
-                    if (isChinese) "工作了 $dur" else "Worked for $dur"
+                    if (isUnfinished || isRunningWork) UeWords.workedSoFar(dur, lang)
+                    else if (isChinese) "工作了 $dur" else "Worked for $dur"
                 EvidenceGroupOutcome.STOPPED ->
                     if (isChinese) "已停止 · 用时 $dur" else "Stopped after $dur"
                 EvidenceGroupOutcome.FAILED ->

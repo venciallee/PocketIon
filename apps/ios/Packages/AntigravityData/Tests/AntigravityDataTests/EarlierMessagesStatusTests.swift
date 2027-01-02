@@ -133,9 +133,9 @@ struct EarlierMessagesStatusTests {
         #expect(both(.slow) == ["Slow connection", "网络较慢"])
         #expect(both(.more) == ["Earlier messages", "更早消息"])
         #expect(both(.failed) == ["Couldn’t load earlier messages", "无法加载更早消息"])
-        #expect(both(.offline) == ["MacBook Pro is offline", "MacBook Pro 已离线"])
+        #expect(both(.offline) == ["Earlier messages aren’t on this phone", "更早的消息不在这部手机上"])
         #expect(both(.beginning) == ["Beginning", "最早的消息"])
-        #expect(EarlierMessagesStatus.offline.words(computer: " ", language: .english) == "Offline")
+        #expect(EarlierMessagesStatus.offline.words(computer: " ", language: .english) == "Earlier messages aren’t on this phone")
     }
 
     @Test

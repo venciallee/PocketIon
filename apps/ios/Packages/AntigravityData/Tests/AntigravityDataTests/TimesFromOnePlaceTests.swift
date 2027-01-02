@@ -193,12 +193,14 @@ struct DurationTextTests {
 
     @Test("The folded line of a turn uses the same words")
     func foldedTurn() {
-        func title(_ seconds: Int, isChinese: Bool) -> String {
+        func title(_ seconds: Int, isUnfinished: Bool = false, isChinese: Bool) -> String {
             CascadeEvidenceGroupMetadata.empty
-                .formatFoldTitle(resolvedOutcome: .completed, durationSeconds: seconds, isChinese: isChinese)
+                .formatFoldTitle(resolvedOutcome: .completed, durationSeconds: seconds, isUnfinished: isUnfinished, isChinese: isChinese)
         }
         #expect(title(3_840, isChinese: false) == "Worked for 1h 4m")
         #expect(title(3_840, isChinese: true) == "工作了 1 小时 4 分钟")
+        #expect(title(3_840, isUnfinished: true, isChinese: false) == "Worked for 1h 4m so far")
+        #expect(title(3_840, isUnfinished: true, isChinese: true) == "已工作 1 小时 4 分钟")
         #expect(title(42, isChinese: false) == "Worked for 42s")
         #expect(title(42, isChinese: true) == "工作了 42 秒")
     }

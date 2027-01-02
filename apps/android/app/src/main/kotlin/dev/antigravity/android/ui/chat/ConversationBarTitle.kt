@@ -124,21 +124,12 @@ private fun PlaceLine(place: ConversationBarPlace, isUnderBar: Boolean, isSheetO
                 contentDescription = listOf(place.project, place.branch, place.computer)
                     .filter { it.isNotBlank() }
                     .joinToString(", ")
-                place.state?.let { stateDescription = it }
             }
-            .testTag(if (place.isOffline) "btn-chat-header-reconnect" else "btn-chat-header-host-info"),
+            .testTag("btn-chat-header-host-info"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s4),
     ) {
-        if (place.isOffline) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(colors.slotCoral)
-                    .testTag("chat-env-badge"),
-            )
-        } else if (place.isCloud) {
+        if (place.isCloud) {
             Icon(
                 imageVector = SolidGlyphs.Cloud,
                 contentDescription = null,
@@ -166,10 +157,10 @@ private fun PlaceWords(place: ConversationBarPlace, isUnderBar: Boolean) {
     val textStyle = style.typography.bodyMedium.copy(lineHeightStyle = ChatWholeLines)
     val lines = if (isUnderBar) UeSpec.Bar.SUBTITLE_LINES else 1
     when {
-        place.isOffline || place.branch.isBlank() -> Text(
+        place.branch.isBlank() -> Text(
             text = place.label,
             style = textStyle,
-            color = if (place.isOffline) colors.slotCoralText else colors.inkSecondary,
+            color = colors.inkSecondary,
             maxLines = lines,
             overflow = TextOverflow.Ellipsis,
         )

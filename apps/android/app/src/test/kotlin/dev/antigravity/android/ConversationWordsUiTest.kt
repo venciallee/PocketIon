@@ -216,29 +216,39 @@ class ConversationWordsUiTest {
         assertNowhere("Host", "主机")
     }
 
-    private fun showOffline(language: AppLanguage, isNoInternet: Boolean, queued: Int) = show(language) {
+    private fun showOffline(language: AppLanguage, status: dev.antigravity.shared.domain.HostStatusShown) = show(language) {
         OfflineReconnectingLiveLine(
+            hostStatus = status,
             hostLabel = "Desktop",
-            isNoInternet = isNoInternet,
-            pendingOutboxCount = queued,
             lastSyncedAtMs = null,
             animated = false,
         )
     }
 
     @Test
-    fun `without internet the line says that messages wait`() {
-        showOffline(AppLanguage.ENGLISH, isNoInternet = true, queued = 2)
+    fun `without internet the line says there is no internet connection`() {
+        showOffline(
+            AppLanguage.ENGLISH,
+            dev.antigravity.shared.domain.HostStatusShown(
+                dev.antigravity.shared.domain.HostShown.OFFLINE,
+                dev.antigravity.shared.domain.HostStatusReason.NO_NETWORK,
+            ),
+        )
         assertNotCut("No internet connection")
-        assertNotCut("2 queued until back online")
+        assertNowhere("showing state as of last sync")
     }
 
     @Test
     fun `a computer without a name is yours while it reconnects`() {
-        showOffline(AppLanguage.ZH_HANS, isNoInternet = false, queued = 0)
+        showOffline(
+            AppLanguage.ZH_HANS,
+            dev.antigravity.shared.domain.HostStatusShown(
+                dev.antigravity.shared.domain.HostShown.TRYING,
+                dev.antigravity.shared.domain.HostStatusReason.RECONNECTING,
+            ),
+        )
         assertNotCut("正在重连你的电脑")
-        assertNotCut("离线 · 当前展示为上次同步时的状态")
-        assertNowhere("主机", "Desktop")
+        assertNowhere("主机", "Desktop", "当前展示为上次同步时的状态")
     }
 
     private fun showWelcome(language: AppLanguage, errorText: String, isSessionExpired: Boolean = false) =

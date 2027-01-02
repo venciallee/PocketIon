@@ -29,9 +29,7 @@ public enum EarlierMessagesStatus: String, Sendable, Equatable, CaseIterable {
         case .slow: return PocketIonWords.slowConnection(language)
         case .more: return PocketIonWords.earlierMessages(language)
         case .failed: return PocketIonWords.couldntLoadEarlier(language)
-        case .offline:
-            let name = computer.trimmingCharacters(in: .whitespacesAndNewlines)
-            return name.isEmpty ? PocketIonWords.offline(language) : PocketIonWords.isOffline(name, language)
+        case .offline: return PocketIonWords.earlierNotHere(language)
         case .beginning: return PocketIonWords.beginning(language)
         }
     }

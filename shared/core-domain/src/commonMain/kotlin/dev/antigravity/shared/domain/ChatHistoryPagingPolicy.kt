@@ -201,8 +201,10 @@ public data class ChatOpenScreenFillDecision(
  * Pure, deterministic state machine implementing the UE "A full screen" rule:
  * - Judges strictly by viewport scrollability (`isContentScrollable`), never by raw step count.
  * - Reveals already-stored local/cached pages first before issuing network requests.
- * - Fetches at most [ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES] (3) remote pages per open.
- * - Stops immediately on scrollability, reaching step 0, failure, offline, user scroll/drag, or zero progress.
+ * - Fetches at most [ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES] (3) answered remote pages per open.
+ * - Waits (never settles) while the computer cannot be reached (`!canFetchFromServer`), including while
+ *   dragging or unpinned offline; an in-flight page that fails because the computer went away is refunded.
+ * - Stops immediately on scrollability, reaching step 0, online failure, online user scroll/drag, or zero progress online.
  * - Once settled, never restarts when live messages arrive while the conversation remains open.
  *
  * Swift twin: `ChatOpenScreenFillPolicy`.
@@ -218,8 +220,26 @@ public object ChatOpenScreenFillPolicy {
         if (input.isVerificationMode) {
             return settle(state)
         }
+        // A page asked for before the computer went away didn't get an answer: refund it instead of counting or settling.
+        val baseState = if (
+            state.activeRemotePageBeforeStepIndex != null &&
+            !input.isRemoteLoadInFlight &&
+            !input.canFetchFromServer &&
+            (input.hasFailedBoundary || input.oldestLoadedStepIndex >= state.activeRemotePageBeforeStepIndex)
+        ) {
+            state.copy(
+                remotePagesFetched = (state.remotePagesFetched - 1).coerceAtLeast(0),
+                activeRemotePageBeforeStepIndex = null,
+            )
+        } else {
+            state
+        }
         if (input.isUserDragging || !input.isPinnedToBottom) {
-            return settle(state)
+            return if (input.canFetchFromServer) {
+                settle(baseState)
+            } else {
+                ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, baseState)
+            }
         }
         if (!input.hasRenderedItems ||
             !input.hasSettledInitialScroll ||
@@ -228,22 +248,22 @@ public object ChatOpenScreenFillPolicy {
             input.isAwaitingHistoricalPrefix ||
             input.isPullRefreshing
         ) {
-            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, state)
+            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, baseState)
         }
         if (input.isContentScrollable) {
-            return settle(state)
+            return settle(baseState)
         }
         if (input.isLocalExpandInFlight || input.isRemoteLoadInFlight) {
-            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, state)
+            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, baseState)
         }
 
-        val workingState = if (state.activeRemotePageBeforeStepIndex != null) {
-            if (input.hasFailedBoundary || input.oldestLoadedStepIndex >= state.activeRemotePageBeforeStepIndex) {
-                return settle(state)
+        val workingState = if (baseState.activeRemotePageBeforeStepIndex != null) {
+            if (input.hasFailedBoundary || input.oldestLoadedStepIndex >= baseState.activeRemotePageBeforeStepIndex) {
+                return settle(baseState)
             }
-            state.copy(activeRemotePageBeforeStepIndex = null)
+            baseState.copy(activeRemotePageBeforeStepIndex = null)
         } else {
-            state
+            baseState
         }
 
         if (input.hiddenLocalPrefixCount > 0 &&
@@ -266,10 +286,10 @@ public object ChatOpenScreenFillPolicy {
         if (!input.hasUnloadedServerHistoryPrefix || input.oldestLoadedStepIndex <= 0) {
             return settle(workingState)
         }
-        if (input.isConnecting && !input.canFetchFromServer) {
+        if (!input.canFetchFromServer) {
             return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, workingState)
         }
-        if (input.hasFailedBoundary || !input.canFetchFromServer) {
+        if (input.hasFailedBoundary) {
             return settle(workingState)
         }
         if (workingState.remotePagesFetched >= ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES) {

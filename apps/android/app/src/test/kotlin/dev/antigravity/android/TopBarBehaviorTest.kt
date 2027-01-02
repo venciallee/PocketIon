@@ -449,7 +449,7 @@ class TopBarBehaviorTest {
     }
 
     @Test
-    fun `TalkBack says project, branch and computer, and that it is offline`() {
+    fun `TalkBack says project, branch and computer without an offline state in the bar`() {
         var place by mutableStateOf(
             ConversationBarPlace(
                 label = "ledger-svc · MacBook Pro",
@@ -463,9 +463,9 @@ class TopBarBehaviorTest {
             .assertContentDescriptionContains("ledger-svc, feat/rate-limit, MacBook Pro")
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         composeRule.runOnIdle { place = place.copy(branch = "", state = "Offline") }
-        composeRule.onNodeWithTag("btn-chat-header-reconnect")
+        composeRule.onNodeWithTag("btn-chat-header-host-info")
             .assertContentDescriptionContains("ledger-svc, MacBook Pro")
-            .assert(hasStateDescription("Offline"))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 
     @Test

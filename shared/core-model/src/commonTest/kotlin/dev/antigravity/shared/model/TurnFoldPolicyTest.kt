@@ -407,7 +407,14 @@ class TurnFoldPolicyTest {
         assertEquals("$cid-turn-16", group.id)
         assertEquals("Worked for 6m · 1 edit, 14 commands", group.formatFoldTitle())
         assertEquals("工作了 6 分钟 · 编辑 1 个文件，运行 14 条命令", group.formatFoldTitle(isChinese = true))
+        assertEquals("Worked for 6m so far · 1 edit, 14 commands", group.formatFoldTitle(isUnfinished = true))
+        assertEquals("已工作 6 分钟 · 编辑 1 个文件，运行 14 条命令", group.formatFoldTitle(isUnfinished = true, isChinese = true))
+        assertEquals(
+            "Worked for 36m so far · 1 edit, 14 commands",
+            group.copy(hasActiveWork = true).formatFoldTitle(overrideSeconds = 36 * 60),
+        )
         assertEquals("Failed after 6m · 1 edit, 14 commands", group.formatFoldTitle(CascadeDisplayItem.EvidenceGroupOutcome.FAILED))
+        assertEquals("Failed after 6m · 1 edit, 14 commands", group.formatFoldTitle(CascadeDisplayItem.EvidenceGroupOutcome.FAILED, isUnfinished = true))
         assertEquals("运行失败 · 用时 6 分钟 · 编辑 1 个文件，运行 14 条命令", group.formatFoldTitle(CascadeDisplayItem.EvidenceGroupOutcome.FAILED, isChinese = true))
         assertEquals(" · 3 failed", group.formatFoldFailedSuffix())
         assertEquals(steps.filter { it.runCommand != null || it.codeAction != null }, group.steps)
