@@ -18455,7 +18455,11 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String? = null,
     ): SyncedPermissionSettingsSnapshot? {
         val conn = connectionStore.state.value
-        if (isVerificationMode && !conn.hasPairedBackend) {
+        if ((isVerificationMode || conn.isDemoMode) && !conn.hasPairedBackend) {
+            return null
+        }
+        if (!conn.hasPairedBackend && !conn.isConnected) {
+            settingsStore.markPermissionsHostDisconnected()
             return null
         }
         val target = resolveTargetOnlineDesktopForPermissions(instanceUuidOverride)
@@ -18497,9 +18501,11 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String? = null,
     ): PermissionPresetWriteResult = withContext(workDispatcher) {
         val conn = connectionStore.state.value
-        val isLiveMode = !isVerificationMode && (conn.hasPairedBackend || conn.isConnected)
-        val target = if (isLiveMode) resolveTargetOnlineDesktopForPermissions(instanceUuidOverride) else null
-        val client = if (isLiveMode) connectionStore.activeClient() else null
+        val isDemoOrVerification = isVerificationMode || conn.isDemoMode
+        val isPaired = conn.hasPairedBackend || conn.isConnected
+        val isLiveMode = !isDemoOrVerification
+        val target = if (isLiveMode && isPaired) resolveTargetOnlineDesktopForPermissions(instanceUuidOverride) else null
+        val client = if (isLiveMode && isPaired) connectionStore.activeClient() else null
         val cacheHostId = target?.first?.takeIf { it.isNotBlank() }
             ?: instanceUuidOverride?.takeIf { it.isNotBlank() }
             ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() }
@@ -18510,6 +18516,7 @@ public class AntigravityCoreCoordinator(
             instanceUuidOverride = target?.first ?: instanceUuidOverride,
             isHostOnline = target != null,
             isLiveMode = isLiveMode,
+            isPaired = isDemoOrVerification || isPaired,
             hostName = (conn.knownHosts + listOfNotNull(conn.activeHost))
                 .firstOrNull { it.instanceId == cacheHostId && !it.instanceId.startsWith("cloud-") }?.hostname,
             onCommitted = { current ->

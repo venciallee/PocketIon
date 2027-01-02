@@ -2064,11 +2064,27 @@ extension AntigravitySessionStore {
             conversationPermissionPresets.removeAll()
             draftLocalPermissionOverride = nil
             draftRemotePermissionOverride = nil
+            permissionWriteEpoch &+= 1
+            localPermissionPreset = .requestReview
+            remotePermissionPreset = .turbo
+            isUpdatingLocalPermission = false
+            isUpdatingRemotePermission = false
+            appearancePreferences.globalPermissionPreset = .requestReview
+            appearancePreferences.terminalSandboxEnabled = AgentPermissionPreset.requestReview.usesTerminalSandbox
             markPermissionsHostDisconnected()
             syncedPermissionHostName = nil
             permissionSyncError = nil
         }
         preferencesStore.set(nil, forKey: Self.userDisplayNameDefaultsKey)
+        if !isVerificationMode {
+            preferencesStore.set(nil, forKey: Self.localPermissionDefaultsKey)
+            preferencesStore.set(nil, forKey: Self.remotePermissionDefaultsKey)
+            let pendingAppearanceSave = appearancePreferencesSaveTask
+            appearancePreferencesSaveTask?.cancel()
+            appearancePreferencesSaveTask = nil
+            await pendingAppearanceSave?.value
+            await projectionStore.saveAppearancePreferences(appearancePreferences)
+        }
         clearAllPendingMarkReadsOnDisconnect()
         LiveQueueSnapshotStore.clear()
         await shareBridge.clearShares()

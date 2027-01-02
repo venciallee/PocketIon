@@ -90,6 +90,7 @@ public struct RemotePairingViewController: View {
     @State private var pendingRelayURL: String = ""
     @State private var pendingScannedQRCode: String? = nil
     @State private var pendingCloudSignInPayload: PendingCloudSignInPayload? = nil
+    @State private var pendingOpenQRScannerAfterSheetDismiss: Bool = false
     @State private var activeModalSheet: PairingModalSheet? = nil
     @State private var selectedPermissionsScopeRemote: Bool = false
     @State private var isDiagnosticsExpanded: Bool = false
@@ -308,12 +309,13 @@ public struct RemotePairingViewController: View {
                     PocketIonGroupedCard {
                         settingsNavigationRow(
                             title: lang.t("Permissions", "权限"),
-                            value: activePermissionSummary,
-                            leading: .badge(systemName: "checkmark.shield.fill", slot: .ionBlue),
+                            value: conn.isUnpaired ? PocketIonWords.notConnected(lang) : activePermissionSummary,
+                            leading: .badge(systemName: "checkmark.shield.fill", slot: conn.isUnpaired ? .neutral : .ionBlue),
                             accessibilityId: "row-settings-permissions"
                         ) {
                             activeSubpage = .permissions
                         }
+                        .opacity(conn.isUnpaired ? 0.62 : 1.0)
 
                         PocketIonInsetDivider()
 
@@ -361,7 +363,7 @@ public struct RemotePairingViewController: View {
 
                         PocketIonInsetDivider()
 
-                        settingsVersionsRow
+                        settingsVersionsRow(isUnpaired: conn.isUnpaired)
                     }
                 }
 
@@ -554,7 +556,11 @@ public struct RemotePairingViewController: View {
                     onRetryCheck: {
                         Task { await store.refreshHostCapabilitiesFromClient() }
                     },
-                    onCopied: { store.postActionFeedback(.copied()) }
+                    onCopied: { store.postActionFeedback(.copied()) },
+                    isUnpaired: currentConnectionSnapshot.isUnpaired,
+                    onScanQR: {
+                        pendingOpenQRScannerAfterSheetDismiss = true
+                    }
                 )
             }
         }
@@ -1358,123 +1364,137 @@ public struct RemotePairingViewController: View {
 
     @ViewBuilder
     private var permissionsSubpageContent: some View {
-        let isRemoteTab = selectedPermissionsScopeRemote
-        let selectedPreset = store.permissionPreset(isRemote: isRemoteTab)
-        let presets = AgentPermissionPreset.availablePresets(isRemote: isRemoteTab)
-        let defaultPreset = AgentPermissionPreset.defaultPreset(isRemote: isRemoteTab)
-        let isLivePaired = !store.isVerificationMode && !store.isInteractiveDemoMode && (store.hasPairedBackend || store.isLiveBackendConnected)
-        let onlineDesktop = store.resolveOnlineDesktopTargetForPermissions()
-        let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil
-        let isUpdating = store.isSyncingPermissions || (isRemoteTab ? store.isUpdatingRemotePermission : store.isUpdatingLocalPermission)
-        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? store.activeHost.hostname
+        if currentConnectionSnapshot.isUnpaired {
+            PocketIonStateCard(
+                systemImage: "checkmark.shield.fill",
+                slot: .neutral,
+                title: PocketIonWords.notConnected(lang),
+                message: PocketIonWords.permissionsNeedPairing(lang),
+                actionTitle: PocketIonWords.scanQrCode(lang),
+                actionIdentifier: "btn-permissions-scan-qr"
+            ) {
+                presentModalSheet(.qrScanner)
+            }
+            .accessibilityIdentifier("permissions-unpaired-state")
+        } else {
+            let isRemoteTab = selectedPermissionsScopeRemote
+            let selectedPreset = store.permissionPreset(isRemote: isRemoteTab)
+            let presets = AgentPermissionPreset.availablePresets(isRemote: isRemoteTab)
+            let defaultPreset = AgentPermissionPreset.defaultPreset(isRemote: isRemoteTab)
+            let isLivePaired = !store.isVerificationMode && !store.isInteractiveDemoMode && (store.hasPairedBackend || store.isLiveBackendConnected)
+            let onlineDesktop = store.resolveOnlineDesktopTargetForPermissions()
+            let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil
+            let isUpdating = store.isSyncingPermissions || (isRemoteTab ? store.isUpdatingRemotePermission : store.isUpdatingLocalPermission)
+            let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? store.activeHost.hostname
 
-        let topSubtitle: String = {
-            if isLivePaired && !isHostOnlineForSync {
+            let topSubtitle: String = {
+                if isLivePaired && !isHostOnlineForSync {
+                    return PocketIonComputerWords.fill(
+                        lang.t("{name} is offline · Connect to sync", "{name} 已离线 · 连接后同步"),
+                        syncedHostName,
+                        lang
+                    )
+                }
+                if isUpdating {
+                    return PocketIonComputerWords.fill(lang.t("Syncing with {name}…", "正在与 {name} 同步…"), syncedHostName, lang)
+                }
                 return PocketIonComputerWords.fill(
-                    lang.t("{name} is offline · Connect to sync", "{name} 已离线 · 连接后同步"),
+                    lang.t("Synced with {name} · default for new conversations", "已与 {name} 同步 · 新对话默认策略"),
                     syncedHostName,
                     lang
                 )
-            }
-            if isUpdating {
-                return PocketIonComputerWords.fill(lang.t("Syncing with {name}…", "正在与 {name} 同步…"), syncedHostName, lang)
-            }
-            return PocketIonComputerWords.fill(
-                lang.t("Synced with {name} · default for new conversations", "已与 {name} 同步 · 新对话默认策略"),
-                syncedHostName,
-                lang
+            }()
+
+            Text(topSubtitle)
+                .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
+                .foregroundStyle(isLivePaired && !isHostOnlineForSync ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
+
+            AntigravitySegmentedPill(
+                options: PermissionScopeTab.allCases,
+                selected: isRemoteTab ? .cloud : .local,
+                minItemHeight: 32,
+                cornerRadius: PocketIonSpec.Sheet.tabs / 2,
+                label: { tab in
+                    tab == .local
+                        ? PocketIonWords.thisComputer(lang)
+                        : PocketIonWords.cloud(lang)
+                },
+                accessibilityId: { tab in
+                    tab == .local ? "settings-permissions-scope-local" : "settings-permissions-scope-remote"
+                },
+                onSelect: { tab in
+                    selectedPermissionsScopeRemote = (tab == .cloud)
+                }
             )
-        }()
 
-        Text(topSubtitle)
-            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
-            .foregroundStyle(isLivePaired && !isHostOnlineForSync ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
+            PocketIonGroupedCard {
+                ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
+                    let isSelected = (selectedPreset == preset)
 
-        AntigravitySegmentedPill(
-            options: PermissionScopeTab.allCases,
-            selected: isRemoteTab ? .cloud : .local,
-            minItemHeight: 32,
-            cornerRadius: PocketIonSpec.Sheet.tabs / 2,
-            label: { tab in
-                tab == .local
-                    ? PocketIonWords.thisComputer(lang)
-                    : PocketIonWords.cloud(lang)
-            },
-            accessibilityId: { tab in
-                tab == .local ? "settings-permissions-scope-local" : "settings-permissions-scope-remote"
-            },
-            onSelect: { tab in
-                selectedPermissionsScopeRemote = (tab == .cloud)
-            }
-        )
-
-        PocketIonGroupedCard {
-            ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
-                let isSelected = (selectedPreset == preset)
-
-                Button {
-                    if !isSelected { AntigravityHaptics.changed() }
-                    Task {
-                        _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemoteTab)
-                    }
-                } label: {
-                    PermissionPresetRow(preset: preset, isSelected: isSelected, isDefault: preset == defaultPreset)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(PocketIonAccessibilityID.Settings.permissionPreset(preset.rawValue, isRemote: isRemoteTab))
-                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-
-                if idx < presets.count - 1 {
-                    PocketIonInsetDivider()
-                }
-            }
-        }
-        .opacity(isLivePaired && !isHostOnlineForSync ? 0.62 : 1.0)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("card-default-permissions")
-
-        if let syncError = store.permissionSyncError, !syncError.isEmpty {
-            HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline))
-                    .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-                Text(syncError)
-                    .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
-                    .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: PocketIonSpacing.s4)
-                if isHostOnlineForSync {
                     Button {
-                        Task { await store.refreshPermissionSettings() }
+                        if !isSelected { AntigravityHaptics.changed() }
+                        Task {
+                            _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemoteTab)
+                        }
                     } label: {
-                        Text(PocketIonWords.retry(lang))
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
-                            .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
+                        PermissionPresetRow(preset: preset, isSelected: isSelected, isDefault: preset == defaultPreset)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier(PocketIonAccessibilityID.Settings.permissionPreset(preset.rawValue, isRemote: isRemoteTab))
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+
+                    if idx < presets.count - 1 {
+                        PocketIonInsetDivider()
+                    }
                 }
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.vertical, PocketIonSpacing.s12)
-            .background(
-                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                    .fill(PocketIonAccentSlot.amber.softCarrierFill)
-            )
-            .accessibilityIdentifier("settings-permissions-sync-error")
-        }
+            .opacity(isLivePaired && !isHostOnlineForSync ? 0.62 : 1.0)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("card-default-permissions")
 
-        Text(
-            PocketIonComputerWords.fill(
-                lang.t(
-                    "Auto runs only on your own computer. Changing this here also changes Antigravity on {name}.",
-                    "Auto 仅在你自己的电脑上可用。在此更改会同步更新 {name} 上的 Antigravity 设置。"
-                ),
-                syncedHostName,
-                lang
+            if let syncError = store.permissionSyncError, !syncError.isEmpty {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: PocketIonMetrics.IconSize.inline))
+                        .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
+                    Text(syncError)
+                        .pocketIonFont(.caption1, maxPointSize: PocketIonRowText.caption)
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: PocketIonSpacing.s4)
+                    if isHostOnlineForSync {
+                        Button {
+                            Task { await store.refreshPermissionSettings() }
+                        } label: {
+                            Text(PocketIonWords.retry(lang))
+                                .pocketIonFont(.footnoteSemibold, maxPointSize: PocketIonRowText.subtitle)
+                                .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s12)
+                .background(
+                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
+                )
+                .accessibilityIdentifier("settings-permissions-sync-error")
+            }
+
+            Text(
+                PocketIonComputerWords.fill(
+                    lang.t(
+                        "Auto runs only on your own computer. Changing this here also changes Antigravity on {name}.",
+                        "Auto 仅在你自己的电脑上可用。在此更改会同步更新 {name} 上的 Antigravity 设置。"
+                    ),
+                    syncedHostName,
+                    lang
+                )
             )
-        )
-        .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
-        .foregroundStyle(AntigravityTheme.inkSecondary)
+            .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+        }
     }
 
     // MARK: - Board 126: Appearance (`v2-ios-settings-appearance.png`)
@@ -1805,7 +1825,7 @@ public struct RemotePairingViewController: View {
 
     // MARK: - Help & About Section (Boards 121–123)
 
-    private var settingsVersionsRow: some View {
+    private func settingsVersionsRow(isUnpaired: Bool) -> some View {
         let assessment = store.desktopVersionCompatibility
         // Which version it needs is in the sheet; the app's own is in About.
         let subtitle = assessment.serverVersion.map { "Antigravity \($0)" }
@@ -1830,19 +1850,29 @@ public struct RemotePairingViewController: View {
         return Button {
             presentModalSheet(.versionsGuide)
         } label: {
-            PocketIonListRow(
-                leading: .badge(systemName: "info.circle.fill", slot: .neutral),
-                title: PocketIonWords.versions(lang),
-                subtitle: subtitle,
-                showsChevron: true
-            ) {
-                Text(statusLabel)
-                    .pocketIonFont(statusStyle, maxPointSize: statusStyle.basePointSize * PocketIonRowText.largest)
-                    .foregroundStyle(statusColor)
-                    .lineLimit(1)
+            if isUnpaired {
+                PocketIonListRow(
+                    leading: .badge(systemName: "info.circle.fill", slot: .neutral),
+                    title: PocketIonWords.versions(lang),
+                    subtitle: PocketIonWords.notConnected(lang),
+                    showsChevron: true
+                )
+            } else {
+                PocketIonListRow(
+                    leading: .badge(systemName: "info.circle.fill", slot: .neutral),
+                    title: PocketIonWords.versions(lang),
+                    subtitle: subtitle,
+                    showsChevron: true
+                ) {
+                    Text(statusLabel)
+                        .pocketIonFont(statusStyle, maxPointSize: statusStyle.basePointSize * PocketIonRowText.largest)
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                }
             }
         }
         .buttonStyle(.plain)
+        .opacity(isUnpaired ? 0.62 : 1.0)
         .accessibilityIdentifier("row-settings-versions")
     }
 
@@ -2039,6 +2069,11 @@ public struct RemotePairingViewController: View {
     }
 
     private func handleModalSheetDismissed() {
+        if pendingOpenQRScannerAfterSheetDismiss {
+            pendingOpenQRScannerAfterSheetDismiss = false
+            presentModalSheet(.qrScanner)
+            return
+        }
         if activeModalSheet == nil {
             onModalPresentationChanged?(false)
         }

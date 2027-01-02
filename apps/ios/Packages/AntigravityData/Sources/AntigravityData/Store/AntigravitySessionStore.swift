@@ -733,6 +733,7 @@ public final class AntigravitySessionStore {
     internal var hasModifiedAppearanceModeInSession: Bool = false
     internal var hasModifiedLanguageInSession: Bool = false
     internal var hasModifiedDisplayOptionsInSession: Bool = false
+    @ObservationIgnored internal var appearancePreferencesSaveTask: Task<Void, Never>? = nil
 
     internal func recordKnownCloudIds(from items: [CascadeSummary]) {
         var missing: [String] = []

@@ -3201,6 +3201,131 @@ class ExtendedDomainStoresTest {
         }
     }
 
+    @Test
+    fun resetModelCatalogForSignOutClearsInMemoryAndPersistedPermissionPresets() {
+        val prefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
+        val store1 = SettingsAndCustomizationStore(preferencesStore = prefs)
+
+        store1.setAppLanguage(AppLanguage.ZH_HANS)
+        store1.selectPermissionPreset(AgentPermissionPreset.TURBO, isRemote = false)
+        store1.selectPermissionPreset(AgentPermissionPreset.REQUEST_REVIEW, isRemote = true)
+        assertEquals(AgentPermissionPreset.TURBO, store1.state.value.activePermissionPreset)
+        assertEquals(AgentPermissionPreset.TURBO, store1.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store1.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.TURBO, store1.state.value.appearance.globalPermissionPreset)
+        assertEquals(
+            AgentPermissionPreset.TURBO.rawValue,
+            prefs.getString(SettingsAndCustomizationStore.KEY_LOCAL_PERMISSION_PRESET),
+        )
+        assertEquals(
+            AgentPermissionPreset.REQUEST_REVIEW.rawValue,
+            prefs.getString(SettingsAndCustomizationStore.KEY_REMOTE_PERMISSION_PRESET),
+        )
+
+        store1.resetModelCatalogForSignOut()
+
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store1.state.value.activePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store1.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.TURBO, store1.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store1.state.value.appearance.globalPermissionPreset)
+        assertEquals(AppLanguage.ZH_HANS, store1.state.value.appearance.language)
+        assertFalse(store1.state.value.localPermissionSyncedFromHost)
+        assertFalse(store1.state.value.remotePermissionSyncedFromHost)
+        assertNull(store1.state.value.syncedPermissionHostName)
+        assertNull(store1.state.value.permissionSyncError)
+        assertNull(prefs.getString(SettingsAndCustomizationStore.KEY_LOCAL_PERMISSION_PRESET))
+        assertNull(prefs.getString(SettingsAndCustomizationStore.KEY_REMOTE_PERMISSION_PRESET))
+
+        // Cold-start after sign-out must NOT leak prior account's permission presets
+        val store2 = SettingsAndCustomizationStore(preferencesStore = prefs)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store2.state.value.activePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store2.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.TURBO, store2.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store2.state.value.appearance.globalPermissionPreset)
+        assertEquals(AppLanguage.ZH_HANS, store2.state.value.appearance.language)
+    }
+
+    @Test
+    fun coordinatorUpdateGlobalPermissionPresetRejectsUnpairedLiveWritesAndAllowsDemoAndVerificationModes() = runTest {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val prefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
+            val coordinator = AntigravityCoreCoordinator(
+                preferencesStore = prefs,
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+            )
+            val verificationCoordinator = EsddVerificationFixtures.createVerificationCoordinator()
+            try {
+                // 1. Unpaired live mode: refreshPermissionSettings safely no-ops and global writes fail without mutation
+                assertFalse(coordinator.isVerificationMode)
+                assertFalse(coordinator.connectionState.value.isDemoMode)
+                assertFalse(coordinator.connectionState.value.hasPairedBackend)
+                assertFalse(coordinator.connectionState.value.isConnected)
+
+                assertNull(coordinator.refreshPermissionSettings())
+
+                val localUnpairedRes = coordinator.updateGlobalPermissionPreset(
+                    preset = AgentPermissionPreset.TURBO,
+                    isRemote = false,
+                )
+                assertFalse(localUnpairedRes.succeeded)
+                assertTrue(localUnpairedRes.isOffline)
+                assertEquals(
+                    dev.antigravity.shared.model.UeWords.permissionsNeedPairing(AppLanguage.ENGLISH),
+                    localUnpairedRes.errorMessage,
+                )
+                assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
+                assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.activePermissionPreset)
+                assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.appearance.globalPermissionPreset)
+                assertNull(prefs.getString(SettingsAndCustomizationStore.KEY_LOCAL_PERMISSION_PRESET))
+
+                val remoteUnpairedRes = coordinator.updateGlobalPermissionPreset(
+                    preset = AgentPermissionPreset.REQUEST_REVIEW,
+                    isRemote = true,
+                )
+                assertFalse(remoteUnpairedRes.succeeded)
+                assertTrue(remoteUnpairedRes.isOffline)
+                assertEquals(
+                    dev.antigravity.shared.model.UeWords.permissionsNeedPairing(AppLanguage.ENGLISH),
+                    remoteUnpairedRes.errorMessage,
+                )
+                assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.remotePermissionPreset)
+                assertNull(prefs.getString(SettingsAndCustomizationStore.KEY_REMOTE_PERMISSION_PRESET))
+
+                // 2. Offline interactive demo mode still allows local preset changes
+                coordinator.enterInteractiveDemoMode()
+                assertTrue(coordinator.connectionState.value.isDemoMode)
+                val demoLocalRes = coordinator.updateGlobalPermissionPreset(
+                    preset = AgentPermissionPreset.AUTO,
+                    isRemote = false,
+                )
+                assertTrue(demoLocalRes.succeeded)
+                assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
+                assertNull(coordinator.settingsStore.state.value.permissionSyncError)
+
+                val demoRemoteRes = coordinator.updateGlobalPermissionPreset(
+                    preset = AgentPermissionPreset.REQUEST_REVIEW,
+                    isRemote = true,
+                )
+                assertTrue(demoRemoteRes.succeeded)
+                assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.remotePermissionPreset)
+
+                // 3. Verification mode still allows local preset changes
+                assertTrue(verificationCoordinator.isVerificationMode)
+                val verificationRes = verificationCoordinator.updateGlobalPermissionPreset(
+                    preset = AgentPermissionPreset.TURBO,
+                    isRemote = false,
+                )
+                assertTrue(verificationRes.succeeded)
+                assertEquals(AgentPermissionPreset.TURBO, verificationCoordinator.settingsStore.state.value.localPermissionPreset)
+            } finally {
+                coordinator.close()
+                verificationCoordinator.close()
+            }
+        }
+    }
+
     private fun WorkspaceAndAutomationState.filterScopeLabelOrDefault(): String =
         displayOptions.filterScopeLabel
 }

@@ -225,4 +225,88 @@ class DesktopCompatUpdateGuideSheetTest {
         composeRule.onNodeWithText("2.34.0+").assertIsDisplayed()
         composeRule.onAllNodesWithText("Google Play", substring = true).assertCountEquals(0)
     }
+
+    @Test
+    fun unpairedStateShowsNotConnectedAdviceAndScanQrActionWithoutDiagnosticsOrSteps() {
+        var dismissCount = 0
+        var scanQrCount = 0
+        var retryCount = 0
+        val assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.VerifyBothSides(
+                serverVersion = null,
+                errorSummary = "",
+            ),
+            serverVersion = null,
+            range = range,
+            dismissKey = null,
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                DesktopCompatUpdateGuideSheet(
+                    assessment = assessment,
+                    hostName = "MacBook Pro",
+                    appVersion = "0.1.0",
+                    lang = AppLanguage.ENGLISH,
+                    onRetryCheck = { retryCount += 1 },
+                    onDismiss = { dismissCount += 1 },
+                    isUnpaired = true,
+                    onScanNewQr = { scanQrCount += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
+        composeRule.onNodeWithText("Versions").assertIsDisplayed()
+        composeRule.onNodeWithText("Your computer now").assertIsDisplayed()
+        composeRule.onAllNodesWithText("MacBook Pro", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithText("Not connected").assertIsDisplayed()
+        composeRule.onNodeWithText("0.1.0").assertIsDisplayed()
+        composeRule.onNodeWithText("2.34.0+").assertIsDisplayed()
+        composeRule.onNodeWithText("Pair a computer to check Antigravity version compatibility.").assertIsDisplayed()
+
+        composeRule.onAllNodesWithText("Unknown").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Check again").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Copy diagnostics").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Check for Updates", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("btn-compat-sheet-copy-diagnostics").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("btn-sheet-action").assertTextEquals("Scan QR code").performClick()
+        assertEquals(1, dismissCount)
+        assertEquals(1, scanQrCount)
+        assertEquals(0, retryCount)
+    }
+
+    @Test
+    fun unpairedStateWithoutScanCallbackOmitsPrimaryAction() {
+        val assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.VerifyBothSides(
+                serverVersion = null,
+                errorSummary = "",
+            ),
+            serverVersion = null,
+            range = range,
+            dismissKey = null,
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                DesktopCompatUpdateGuideSheet(
+                    assessment = assessment,
+                    hostName = "",
+                    appVersion = "0.1.0",
+                    lang = AppLanguage.ENGLISH,
+                    onRetryCheck = {},
+                    onDismiss = {},
+                    isUnpaired = true,
+                    onScanNewQr = null,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Not connected").assertIsDisplayed()
+        composeRule.onNodeWithText("Pair a computer to check Antigravity version compatibility.").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-sheet-action").assertDoesNotExist()
+        composeRule.onAllNodesWithText("Check again").assertCountEquals(0)
+    }
 }
