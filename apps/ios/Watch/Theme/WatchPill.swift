@@ -90,7 +90,8 @@ public struct WatchPillLabel: View {
                 WatchGlassCapsuleBackground()
             }
         }
-        .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+        .frame(maxWidth: .infinity, minHeight: WatchMetrics.touchTarget, maxHeight: WatchMetrics.touchTarget)
+        .contentShape(Rectangle())
     }
 }
 

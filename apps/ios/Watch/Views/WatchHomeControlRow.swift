@@ -35,7 +35,7 @@ struct WatchHomeControlRow: View {
             Spacer(minLength: WatchMetrics.sibling)
             voiceControl
         }
-        .frame(width: total, height: WatchMetrics.control)
+        .frame(width: total, height: WatchMetrics.touchTarget)
         .animation(WatchMotion.adaptive(WatchMotion.move, reduceMotion: reduceMotion), value: isNameOut)
         .watchTouch(
             onMove: { value in
@@ -82,8 +82,8 @@ struct WatchHomeControlRow: View {
             Button(action: tapComputer) {
                 sign
                     .padding(.leading, Size.edge)
-                    .frame(width: WatchMetrics.control, height: WatchMetrics.control, alignment: .leading)
-                    .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+                    .frame(width: WatchMetrics.control, height: WatchMetrics.touchTarget, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(spokenName)
@@ -94,10 +94,11 @@ struct WatchHomeControlRow: View {
                     words
                         // The sign's button is wider than the sign.
                         .padding(.leading, wordsStart - WatchMetrics.control)
-                        .frame(maxWidth: .infinity, minHeight: WatchMetrics.control, alignment: .leading)
-                        .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+                        .frame(maxWidth: .infinity, minHeight: WatchMetrics.touchTarget, maxHeight: WatchMetrics.touchTarget, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .clipped()
                 .transition(.opacity.animation(wordsAnimation(isComing: isNameOut)))
                 .accessibilityLabel(name)
                 .accessibilityHidden(voiceOverEnabled)
@@ -105,9 +106,11 @@ struct WatchHomeControlRow: View {
                 .onChange(of: name, initial: true) { _, name in store.recordHostNameShown(name) }
             }
         }
-        .frame(width: computerWidth, height: WatchMetrics.control, alignment: .leading)
-        .background(WatchGlassCapsuleBackground())
-        .clipShape(Capsule())
+        .frame(width: computerWidth, height: WatchMetrics.touchTarget, alignment: .leading)
+        .background {
+            WatchGlassCapsuleBackground()
+                .frame(height: WatchMetrics.control)
+        }
         .background(alignment: .leading) {
             Text(name)
                 .watchFont(.act, weight: .semibold)

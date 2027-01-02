@@ -116,7 +116,9 @@ public struct WatchHoldToSpeakButton<Label: View>: View {
     }
 
     private var touchableLabel: some View {
-        label.contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+        label
+            .frame(minHeight: WatchMetrics.touchTarget)
+            .contentShape(Rectangle())
     }
 
     private func finishTouch() {
@@ -127,8 +129,9 @@ public struct WatchHoldToSpeakButton<Label: View>: View {
     /// While you speak the pill is as wide as the row allows and ends where this control ends.
     private func distanceOffPill(_ point: CGPoint) -> CGFloat {
         let left = width - WatchVoiceMetrics.pillWidth
+        let top = (WatchMetrics.touchTarget - WatchMetrics.control) / 2
         let x = max(left - point.x, point.x - width, 0)
-        let y = max(-point.y, point.y - WatchMetrics.control, 0)
+        let y = max(top - point.y, point.y - (top + WatchMetrics.control), 0)
         return hypot(x, y)
     }
 }
@@ -201,7 +204,8 @@ struct WatchSpeakingRow: View {
     }
 
     private var cancel: some View {
-        Button(action: voice.cancel) {
+        let horizontalOutset = (WatchMetrics.touchTarget - WatchMetrics.control) / 2
+        return Button(action: voice.cancel) {
             Image(systemName: "xmark")
                 .font(.system(size: 12, weight: isArmed ? .bold : .semibold))
                 .foregroundStyle(isArmed ? WatchTheme.v2InkOnPrimaryCTA : WatchTheme.ink)
@@ -209,9 +213,11 @@ struct WatchSpeakingRow: View {
                 .background {
                     if isArmed { Circle().fill(WatchTheme.coral) } else { WatchGlassCapsuleBackground() }
                 }
-                .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+                .frame(width: WatchMetrics.touchTarget, height: WatchMetrics.touchTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(WatchTactileButtonStyle())
+        .padding(.horizontal, -horizontalOutset)
         .accessibilityLabel(PocketIonWords.cancel(language))
         .accessibilityIdentifier("watch.voice.cancel")
     }
@@ -235,7 +241,8 @@ struct WatchSpeakingRow: View {
         .overlay {
             if isArmed { Capsule().strokeBorder(WatchTheme.coral, lineWidth: 1) }
         }
-        .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+        .frame(height: WatchMetrics.touchTarget)
+        .contentShape(Rectangle())
     }
 
     private var startWidth: CGFloat {
@@ -374,10 +381,11 @@ struct WatchSpeakingPage: View {
     @State private var hasRisen = false
 
     var body: some View {
-        ZStack(alignment: .top) {
+        let verticalOutset = (WatchMetrics.touchTarget - WatchMetrics.control) / 2
+        return ZStack(alignment: .top) {
             WatchSpeakingRow(phase: phase, voice: voice)
                 .padding(.horizontal, WatchMetrics.shapeEdge)
-                .padding(.top, WatchMetrics.controlRowY)
+                .padding(.top, WatchMetrics.controlRowY - verticalOutset)
             WatchSpeakingWords(phase: phase, page: page)
                 .offset(y: hasRisen || reduceMotion ? 0 : WatchMetrics.sibling)
                 .padding(.top, WatchVoiceMetrics.wordsY)

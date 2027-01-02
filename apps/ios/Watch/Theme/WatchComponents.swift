@@ -213,10 +213,13 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
             pageName
             pinnedControls
                 .opacity(isSpeaking ? 0 : 1)
+                .allowsHitTesting(!isSpeaking)
                 .accessibilityHidden(isSpeaking)
+                .zIndex(2)
             if let voice, let speaking {
                 WatchSpeakingPage(phase: voice.hold.phase, page: speaking, voice: voice)
                     .transition(.opacity)
+                    .zIndex(3)
             }
         }
         .animation(

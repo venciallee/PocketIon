@@ -2032,6 +2032,7 @@ public final class WatchAppStore {
         }
         if !isAuthorizingApproval, let presented = activeApprovalSheet {
             let matchingSession = mergedSnapshot.sessions.first(where: { $0.cascadeId == presented.cascadeId })
+                ?? guestSessions[presented.cascadeId]
             if let updatedApproval = matchingSession?.pendingApproval, matchingSession?.status == .waitingApproval {
                 if updatedApproval != presented {
                     activeApprovalSheet = updatedApproval

@@ -190,7 +190,8 @@ struct WatchAnswerPill: View {
             .padding(.trailing, WatchPillMetrics.trailing)
             .frame(height: WatchMetrics.control)
             .background(WatchGlassCapsuleBackground())
-            .contentShape(Rectangle().inset(by: WatchPillMetrics.touchOutset))
+            .frame(maxWidth: .infinity, minHeight: WatchMetrics.touchTarget, maxHeight: WatchMetrics.touchTarget)
+            .contentShape(Rectangle())
         }
     }
 }

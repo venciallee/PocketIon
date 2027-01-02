@@ -7,6 +7,7 @@ struct WatchChatItemView: View {
     let store: WatchAppStore
     let cascadeId: String
     let told: WatchToldCard?
+    var onReview: (() -> Void)? = nil
     let onTap: (_ id: String, _ file: WatchFileCard?) -> Void
 
     @Environment(\.watchLanguage) private var language
@@ -19,13 +20,21 @@ struct WatchChatItemView: View {
             }
         case .reply(let message, let head):
             VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
-                if let head { headLine(head) }
+                if let head { tappableHeadLine(head) }
                 WatchReplyText(message: message, told: told, onTap: onTap)
             }
         case .line(let head, let words):
-            VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
+            let block = VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
                 headLine(head)
                 if let words, !words.isEmpty { reading(words) }
+            }
+            if case .need = head, let onReview {
+                block
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onReview)
+            } else {
+                block
             }
         case .onComputer(let need):
             VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
@@ -43,6 +52,17 @@ struct WatchChatItemView: View {
             .id(question.requestId)
         case .answered(let answer):
             WatchAnsweredView(answer: answer)
+        }
+    }
+
+    @ViewBuilder private func tappableHeadLine(_ head: WatchConversationPage.Head) -> some View {
+        if case .need = head, let onReview {
+            headLine(head)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onReview)
+        } else {
+            headLine(head)
         }
     }
 

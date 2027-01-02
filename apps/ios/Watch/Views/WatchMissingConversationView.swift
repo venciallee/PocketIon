@@ -7,11 +7,20 @@ struct WatchMissingConversationView: View {
     let cascadeId: String
     let onBack: () -> Void
 
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.watchLanguage) private var language
     @State private var hasAsked = false
 
     private var isLoading: Bool { !hasAsked || store.isLoadingSessionDetail(for: cascadeId) }
     private var needsSignIn: Bool { store.detailFailureByCascadeId[cascadeId] == .signInRequired }
+
+    private func handleBack() {
+        let hadPath = !store.navigationPath.isEmpty
+        onBack()
+        if !hadPath {
+            dismiss()
+        }
+    }
 
     var body: some View {
         WatchFrame(
@@ -21,7 +30,7 @@ struct WatchMissingConversationView: View {
                     systemName: "chevron.left",
                     accessibilityLabel: PocketIonWords.back(language),
                     accessibilityId: "watch.nav.back",
-                    action: onBack
+                    action: handleBack
                 )
             },
             bodyContent: {
