@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -115,6 +116,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -122,6 +124,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -134,6 +137,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -145,6 +149,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.ComposedOnItsOwn
 import dev.antigravity.android.core.ui.components.KeyboardFriendlyBox
+import dev.antigravity.android.core.ui.components.LocalPocketIonToast
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonBrandTile
 import dev.antigravity.android.core.ui.components.PocketIonComposerChrome
@@ -169,6 +174,7 @@ import dev.antigravity.android.core.ui.components.SheetKind
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.TimedLine
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
+import dev.antigravity.android.core.ui.components.rememberIsScreenReaderOn
 import dev.antigravity.android.core.ui.components.rememberPocketIonLoadingState
 import dev.antigravity.android.core.ui.components.toastGround
 import dev.antigravity.android.core.ui.haptics.ended
@@ -211,6 +217,7 @@ import dev.antigravity.android.ui.hostPillWord
 import dev.antigravity.android.ui.hostStatusSlot
 import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.hostStatusWord
+import dev.antigravity.android.ui.isSignInNeeded
 import dev.antigravity.android.ui.launch.LocalLaunchMotion
 import dev.antigravity.android.ui.launch.isFirstTryOpen
 import dev.antigravity.android.ui.launch.launchMark
@@ -240,6 +247,11 @@ import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.domain.defaultProject
 import dev.antigravity.shared.domain.homeRunningRowState
 import dev.antigravity.shared.domain.notLiveConversationIds
+import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackAction
+import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackNeed
+import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppLanguage
@@ -254,7 +266,10 @@ import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DeviceGroupingHelper
 import dev.antigravity.shared.model.DisplayGroupBy
+import dev.antigravity.shared.model.HomeApproveButtonState
+import dev.antigravity.shared.model.HomeApproveOfflineReason
 import dev.antigravity.shared.model.HomeListActionLabel
+import dev.antigravity.shared.model.HomeOffApproveThrottle
 import dev.antigravity.shared.model.HomeSectionRowBudget
 import dev.antigravity.shared.model.LaunchMarkKind
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -279,6 +294,7 @@ import dev.antigravity.shared.protocol.ConnectionErrorWords
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealth
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
@@ -543,8 +559,6 @@ fun AgentsHomeScreen(
     val isHostOnline = activeTargetSyncState != HostBusinessSyncState.UNAVAILABLE
     // A computer that is only reconnecting keeps its name in the header.
     val showsCloudOnly = isCloudOnlyOnline && activeTargetSyncState != HostBusinessSyncState.RECONNECTING
-    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend ||
-        (connectionState.isHostScopeOnline(hostScope) && !activeTargetSyncState.isConnectionLost)
 
     var isHomePullRefreshing by remember { mutableStateOf(false) }
     val homePullRefreshState = rememberPullToRefreshState()
@@ -650,19 +664,58 @@ fun AgentsHomeScreen(
             .sortedByDescending { it.updatedAtEpochMs }
     }
 
-    // What the lists show while one of their buttons is at work; otherwise what the store has.
-    val waitingRows = remember(waitingApprovalSummaries, approvals.held, approvals.kept) {
-        homeWaitingRows(held = approvals.held, kept = approvals.kept, live = waitingApprovalSummaries)
+    val waitingBreakdown = remember(
+        waitingApprovalSummaries,
+        pendingChecks,
+        connectionState,
+        hostSyncHealthMap,
+        coordinator.isVerificationMode,
+        lang,
+    ) {
+        computeWaitingApprovalBreakdown(
+            summaries = waitingApprovalSummaries,
+            pendingChecks = pendingChecks.keys,
+            connectionState = connectionState,
+            hostSyncHealthMap = hostSyncHealthMap,
+            isVerificationMode = coordinator.isVerificationMode,
+            isQuestionOnly = { coordinator.isWaitingConversationQuestionOnly(it) },
+            language = lang,
+        )
     }
+    var waitingTouchHeld by remember(hostScope) { mutableStateOf<List<CascadeSummary>?>(null) }
+    val offApproveThrottle = remember(hostScope) { HomeOffApproveThrottle() }
+    LaunchedEffect(waitingBreakdown.button.isOff) {
+        if (!waitingBreakdown.button.isOff) offApproveThrottle.reset()
+    }
+    val toast = LocalPocketIonToast.current
+    val hostView = LocalView.current
+    val isScreenReaderOn = rememberIsScreenReaderOn()
+    val currentIsScreenReaderOn by rememberUpdatedState(isScreenReaderOn)
+
+    // What the lists show while one of their buttons is at work or under a finger; otherwise online first, then offline.
+    val waitingRows = remember(
+        waitingApprovalSummaries,
+        approvals.held,
+        approvals.kept,
+        waitingBreakdown.offlineIds,
+        waitingTouchHeld,
+    ) {
+        val touchHeld = waitingTouchHeld
+        homeWaitingRows(
+            held = if (approvals.kept.isNotEmpty()) approvals.held else touchHeld.orEmpty(),
+            kept = approvals.kept,
+            live = waitingApprovalSummaries,
+            offlineIds = waitingBreakdown.offlineIds,
+            freezeOrder = touchHeld != null,
+        )
+    }
+    val currentWaitingRows by rememberUpdatedState(waitingRows)
     LaunchedEffect(readWave, unreadSummaries) { readWave.onStoreRows(unreadSummaries) }
     val unreadRows = if (readWave.isRunning) readWave.rows else unreadSummaries
-    val approvableCount = waitingApprovalSummaries.count {
-        !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
-    }
     val isApproveButtonBusy by remember(approvals) {
         derivedStateOf { approvals.button != HomeApproveState.Idle }
     }
-    val showApproveButton = (approvableCount >= 1 && isCurrentHostOnline) || isApproveButtonBusy
+    val showApproveButton = waitingBreakdown.button.isVisible || isApproveButtonBusy
 
     val hasFailedSend = remember(scopedSummaries, failedSendCascadeIds, workspaceState.displayOptions.archivedOnly) {
         if (failedSendCascadeIds.isEmpty()) {
@@ -1013,31 +1066,79 @@ fun AgentsHomeScreen(
 
     val currentHostScope by rememberUpdatedState(hostScope)
 
+    fun handleOffApproveTap(reason: HomeApproveOfflineReason, inSheet: Boolean) {
+        val spokenSentence = reason.toastText(lang)
+        if (!inSheet) {
+            if (offApproveThrottle.shouldShowToast(reason, SystemClock.elapsedRealtime())) {
+                toast.show(
+                    ActionFeedback(
+                        id = "approve-offline-${SystemClock.elapsedRealtime()}",
+                        kind = ActionFeedbackKind.NOTICE,
+                        textEn = reason.toastText(AppLanguage.ENGLISH),
+                        textZh = reason.toastText(AppLanguage.ZH_HANS),
+                        action = if (reason.needsSignIn) {
+                            ActionFeedbackAction(
+                                id = "approve_offline_sign_in",
+                                labelEn = UeWords.signInToGoogle(AppLanguage.ENGLISH),
+                                labelZh = UeWords.signInToGoogle(AppLanguage.ZH_HANS),
+                            )
+                        } else {
+                            null
+                        },
+                        tone = ActionFeedbackTone.NEUTRAL,
+                        autoDismissMs = ActionFeedback.AUTO_DISMISS_NOTICE_MS,
+                        needs = ActionFeedbackNeed.NOTHING,
+                    ),
+                    onAction = if (reason.needsSignIn) onOpenReSignIn else null,
+                )
+            } else if (isScreenReaderOn) {
+                hostView.announceForAccessibility(spokenSentence)
+            }
+        } else if (isScreenReaderOn) {
+            hostView.announceForAccessibility(spokenSentence)
+        }
+        if (!coordinator.isVerificationMode &&
+            connectionState.hasPairedBackend &&
+            connectionState.isDeviceNetworkReachable &&
+            !reason.needsSignIn
+        ) {
+            scope.launch {
+                try {
+                    coordinator.reconnectNow()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Silent probe: status updates flow through connectionState / hostSyncHealthFlow.
+                }
+            }
+        }
+    }
+
     fun launchBatchApprovals(
         targetSummaries: List<CascadeSummary>,
         isSingleRetry: Boolean,
     ) {
-        if (!isCurrentHostOnline) return
         if (!isSingleRetry && approvals.button != HomeApproveState.Idle) return
-        val items = coordinator.buildBatchApprovalItems(targetSummaries)
+        val reachableTargets = targetSummaries.filter { it.cascadeId !in waitingBreakdown.offlineIds }
+        val items = coordinator.buildBatchApprovalItems(reachableTargets)
             .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
         val targets = items.map { it.toTarget() }
         if (targets.isEmpty()) return
 
         val isBatch = !isSingleRetry
         val targetIds = targets.map { it.cascadeId }.toSet()
-        val computers = targetSummaries.associate { it.cascadeId to if (it.isCloud) UeWords.cloud(lang) else it.originHostName }
+        val computers = reachableTargets.associate { it.cascadeId to if (it.isCloud) UeWords.cloud(lang) else it.originHostName }
         val launchedHostScope = hostScope
         val launchedApprovals = approvals
         val launchedFailedReasons = failedApprovalReasons
-        launchedApprovals.begin(ids = targetIds, live = waitingApprovalSummaries, isBatch = isBatch)
+        launchedApprovals.begin(ids = targetIds, live = waitingRows, isBatch = isBatch)
         targetIds.forEach { launchedFailedReasons.remove(it) }
 
         val askedAtMs = SystemClock.elapsedRealtime()
         effectiveSendScope.launch {
             val approvedIds = HashSet<String>()
             val unanswered = targetIds.toHashSet()
-            var failedCount = 0
+            var reachableFailedCount = 0
             var completedNormally = false
             try {
                 coordinator.resolveBatchApprovals(
@@ -1046,23 +1147,32 @@ fun AgentsHomeScreen(
                     onItemResolved = { cid, outcome ->
                         unanswered.remove(cid)
                         launchedApprovals.answer(cid, isApproved = outcome == BatchApprovalItemOutcome.Approved, isBatch = isBatch)
+                        val isDroppedHost = isSummaryConnectionLostNow(coordinator, cid, lang)
                         when (outcome) {
                             BatchApprovalItemOutcome.Approved -> {
                                 approvedIds += cid
                                 launchedFailedReasons.remove(cid)
                             }
                             is BatchApprovalItemOutcome.Failed -> {
-                                failedCount += 1
-                                launchedFailedReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
-                                    rawReason = outcome.message,
-                                    computer = computers[cid],
-                                    language = lang,
-                                    isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
-                                )
+                                if (isDroppedHost) {
+                                    launchedFailedReasons.remove(cid)
+                                } else {
+                                    reachableFailedCount += 1
+                                    launchedFailedReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
+                                        rawReason = outcome.message,
+                                        computer = computers[cid],
+                                        language = lang,
+                                        isCloudRelay = coordinator.connectionState.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY,
+                                    )
+                                }
                             }
                             BatchApprovalItemOutcome.Changed -> {
-                                failedCount += 1
-                                launchedFailedReasons[cid] = lang.t("The request has changed", "请求已变化")
+                                if (isDroppedHost) {
+                                    launchedFailedReasons.remove(cid)
+                                } else {
+                                    reachableFailedCount += 1
+                                    launchedFailedReasons[cid] = lang.t("The request has changed", "请求已变化")
+                                }
                             }
                             BatchApprovalItemOutcome.Checking -> { launchedFailedReasons.remove(cid) }
                             BatchApprovalItemOutcome.SkippedQuestion -> Unit
@@ -1072,9 +1182,22 @@ fun AgentsHomeScreen(
                 unanswered.forEach { launchedApprovals.answer(it, isApproved = false, isBatch = isBatch) }
                 if (isBatch) launchedApprovals.finishBatch(isAllApproved = approvedIds.size == targetIds.size)
 
-                val isFelt = if (failedCount > 0) coordinator.isComputerThere else approvedIds.isNotEmpty()
+                val isFelt = if (reachableFailedCount > 0) true else approvedIds.isNotEmpty()
                 if (isFelt && currentHostScope == launchedHostScope) {
-                    haptics.ended(hasWorked = failedCount == 0, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                    haptics.ended(hasWorked = reachableFailedCount == 0, waitedMs = SystemClock.elapsedRealtime() - askedAtMs)
+                }
+                if (isBatch && approvedIds.isNotEmpty() && currentIsScreenReaderOn) {
+                    val remaining = coordinator.approvalSyncCoordinator.waitingApprovalSummaries(
+                        coordinator.syncState.value.summaries.filter {
+                            it.cascadeId !in unsentLocalDraftIds &&
+                                coordinator.summaryMatchesHostScope(it, launchedHostScope)
+                        },
+                    ).size
+                    if (remaining > 0) {
+                        hostView.announceForAccessibility(
+                            HomeListActionLabel.batchPartialAnnouncement(approvedIds.size, remaining, lang),
+                        )
+                    }
                 }
 
                 // "Approved" for half a second, then the approved rows leave together.
@@ -1112,19 +1235,40 @@ fun AgentsHomeScreen(
         val mark by remember(approvals, summary.cascadeId) {
             derivedStateOf { approvals.markOf(summary.cascadeId) }
         }
-        val failureReason = failedApprovalReasons[summary.cascadeId]
         val computer = if (summary.isCloud) UeWords.cloud(lang) else summary.originHostName
-        val connectionLostText = connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode)
-            .connectionLostText(lang, connectionState, hostSyncHealthMap[summary.originInstanceUuid], computer)
+        val syncState = connectionState.displaySyncState(summary, hostSyncHealthMap, coordinator.isVerificationMode)
+        val connectionLostText = syncState.connectionLostText(
+            lang,
+            connectionState,
+            summary.originInstanceUuid?.let { hostSyncHealthMap[it] },
+            computer,
+        )
+        val isOffline = summary.cascadeId in waitingBreakdown.offlineIds
+        val isTryingHost = syncState == HostBusinessSyncState.RECONNECTING || shownStatus.state == HostShown.TRYING
+        val isMutedLater = isOffline && !isTryingHost
+        val failureReason = if (isOffline) null else failedApprovalReasons[summary.cascadeId]
         val isCheckPending = summary.cascadeId in pendingChecks
         val checkProgress = approvalCheckProgress[summary.cascadeId]
+        val place = placeOf(summary)
         val failedText = failureReason?.let {
             listOfNotNull(UeConversationState.FAILED.word(lang), it.ifEmpty { null }).joinToString(" · ")
         }
-        val subtitle = when {
-            connectionLostText != null -> connectionLostText
-            isCheckPending -> checkProgress.text(lang, computer)
-            else -> failedText
+        val (displaySubtitle, spokenSubtitle) = when {
+            isOffline && isCheckPending && connectionLostText != null -> connectionLostText to null
+            isOffline -> {
+                if (place != null) {
+                    val prefix = HomeListActionLabel.whatOffline(place, lang)
+                    "$prefix · $waitingReason" to tr("$prefix, $waitingReason", "$prefix，$waitingReason")
+                } else {
+                    now.after(waitingReason, summary.updatedAtEpochMs, lang) to
+                        now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang)
+                }
+            }
+            isCheckPending -> checkProgress.text(lang, computer) to null
+            failedText != null -> failedText to null
+            place != null -> "$waitingReason · $place" to null
+            else -> now.after(waitingReason, summary.updatedAtEpochMs, lang) to
+                now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang)
         }
         HomeNeedsYouSegmentedRow(
             coordinator = coordinator,
@@ -1132,21 +1276,21 @@ fun AgentsHomeScreen(
             rowKey = homeRowKey(summary, inSheet),
             summary = summary,
             title = coordinator.displayTitleForSummary(summary),
-            subtitle = subtitle ?: now.after(waitingReason, summary.updatedAtEpochMs, lang),
-            spokenSubtitle = if (subtitle == null) now.spokenAfter(waitingReason, summary.updatedAtEpochMs, lang) else null,
+            subtitle = displaySubtitle,
+            spokenSubtitle = spokenSubtitle,
             isWaiting = true,
             waitingIcon = ask.glyph,
             motion = homeMotion,
             segmentPosition = pos,
-            isOffline = connectionLostText != null,
-            isRisky = isRisky && !isCheckPending,
-            isChecking = isCheckPending && connectionLostText == null && checkProgress?.isChecking == true,
+            isOffline = isMutedLater,
+            isRisky = isRisky && !isCheckPending && !isOffline,
+            isChecking = isCheckPending && !isOffline && checkProgress?.isChecking == true,
             mark = mark,
             failureReason = failureReason,
-            onCheckClick = if (isCheckPending && connectionLostText == null) {
+            onCheckClick = if (isCheckPending && !isOffline) {
                 { coordinator.requestApprovalCheck(summary.cascadeId) }
             } else null,
-            onRetryClick = if (failureReason != null && isCurrentHostOnline) {
+            onRetryClick = if (failureReason != null && !isOffline) {
                 {
                     launchBatchApprovals(
                         targetSummaries = listOf(summary),
@@ -1236,14 +1380,20 @@ fun AgentsHomeScreen(
         )
     }
 
-    val approveButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+    val approveButton: @Composable (Modifier, Boolean) -> Unit = { buttonModifier, inSheet ->
+        val isOff = waitingBreakdown.button.isOff && !isApproveButtonBusy
         HomeApproveButton(
             state = { approvals.button },
-            approvable = approvableCount,
-            total = waitingApprovalSummaries.size,
+            buttonState = waitingBreakdown.button,
             motion = homeMotion,
+            offReason = if (isOff) waitingBreakdown.offlineReason?.shortText(lang) else null,
+            isWide = inSheet,
             onClick = {
-                launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
+                if (isOff) {
+                    waitingBreakdown.offlineReason?.let { handleOffApproveTap(it, inSheet = inSheet) }
+                } else {
+                    launchBatchApprovals(targetSummaries = waitingApprovalSummaries, isSingleRetry = false)
+                }
             },
             modifier = buttonModifier,
         )
@@ -1261,9 +1411,18 @@ fun AgentsHomeScreen(
                 }
             }
             val n = more.rows.size
+            val waitingOverflow = if (section.list == HomeList.WAITING) {
+                HomeListActionLabel.waitingOverflow(
+                    total = n,
+                    offline = more.rows.count { it.cascadeId in waitingBreakdown.offlineIds },
+                    language = lang,
+                )
+            } else {
+                null
+            }
             PocketIonListRow(
                 title = when (section.list) {
-                    HomeList.WAITING -> tr("$n more waiting", "还有 $n 项等你处理")
+                    HomeList.WAITING -> waitingOverflow?.fullText ?: UeWords.moreWaiting(n, lang)
                     HomeList.UNREAD -> tr("$n more unread", "还有 $n 项未读")
                     HomeList.RUNNING -> tr("$n more running", "还有 $n 项运行中")
                 },
@@ -1289,7 +1448,11 @@ fun AgentsHomeScreen(
                             spinnerTag = "home-needs-approval-overflow-spinner",
                         ) {
                             PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                                StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
+                                StatusDot(
+                                    color = if (waitingOverflow?.isAllOffline == true) colors.inkMuted else colors.slotAmber,
+                                    size = style.metrics.statusDotSize,
+                                    glow = false,
+                                )
                             }
                         }
                         HomeList.UNREAD -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
@@ -1314,14 +1477,36 @@ fun AgentsHomeScreen(
 
     val homeSection: @Composable (HomeListSection) -> Unit = { section ->
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (section.list == HomeList.WAITING) {
+                        Modifier.pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitPointerEvent(PointerEventPass.Initial)
+                                if (down.changes.any { it.pressed }) {
+                                    waitingTouchHeld = currentWaitingRows
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        waitingTouchHeld = null
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
             verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
         ) {
             when (section.list) {
                 HomeList.WAITING -> HomeListHead(
                     title = UeWords.needsYou(LocalAppLanguage.current),
                     count = section.count,
-                    countColor = colors.slotAmberText,
+                    countColor = if (waitingBreakdown.hasAnyReachable) colors.slotAmberText else colors.inkMuted,
                     titleModifier = Modifier.testTag("home-needs-approval-count"),
                     action = {
                         AnimatedVisibility(
@@ -1337,7 +1522,7 @@ fun AgentsHomeScreen(
                                 fadeOut(tween(HomeListTiming.changeOutMs(homeMotion)))
                             },
                         ) {
-                            approveButton(Modifier.testTag("btn-approve-all-home"))
+                            approveButton(Modifier.testTag("btn-approve-all-home"), false)
                         }
                     },
                 )
@@ -2533,9 +2718,19 @@ fun AgentsHomeScreen(
                     HomeList.UNREAD -> unreadSummaries.size
                     HomeList.RUNNING -> runningSummaries.size
                 },
-                // Mark all read stays on Home; only Needs you has its button here too.
-                action = if (section == HomeList.WAITING && showApproveButton) {
-                    { approveButton(Modifier.testTag("btn-approve-all-sheet")) }
+                // Mark all read stays on Home; only Needs you has its full-width button pinned under the list.
+                pinned = if (section == HomeList.WAITING && showApproveButton) {
+                    {
+                        HomeWaitingSheetPinned(
+                            breakdown = waitingBreakdown,
+                            isBatchRunning = isApproveButtonBusy,
+                            onSignInClick = {
+                                openList = null
+                                onOpenReSignIn()
+                            },
+                            button = { approveButton(Modifier.testTag("btn-approve-all-sheet"), true) },
+                        )
+                    }
                 } else {
                     null
                 },
@@ -2954,10 +3149,19 @@ private fun HomeNeedsYouSegmentedRow(
             ) {
                 PocketIonLeadingIconBox(
                     icon = waitingIcon,
-                    slot = if (isCoral) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
+                    slot = when {
+                        isOffline -> PocketIonAccentSlot.NEUTRAL
+                        isCoral -> PocketIonAccentSlot.CORAL
+                        else -> PocketIonAccentSlot.AMBER
+                    },
+                    iconTint = if (isOffline) colors.inkMuted else null,
                     iconSize = style.iconSizes.toolbar,
                     modifier = Modifier.launchMark(
-                        color = if (isCoral) colors.slotCoral else colors.slotAmber,
+                        color = when {
+                            isOffline -> colors.inkMuted
+                            isCoral -> colors.slotCoral
+                            else -> colors.slotAmber
+                        },
                         order = launchOrder,
                         kind = LaunchMarkKind.ICON,
                     ),
@@ -2994,7 +3198,7 @@ private fun HomeNeedsYouSegmentedRow(
                         spoken = spokenSubtitle.takeUnless { isThrough },
                         color = when {
                             isThrough -> colors.slotEmeraldText
-                            isOffline -> colors.inkSecondary
+                            isOffline -> colors.inkMuted
                             isCoral -> colors.slotCoralText
                             else -> colors.slotAmberText
                         },
@@ -3148,13 +3352,178 @@ private data class HomeListSection(
 private fun homeRowKey(summary: CascadeSummary, inSheet: Boolean): String =
     if (inSheet) "sheet-${summary.cascadeId}" else "home-${summary.cascadeId}"
 
+@Immutable
+private data class WaitingApprovalBreakdown(
+    val now: List<CascadeSummary>,
+    val later: List<CascadeSummary>,
+    val other: List<CascadeSummary>,
+    val offlineIds: Set<String>,
+    val button: HomeApproveButtonState,
+    val offlineReason: HomeApproveOfflineReason?,
+    val hasAnyReachable: Boolean,
+)
+
+private fun computeWaitingApprovalBreakdown(
+    summaries: List<CascadeSummary>,
+    pendingChecks: Set<String>,
+    connectionState: ConnectionState,
+    hostSyncHealthMap: Map<String, HostSyncHealth>,
+    isVerificationMode: Boolean,
+    isQuestionOnly: (CascadeSummary) -> Boolean,
+    language: AppLanguage,
+): WaitingApprovalBreakdown {
+    val now = ArrayList<CascadeSummary>()
+    val later = ArrayList<CascadeSummary>()
+    val other = ArrayList<CascadeSummary>()
+    val offlineIds = HashSet<String>()
+
+    for (summary in summaries) {
+        val computer = if (summary.isCloud) UeWords.cloud(language) else summary.originHostName
+        val health = summary.originInstanceUuid?.let { hostSyncHealthMap[it] }
+        val lostText = connectionState.displaySyncState(summary, hostSyncHealthMap, isVerificationMode)
+            .connectionLostText(language, connectionState, health, computer)
+        val isOffline = lostText != null
+        if (isOffline) offlineIds += summary.cascadeId
+        when {
+            isQuestionOnly(summary) || summary.cascadeId in pendingChecks -> other += summary
+            isOffline -> later += summary
+            else -> now += summary
+        }
+    }
+
+    val button = HomeListActionLabel.approveButton(
+        now = now.size,
+        later = later.size,
+        other = other.size,
+        language = language,
+    )
+
+    val offlineReason = if (later.isEmpty()) {
+        null
+    } else {
+        val needsSignIn = later.any { summary ->
+            val health = summary.originInstanceUuid?.let { hostSyncHealthMap[it] }
+            connectionState.isSignInNeeded(health) ||
+                (summary.isCloud && connectionState.requiresCloudSignIn)
+        }
+        val seenHostKeys = HashSet<String>()
+        val offlineComputerNames = ArrayList<String?>()
+        for (summary in later) {
+            val key: String
+            val name: String?
+            if (summary.isCloud) {
+                key = "cloud"
+                name = UeWords.cloud(language)
+            } else {
+                val trimmedId = summary.originInstanceUuid?.trim().orEmpty()
+                val label = ComputerWords.label(summary.originHostName, language)
+                key = if (trimmedId.isNotEmpty()) "id:$trimmedId" else "name:${label.lowercase()}"
+                name = summary.originHostName?.takeIf { it.isNotBlank() } ?: label
+            }
+            if (seenHostKeys.add(key)) {
+                offlineComputerNames += name
+            }
+        }
+        HomeListActionLabel.offlineReason(
+            isNetworkReachable = connectionState.isDeviceNetworkReachable,
+            needsSignIn = needsSignIn,
+            offlineComputerNames = offlineComputerNames,
+        )
+    }
+
+    val hasAnyReachable = summaries.any { it.cascadeId !in offlineIds }
+    return WaitingApprovalBreakdown(
+        now = now,
+        later = later,
+        other = other,
+        offlineIds = offlineIds,
+        button = button,
+        offlineReason = offlineReason,
+        hasAnyReachable = hasAnyReachable,
+    )
+}
+
+private fun isSummaryConnectionLostNow(
+    coordinator: AntigravityCoreCoordinator,
+    cascadeId: String,
+    language: AppLanguage,
+): Boolean {
+    val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return false
+    val conn = coordinator.connectionState.value
+    val healthMap = coordinator.hostSyncHealthFlow.value
+    val computer = if (summary.isCloud) UeWords.cloud(language) else summary.originHostName
+    val health = summary.originInstanceUuid?.let { healthMap[it] }
+    return conn.displaySyncState(summary, healthMap, coordinator.isVerificationMode)
+        .connectionLostText(language, conn, health, computer) != null
+}
+
+/** Reason line above the full-width 56 dp Approve button inside the Waiting sheet (no toast in sheet). */
+@Composable
+private fun HomeWaitingSheetPinned(
+    breakdown: WaitingApprovalBreakdown,
+    isBatchRunning: Boolean,
+    onSignInClick: () -> Unit,
+    button: @Composable () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val lang = LocalAppLanguage.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
+    ) {
+        val reason = breakdown.offlineReason
+        if (!isBatchRunning && reason != null && breakdown.later.isNotEmpty()) {
+            val note = reason.sheetNote(
+                laterCount = breakdown.later.size,
+                hasNow = breakdown.now.isNotEmpty(),
+                language = lang,
+            )
+            if (reason.needsSignIn) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(style.spacing.s6, Alignment.CenterHorizontally),
+                    modifier = Modifier.testTag("waiting-sheet-offline-reason"),
+                ) {
+                    Text(
+                        text = note,
+                        style = style.typography.bodySmall,
+                        color = colors.inkMuted,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = UeWords.signInToGoogle(lang),
+                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.slotIonBlueText,
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClick = onSignInClick)
+                            .testTag("btn-waiting-sheet-sign-in"),
+                    )
+                }
+            } else {
+                Text(
+                    text = note,
+                    style = style.typography.bodySmall,
+                    color = colors.inkMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("waiting-sheet-offline-reason"),
+                )
+            }
+        }
+        button()
+    }
+}
+
 /** All rows of one list. It closes by itself when nothing is left, but not under a question about one that has gone. */
 @Composable
 private fun HomeSectionSheet(
     section: HomeList,
     summaries: List<CascadeSummary>,
     count: Int,
-    action: (@Composable () -> Unit)?,
+    pinned: (@Composable () -> Unit)?,
     isAsking: Boolean,
     dialogs: @Composable () -> Unit,
     onDismiss: () -> Unit,
@@ -3179,7 +3548,7 @@ private fun HomeSectionSheet(
         header = SheetHeader.Title("$title · $count"),
         onDismiss = onDismiss,
         modifier = Modifier.testTag(tag),
-        ownAction = action,
+        pinned = pinned,
         dialogs = dialogs,
     ) {
         section(key = "conversations", movesRows = true) {

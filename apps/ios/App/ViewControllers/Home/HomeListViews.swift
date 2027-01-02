@@ -81,6 +81,7 @@ private struct HomeAnswerRing: View {
 /// `Needs you 2` and the list's one button. VoiceOver reads title and count as one heading.
 struct HomeListHead<Action: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
     let count: Int
@@ -89,28 +90,42 @@ struct HomeListHead<Action: View>: View {
     let accessibilityIdentifier: String
     @ViewBuilder let action: Action
 
+    private var titleView: some View {
+        HStack(alignment: .firstTextBaseline, spacing: HomeListMetrics.headCountGap) {
+            Text(title)
+                .tracking(-0.17)
+                .foregroundStyle(AntigravityTheme.inkReading)
+            Text(verbatim: "\(count)")
+                .monospacedDigit()
+                .foregroundStyle(countColor)
+                .contentTransition(.opacity)
+                .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: count)
+        }
+        .pocketIonFont(.headline, maxPointSize: 22)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits([.isHeader, .isStaticText])
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+
     var body: some View {
-        HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-            HStack(alignment: .firstTextBaseline, spacing: HomeListMetrics.headCountGap) {
-                Text(title)
-                    .tracking(-0.17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Text(verbatim: "\(count)")
-                    .monospacedDigit()
-                    .foregroundStyle(countColor)
-                    .contentTransition(.opacity)
-                    .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: count)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    titleView
+                    action
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
+                    titleView
+
+                    Spacer(minLength: PocketIonSpacing.s8)
+
+                    action
+                }
             }
-            .pocketIonFont(.headline, maxPointSize: 22)
-            .lineLimit(1)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityAddTraits([.isHeader, .isStaticText])
-            .accessibilityIdentifier(accessibilityIdentifier)
-
-            Spacer(minLength: PocketIonSpacing.s8)
-
-            action
         }
         .frame(minHeight: HomeListMetrics.headHeight)
         .padding(.top, HomeListMetrics.headTop)
@@ -119,34 +134,67 @@ struct HomeListHead<Action: View>: View {
 
 // MARK: - The two buttons
 
-/// Capsule of a list button: solid ink for Approve, tonal for Mark all read.
+/// Capsule of a list button: solid ink for Approve, off (`color.off` + hairline + muted) when
+/// none of the asks' computers can be reached, tonal for Mark all read.
 private struct HomeListCapsule<Icon: View>: View {
+    enum Style: Equatable {
+        case solid
+        case tonal
+        case off
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let text: String
-    let isSolid: Bool
+    let style: Style
     let isWide: Bool
     @ViewBuilder let icon: Icon
 
+    private var fillColor: Color {
+        switch style {
+        case .solid: return AntigravityTheme.inkReading
+        case .tonal: return AntigravityTheme.surfaceTonalCapsule
+        case .off: return AntigravityTheme.surfaceOff
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch style {
+        case .solid: return AntigravityTheme.inkOnPrimaryCTA
+        case .tonal: return AntigravityTheme.inkReading
+        case .off: return AntigravityTheme.inkMuted
+        }
+    }
+
+    private var borderColor: Color {
+        style == .off ? AntigravityTheme.glassHairline : .clear
+    }
+
     var body: some View {
+        let maxFont: CGFloat = isWide
+            ? (dynamicTypeSize.isAccessibilitySize ? 26 : 20)
+            : (dynamicTypeSize.isAccessibilitySize ? 22 : 17)
         HStack(spacing: PocketIonSpacing.s6) {
             icon
             Text(text)
                 .monospacedDigit()
-                .pocketIonFont(isWide ? .calloutSemibold : .subheadSemibold, maxPointSize: isWide ? 20 : 17)
+                .pocketIonFont(isWide ? .calloutSemibold : .subheadSemibold, maxPointSize: maxFont)
                 .lineLimit(1)
                 .fixedSize()
                 .contentTransition(.opacity)
         }
-        .foregroundStyle(isSolid ? AntigravityTheme.inkOnPrimaryCTA : AntigravityTheme.inkReading)
+        .foregroundStyle(foregroundColor)
         .padding(.horizontal, PocketIonSpacing.s12)
         .frame(maxWidth: isWide ? .infinity : nil)
-        .frame(height: isWide ? PocketIonSpec.Button.full : PocketIonSpec.Button.chip)
-        .background(isSolid ? AntigravityTheme.inkReading : AntigravityTheme.surfaceTonalCapsule, in: Capsule())
+        .frame(minHeight: isWide ? PocketIonSpec.Button.full : PocketIonSpec.Button.chip)
+        .background(fillColor, in: Capsule())
+        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 1))
         // 32 high to the eye, 44 to the finger.
         .padding(.vertical, isWide ? 0 : PocketIonSpacing.s6)
         .contentShape(Rectangle())
         .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: text)
+        .animation(.easeInOut(duration: PocketIonSpec.Motion.Base.fade), value: style)
     }
 }
 
@@ -157,13 +205,16 @@ private extension View {
     }
 }
 
-/// `Approve all` → `1 of 4` with a ring that fills → `Approved`.
+/// `Approve all` → `1 of 4` with a ring that fills → `Approved`, or `off` when computers are away.
 struct HomeApproveButton: View {
     let progress: HomeApproveProgress
     /// Home shows a batch right now. A button that leaves keeps its last word.
     let isBatchOnScreen: Bool
     let idleLabel: String
     let isEnabled: Bool
+    var isOff = false
+    /// Read aloud as the accessibility value when the button is `off` (never the hint).
+    var offReason: String? = nil
     var isWide = false
     let language: AppLanguage
     let accessibilityIdentifier: String
@@ -171,10 +222,16 @@ struct HomeApproveButton: View {
 
     var body: some View {
         let phase = isBatchOnScreen ? progress.phase : nil
+        let isCurrentlyOff = phase == nil && isOff
+        let buttonLabel = label(for: phase)
         Button {
             action()
         } label: {
-            HomeListCapsule(text: label(for: phase), isSolid: true, isWide: isWide) {
+            HomeListCapsule(
+                text: buttonLabel,
+                style: isCurrentlyOff ? .off : .solid,
+                isWide: isWide
+            ) {
                 if phase == .busy {
                     HomeAnswerRing(
                         fraction: progress.total > 0 ? CGFloat(progress.done) / CGFloat(progress.total) : 0,
@@ -189,8 +246,11 @@ struct HomeApproveButton: View {
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle())
-        .disabled(phase != nil || !isEnabled)
-        .opacity(phase != nil || isEnabled ? 1 : 0.42)
+        // Off stays interactive because a tap answers with why and re-probes in silence.
+        .disabled(phase != nil || (!isCurrentlyOff && !isEnabled))
+        .opacity(phase != nil || isCurrentlyOff || isEnabled ? 1 : 0.42)
+        .accessibilityLabel(buttonLabel)
+        .accessibilityValue(isCurrentlyOff ? (offReason ?? "") : "")
         .accessibilityIdentifier(accessibilityIdentifier)
         .homeListButtonOutset(isWide: isWide)
     }
@@ -219,7 +279,7 @@ struct HomeMarkReadButton: View {
                 text: isRead
                     ? HomeListActionLabel.read(language: language)
                     : HomeListActionLabel.markAllRead(language: language),
-                isSolid: false,
+                style: .tonal,
                 isWide: false
             ) {
                 HomeCheckGlyph(isDouble: true)
@@ -295,12 +355,13 @@ struct HomeHiddenApprovalsMark: View {
 
     let approvals: [HomeApprovalRow]
     let isAnimated: Bool
+    var dotColor: Color = PocketIonAccentSlot.amber.swatchColor
 
     var body: some View {
         let isBusy = approvals.contains { $0.mark == .busy }
         let isThrough = !approvals.isEmpty && !isBusy
         ZStack(alignment: .leading) {
-            HomeDotMark(color: PocketIonAccentSlot.amber.swatchColor)
+            HomeDotMark(color: dotColor)
                 .opacity(approvals.isEmpty ? 1 : 0)
             if isBusy {
                 PocketIonRingSpinner(isAnimated: isAnimated, size: PocketIonSpec.Ring.inline)
@@ -326,6 +387,7 @@ private struct HomeApprovalSubtitle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let text: TimedText
+    let spokenOverride: String?
     let color: Color
     let approval: HomeApprovalRow?
     let language: AppLanguage
@@ -340,7 +402,7 @@ private struct HomeApprovalSubtitle: View {
                 .contentTransition(.opacity)
                 .animation(HomeListMotion.change(reduceMotion: reduceMotion), value: isThrough)
                 .keepsTime(text.time(at: page), in: shown)
-                .accessibilityLabel(isThrough ? through : text.string(at: page, .voice))
+                .accessibilityLabel(isThrough ? through : (spokenOverride ?? text.string(at: page, .voice)))
         }
     }
 }
@@ -360,6 +422,7 @@ struct HomeListRowText<Mark: View, Subtitle: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
+    var titleSuffix: String? = nil
     @ViewBuilder let mark: Mark
     @ViewBuilder let subtitle: Subtitle
 
@@ -371,9 +434,14 @@ struct HomeListRowText<Mark: View, Subtitle: View>: View {
                 .frame(width: HomeListMetrics.markSlot, alignment: .leading)
                 .padding(.trailing, HomeListMetrics.markGap)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .pocketIonFont(Self.titleStyle, maxPointSize: Self.titleStyle.basePointSize * PocketIonRowText.largest)
-                    .foregroundStyle(AntigravityTheme.inkReading)
+                if let titleSuffix, !titleSuffix.isEmpty {
+                    Text("\(Text(verbatim: title).foregroundStyle(AntigravityTheme.inkReading))\(Text(verbatim: " · \(titleSuffix)").foregroundStyle(AntigravityTheme.inkMuted))")
+                        .pocketIonFont(Self.titleStyle, maxPointSize: Self.titleStyle.basePointSize * PocketIonRowText.largest)
+                } else {
+                    Text(title)
+                        .pocketIonFont(Self.titleStyle, maxPointSize: Self.titleStyle.basePointSize * PocketIonRowText.largest)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                }
                 subtitle
                     .pocketIonFont(.footnote, maxPointSize: PocketIonRowText.subtitle)
             }
@@ -391,6 +459,7 @@ struct HomeListRow<Mark: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let title: String
+    var titleSuffix: String? = nil
     var subtitle: TimedText?
     var subtitleColor: Color = AntigravityTheme.inkSecondary
     var time: RowTime?
@@ -402,7 +471,7 @@ struct HomeListRow<Mark: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            HomeListRowText(title: title) {
+            HomeListRowText(title: title, titleSuffix: titleSuffix) {
                 mark
             } subtitle: {
                 subtitle?.foregroundStyle(subtitleColor)
@@ -442,6 +511,7 @@ struct HomeNeedsYouRow: View {
 
     let title: String
     let subtitle: TimedText
+    var spokenSubtitle: String? = nil
     let symbolName: String
     let color: Color
     let subtitleColor: Color
@@ -474,6 +544,7 @@ struct HomeNeedsYouRow: View {
                 } subtitle: {
                     HomeApprovalSubtitle(
                         text: subtitle,
+                        spokenOverride: spokenSubtitle,
                         color: subtitleColor,
                         approval: approval,
                         language: language

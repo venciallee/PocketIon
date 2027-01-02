@@ -82,6 +82,8 @@ public enum AntigravityTheme {
     public static let surfaceWell = dynamicColor(dark: PocketIonPalette.wellDark, light: PocketIonPalette.wellLight)
     /// Command & inline code block surface (`#0B0C0E` dark / `#F6F7F9` light).
     public static let surfaceCode = dynamicColor(dark: PocketIonPalette.codeDark, light: PocketIonPalette.codeLight)
+    /// Fill for a button that cannot be used right now (`#141516` dark / `#EBECEE` light).
+    public static let surfaceOff = dynamicColor(dark: PocketIonPalette.offDark, light: PocketIonPalette.offLight)
 
     // Backward-compatible surface aliases mapped 1:1 to v2 tiers
     public static let surfacePill = surfaceBubble

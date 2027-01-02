@@ -84,7 +84,9 @@ public struct AgentsHomeViewController: View {
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var conversationDialog: HomeConversationDialog?
     @State private var pendingOpenConversationId: String? = nil
+    @State private var pendingOpenGoogleSignIn: Bool = false
     @State private var hasTriggeredInitialGlobalSearch: Bool = false
+    @GestureState private var isWaitingCardPressed: Bool = false
     /// Isolated per-keystroke Home draft & autocomplete state so typing/deleting in the composer
     /// never invalidates `AgentsHomeViewController.body`, the top bar, or the project selector bar.
     @State private var draftState: HomeDraftUIState
@@ -225,25 +227,6 @@ public struct AgentsHomeViewController: View {
         return item.opensPage ? .page : .other
     }
 
-    private var isCurrentHostOnline: Bool {
-        if store.isVerificationMode || !store.hasPairedBackend {
-            return true
-        }
-        guard !store.displaySyncState(for: selectedHost).isConnectionLost else { return false }
-        switch selectedHost {
-        case .antigravityCloud:
-            if store.activeHost.channel == .cloudRelay {
-                return store.isDeviceNetworkReachable && store.isCloudOnline && !store.isCloudReauthRequired
-            }
-            return store.isLiveBackendConnected && store.activeHost.isOnline
-        case .localHost(let id, let name):
-            return store.isLocalHostOnline(instanceId: id, hostname: name)
-        case .allHosts:
-            guard store.isDeviceNetworkReachable else { return false }
-            return store.hasAnyOnlineLocalHost || store.isCloudOnlyConnected
-        }
-    }
-
     private func approvalActionPreviewText(for summary: CascadeSummary, item: BatchApprovalItem?) -> String {
         let action = ask(of: item).words(lang)
         return item?.isQuestionOnly == false && item?.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
@@ -253,36 +236,51 @@ public struct AgentsHomeViewController: View {
         for summary: CascadeSummary,
         item: BatchApprovalItem?,
         failureReason: String?
-    ) -> TimedText {
+    ) -> (subtitle: TimedText, spoken: String?) {
+        let place = homeRowPlace(for: summary)
         if let connectionLost = store.connectionLostText(for: summary, lang) {
-            return TimedText([connectionLost], nil, lang)
+            if store.approvalNeedsCheck(summary.cascadeId) {
+                return (TimedText([connectionLost], nil, lang), nil)
+            }
+            let detail = approvalActionPreviewText(for: summary, item: item)
+            if let place {
+                let prefix = HomeListActionLabel.whatOffline(place, language: lang)
+                let spoken = lang.t("\(prefix), \(detail)", "\(prefix)，\(detail)")
+                return (TimedText([prefix, detail], nil, lang), spoken)
+            }
+            return (TimedText([detail], summary.updatedAt, lang), nil)
         }
         if store.approvalNeedsCheck(summary.cascadeId) {
             let progress = store.approvalCheckProgress(summary.cascadeId)
-            return TimedText([progress.text(lang, computer: store.computerName(of: summary, lang))], nil, lang)
+            return (TimedText([progress.text(lang, computer: store.computerName(of: summary, lang))], nil, lang), nil)
         }
         if let failureReason {
-            return TimedText([[PocketIonConversationState.failed.word(lang), failureReason]
+            return (TimedText([[PocketIonConversationState.failed.word(lang), failureReason]
                 .compactMap { $0?.isEmpty == false ? $0 : nil }
-                .joined(separator: " · ")], nil, lang)
+                .joined(separator: " · ")], nil, lang), nil)
         }
         let isUnverified = store.approvalSyncCoordinator
             .activePendingApprovals(cascadeId: summary.cascadeId)
             .contains(where: \.isStaleUnverified)
         let action = approvalActionPreviewText(for: summary, item: item)
         if isUnverified {
-            return TimedText([lang.t("\(action) · Verifying status", "\(action) · 正在核对状态")], nil, lang)
+            return (TimedText([lang.t("\(action) · Verifying status", "\(action) · 正在核对状态")], nil, lang), nil)
         }
-        return TimedText([action], summary.updatedAt, lang)
+        if let place {
+            return (TimedText([action, place], nil, lang), nil)
+        }
+        return (TimedText([action], summary.updatedAt, lang), nil)
     }
 
     /// Mark, words and tone of a waiting row.
     private func approvalPicture(for summary: CascadeSummary, failureReason: String? = nil) -> HomeApprovalPicture {
         let item = store.buildBatchApprovalItems(for: [summary]).first
+        let line = approvalSubtitle(for: summary, item: item, failureReason: failureReason)
         return HomeApprovalPicture(
             summary: summary,
             symbolName: ask(of: item).symbolName,
-            subtitle: approvalSubtitle(for: summary, item: item, failureReason: failureReason),
+            subtitle: line.subtitle,
+            spokenSubtitle: line.spoken,
             isRisky: item?.riskLevel == .high
                 && item?.isQuestionOnly == false
                 && !store.approvalNeedsCheck(summary.cascadeId)
@@ -590,6 +588,9 @@ public struct AgentsHomeViewController: View {
             if let cid = pendingOpenConversationId {
                 pendingOpenConversationId = nil
                 triggerOpenConversation(cid)
+            } else if pendingOpenGoogleSignIn {
+                pendingOpenGoogleSignIn = false
+                activeHomeSheet = .googleSignIn
             }
         }) { modal in
             switch modal {
@@ -800,7 +801,10 @@ public struct AgentsHomeViewController: View {
         let liveUnread = unreadHomeConversations
         let liveRunning = runningHomeConversations
         let isUnreadRead = liveUnread.isEmpty && !presentation.heldUnread.isEmpty
-        let waiting = presentation.displayedWaiting(liveWaiting)
+        let waitingOfflineIds = Set(
+            liveWaiting.compactMap { store.connectionLostText(for: $0, lang) != nil ? $0.cascadeId : nil }
+        )
+        let waiting = presentation.displayedWaiting(liveWaiting, offlineIds: waitingOfflineIds)
         let unread = isUnreadRead ? presentation.heldUnread : liveUnread
         let running = presentation.displayedRunning(liveRunning)
         let budget = HomeSectionRowBudget.allocate(
@@ -910,37 +914,129 @@ public struct AgentsHomeViewController: View {
         PocketIonInsetDivider(leadingInset: HomeListMetrics.textLeading)
     }
 
-    /// Asks one tap can approve: no question, nothing that waits for a status check.
-    private func approvableCount(in summaries: [CascadeSummary]) -> Int {
-        summaries.filter {
-            !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId)
-        }.count
+    /// Per-item split of Needs you rows into Now (reachable approvable), Later (offline approvable),
+    /// and Other (questions or `approvalNeedsCheck`), plus button state and prioritized offline reason.
+    private struct WaitingApprovalBreakdown {
+        let now: [CascadeSummary]
+        let later: [CascadeSummary]
+        let other: [CascadeSummary]
+        let offlineIds: Set<String>
+        let button: HomeApproveButtonState
+        let offlineReason: HomeApproveOfflineReason?
+        let hasAnyReachable: Bool
     }
 
-    /// Not when nothing can be approved, or the computer is offline.
-    private func showsApproveButton(live: [CascadeSummary]) -> Bool {
-        (approvableCount(in: live) >= 1 && isCurrentHostOnline) || presentation.isBatchOnScreen
+    private func isSignInNeeded(for summary: CascadeSummary) -> Bool {
+        if store.isCloudReauthRequired
+            && (store.isSummaryCloudRuntime(summary) || store.activeHost.channel == .cloudRelay) {
+            return true
+        }
+        if let hostId = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !hostId.isEmpty {
+            return store.hostSyncHealthTracker.snapshot(hostId: hostId).authInvalidated
+        }
+        return false
     }
 
-    /// The solid button of Needs you, on Home and at full width in its sheet.
+    private func waitingApprovalBreakdown(in summaries: [CascadeSummary]) -> WaitingApprovalBreakdown {
+        var now: [CascadeSummary] = []
+        var later: [CascadeSummary] = []
+        var other: [CascadeSummary] = []
+        var offlineIds = Set<String>()
+
+        for summary in summaries {
+            let isOffline = store.connectionLostText(for: summary, lang) != nil
+            if isOffline { offlineIds.insert(summary.cascadeId) }
+            if store.isWaitingConversationQuestionOnly(summary) || store.approvalNeedsCheck(summary.cascadeId) {
+                other.append(summary)
+            } else if isOffline {
+                later.append(summary)
+            } else {
+                now.append(summary)
+            }
+        }
+
+        let button = HomeListActionLabel.approveButton(
+            now: now.count,
+            later: later.count,
+            other: other.count,
+            language: lang
+        )
+
+        let offlineReason: HomeApproveOfflineReason?
+        if later.isEmpty {
+            offlineReason = nil
+        } else {
+            let needsSignIn = later.contains { isSignInNeeded(for: $0) }
+            var seenHostKeys = Set<String>()
+            var offlineComputerNames: [String?] = []
+            for summary in later {
+                let key: String
+                let name: String?
+                if store.isSummaryCloudRuntime(summary) {
+                    key = "cloud"
+                    name = PocketIonWords.cloud(lang)
+                } else {
+                    let trimmedId = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let resolved = store.computerName(of: summary, lang)
+                    key = trimmedId.isEmpty ? "name:\(resolved.lowercased())" : "id:\(trimmedId)"
+                    name = resolved
+                }
+                if seenHostKeys.insert(key).inserted {
+                    offlineComputerNames.append(name)
+                }
+            }
+            offlineReason = HomeListActionLabel.offlineReason(
+                isNetworkReachable: store.isDeviceNetworkReachable,
+                needsSignIn: needsSignIn,
+                offlineComputerNames: offlineComputerNames
+            )
+        }
+
+        let hasAnyReachable = summaries.contains { !offlineIds.contains($0.cascadeId) }
+        return WaitingApprovalBreakdown(
+            now: now,
+            later: later,
+            other: other,
+            offlineIds: offlineIds,
+            button: button,
+            offlineReason: offlineReason,
+            hasAnyReachable: hasAnyReachable
+        )
+    }
+
+    /// The solid or off button of Needs you, on Home and at full width in its sheet.
     @ViewBuilder
-    private func homeApproveButton(live: [CascadeSummary], isWide: Bool) -> some View {
-        if showsApproveButton(live: live) {
+    private func homeApproveButton(
+        live: [CascadeSummary],
+        breakdown: WaitingApprovalBreakdown,
+        isWide: Bool,
+        inSheet: Bool
+    ) -> some View {
+        if breakdown.button.isVisible || presentation.isBatchOnScreen {
+            let isOff = breakdown.button.isOff && !presentation.isBatchOnScreen
+            let idleLabel = breakdown.button.label ?? PocketIonWords.approveAll(lang)
+            let offReasonShort = isOff ? breakdown.offlineReason?.shortText(lang) : nil
             HomeApproveButton(
                 progress: presentation.progress,
                 isBatchOnScreen: presentation.isBatchOnScreen,
-                idleLabel: HomeListActionLabel.approve(
-                    approvable: approvableCount(in: live),
-                    total: live.count,
-                    language: lang
-                ),
+                idleLabel: idleLabel,
                 isEnabled: !presentation.isBatchInFlight,
+                isOff: isOff,
+                offReason: offReasonShort,
                 isWide: isWide,
                 language: lang,
                 accessibilityIdentifier: isWide ? "btn-approve-all-sheet" : "btn-approve-all-home"
             ) {
                 dismissHomeKeyboard()
-                triggerOneTapApproveAll(live)
+                if isOff, let reason = breakdown.offlineReason {
+                    triggerOffApproveTap(reason: reason, inSheet: inSheet)
+                } else {
+                    triggerOneTapApproveAll(live)
+                }
+            }
+            .onChange(of: breakdown.button.isOff) { _, nowOff in
+                if !nowOff { presentation.offApproveThrottle.reset() }
             }
         }
     }
@@ -951,19 +1047,23 @@ public struct AgentsHomeViewController: View {
         live: [CascadeSummary],
         rowLimit: Int
     ) -> some View {
+        let breakdown = waitingApprovalBreakdown(in: live)
         let visibleItems = Array(summaries.prefix(rowLimit))
-        let overflowCount = summaries.count - visibleItems.count
+        let overflowRows = Array(summaries.dropFirst(visibleItems.count))
+        let overflowCount = overflowRows.count
+        let overflowOfflineCount = overflowRows.filter { store.connectionLostText(for: $0, lang) != nil }.count
         let title = PocketIonWords.needsYou(lang)
+        let countColor = breakdown.hasAnyReachable ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkMuted
 
         return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
             HomeListHead(
                 title: title,
                 count: live.count,
-                countColor: PocketIonAccentSlot.amber.textColor,
+                countColor: countColor,
                 accessibilityLabel: lang.t("\(title), \(live.count)", "\(title)，\(live.count)"),
                 accessibilityIdentifier: "banner-needs-approval-count"
             ) {
-                homeApproveButton(live: live, isWide: false)
+                homeApproveButton(live: live, breakdown: breakdown, isWide: false, inSheet: false)
             }
 
             PocketIonGroupedCard {
@@ -987,13 +1087,27 @@ public struct AgentsHomeViewController: View {
                         order: summaries,
                         hiddenApprovals: presentation.approvals.isEmpty
                             ? []
-                            : summaries.dropFirst(visibleItems.count).compactMap { presentation.approvals[$0.cascadeId] }
+                            : overflowRows.compactMap { presentation.approvals[$0.cascadeId] },
+                        offlineCount: overflowOfflineCount
                     )
                     .transition(homeListTransition)
                     .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
             .clipped()
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($isWaitingCardPressed) { _, state, _ in
+                        state = true
+                    }
+            )
+            .onChange(of: isWaitingCardPressed) { _, pressed in
+                if pressed {
+                    presentation.beginWaitingTouchHold(order: summaries.map(\.cascadeId))
+                } else {
+                    presentation.endWaitingTouchHold()
+                }
+            }
         }
     }
 
@@ -1006,26 +1120,30 @@ public struct AgentsHomeViewController: View {
     ) -> some View {
         let cid = summary.cascadeId
         let approval = presentation.approvals[cid]
-        let failureReason = approval == nil ? presentation.failureReasons[cid] : nil
+        let isConnectionLost = store.connectionLostText(for: summary, lang) != nil
+        let isTryingHost = store.displaySyncState(for: summary) == .reconnecting
+            || store.shownHostStatus(for: selectedHost).state == .trying
+        let failureReason = approval == nil && !isConnectionLost ? presentation.failureReasons[cid] : nil
         // While an ask is on its way its row keeps the words it had at the tap.
         let picture = approval?.picture ?? approvalPicture(for: summary, failureReason: failureReason)
-        let isConnectionLost = store.connectionLostText(for: summary, lang) != nil
         let tone: PocketIonAccentSlot = failureReason != nil || picture.isRisky ? .coral : .amber
+        let isMutedLater = isConnectionLost && approval == nil && !isTryingHost
         let trailing: HomeNeedsYouRow.Trailing = {
             // A host that is gone cannot be asked. It is checked by itself once it is back.
             if approval != nil || isConnectionLost { return .chevron }
             if store.approvalNeedsCheck(cid) {
                 return store.approvalCheckProgress(cid).isChecking ? .checking : .checkStatus
             }
-            return failureReason != nil && isCurrentHostOnline ? .retry : .chevron
+            return failureReason != nil ? .retry : .chevron
         }()
 
         return HomeNeedsYouRow(
             title: store.displayTitle(for: summary),
             subtitle: picture.subtitle,
+            spokenSubtitle: picture.spokenSubtitle,
             symbolName: picture.symbolName,
-            color: tone.textColor,
-            subtitleColor: isConnectionLost && approval == nil ? AntigravityTheme.inkMuted : tone.textColor,
+            color: isMutedLater ? AntigravityTheme.inkMuted : tone.textColor,
+            subtitleColor: isMutedLater ? AntigravityTheme.inkMuted : tone.textColor,
             approval: approval,
             trailing: trailing,
             isAnimated: isAnimated,
@@ -1059,35 +1177,110 @@ public struct AgentsHomeViewController: View {
         return store.showsAllComputers || isElsewhere ? homePlaceLabel(for: summary) : nil
     }
 
+    private func announceForVoiceOver(_ message: String) {
+        #if canImport(UIKit)
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        UIAccessibility.post(notification: .announcement, argument: message)
+        #endif
+    }
+
+    /// Off button tap: explains why via a throttled 6 s toast (not in sheet), always announces on
+    /// VoiceOver double tap, and silently re-probes the computer without ever auto-approving.
+    private func triggerOffApproveTap(reason: HomeApproveOfflineReason, inSheet: Bool) {
+        let spokenSentence = reason.toastText(lang)
+        if !inSheet {
+            let nowSeconds = ProcessInfo.processInfo.systemUptime
+            if presentation.offApproveThrottle.shouldShowToast(reason: reason, nowSeconds: nowSeconds) {
+                let action: ActionFeedbackAction? = reason.needsSignIn
+                    ? ActionFeedbackAction(
+                        id: "approve_offline_sign_in",
+                        labelEn: PocketIonWords.signInToGoogle(.english),
+                        labelZh: PocketIonWords.signInToGoogle(.zhHans)
+                    )
+                    : nil
+                let feedback = ActionFeedback(
+                    kind: .notice,
+                    textEn: reason.toastText(.english),
+                    textZh: reason.toastText(.zhHans),
+                    action: action,
+                    tone: .neutral,
+                    autoDismissMilliseconds: ActionFeedback.autoDismissNoticeMilliseconds,
+                    needs: .nothing
+                )
+                store.postActionFeedback(
+                    feedback,
+                    onAction: reason.needsSignIn ? { activeHomeSheet = .googleSignIn } : nil
+                )
+            } else {
+                // Visual toast is throttled for 30 s, but VoiceOver double tap says the sentence every time.
+                announceForVoiceOver(spokenSentence)
+            }
+        } else {
+            // In the sheet the reason stands over the button (no toast); VoiceOver still reads on tap.
+            announceForVoiceOver(spokenSentence)
+        }
+
+        if !store.isVerificationMode,
+           store.hasPairedBackend,
+           store.isDeviceNetworkReachable,
+           !reason.needsSignIn {
+            Task { @MainActor in
+                await store.reconnectNow(userInitiated: false)
+            }
+        }
+    }
+
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
-        guard !presentation.isBatchInFlight, !presentation.isBatchOnScreen, isCurrentHostOnline else { return }
-        let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly && !store.approvalNeedsCheck($0.cascadeId) }
+        guard !presentation.isBatchInFlight, !presentation.isBatchOnScreen else { return }
+        let offlineIds = Set(summaries.compactMap { store.connectionLostText(for: $0, lang) != nil ? $0.cascadeId : nil })
+        let nowSummaries = summaries.filter {
+            !offlineIds.contains($0.cascadeId)
+                && !store.isWaitingConversationQuestionOnly($0)
+                && !store.approvalNeedsCheck($0.cascadeId)
+        }
+        let items = store.buildBatchApprovalItems(for: nowSummaries)
+            .filter { !$0.isQuestionOnly && !store.approvalNeedsCheck($0.cascadeId) }
         let targets = items.map { $0.toTarget() }
         guard !targets.isEmpty else { return }
 
         let targetIds = Set(targets.map(\.cascadeId))
         let batch = presentation.beginBatch(
-            summaries.filter { targetIds.contains($0.cascadeId) }.map { approvalPicture(for: $0) },
+            nowSummaries.filter { targetIds.contains($0.cascadeId) }.map { approvalPicture(for: $0) },
             total: targets.count,
-            order: presentation.displayedWaiting(summaries).map(\.cascadeId)
+            order: presentation.displayedWaiting(summaries, offlineIds: offlineIds).map(\.cascadeId)
         )
         let start = ContinuousClock.now
         presentation.runBatch(batch: batch) {
             var approvedCount = 0
-            var failedCount = 0
+            var reachableFailedCount = 0
             _ = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, outcome in
+                let isDroppedHost = store.summaries.first { $0.cascadeId == cid }
+                    .map { store.connectionLostText(for: $0, lang) != nil } ?? false
                 switch outcome {
-                case .approved: approvedCount += 1
-                case .failed, .changed: failedCount += 1
-                case .checking, .skippedQuestion: break
+                case .approved:
+                    approvedCount += 1
+                case .failed, .changed:
+                    if !isDroppedHost { reachableFailedCount += 1 }
+                case .checking, .skippedQuestion:
+                    break
                 }
                 settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: true)
             }
             guard !Task.isCancelled, presentation.endRequests(batch: batch, allApproved: approvedCount == targets.count) else {
                 return
             }
-            if failedCount == 0 ? approvedCount > 0 : isCurrentHostOnline {
-                AntigravityHaptics.ended(worked: failedCount == 0, since: start)
+            if reachableFailedCount == 0 ? approvedCount > 0 : true {
+                AntigravityHaptics.ended(worked: reachableFailedCount == 0, since: start)
+            }
+            let remainingCount = waitingApprovalConversations.count
+            if approvedCount > 0, remainingCount > 0 {
+                announceForVoiceOver(
+                    HomeListActionLabel.batchPartialAnnouncement(
+                        approved: approvedCount,
+                        remaining: remainingCount,
+                        language: lang
+                    )
+                )
             }
             await presentation.leave(batch: batch, isButtonBatch: true)
         }
@@ -1095,13 +1288,16 @@ public struct AgentsHomeViewController: View {
 
     private func triggerRetrySingleApproval(_ summary: CascadeSummary) {
         let cid = summary.cascadeId
-        guard presentation.approvals[cid] == nil, isCurrentHostOnline else { return }
+        guard presentation.approvals[cid] == nil,
+              store.connectionLostText(for: summary, lang) == nil else { return }
         let items = store.buildBatchApprovalItems(for: [summary]).filter { !$0.isQuestionOnly }
         guard let target = items.first?.toTarget() else { return }
 
+        let live = waitingApprovalConversations
+        let offlineIds = Set(live.compactMap { store.connectionLostText(for: $0, lang) != nil ? $0.cascadeId : nil })
         let batch = presentation.beginRetry(
             approvalPicture(for: summary),
-            order: presentation.displayedWaiting(waitingApprovalConversations).map(\.cascadeId)
+            order: presentation.displayedWaiting(live, offlineIds: offlineIds).map(\.cascadeId)
         )
         let start = ContinuousClock.now
         Task { @MainActor in
@@ -1119,13 +1315,16 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    /// One answer: the row's mark becomes a check, or the row is itself again, with Retry when it failed.
+    /// One answer: the row's mark becomes a check, or the row is itself again, with Retry when it failed
+    /// on a reachable computer (a computer that dropped mid-batch stays grey Later without Retry).
     private func settleApproval(
         _ cid: String,
         outcome: BatchApprovalItemOutcome,
         batch: Int,
         countsInBatch: Bool
     ) {
+        let summary = store.summaries.first { $0.cascadeId == cid }
+        let isDroppedHost = summary.map { store.connectionLostText(for: $0, lang) != nil } ?? false
         let failure: String?
         let isOpen: Bool
         switch outcome {
@@ -1133,15 +1332,15 @@ public struct AgentsHomeViewController: View {
             failure = nil
             isOpen = false
         case .failed(let rawReason):
-            failure = AntigravitySessionStore.conciseBatchApprovalFailureReason(
+            failure = isDroppedHost ? nil : AntigravitySessionStore.conciseBatchApprovalFailureReason(
                 rawReason,
-                computer: store.summaries.first { $0.cascadeId == cid }.map { store.computerName(of: $0, lang) },
+                computer: summary.map { store.computerName(of: $0, lang) },
                 lang,
                 isCloudRelay: store.isOverRelay
             )
             isOpen = true
         case .changed:
-            failure = lang.t("The request has changed", "请求已变化")
+            failure = isDroppedHost ? nil : lang.t("The request has changed", "请求已变化")
             isOpen = true
         case .checking, .skippedQuestion:
             failure = nil
@@ -1345,12 +1544,16 @@ public struct AgentsHomeViewController: View {
         section: HomeListSection,
         order: [CascadeSummary],
         hiddenApprovals: [HomeApprovalRow] = [],
+        offlineCount: Int = 0,
         isRingAnimated: Bool = true,
         isRead: Bool = false,
         index: Int = 0
     ) -> some View {
+        let waitingOverflow = section == .waiting
+            ? HomeListActionLabel.waitingOverflow(total: count, offline: offlineCount, language: lang)
+            : nil
         let title: String = switch section {
-        case .waiting: lang.t("\(count) more waiting", "还有 \(count) 项等你处理")
+        case .waiting: waitingOverflow?.primary ?? PocketIonWords.moreWaiting(count, lang)
         case .unread: lang.t("\(count) more unread", "还有 \(count) 项未读")
         case .running: lang.t("\(count) more running", "还有 \(count) 项运行中")
         }
@@ -1366,12 +1569,19 @@ public struct AgentsHomeViewController: View {
         } label: {
             HomeListRow(
                 title: title,
+                titleSuffix: waitingOverflow?.offlineSuffix,
                 minHeight: HomeListMetrics.moreRowHeight,
                 isChevronVisible: hiddenApprovals.isEmpty
             ) {
                 switch section {
                 case .waiting:
-                    HomeHiddenApprovalsMark(approvals: hiddenApprovals, isAnimated: isHomeRingAnimated)
+                    HomeHiddenApprovalsMark(
+                        approvals: hiddenApprovals,
+                        isAnimated: isHomeRingAnimated,
+                        dotColor: waitingOverflow?.isAllOffline == true
+                            ? AntigravityTheme.inkMuted
+                            : PocketIonAccentSlot.amber.swatchColor
+                    )
                 case .unread:
                     HomeDotMark(color: PocketIonAccentSlot.emerald.swatchColor, isOut: isRead, index: index)
                 case .running:
@@ -1387,14 +1597,62 @@ public struct AgentsHomeViewController: View {
         .allowsHitTesting(!isRead)
     }
 
+    @ViewBuilder
+    private func homeWaitingSheetPinned(
+        live: [CascadeSummary],
+        breakdown: WaitingApprovalBreakdown
+    ) -> some View {
+        VStack(spacing: PocketIonSpacing.s8) {
+            if !presentation.isBatchOnScreen,
+               let reason = breakdown.offlineReason,
+               !breakdown.later.isEmpty {
+                let note = reason.sheetNote(
+                    laterCount: breakdown.later.count,
+                    hasNow: !breakdown.now.isEmpty,
+                    lang
+                )
+                if reason.needsSignIn {
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        Text(note)
+                            .pocketIonFont(.footnote, maxPointSize: 18)
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            pendingOpenGoogleSignIn = true
+                            activeHomeSheet = nil
+                        } label: {
+                            Text(PocketIonWords.signInToGoogle(lang))
+                                .pocketIonFont(.footnoteSemibold, maxPointSize: 18)
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        }
+                        .buttonStyle(AntigravityTactileButtonStyle())
+                        .accessibilityIdentifier("btn-waiting-sheet-sign-in")
+                    }
+                    .accessibilityIdentifier("waiting-sheet-offline-reason")
+                } else {
+                    Text(note)
+                        .pocketIonFont(.footnote, maxPointSize: 18)
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("waiting-sheet-offline-reason")
+                }
+            }
+            homeApproveButton(live: live, breakdown: breakdown, isWide: true, inSheet: true)
+        }
+    }
+
     private func homeListSheet(section: HomeListSection) -> some View {
         let live: [CascadeSummary] = switch section {
         case .waiting: waitingApprovalConversations
         case .unread: unreadHomeConversations
         case .running: runningHomeConversations
         }
+        let breakdown = section == .waiting ? waitingApprovalBreakdown(in: live) : nil
         // The same rows as on Home: asks that go through stay until they leave together.
-        let source = section == .waiting ? presentation.displayedWaiting(live) : live
+        let source = section == .waiting
+            ? presentation.displayedWaiting(live, offlineIds: breakdown?.offlineIds ?? [])
+            : live
         let ranks = Dictionary(homeListOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
@@ -1419,17 +1677,17 @@ public struct AgentsHomeViewController: View {
         let close = { activeHomeSheet = nil }
 
         return Group {
-            if section == .waiting {
+            if section == .waiting, let breakdown {
                 PocketIonModalSheet(
                     .list,
                     header: header,
                     identifiers: identifiers,
                     onClose: close,
-                    showsPinned: showsApproveButton(live: live)
+                    showsPinned: breakdown.button.isVisible || presentation.isBatchOnScreen
                 ) {
                     homeListRows(rows, section: section)
                 } pinned: {
-                    homeApproveButton(live: live, isWide: true)
+                    homeWaitingSheetPinned(live: live, breakdown: breakdown)
                 }
             } else {
                 PocketIonModalSheet(.list, header: header, identifiers: identifiers, onClose: close) {

@@ -2030,12 +2030,25 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let homeApproveAllButton = app.buttons["btn-approve-all-home"]
         XCTAssertTrue(
             homeApproveAllButton.waitForExistence(timeout: 10),
-            "Agents Home must display Approve all even when only 1 approvable item is waiting"
+            "Agents Home must display Approve even when only 1 approvable item is waiting"
+        )
+        XCTAssertEqual(
+            homeApproveAllButton.label,
+            "Approve",
+            "Single online ask must say 'Approve' without 'all'"
+        )
+        XCTAssertTrue(
+            (homeApproveAllButton.value as? String ?? "").isEmpty,
+            "Solid online Approve button must not carry an offline accessibility value"
         )
         homeApproveAllButton.tap()
         XCTAssertTrue(
             waitForNonExistence(homeApproveAllButton, timeout: 10),
-            "Tapping Approve all on Home for a single waiting approval must resolve it and hide the button"
+            "Tapping Approve on Home for a single waiting approval must resolve it and hide the button"
+        )
+        XCTAssertFalse(
+            app.otherElements["pocketion-action-toast"].exists,
+            "Solid Approve tap must not show a toast when the row resolves"
         )
 
         let markdownTableTurnReply = """

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,11 +14,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +57,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,9 +68,13 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.withUnscaledMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.isAccessibilityTextSize
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.HomeApproveButtonState
 import dev.antigravity.shared.model.HomeListActionLabel
+import dev.antigravity.shared.model.UeSpec
+import dev.antigravity.shared.model.UeWords
 
 // ---------------------------------------------------------------- what the buttons are doing
 
@@ -93,22 +101,31 @@ internal fun homeMarkOfAll(marks: List<HomeApprovalMark?>): HomeApprovalMark? = 
 }
 
 /**
- * The rows of Needs you while asks are being approved. The store takes an approved conversation out
- * of its list at once; the picture keeps it where it was until all of them leave together.
+ * The rows of Needs you while asks are being approved or under a finger. The store takes an approved
+ * conversation out of its list at once; the picture keeps it where it was until all of them leave together.
  *
- * [held]: the list as it was at the tap. [kept]: ids that stay although the store took them out.
+ * Online rows come before [offlineIds], preserving relative order within each group.
+ * [held]: the list as it was at the tap or touch start. [kept]: ids that stay although the store took them out.
  * Rows that left for another reason go, new ones come last.
  */
 internal fun homeWaitingRows(
     held: List<CascadeSummary>,
     kept: Set<String>,
     live: List<CascadeSummary>,
+    offlineIds: Set<String> = emptySet(),
+    freezeOrder: Boolean = false,
 ): List<CascadeSummary> {
-    if (held.isEmpty() || kept.isEmpty()) return live
+    if (offlineIds.isEmpty() && (held.isEmpty() || (!freezeOrder && kept.isEmpty()))) return live
     val liveById = live.associateBy { it.cascadeId }
-    val heldIds = held.mapTo(HashSet()) { it.cascadeId }
-    return held.mapNotNull { row -> liveById[row.cascadeId] ?: row.takeIf { it.cascadeId in kept } } +
-        live.filterNot { it.cascadeId in heldIds }
+    val heldById = held.associateBy { it.cascadeId }
+    val orderedIds = HomeListActionLabel.orderedWaitingIds(
+        liveIds = live.map { it.cascadeId },
+        offlineIds = offlineIds,
+        heldOrder = held.map { it.cascadeId },
+        keptIds = kept,
+        freezeOrder = freezeOrder,
+    )
+    return orderedIds.mapNotNull { id -> liveById[id] ?: heldById[id]?.takeIf { id in kept } }
 }
 
 /**
@@ -251,7 +268,7 @@ internal fun homeDotScale(elapsedMs: Float, index: Int): Float {
 
 /**
  * "Needs you 2" with its button: the title in ink, the count in the colour of the list's marks.
- * 56 high; the 40 high capsule keeps a 48 touch target.
+ * 56 high; the 40 high capsule keeps a 48 touch target. Stacks the button under the title at large text.
  */
 @Composable
 internal fun HomeListHead(
@@ -270,43 +287,81 @@ internal fun HomeListHead(
         fontFeatureSettings = "tnum",
     )
     val spoken = tr("$title, $count", "$title，$count")
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(top = style.spacing.s6, bottom = style.spacing.s2),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = titleModifier
-                .weight(1f, fill = false)
-                .semantics(mergeDescendants = true) {
-                    heading()
-                    contentDescription = spoken
-                },
-            horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+    val stackAction = isAccessibilityTextSize() && action != null
+
+    if (stackAction) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = style.spacing.s6, bottom = style.spacing.s2),
+            verticalArrangement = Arrangement.spacedBy(style.spacing.s8),
         ) {
-            Text(
-                text = title,
-                style = textStyle,
-                color = style.colors.inkReading,
-                maxLines = if (isLargeText()) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
-            )
-            Text(
-                text = count.toString(),
-                style = textStyle,
-                color = countColor,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.alignByBaseline(),
-            )
+            Row(
+                modifier = titleModifier
+                    .semantics(mergeDescendants = true) {
+                        heading()
+                        contentDescription = spoken
+                    },
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+            ) {
+                Text(
+                    text = title,
+                    style = textStyle,
+                    color = style.colors.inkReading,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                )
+                Text(
+                    text = count.toString(),
+                    style = textStyle,
+                    color = countColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.alignByBaseline(),
+                )
+            }
+            action?.invoke()
         }
-        if (action != null) {
-            Spacer(Modifier.size(style.spacing.s8))
-            action()
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(top = style.spacing.s6, bottom = style.spacing.s2),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = titleModifier
+                    .weight(1f, fill = false)
+                    .semantics(mergeDescendants = true) {
+                        heading()
+                        contentDescription = spoken
+                    },
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
+            ) {
+                Text(
+                    text = title,
+                    style = textStyle,
+                    color = style.colors.inkReading,
+                    maxLines = if (isLargeText()) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                )
+                Text(
+                    text = count.toString(),
+                    style = textStyle,
+                    color = countColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.alignByBaseline(),
+                )
+            }
+            if (action != null) {
+                Spacer(Modifier.size(style.spacing.s8))
+                action()
+            }
         }
     }
 }
@@ -314,35 +369,61 @@ internal fun HomeListHead(
 // ---------------------------------------------------------------- the two buttons
 
 /**
- * Approve: the one filled button on Home. The check becomes a ring that fills with each answer,
- * "1 of 4", then "Approved". [state] is read here, so an answer does not redraw the list.
+ * Approve: the one filled button on Home, or `off` (`color.off` + hairline + muted) when none of the
+ * asks' computers can be reached. The check becomes a ring that fills with each answer, "1 of 4",
+ * then "Approved". [state] is read here, so an answer does not redraw the list.
  */
 @Composable
 internal fun HomeApproveButton(
     state: () -> HomeApproveState,
-    approvable: Int,
-    total: Int,
+    buttonState: HomeApproveButtonState,
     motion: HomeMotion,
     onClick: () -> Unit,
+    offReason: String? = null,
+    isWide: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val lang = LocalAppLanguage.current
     val current = state()
+    val isCurrentlyOff = current == HomeApproveState.Idle && buttonState.isOff
+    val colorSpec = if (motion == HomeMotion.NONE) {
+        snap<Color>()
+    } else {
+        tween(durationMillis = UeSpec.Motion.Base.FADE)
+    }
+    val container by animateColorAsState(
+        targetValue = if (isCurrentlyOff) colors.surfaceOff else colors.monochromeCtaBackground,
+        animationSpec = colorSpec,
+        label = "homeApproveContainer",
+    )
+    val ink by animateColorAsState(
+        targetValue = if (isCurrentlyOff) colors.inkMuted else colors.monochromeCtaForeground,
+        animationSpec = colorSpec,
+        label = "homeApproveInk",
+    )
+    val border by animateColorAsState(
+        targetValue = if (isCurrentlyOff) colors.cardBorder else Color.Transparent,
+        animationSpec = colorSpec,
+        label = "homeApproveBorder",
+    )
     HomeCapsuleButton(
         label = when (current) {
-            HomeApproveState.Idle -> HomeListActionLabel.approve(approvable, total, lang)
+            HomeApproveState.Idle -> buttonState.labelOrNull ?: UeWords.approveAll(lang)
             is HomeApproveState.Busy -> HomeListActionLabel.busy(current.done, current.of, lang)
             HomeApproveState.Through -> HomeListActionLabel.through(lang)
         },
-        container = colors.monochromeCtaBackground,
-        ink = colors.monochromeCtaForeground,
+        container = container,
+        ink = ink,
+        border = border,
         isEnabled = current == HomeApproveState.Idle,
+        isWide = isWide,
+        spokenState = if (isCurrentlyOff) offReason else null,
         motion = motion,
         onClick = onClick,
         modifier = modifier,
     ) {
-        HomeApproveGlyph(current, colors.monochromeCtaForeground, motion)
+        HomeApproveGlyph(current, ink, motion)
     }
 }
 
@@ -384,13 +465,30 @@ private fun HomeCapsuleButton(
     motion: HomeMotion,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    border: Color = Color.Transparent,
+    isWide: Boolean = false,
+    spokenState: String? = null,
     glyph: @Composable () -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
     val interactionSource = remember { MutableInteractionSource() }
+    val capsuleMinHeight = if (isWide) UeSpec.Button.FULL.dp else style.metrics.buttonSmallHeight
+    val capsuleTextStyle = if (isWide) {
+        style.typography.titleMedium.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+        )
+    } else {
+        style.typography.labelLarge.copy(
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+        )
+    }
     Box(
         modifier = modifier
-            .heightIn(min = style.metrics.minTouchTarget)
+            .then(if (isWide) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = if (isWide) UeSpec.Button.FULL.dp else style.metrics.minTouchTarget)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -398,15 +496,20 @@ private fun HomeCapsuleButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .semantics { if (!isEnabled) liveRegion = LiveRegionMode.Polite },
+            .semantics {
+                if (!isEnabled) liveRegion = LiveRegionMode.Polite
+                if (!spokenState.isNullOrBlank()) stateDescription = spokenState
+            },
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
+                .then(if (isWide) Modifier.fillMaxWidth() else Modifier)
                 .clip(CircleShape)
                 .background(container)
+                .border(1.dp, border, CircleShape)
                 .indication(interactionSource, ripple(color = ink))
-                .heightIn(min = style.metrics.buttonSmallHeight)
+                .heightIn(min = capsuleMinHeight)
                 .padding(horizontal = style.spacing.s16),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(style.spacing.s8, Alignment.CenterHorizontally),
@@ -428,11 +531,7 @@ private fun HomeCapsuleButton(
             ) { text ->
                 Text(
                     text = text,
-                    style = style.typography.labelLarge.copy(
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = capsuleTextStyle,
                     color = ink,
                     maxLines = 1,
                     softWrap = false,

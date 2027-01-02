@@ -81,6 +81,7 @@ class DesignTokensFromDataTest {
             Triple("body", dark.inkBody to light.inkBody, p.BODY_DARK to p.BODY_LIGHT),
             Triple("secondary", dark.inkSecondary to light.inkSecondary, p.SECONDARY_DARK to p.SECONDARY_LIGHT),
             Triple("muted", dark.inkMuted to light.inkMuted, p.MUTED_DARK to p.MUTED_LIGHT),
+            Triple("off", dark.surfaceOff to light.surfaceOff, p.OFF_DARK to p.OFF_LIGHT),
             Triple("blue", dark.slotIonBlue to light.slotIonBlue, p.BLUE_DARK to p.BLUE_LIGHT),
             Triple("blue text", dark.slotIonBlueText to light.slotIonBlueText, p.BLUE_TEXT_DARK to p.BLUE_TEXT_LIGHT),
             Triple("amber", dark.slotAmber to light.slotAmber, p.AMBER_DARK to p.AMBER_LIGHT),
