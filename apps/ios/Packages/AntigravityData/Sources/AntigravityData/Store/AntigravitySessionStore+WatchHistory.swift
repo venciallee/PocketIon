@@ -99,8 +99,17 @@ extension AntigravitySessionStore {
                 guard fetches < maxFetches, fetches == 0 || clock.now < deadline else { break }
                 fetches += 1
                 let range = max(0, start - Self.watchHistoryFetchSize)..<start
+                let remaining = clock.now.duration(to: deadline)
+                let remainingSeconds = max(
+                    2.0,
+                    Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
+                )
                 do {
-                    let read = try await fetchWatchHistory(cascadeId: cascadeId, range: range)
+                    let read = try await fetchWatchHistory(
+                        cascadeId: cascadeId,
+                        range: range,
+                        timeoutSeconds: remainingSeconds
+                    )
                     guard hostSwitchGeneration == generation else { throw CancellationError() }
                     let found = CascadeStep.canonicalizeSteps(read).filter { range.contains($0.stepIndex) }
                     // A slow or large read is retried with fewer steps, so it reaches back to the oldest one that came.
@@ -116,7 +125,11 @@ extension AntigravitySessionStore {
         return page
     }
 
-    private func fetchWatchHistory(cascadeId: String, range: Range<Int>) async throws -> [CascadeStep] {
+    private func fetchWatchHistory(
+        cascadeId: String,
+        range: Range<Int>,
+        timeoutSeconds: TimeInterval
+    ) async throws -> [CascadeStep] {
         let summary = summaries.first { $0.cascadeId == cascadeId }
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
         let origin = isCloud
@@ -124,7 +137,7 @@ extension AntigravitySessionStore {
             : resolveLiveRelayTargetUuid(rawUuid: summary?.originInstanceUuid, hintHostName: summary?.originHostName)
         let steps: [CascadeStep]
         if let engine = kmpEngine {
-            steps = try await engine.loadEarlierHistoryPage(
+            steps = try await engine.loadWatchEarlierHistoryPage(
                 cascadeId: cascadeId,
                 beforeStepIndex: range.upperBound,
                 pageSize: range.count,
@@ -139,7 +152,8 @@ extension AntigravitySessionStore {
                 endIndexExclusive: range.upperBound,
                 knownStepCount: summary?.stepCount ?? 0,
                 isCloud: isCloud,
-                instanceUuidOverride: origin
+                instanceUuidOverride: origin,
+                timeoutSeconds: timeoutSeconds
             )
         } else {
             steps = []

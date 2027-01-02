@@ -1585,4 +1585,82 @@ class ChatHistoryPagingPolicyAndEngineTest {
         val dragging = ChatOpenScreenFillPolicy.step(ChatOpenScreenFillState(), input(isUserDragging = true))
         assertEquals(ChatOpenScreenFillAction.SETTLE, dragging.action)
     }
+
+    @Test
+    fun watchEarlierHistorySliceSucceedsWhileSuspendedBridgesCacheAndLeavesPhoneTimelineAlone() = runTest {
+        val cid = "cas-watch-bg-history"
+        val json = Json { ignoreUnknownKeys = true }
+        val rangesMutex = Mutex()
+        val recordedRanges = mutableListOf<Pair<Int, Int>>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val bodyBytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+            when {
+                path.endsWith("/GetWorkspaceInfos") ->
+                    respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                path.endsWith("/GetAllCascadeTrajectories") ->
+                    respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                path.endsWith("/StreamAgentStateUpdates") -> {
+                    val jsonText = if (bodyBytes.size > 5) bodyBytes.copyOfRange(5, bodyBytes.size).decodeToString() else "{}"
+                    val obj = json.parseToJsonElement(jsonText) as JsonObject
+                    val bounds = obj["initialStepsPageBounds"] as? JsonObject
+                    val s = (bounds?.get("startIndex") as? JsonPrimitive)?.intOrNull ?: 0
+                    val e = (bounds?.get("endIndexExclusive") as? JsonPrimitive)?.intOrNull ?: 200
+                    rangesMutex.withLock { recordedRanges.add(s to e) }
+                    val indices = (s until e).joinToString(",")
+                    val steps = (s until e).joinToString(",") { idx ->
+                        """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Watch #$idx"}}"""
+                    }
+                    val frame = """{"update":{"conversationId":"$cid","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[$indices],"totalLength":200,"steps":[$steps]}}}}"""
+                    val framed = ConnectEnvelope.encode(frame.encodeToByteArray()) +
+                        ConnectEnvelope.encode("{}".encodeToByteArray(), flags = ConnectEnvelopeFlags.END_STREAM)
+                    respond(framed, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/connect+json"))
+                }
+                else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val coordinator = AntigravityCoreCoordinator(
+            projectionStorage = InMemoryProjectionStorage(),
+            preferencesStore = InMemoryPreferencesStore(),
+            secretStore = InMemorySecretStore(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                AntigravityKmpRpcClient(
+                    host = host, csrfToken = csrf, sessionCookie = cookie, authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid, relayApiKey = relayApiKey, tlsConfig = tlsConfig,
+                    httpClientOverride = HttpClient(engine),
+                )
+            },
+        )
+        try {
+            coordinator.connectDirectLan("http://127.0.0.1:42139", "csrf-watch", "demo-mac", startSummaryStream = false)
+            coordinator.chatStore.seedCachedSteps(cid, makeSteps(cid, 180 until 200, label = "Tail"))
+            coordinator.chatStore.setActiveCascade(cid)
+
+            // Suspend iPhone foreground networking (simulates locked / backgrounded iPhone).
+            coordinator.onBackground()
+            assertTrue(coordinator.connectionStore.state.value.isNetworkingSuspended)
+
+            // Foreground paging still respects suspension, while Watch background paging succeeds.
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                coordinator.loadEarlierHistorySlice(cid, 180, 20, 200, false, null)
+            }
+
+            val page1 = coordinator.loadWatchEarlierHistorySlice(cid, 180, 20, 200, false, null)
+            assertEquals((160 until 180).toList(), page1.map { it.stepIndex })
+            // iPhone visible timeline and top-loading state remain completely undisturbed.
+            assertEquals(180, coordinator.chatState.value.stepsByCascadeId[cid]?.first()?.stepIndex)
+            assertFalse(coordinator.chatState.value.isLoadingEarlierHistory)
+
+            // Partial range-cache overlap: [150, 160) already cached, [140, 150) missing -> returns contiguous [140, 160).
+            coordinator.chatStore.recordConfirmedStepsInRangeCache(cid, makeSteps(cid, 150 until 160, label = "Cached"))
+            val page2 = coordinator.loadWatchEarlierHistorySlice(cid, 160, 20, 200, false, null)
+            assertEquals((140 until 160).toList(), page2.map { it.stepIndex })
+            assertEquals(listOf(160 to 180, 140 to 150), rangesMutex.withLock { recordedRanges.toList() })
+            assertEquals(180, coordinator.chatState.value.stepsByCascadeId[cid]?.first()?.stepIndex)
+        } finally {
+            coordinator.close()
+        }
+    }
 }

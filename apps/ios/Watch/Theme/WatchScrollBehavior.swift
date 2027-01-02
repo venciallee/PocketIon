@@ -53,6 +53,7 @@ struct WatchScrollBehaviorModifier: ViewModifier {
         /// Asked for once only: moving can change the layout, and asking again each time would never end.
         var openingTarget: CGFloat?
         var readerHasScrolled = false
+        var isPlaceReportScheduled = false
     }
 
     func body(content: Content) -> some View {
@@ -106,7 +107,10 @@ struct WatchScrollBehaviorModifier: ViewModifier {
     /// While a chat opens, watchOS says for a moment that it is at the top, then moves to the end within
     /// the same frame without saying so. The place is read once that frame is done.
     private func reportSettledPlace(to behavior: WatchScrollBehavior) {
+        guard !latest.isPlaceReportScheduled else { return }
+        latest.isPlaceReportScheduled = true
         Task { @MainActor in
+            latest.isPlaceReportScheduled = false
             guard let extent = latest.value else { return }
             behavior.onPlaceChange(
                 WatchScrollPlace(offset: extent.offset, screen: extent.screen, height: extent.height)
@@ -125,7 +129,7 @@ struct WatchScrollBehaviorModifier: ViewModifier {
         }
         settledPage = pageAbove
         let target = max(0, old.offset + growth)
-        let isAlreadyHeld = abs(new.offset - target) < abs(new.offset - old.offset)
+        let isAlreadyHeld = abs(new.offset - target) <= 0.5 || abs(new.offset - target) < abs(new.offset - old.offset)
         return isAlreadyHeld ? nil : target
     }
 }

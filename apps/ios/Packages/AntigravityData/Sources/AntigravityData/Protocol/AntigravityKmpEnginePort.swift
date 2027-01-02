@@ -437,6 +437,17 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep]
 
+    /// Background-safe earlier history page for Apple Watch that works while iOS foreground
+    /// networking is suspended without mutating iPhone's visible timeline or loading indicators.
+    func loadWatchEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep]
+
     /// Cache-only speculative earlier-history prefetch into KMP's range cache without mutating
     /// KMP's visible timeline state. Returns the newly prefetched steps for the requested window.
     func prefetchEarlierHistoryPageToCache(
@@ -1077,6 +1088,24 @@ public extension AntigravityKmpEnginePort {
     ) async throws -> [CascadeStep] {
         try await forceSyncSteps(
             cascadeId: cascadeId,
+            knownStepCount: knownStepCount,
+            isCloud: isCloud,
+            instanceUuidOverride: instanceUuidOverride
+        )
+    }
+
+    func loadWatchEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        try await loadEarlierHistoryPage(
+            cascadeId: cascadeId,
+            beforeStepIndex: beforeStepIndex,
+            pageSize: pageSize,
             knownStepCount: knownStepCount,
             isCloud: isCloud,
             instanceUuidOverride: instanceUuidOverride

@@ -166,6 +166,7 @@ public final class WatchAppStore {
     private var complicationReloadTask: Task<Void, Never>?
     private var lastWidgetVoiceAvailable: Bool? = nil
     private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
+    @ObservationIgnored var earlierLoadGenerationByCascadeId: [String: UInt64] = [:]
     private var deviceSwitchGeneration: UInt64 = 0
     #if canImport(WatchConnectivity) && os(watchOS)
     private var sessionDelegateProxy: WatchSessionDelegateProxy?
@@ -1079,6 +1080,7 @@ public final class WatchAppStore {
     /// The wrist went down or something covers the app. Stops asking iPhone for news. What was said so far is kept.
     public func handleWatchSceneDidResignActive() {
         isSceneActive = false
+        isChatScrolling = false
         voice.interrupt()
         stopSayingStatus()
         foregroundRefreshTask?.cancel()
@@ -1729,9 +1731,12 @@ public final class WatchAppStore {
         #endif
     }
 
-    /// Sends a live-only command (approvals, denials, proceed, accept-all) via `sendMessage` with reply handler.
-    /// NEVER falls back to `transferUserInfo`.
-    func sendLiveCommandWithReply(_ command: WatchRemoteCommand) async -> WatchCommandAck {
+    /// Sends a live-only command (approvals, denials, proceed, accept-all, detail/history) via `sendMessage` with reply handler.
+    /// NEVER falls back to `transferUserInfo`. Bounded by `timeoutSeconds` so a stalled XPC callback cannot hang UI spinners.
+    func sendLiveCommandWithReply(
+        _ command: WatchRemoteCommand,
+        timeoutSeconds: TimeInterval = 20
+    ) async -> WatchCommandAck {
         guard !isVerificationMode else {
             return WatchCommandAck(accepted: true)
         }
@@ -1750,31 +1755,58 @@ public final class WatchAppStore {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         let telemetry = self.telemetry
-        let outcome: (ack: WatchCommandAck, transportSucceeded: Bool) = await withCheckedContinuation { continuation in
+        let timeoutInterval = max(1.0, timeoutSeconds)
+        let commandKind = command.kind.rawValue
+        let outcome: WatchLiveCommandOutcome = await withCheckedContinuation { continuation in
+            let gate = WatchOnceContinuation<WatchLiveCommandOutcome>(continuation)
             Self.transportQueue.async {
                 guard let data = WatchConnectivityCodec.encodeCommand(command) else {
                     telemetry.recordCommandFailed()
-                    continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
+                    gate.resume(returning: WatchLiveCommandOutcome(
+                        ack: WatchCommandAck(accepted: false, reason: notSent),
+                        transportSucceeded: false
+                    ))
                     return
                 }
                 let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
                 telemetry.recordCommandSent()
                 let signpost = WatchPerfSignpost.begin(WatchPerfSignpost.watchCommandSend)
                 let startedAt = ContinuousClock.now
+                gate.scheduleTimeout(on: Self.transportQueue, after: timeoutInterval) {
+                    let timedOut = gate.resume(returning: WatchLiveCommandOutcome(
+                        ack: WatchCommandAck(accepted: false, reason: notSent, detailFailure: .temporary),
+                        transportSucceeded: false
+                    ))
+                    guard timedOut else { return }
+                    WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
+                    telemetry.recordCommandFailed()
+                    #if canImport(os)
+                    Self.logger.error(
+                        "Watch live command timed out (kind=\(commandKind, privacy: .public), timeout=\(timeoutInterval, privacy: .public)s)"
+                    )
+                    #endif
+                }
                 WCSession.default.sendMessageNonisolated(
                     payload,
                     replyHandler: { reply in
+                        let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
+                        guard gate.resume(returning: WatchLiveCommandOutcome(ack: ack, transportSucceeded: true)) else {
+                            return
+                        }
                         WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
                         let elapsed = startedAt.duration(to: .now)
                         let rttMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
                         telemetry.recordCommandCompleted(rttMs: rttMs)
-                        let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
-                        continuation.resume(returning: (ack, true))
                     },
                     errorHandler: { _ in
+                        guard gate.resume(returning: WatchLiveCommandOutcome(
+                            ack: WatchCommandAck(accepted: false, reason: notSent),
+                            transportSucceeded: false
+                        )) else {
+                            return
+                        }
                         WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
                         telemetry.recordCommandFailed()
-                        continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
                     }
                 )
             }
@@ -2409,6 +2441,58 @@ extension WCSession {
             { error in handler(error) }
         }
         sendMessage(message, replyHandler: objcReply, errorHandler: objcError)
+    }
+}
+
+private struct WatchLiveCommandOutcome: Sendable {
+    let ack: WatchCommandAck
+    let transportSucceeded: Bool
+}
+
+/// Resumes a `CheckedContinuation` at most once across racing reply, error, and timeout callbacks.
+private final class WatchOnceContinuation<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+    private var timeoutWorkItem: DispatchWorkItem?
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    nonisolated func scheduleTimeout(
+        on queue: DispatchQueue,
+        after interval: TimeInterval,
+        handler: @escaping @Sendable () -> Void
+    ) {
+        let workItem = DispatchWorkItem { handler() }
+        attachTimeout(workItem)
+        queue.asyncAfter(deadline: .now() + interval, execute: workItem)
+    }
+
+    private nonisolated func attachTimeout(_ workItem: DispatchWorkItem) {
+        lock.lock()
+        let alreadyFinished = (continuation == nil)
+        if !alreadyFinished {
+            timeoutWorkItem = workItem
+        }
+        lock.unlock()
+        if alreadyFinished {
+            workItem.cancel()
+        }
+    }
+
+    @discardableResult
+    nonisolated func resume(returning value: T) -> Bool {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        let workItem = timeoutWorkItem
+        timeoutWorkItem = nil
+        lock.unlock()
+        workItem?.cancel()
+        guard let pending else { return false }
+        pending.resume(returning: value)
+        return true
     }
 }
 #endif

@@ -5948,6 +5948,9 @@ public class AntigravityCoreCoordinator(
     internal fun buildHistoryPagingTransport(
         budgetOverride: OperationDeadlineBudget? = null,
         isSpeculativeOverride: Boolean? = null,
+        allowWhileSuspended: Boolean = false,
+        applyUiStateChanges: Boolean = true,
+        targetInstanceUuidOverride: String? = null,
     ): ChatHistoryPagingTransport = object : ChatHistoryPagingTransport {
         override suspend fun currentScope(
             cascadeId: String,
@@ -5999,11 +6002,18 @@ public class AntigravityCoreCoordinator(
                 isPreload = false,
                 cascadeId = cascadeId,
             ) ?: budget.historyPageSteps
+            val resolvedTargetUuid = targetInstanceUuidOverride ?: summary?.originInstanceUuid
+            val isTargetHostReachable = conn.isConnected ||
+                (resolvedCloud && conn.isCloudOnline && !conn.requiresCloudSignIn) ||
+                (!resolvedCloud && (summary != null || !resolvedTargetUuid.isNullOrBlank()) &&
+                    conn.isLocalHostOnline(resolvedTargetUuid, summary?.originHostName))
             return ChatPagingEnvironmentState(
                 networkTier = budget.tier,
                 adjacentPagePrefetchDepth = budget.adjacentPagePrefetchDepth,
                 recommendedRemotePageSteps = recSteps.coerceAtLeast(5),
-                isNetworkReachable = conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended && conn.isConnected,
+                isNetworkReachable = conn.isDeviceNetworkReachable &&
+                    (allowWhileSuspended || !conn.isNetworkingSuspended) &&
+                    isTargetHostReachable,
                 isLowPowerMode = powerStateProvider.isLowPowerModeEnabled,
                 isThermalThrottled = powerStateProvider.isThermalThrottled,
                 isMemoryUnderPressure = powerStateProvider.isMemoryUnderPressure,
@@ -6099,6 +6109,7 @@ public class AntigravityCoreCoordinator(
         }
 
         override fun onExplicitLoadingStateChanged(cascadeId: String, isLoading: Boolean) {
+            if (!applyUiStateChanges) return
             chatStore.setLoadingEarlierHistory(cascadeId, isLoading)
             if (isLoading) {
                 activeForegroundSyncCount.update { it + 1 }
@@ -6108,10 +6119,12 @@ public class AntigravityCoreCoordinator(
         }
 
         override fun onPrefetchLoadingStateChanged(cascadeId: String, isPrefetching: Boolean) {
+            if (!applyUiStateChanges) return
             chatStore.setPrefetchingEarlierHistory(cascadeId, isPrefetching)
         }
 
         override fun onHistoryPaginationTopStateChanged(cascadeId: String, topState: HistoryPaginationTopState) {
+            if (!applyUiStateChanges) return
             chatStore.setHistoryPaginationTopState(cascadeId, topState)
         }
 
@@ -6145,7 +6158,7 @@ public class AntigravityCoreCoordinator(
                 clockMs = deadlineClockMs,
             )
             return withContext(workDispatcher) {
-                val uxHintJob = if (!isSpeculativeStage) {
+                val uxHintJob = if (!isSpeculativeStage && applyUiStateChanges) {
                     budget.uxHintAfterMs?.let { hintDelayMs ->
                         launch {
                             delay(hintDelayMs)
@@ -6832,6 +6845,31 @@ public class AntigravityCoreCoordinator(
         returnPageOnly = true,
     )
 
+    /**
+     * Background-safe earlier history slice for companion devices (Apple Watch): works while
+     * iOS foreground networking is suspended without mutating iPhone's visible timeline or
+     * top-loading state, while still reading and populating KMP's shared range cache.
+     */
+    @Throws(Throwable::class)
+    public suspend fun loadWatchEarlierHistorySlice(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+    ): List<CascadeStep> = loadEarlierHistoryPageInternal(
+        cascadeId = cascadeId,
+        beforeStepIndex = beforeStepIndex,
+        pageSize = pageSize,
+        knownStepCount = knownStepCount,
+        isCloud = isCloud,
+        instanceUuidOverride = instanceUuidOverride,
+        returnPageOnly = true,
+        allowWhileSuspended = true,
+        applyToVisibleTimeline = false,
+    )
+
     internal suspend fun loadEarlierHistoryPageInternal(
         cascadeId: String,
         beforeStepIndex: Int,
@@ -6842,21 +6880,32 @@ public class AntigravityCoreCoordinator(
         isSpeculativePreload: Boolean = false,
         budgetOverride: OperationDeadlineBudget? = null,
         returnPageOnly: Boolean = false,
+        allowWhileSuspended: Boolean = false,
+        applyToVisibleTimeline: Boolean = true,
     ): List<CascadeStep> {
         if (cascadeId.isBlank() || beforeStepIndex <= 0) {
             return if (returnPageOnly) emptyList() else chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         }
-        val ownerJob = currentCoroutineContext()[Job]
+        val ownerJob = if (!allowWhileSuspended) currentCoroutineContext()[Job] else null
         if (ownerJob != null) {
             activeEarlierPageJobsByCascadeId.update { current ->
                 current + (cascadeId to (current[cascadeId].orEmpty() + ownerJob))
             }
         }
         return try {
-            val transport = if (budgetOverride != null || isSpeculativePreload) {
+            val transport = if (
+                budgetOverride != null ||
+                isSpeculativePreload ||
+                allowWhileSuspended ||
+                !applyToVisibleTimeline ||
+                !instanceUuidOverride.isNullOrBlank()
+            ) {
                 buildHistoryPagingTransport(
                     budgetOverride = budgetOverride,
                     isSpeculativeOverride = isSpeculativePreload,
+                    allowWhileSuspended = allowWhileSuspended,
+                    applyUiStateChanges = applyToVisibleTimeline,
+                    targetInstanceUuidOverride = instanceUuidOverride,
                 )
             } else {
                 historyPagingTransport
@@ -6873,7 +6922,7 @@ public class AntigravityCoreCoordinator(
                     isCloud = isCloud,
                     instanceUuidOverride = instanceUuidOverride,
                     triggerSource = ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
-                    applyToVisibleTimeline = true,
+                    applyToVisibleTimeline = applyToVisibleTimeline,
                     operationId = OperationDiagnosticTrace.shared.nextOperationId(),
                     startContentRevision = chatStore.contentRevision(cascadeId),
                 ),
@@ -6895,8 +6944,20 @@ public class AntigravityCoreCoordinator(
             if (returnPageOnly) {
                 val current = transport.currentScope(cascadeId, instanceUuidOverride, isCloud)
                 val stale = current != deliveryScope || outcome.historyGeneration != current.dataVersion
-                val start = (beforeStepIndex - pageSize.coerceAtLeast(0)).coerceAtLeast(0)
-                val page = if (stale) emptyList() else outcome.pageSteps.filter { it.stepIndex in start until beforeStepIndex }
+                val start = if (pageSize > 0) {
+                    (beforeStepIndex - pageSize).coerceAtLeast(0)
+                } else {
+                    outcome.requestedRange?.startIndex ?: 0
+                }
+                val page = if (stale || outcome.pageSteps.isEmpty()) {
+                    emptyList()
+                } else {
+                    val rangeStart = maxOf(start, outcome.pageSteps.minOf { it.stepIndex })
+                    val cached = transport.cachedRangeSteps(cascadeId)
+                        .filter { it.stepIndex in rangeStart until beforeStepIndex }
+                    CascadeStep.canonicalizeSteps(cached + outcome.pageSteps)
+                        .filter { it.stepIndex in rangeStart until beforeStepIndex }
+                }
                 if (page.isEmpty()) {
                     connectionStore.recordDiagnosticEvent(
                         code = "history-page-empty",

@@ -26,6 +26,7 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
     private var losesAnswersToSends = false
     private(set) var tailReads = 0
     private(set) var earlierReads: [Range<Int>] = []
+    private(set) var watchEarlierReads: [Range<Int>] = []
     private(set) var approvalReads = 0
     private(set) var approvalWrites = 0
     private(set) var decisions: [InteractionDecision] = []
@@ -123,6 +124,26 @@ actor WatchSyncEngineDouble: AntigravityKmpEnginePort {
         let range = max(0, beforeStepIndex - pageSize)..<beforeStepIndex
         earlierReads.append(range)
         return Array(try readSteps(cascadeId).filter { range.contains($0.stepIndex) }.suffix(earlierPageCap))
+    }
+
+    func loadWatchEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        let range = max(0, beforeStepIndex - pageSize)..<beforeStepIndex
+        watchEarlierReads.append(range)
+        return try await loadEarlierHistoryPage(
+            cascadeId: cascadeId,
+            beforeStepIndex: beforeStepIndex,
+            pageSize: pageSize,
+            knownStepCount: knownStepCount,
+            isCloud: isCloud,
+            instanceUuidOverride: instanceUuidOverride
+        )
     }
 
     func checkApprovalStep(
