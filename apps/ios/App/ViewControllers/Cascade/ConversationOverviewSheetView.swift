@@ -504,10 +504,10 @@ public struct ConversationOverviewSheetView: View {
 
     private func pullRequestState(_ state: GitHubPullRequestInfo.PRState) -> String? {
         switch state {
-        case .open: lang.t("Open", "已打开")
-        case .merged: lang.t("Merged", "已合并")
-        case .closed: lang.t("Closed", "已关闭")
-        case .draft: lang.t("Draft", "草稿")
+        case .open: PocketIonWords.prOpen(lang)
+        case .merged: PocketIonWords.prMerged(lang)
+        case .closed: PocketIonWords.prClosed(lang)
+        case .draft: PocketIonWords.draft(lang)
         case .unknown: nil
         }
     }

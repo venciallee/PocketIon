@@ -42,8 +42,18 @@ def web(k, zh=False, named=True, **o):
     return k.card('globe', ('延迟报告' if zh else 'Latency report') if named else 'dashboard.html', 'reports/latency.html' if named else w('htmlPage', zh), w('open', zh), **o)
 
 
-def link(k, zh=False, **o):
-    return k.card('pr', '按租户限流' if zh else 'Rate limits per tenant', f'{pr(42, zh)} · github.com', w('open', zh), **o)
+def pull(k, name, state='open', zh=False, where='acme/pocketion #42', **o):
+    """A pull request: its name; where it is, in the colour of its glyph, and whose it is. Not known yet: grey, and no word for it."""
+    if not state:
+        return k.card(('pr_open', k.t['sec']), name, where, w('open', zh), **o)
+    tn, key = PR_TONE[state]
+    grey = tn == 'neutral'
+    word = w(key, zh) if grey else f'<span style="color: {tone(k.th, tn, True)}">{w(key, zh)}</span>'
+    return k.card(('pr_' + state, k.t['sec'] if grey else tone(k.th, tn, True)), name, f'{word} · {where}', w('open', zh), **o)
+
+
+def link(k, zh=False, state='open', **o):
+    return pull(k, '按租户限流' if zh else 'Rate limits per tenant', state, zh, **o)
 
 
 def more(k, n, zh=False):
@@ -88,7 +98,7 @@ def spec():
     kinds = grid(ic_('A document', 'A plan, a walkthrough, a PDF. Name, then what Artifacts says under it.', walk(i)),
                  ic_('A plan that waits', 'The one solid button. The arrow says that the card opens the plan, the button doesn’t.', plan(i)),
                  ic_('A page', 'Its title and where it is. Without a title: its file, and “HTML page”.', web(i) + gap(8) + web(i, named=False)),
-                 ic_('A link', 'A pull request says its number. Any other link has the globe and its site.', link(i) + gap(8) + i.card('globe', 'Token bucket, explained', 'example.com')))
+                 ic_('A link', 'A pull request says where it is. Any other link has the globe and its site.', link(i) + gap(8) + i.card('globe', 'Token bucket, explained', 'example.com')))
     order = grid(ic_('Everything at once', 'What waits for you, documents, pages, links. The changed files are always last.', said(i) + i.stack(plan(i), web(i), link(i), files(i)) + i.actions('now')),
                  ic_('The list open', 'Only the changed files open in place. The cards stay above it.', said(i) + i.stack(web(i), link(i), files(i, files=X.FILES)) + i.actions('now')),
                  ic_('More than three', 'Three, then the rest in Artifacts. What waits for you is never in the rest.', said(i) + i.stack(plan(i), walk(i), web(i), more(i, 2), files(i)) + i.actions('now')),
@@ -97,9 +107,15 @@ def spec():
                   ic_('2 · On its way', 'From 300 ms on the ring takes the word’s place. The button keeps its size.', plan(i, 'busy')),
                   ic_('3 · After that', 'The card stays where it is. What the agent does now comes under it.', plan(i, 'gone')),
                   ic_('The computer is offline', 'You can read it. Proceed is back when the computer is.', plan(i, 'offline')))
+    prs = grid(ic_('Open', 'Waits to be merged.', pull(i, 'Rate limits per tenant')), ic_('Merged', 'It is in. From here on nothing changes, and nobody asks again.', pull(i, 'Rate limits per tenant', 'merged')),
+               ic_('Draft', 'The way in is still dotted.', pull(i, 'Rate limits per tenant', 'draft')), ic_('Closed', 'Closed without a merge.', pull(i, 'Rate limits per tenant', 'closed')))
+    prs2 = grid(ic_('Not known yet', 'Offline, or a repository the phone can’t see. Grey, and no word: never green by guess.', pull(i, 'Rate limits per tenant', None)),
+                ic_('Its name isn’t known', 'Then its number is the name, and stands there once.', pull(i, 'Pull request #42', where='acme/pocketion')),
+                ic_('Dark', 'The same four.', gap(8).join(pull(il, n, st, where=f'acme/pocketion #{x}') for n, st, x in (('Rate limits per tenant', 'open', 42), ('Retry with a delay', 'merged', 41), ('Limits in the config', 'draft', 40), ('One bucket for all', 'closed', 38))), il),
+                ic_('Chinese', '已提交, 已合入, 草稿, 已关闭.', gap(8).join(pull(i, n, st, True, f'acme/pocketion #{x}') for n, st, x in (('按租户限流', 'open', 42), ('失败后延迟重试', 'merged', 41), ('把限额写进配置', 'draft', 40), ('所有人共用一个桶', 'closed', 38)))))
     room = grid(ic_('320 wide', 'Less than 144 is left for the words: the button goes under them, beside the second line if both fit.', i.stack(plan(i, under='own'), web(i, under='sub'), link(i, under='own'), files(i, two=True)), i, 320),
                 ic_('Long names, 390 wide', 'A name takes a second line, then it is cut. A path is shortened in the middle, any other second line at its end.',
-                    i.stack(i.card('pr', 'feat(api): limit requests per tenant and tell clients when to retry', 'Pull request #42 · github.com'), i.card('globe', 'Latency report', 'services/…/2026-12-30.html'), i.card('doc', 'Implementation plan for limits per tenant, second round', waits(i), F['proceed'][0], solid=True, opens=True))),
+                    i.stack(pull(i, 'feat(api): limit requests per tenant and tell clients when to retry'), i.card('globe', 'Latency report', 'services/…/2026-12-30.html'), i.card('doc', 'Implementation plan for limits per tenant, second round', waits(i), F['proceed'][0], solid=True, opens=True))),
                 ic_('Text at 200 %', 'Always under the words. Three lines for a name, nothing else is cut.', i.stack(plan(i, under='own', big=True), link(i, under='own', big=True), files(i, big=True))),
                 ic_('Chinese', 'The name of a file and of a site stays as it is.', said(i, True) + i.stack(plan(i, zh=True), web(i, zh=True), link(i, zh=True), files(i, zh=True)) + i.actions('刚刚')))
     droid = grid(ac('Android', 'The tonal surface, corner 12, rows of 64, button 40.', said(a) + a.stack(plan(a), web(a), link(a), files(a)) + a.actions('now')),
@@ -111,7 +127,7 @@ def spec():
     s = lambda g, n: ' · '.join(str(x) for x in UE['size'][g][n][1:3])
     sizes = [('', 'iPhone, Android', ''), ('Between', '16, 8, 8', 'Under the answer, between two cards (Cards.between), above the actions'),
              ('A card', '60 · 64', 'At least. The file row of a reply on its own surface, Corner.reply, no border. 16 at the sides, 10 above and below'),
-             ('Glyph', '20', 'In 24, grey: document, globe, pull request. Colour only for the state in the second line'),
+             ('Glyph', '20', 'In 24, grey: document, globe. A pull request has a glyph for each state, in its colour, 2 thick. Else colour only for the state in the second line'),
              ('Words', '17, 13 · 16, 12', f'Name in ink, up to two lines. Second line muted, one line; a state in it is never cut. At least {UE["size"]["cards"]["words"][1]} wide beside the button (Cards.words), more with larger text'),
              ('Button', s('button', 'row'), 'Button.row, the tonal fill of Review. Proceed is the page’s solid button, ink with the canvas’s colour. To touch 44 · 48'),
              ('How many', '3', 'Limit.cards, then “2 more”. The changed files don’t count')]
@@ -119,6 +135,7 @@ def spec():
             ('Gets none', 'What the answer shows already: a page that runs in it, a file row. A name or a link in a sentence doesn’t count. Pictures, videos and sounds stand in the answer, the to-do list opens with the work'),
             ('A file of the project', 'Is in the changed files, also when it is a page'),
             ('Order', 'What waits for you, documents, pages, links, each in the order they were made. Then the changed files'),
+            ('Where a pull request is', 'GitHub is asked when the card comes into view and when you come back to the app, once for all cards of the same one. Until it answers: grey. Then glyph and word cross-fade in 200 ms. Artifacts has the same glyph, in its badge'),
             ('When', 'With the changed files: the turn has ended or stopped for your word. Not known, failed: nothing. A card that comes late takes its place and moves nothing that is being read')]
     taps = [('A card', 'Opens it: the plan’s page, the page over the whole screen, the document, the link where links open. The whole card is one button, “Open” is its sign'),
             ('Proceed', 'The agent starts, with the comments you left. No question before it. It fails like Allow: Proceed comes back, with the reason'),
@@ -128,7 +145,7 @@ def spec():
     return (f'<div style="position: absolute; inset: 0; padding: 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 32px"><div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">What a turn made</h1>'
             f'<span style="font-size: 15px; color: {D["sec"]}">A card for each thing it made for you, then the files it changed. One surface, one row, one button.</span></div>'
             f'{sec("Three kinds", "The glyph and the second line say what it is. The place of everything is the same.")}{kinds}{sec("Their order", "8 between them. What needs your word is first, what you can check later is last.")}{order}'
-            f'{sec("A plan", "The only card with an answer of its own.")}{states}{sec("Less room")}{room}{sec("Android")}{droid}'
+            f'{sec("A plan", "The only card with an answer of its own.")}{states}{sec("A pull request", "Where it is: a shape, a colour and a word. The shapes are those of git, the colours those of GitHub.")}{prs}{prs2}{sec("Less room")}{room}{sec("Android")}{droid}'
             f'<div style="display: flex">{tab("Sizes", sizes)}</div><div style="display: flex; gap: 48px">{tab("What gets a card", what)}{tab("What a tap does", taps)}</div></div>')
 
 
@@ -138,5 +155,5 @@ if __name__ == '__main__':
         for name, title, what, bar in (('chat-cards', 'What a turn made', all_of_it, 'Limits per tenant'), ('chat-plan', 'A plan that waits', a_plan, 'Limits per tenant')):
             page(f'v2-ios-{name}{sx}', f'PocketIon · {title}', screen('ios', th, what, bar), W, H, th)
             page(f'v2-and-{name}{sx}', f'PocketIon · Android · {title}', screen('and', th, what, bar), AW, AH, th, family=A.ROBOTO, font_size=16)
-    page('v2-ds-turn-cards', 'PocketIon · What a turn made', spec(), 1816, 3720, 'dark', bg='#0B0C0E')
+    page('v2-ds-turn-cards', 'PocketIon · What a turn made', spec(), 1816, 4466, 'dark', bg='#0B0C0E')
     print('cards ok')

@@ -256,7 +256,7 @@ def a_back(bg):
         p = lambda x: f'<p style="margin: 0; font-size: 16px; line-height: 24px">{x}</p>'
         return P.a_bar(a_btn('arrow_back', 'Back'), 'Rate limiter for transfers', a_btn('more_v' if 'more_v' in S else 'more', 'More')) + f'<div style="position: absolute; left: 16px; right: 16px; top: 120px; display: flex; flex-direction: column; gap: 16px">{q("Worked for 12m · 6 files")}{p("The limiter now falls back to an in-memory bucket when Redis is away, and logs once per minute instead of on every request.")}{p("Load test at 2,000 requests per second: p99 is 8 ms, no dropped transfers.")}</div>'
     box_ = ''.join(f'<div style="position: absolute; left: 16px; right: 16px; top: {y}px; height: 72px; border-radius: 20px; background: {P.A_CARD}"></div>' for y in (200, 300))
-    return f'<header style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; justify-content: space-between">{a_btn("menu" if "menu" in S else "sidebar", "Open navigation")}{a_host(True)}{a_btn("search", "Search")}</header><div style="position: absolute; left: 16px; top: 128px; font-size: 22px; line-height: 28px">2 unread · 1 running</div>{box_}'
+    return f'<header style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; justify-content: space-between">{a_btn("menu" if "menu" in S else "sidebar", "Open navigation")}{a_host(True)}{a_btn("search", "Search")}</header>{hello("dark", "and")}{box_}'
 
 
 TILE = lambda: rgba(TD['ink'], 0.07)

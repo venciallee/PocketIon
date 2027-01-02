@@ -43,7 +43,7 @@ public extension ArtifactSnapshot {
     func rowLine(commentCount: Int, _ language: AppLanguage) -> SheetRowLine {
         if requestFeedback {
             return SheetRowLine([
-                .init(language.t("Draft", "草稿")),
+                .init(PocketIonWords.draft(language)),
                 .init(PocketIonWords.needsReview(language), tone: .needsYou),
             ])
         }

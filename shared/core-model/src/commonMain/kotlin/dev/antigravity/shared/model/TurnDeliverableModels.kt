@@ -578,7 +578,7 @@ public object TurnDeliverableResolver {
             TurnPlanActionState.WAITING_PROCEED, TurnPlanActionState.PROCEEDING -> {
                 SheetRowLine(
                     listOf(
-                        SheetRowLine.Part(language.t("Draft", "草稿")),
+                        SheetRowLine.Part(UeWords.draft(language)),
                         SheetRowLine.Part(UeWords.needsReview(language), tone = SheetRowLine.Tone.NEEDS_YOU),
                     ),
                 )

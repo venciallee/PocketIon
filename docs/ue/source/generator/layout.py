@@ -21,8 +21,8 @@ PAGES = [
     ('home', '首页和侧栏', [
         ('首页的三个列表', 'home-unread|三个列表，一套交互;home-lists|3 条，再多进弹窗', 'home|只有一件事;home-unread|三个列表;home-unread-only|只有未读;home-running|每个都很多;home-waiting-sheet|全部等你处理;home-unread-sheet|全部未读;home-running-open|全部运行中'),
         ('全部批准、全部已读', 'home-actions|两个按钮;approve-all|全部批准的规则', 'review-asks|正在批准;home-unread-marked|已读，可以撤销;home-actions-motion|会动'),
-        ('问候和顶部的电脑', 'home-greeting|问候怎么移动;host-status|电脑胶囊怎么变', 'home-greeting-motion|问候，会动;host-status-motion|离线到在线，会动;host-late-motion|同步变慢，会动'),
-        ('侧栏', '', 'drawer|侧栏;drawer-pinned|置顶展开;display-options|显示选项'),
+        ('问候和顶部的电脑', 'home-greeting|问候怎么变小、变大;host-status|电脑胶囊怎么变', 'home-greeting-motion|问候变小、变大，会动;host-status-motion|离线到在线，会动;host-late-motion|同步变慢，会动'),
+        ('侧栏', 'drawer-computers|电脑、项目、会话', 'drawer|侧栏;drawer-pinned|置顶展开;display-options|显示选项'),
         ('菜单', 'menus|一套菜单', 'context-menu|长按一条会话;chat-menu|会话里的 •••;menu-pinned|置顶以后;menu-archived|归档以后;menu-failed|没成功')]),
     ('chat', '会话', [
         ('读一段会话', 'chat-type|一行过程，然后是回答', 'chat-type-running|运行中;chat-type-done|完成;chat-type-open|点开过程;chat-type-report|长回答;chat-type-report-2|长回答，往下;chat-type-report-open|长回答，点开过程;chat-offline|电脑离线;chat-type-motion|收起和点开，会动'),
@@ -33,7 +33,7 @@ PAGES = [
         ('所有类型', 'chat-render|每一种内容', 'rich-markdown|文字、代码;rich-callouts|提示、公式;rich-embeds|文件、视频、音频;rich-media|图片;image-preview|图片，全屏;rich-html|网页;html-full|网页，全屏;rich-mermaid|流程图;mermaid-full|流程图，全屏'),
         ('表格', '', 'rich-table|很多列;table-groups|一个名字管几行;table-full|全屏;rich-table-motion|左右滑、展开，会动'),
         ('长文本', 'long-text|超长就收成卡片', 'longtext-composer|粘贴以后;longtext-sent|发出以后;longtext-page|打开;longtext-motion|从头到尾，会动'),
-        ('一轮的结果', 'turn-cards|做出来的东西，一样一张卡片;turn-changes|改了哪些文件，总在最后', 'chat-cards|三样东西和改动;chat-plan|计划等你点头;chat-changes|改了哪些文件;chat-changes-open|点开;ios:chat-changes-motion|点开、滑动、收起，会动'),
+        ('一轮的结果', 'turn-cards|做出来的东西和 PR 状态;turn-changes|改了哪些文件，总在最后', 'chat-cards|三样东西和改动;chat-plan|计划等你点头;chat-changes|改了哪些文件;chat-changes-open|点开;ios:chat-changes-motion|点开、滑动、收起，会动'),
         ('改动', '', 'diff-review|这次会话的改动;file-diff|一个文件;diff-revert|撤销;diff-states|加载、失败、没有'),
         ('Artifacts 和计划', '', 'artifacts|半屏;artifacts-full|展开;artifacts-loading|加载中;artifacts-empty|还没有;artifacts-error|加载失败;artifact-viewer|打开一个;plan-review|审计划')]),
     ('composer', '输入框和审批', [

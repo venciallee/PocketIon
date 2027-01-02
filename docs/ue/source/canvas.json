@@ -84,7 +84,7 @@
    "x": 1800,
    "y": 0,
    "w": 1720,
-   "h": 5270,
+   "h": 5382,
    "title": "零件：每种只有一个组件",
    "page": "standard"
   },
@@ -748,8 +748,8 @@
    "x": 0,
    "y": 3523,
    "w": 1720,
-   "h": 1100,
-   "title": "问候怎么移动",
+   "h": 1816,
+   "title": "问候怎么变小、变大",
    "page": "home"
   },
   "v2-ds-host-status.dc.html": {
@@ -765,7 +765,7 @@
    "y": 3523,
    "w": 390,
    "h": 844,
-   "title": "问候，会动 · iPhone",
+   "title": "问候变小、变大，会动 · iPhone",
    "page": "home",
    "radius": 52,
    "is_interactive": true
@@ -790,8 +790,16 @@
    "radius": 52,
    "is_interactive": true
   },
-  "v2-ios-drawer.dc.html": {
+  "v2-ds-drawer-computers.dc.html": {
    "x": 6294,
+   "y": 3523,
+   "w": 1816,
+   "h": 2292,
+   "title": "电脑、项目、会话",
+   "page": "home"
+  },
+  "v2-ios-drawer.dc.html": {
+   "x": 8270,
    "y": 3523,
    "w": 402,
    "h": 874,
@@ -801,7 +809,7 @@
    "is_interactive": true
   },
   "v2-ios-drawer-pinned.dc.html": {
-   "x": 6786,
+   "x": 8762,
    "y": 3523,
    "w": 402,
    "h": 874,
@@ -811,7 +819,7 @@
    "is_interactive": true
   },
   "v2-ios-display-options.dc.html": {
-   "x": 7278,
+   "x": 9254,
    "y": 3523,
    "w": 390,
    "h": 844,
@@ -821,7 +829,7 @@
    "is_interactive": true
   },
   "v2-ios-drawer-light.dc.html": {
-   "x": 6294,
+   "x": 8270,
    "y": 4517,
    "w": 402,
    "h": 874,
@@ -831,7 +839,7 @@
    "is_interactive": true
   },
   "v2-ios-drawer-pinned-light.dc.html": {
-   "x": 6786,
+   "x": 8762,
    "y": 4517,
    "w": 402,
    "h": 874,
@@ -841,7 +849,7 @@
    "is_interactive": true
   },
   "v2-and-drawer.dc.html": {
-   "x": 6294,
+   "x": 8270,
    "y": 5511,
    "w": 412,
    "h": 915,
@@ -851,7 +859,7 @@
    "is_interactive": true
   },
   "v2-and-drawer-pinned.dc.html": {
-   "x": 6786,
+   "x": 8762,
    "y": 5511,
    "w": 412,
    "h": 915,
@@ -861,7 +869,7 @@
    "is_interactive": true
   },
   "v2-and-display-options.dc.html": {
-   "x": 7278,
+   "x": 9254,
    "y": 5511,
    "w": 412,
    "h": 915,
@@ -871,7 +879,7 @@
    "is_interactive": true
   },
   "v2-and-drawer-light.dc.html": {
-   "x": 6294,
+   "x": 8270,
    "y": 6546,
    "w": 412,
    "h": 915,
@@ -881,7 +889,7 @@
    "is_interactive": true
   },
   "v2-and-drawer-pinned-light.dc.html": {
-   "x": 6786,
+   "x": 8762,
    "y": 6546,
    "w": 412,
    "h": 915,
@@ -891,7 +899,7 @@
    "is_interactive": true
   },
   "v2-ds-menus.dc.html": {
-   "x": 8930,
+   "x": 10906,
    "y": 3523,
    "w": 1720,
    "h": 2330,
@@ -899,7 +907,7 @@
    "page": "home"
   },
   "v2-ios-context-menu.dc.html": {
-   "x": 10810,
+   "x": 12786,
    "y": 3523,
    "w": 390,
    "h": 844,
@@ -909,7 +917,7 @@
    "is_interactive": true
   },
   "v2-ios-chat-menu.dc.html": {
-   "x": 11302,
+   "x": 13278,
    "y": 3523,
    "w": 390,
    "h": 844,
@@ -919,7 +927,7 @@
    "is_interactive": true
   },
   "v2-ios-menu-pinned.dc.html": {
-   "x": 11794,
+   "x": 13770,
    "y": 3523,
    "w": 390,
    "h": 844,
@@ -929,7 +937,7 @@
    "is_interactive": true
   },
   "v2-ios-context-menu-light.dc.html": {
-   "x": 10810,
+   "x": 12786,
    "y": 4487,
    "w": 390,
    "h": 844,
@@ -939,7 +947,7 @@
    "is_interactive": true
   },
   "v2-ios-chat-menu-light.dc.html": {
-   "x": 11302,
+   "x": 13278,
    "y": 4487,
    "w": 390,
    "h": 844,
@@ -949,7 +957,7 @@
    "is_interactive": true
   },
   "v2-ios-menu-pinned-light.dc.html": {
-   "x": 11794,
+   "x": 13770,
    "y": 4487,
    "w": 390,
    "h": 844,
@@ -959,7 +967,7 @@
    "is_interactive": true
   },
   "v2-ios-menu-archived-light.dc.html": {
-   "x": 12286,
+   "x": 14262,
    "y": 4487,
    "w": 390,
    "h": 844,
@@ -969,7 +977,7 @@
    "is_interactive": true
   },
   "v2-ios-menu-failed-light.dc.html": {
-   "x": 12778,
+   "x": 14754,
    "y": 4487,
    "w": 390,
    "h": 844,
@@ -979,7 +987,7 @@
    "is_interactive": true
   },
   "v2-and-context-menu.dc.html": {
-   "x": 10810,
+   "x": 12786,
    "y": 5451,
    "w": 412,
    "h": 915,
@@ -989,7 +997,7 @@
    "is_interactive": true
   },
   "v2-and-chat-menu.dc.html": {
-   "x": 11302,
+   "x": 13278,
    "y": 5451,
    "w": 412,
    "h": 915,
@@ -999,7 +1007,7 @@
    "is_interactive": true
   },
   "v2-and-menu-pinned.dc.html": {
-   "x": 11794,
+   "x": 13770,
    "y": 5451,
    "w": 412,
    "h": 915,
@@ -1009,7 +1017,7 @@
    "is_interactive": true
   },
   "v2-and-menu-archived.dc.html": {
-   "x": 12286,
+   "x": 14262,
    "y": 5451,
    "w": 412,
    "h": 915,
@@ -1902,8 +1910,8 @@
    "x": 0,
    "y": 6090,
    "w": 1816,
-   "h": 3720,
-   "title": "做出来的东西，一样一张卡片",
+   "h": 4466,
+   "title": "做出来的东西和 PR 状态",
    "page": "content"
   },
   "v2-ds-turn-changes.dc.html": {
@@ -5103,6 +5111,7 @@
   "v2-ios-home-greeting-motion.dc.html",
   "v2-ios-host-status-motion.dc.html",
   "v2-ios-host-late-motion.dc.html",
+  "v2-ds-drawer-computers.dc.html",
   "v2-ios-drawer.dc.html",
   "v2-ios-drawer-pinned.dc.html",
   "v2-ios-display-options.dc.html",
@@ -5622,13 +5631,13 @@
    "x": 6294,
    "y": 3223,
    "text": "侧栏",
-   "maxW": 1396,
+   "maxW": 3372,
    "w": 240,
    "page": "home"
   },
   "home4": {
    "kind": "title1",
-   "x": 8930,
+   "x": 10906,
    "y": 3223,
    "text": "菜单",
    "maxW": 4238,

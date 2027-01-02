@@ -76,7 +76,7 @@ def card(k, n=N_, add=ADD, rem=DEL, files=None, at=0, zh=False, why='', big=Fals
 # ---------------------------------------------------------------- in a conversation
 def link(k):
     """The pull request the agent left as a link: a card like all that a turn made (v2_cards)."""
-    return k.card('pr', 'Rate limits per tenant', UE['words']['patterns']['pullRequest'][0].replace('{what}', '#42') + ' · github.com')
+    return k.card(('pr_open', tone(k.th, 'emerald', True)), 'Rate limits per tenant', f'<span style="color: {tone(k.th, "emerald", True)}">{UE["words"]["fixed"]["prOpen"][0]}</span> · acme/pocketion #42')
 
 
 def turn(k, c):

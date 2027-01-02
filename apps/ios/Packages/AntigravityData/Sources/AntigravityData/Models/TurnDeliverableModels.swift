@@ -583,7 +583,7 @@ public enum TurnDeliverableResolver {
             secondLine = SheetRowLine(PocketIonWords.isOffline(computer, language))
         case .waitingProceed, .proceeding:
             secondLine = SheetRowLine([
-                SheetRowLine.Part(language.t("Draft", "草稿")),
+                SheetRowLine.Part(PocketIonWords.draft(language)),
                 SheetRowLine.Part(PocketIonWords.needsReview(language), tone: .needsYou),
             ])
         case .proceeded:

@@ -70,7 +70,7 @@
     "ring": {"inline": ["In a line of text", 14, 14], "row": ["In a button, in a row, at the end of a list", 16, 16], "alone": ["Alone on a page or in a box", 22, 22]},
     "tile": {
       "home": ["The mark on its tile: Home, one list or none", 52, 52],
-      "homeSmall": ["Home, beside the counts", 40, 40],
+      "homeSmall": ["Home, beside the counts. Gone with them", 40, 40],
       "sidebar": ["The top of the sidebar", 30, 30],
       "welcome": ["Welcome", 88, 88],
       "about": ["About", 72, 72]
@@ -216,6 +216,13 @@
     {"key": "read", "name": "Read", "accent": null, "dot": false, "word": null, "voice": null},
     {"key": "notConnected", "name": "Not connected", "accent": null, "dot": false, "word": ["Not live", "未实时同步"], "voice": ["Not live", "未实时同步"]}
   ],
+  "pullRequest": [
+    {"name": "Open", "accent": "emerald", "glyph": "Two ways, one turns into the other", "word": "prOpen"},
+    {"name": "Merged", "accent": "violet", "glyph": "One way goes into the other", "word": "prMerged"},
+    {"name": "Draft", "accent": null, "glyph": "The way in is dotted", "word": "draft"},
+    {"name": "Closed", "accent": "coral", "glyph": "A cross on the way in", "word": "prClosed"},
+    {"name": "Not known", "accent": null, "glyph": "As open", "word": null}
+  ],
   "mark": {
     "grid": ["The square all of these are measured in", 24],
     "line": ["The ring and the prompt", 2.2],
@@ -251,6 +258,7 @@
       "open": ["Something opens in its place", 0.32, 0.9, "defaultSpatial"],
       "close": ["It closes again", 0.24, 1.0, "fastSpatial"],
       "composer": ["The composer grows by a line", 0.25, 1.0, "fastSpatial"],
+      "greeting": ["Home’s greeting and its lists move to their other place", 0.4, 1.0, null],
       "width": ["A capsule gets wider or narrower", 0.32, 0.9, null],
       "home": ["Home comes from 90 % to its size", 0.6, 0.8, null],
       "icon": ["An icon lands in its row", 0.36, 0.55, null],
@@ -270,6 +278,13 @@
         "leave": ["The old one fades out", 120, "ms"],
         "after": ["The new one starts", 60, "ms"],
         "enter": ["The new one fades in", 200, "ms"]
+      },
+      "greeting": {
+        "out": ["Getting small: the logo and the big line fade", 100, "ms"],
+        "moveAfter": ["and this much after that began the rest starts to move", 60, "ms"],
+        "inAfter": ["Getting large: this much after the rest began to move they come back", 200, "ms"],
+        "in": ["in", 200, "ms"],
+        "scale": ["The logo’s size when it isn’t there", 0.9, "x"]
       },
       "computer": {
         "colour": ["The dot from one colour to the next", 300, "ms"],
@@ -371,7 +386,7 @@
       "name": "Page",
       "use": "Everything that fills the screen",
       "holds": "Top bar, content 16 from the edges, one thing pinned at the bottom",
-      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself", "One solid button per page"],
+      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself", "One solid button per page", "A number is said once, beside the name of what it counts. No line above adds them up"],
       "ios": "NavigationStack with PocketIonPageBar",
       "android": "Scaffold with PocketIonTopAppBar",
       "watch": "NavigationStack"
@@ -386,6 +401,7 @@
         "Without room the title gets smaller, down to 80%, then it is cut. With very large text it goes under the bar and has up to 3 lines, a conversation’s name up to 2: the messages need the room",
         "The first thing on the page starts 16 under its buttons",
         "It is the same bar on Home and in a conversation: the computer’s capsule or the two lines take the title’s place. Two lines don’t get smaller. The capsule stays in the bar",
+        "The button that opens the sidebar always shows the sidebar’s icon. The logo is never a button and never next to one: it is over the large greeting and at the top of the sidebar",
         "An automation’s name can be long: it stands below the bar, 16 from the edge",
         "Never a word that says Back or Close",
         "A state of the page belongs in a banner, not in the bar. The computer’s capsule is the one exception"
@@ -449,7 +465,7 @@
       "name": "Row and box",
       "use": "Lists, settings, anything you pick from",
       "holds": "Icon, title, second line, one thing on the right",
-      "rules": ["The whole row can be tapped", "One thing on the right: a time, a value, a switch or an arrow", "The state is said in the second line, first", "In the sidebar a name starts where the words it belongs to start: 16 under a section title, 62 under a project"],
+      "rules": ["The whole row can be tapped", "One thing on the right: a time, a value, a switch or an arrow", "The state is said in the second line, first", "In the sidebar a name starts where the words it belongs to start: 16 under a section title, 62 under a project", "Nothing there is indented and there are no lines: a computer has a badge, a project a line folder that is open or closed, a conversation no icon"],
       "ios": "PocketIonListRow in PocketIonGroupedCard",
       "android": "PocketIonListRow in PocketIonGroupedCard",
       "watch": "WatchTheme’s shapes"
@@ -650,6 +666,10 @@
       "clearSearch": ["Clear search", "清除搜索", "Empties the search field: the button under “No matches for …”, and read aloud for the one in the field", "Reset, Clear"],
       "reconnect": ["Reconnect", "重新连接", "The button under a computer that can’t be reached", "Connect again, Retry"],
       "needsReview": ["Needs review", "待审查", "An artifact that waits for you to read it, in amber", "Draft ready, Review needed"],
+      "prOpen": ["Open", "已提交", "Where a pull request is, in emerald. Waits to be merged", "Active, In review · 已打开"],
+      "draft": ["Draft", "草稿", "A document that waits for your word, and a pull request that isn’t ready, in grey", "WIP"],
+      "prMerged": ["Merged", "已合入", "The same, in violet", "Landed · 已合并"],
+      "prClosed": ["Closed", "已关闭", "The same, in coral. It was not merged", "Rejected, Declined"],
       "searchEverything": ["Search conversations & projects", "搜索对话与项目", "The field of Search", "Search"],
       "searchLooksAt": ["Search looks at titles and project names.", "只搜索标题和项目名。", "Under “No matches for …”, in Search", "Try another word"],
       "searchBranchNames": ["Search branches", "搜索分支", "The field of Branch, while nobody has counted them", "Search"],
@@ -1080,7 +1100,7 @@
       "partDone": ["{what} done", "已完成 {what}", "How far the plan is. what: 1 of 3", "Step 1 of 3, Progress"],
       "stoppedAfter": ["Stopped after {what}", "工作 {what} 后停止", "A turn that was ended. what: 12s", "Cancelled, Aborted"],
       "failedAfter": ["Failed after {what}", "工作 {what} 后失败", "A turn that ended with an error. what: 12s", "Error"],
-      "pullRequest": ["Pull request {what}", "拉取请求 {what}", "The kind of a link, under its name. what: #42 · github.com", "PR, Merge request"],
+      "pullRequest": ["Pull request {what}", "拉取请求 {what}", "The name of a pull request while its own isn’t known. what: #42", "PR, Merge request"],
       "syncTo": ["Sync to {what}", "同步到 {what}", "The menu, the sheet, its button. what: NotebookLM", "Export to, Send to"],
       "syncedTo": ["Synced to {what}", "已同步到 {what}", "It is there and ready. what: the notebook", "Success, Completed"],
       "syncingTo": ["Adding to {what}", "正在添加到 {what}", "While the sources go there. what: the notebook", "Uploading, Pushing"],

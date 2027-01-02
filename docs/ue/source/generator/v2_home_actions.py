@@ -80,9 +80,8 @@ def scene(th, L):
     run = rr(HU.RUN[0]) + f'<div class="{more}">{line}{rr(HU.RUN[1])}{line}{rr(HU.RUN[2])}</div>' + line + row(arc(th, 14, 1.8, t['sec']), rest, '', HU.chev(th)).replace(f'height: {ROW}px', f'height: {MORE}px')
     c = head('Running', cnt(t['muted'], ('9', ((0, 2.4), (END, N))), ('10', ((2.45, 3.2),)), ('11', ((3.25, END - .05),)))) + '<div style="height: 8px"></div>' + card(run)
 
-    greet = lay(('2 need you · 6 unread · 9 running', ((0, 2.4), (END, N))), ('1 needs you · 6 unread · 10 running', ((2.45, 3.2),)), ('6 unread · 11 running', ((3.25, 5.75),)), ('11 running', ((5.8, END - .05),)), st='justify-items: start;')
     veil = L.an('opacity: $', [(0, 1), (10.9, 1), (11.1, 0), (11.35, 0), (11.6, 1), (N, 1)])
-    return f'<div class="{veil}">{a}{b}{c}</div>', greet
+    return f'<div class="{veil}">{a}{b}{c}</div>'
 
 
 
@@ -90,18 +89,17 @@ def scene(th, L):
 def motion(th='light'):
     L = K.Loop('ha', 12)
     t = T[th]
-    lists, greet = scene(th, L)
+    lists = scene(th, L)
     base = HU.ios_home(th)
-    i = base.index('<div style="position: absolute; left: 16px; right: 16px; top: 168px'); j = base.index('<div style="position: absolute; left: 16px; right: 16px; bottom: 90px')
-    base = base[:i] + f'<div style="position: absolute; left: 16px; right: 16px; top: 168px">{lists}</div>\n  ' + base[j:]
-    base = base.replace(f'{len(HU.NEED)} need you · {len(HU.UNREAD)} unread · {len(HU.RUN)} running', greet, 1)
+    i = base.index('<div style="position: absolute; left: 16px; right: 16px; top: 146px'); j = base.index('<div style="position: absolute; left: 16px; right: 16px; bottom: 90px')
+    base = base[:i] + f'<div style="position: absolute; left: 16px; right: 16px; top: 146px">{lists}</div>\n  ' + base[j:]
 
     def tap(t0, x, y):
         q = L.an('$', [(0, 'opacity: 0; transform: scale(1.25)'), (t0 - .25, 'opacity: 0; transform: scale(1.25)'), (t0 - .05, 'opacity: .4; transform: scale(1)'), (t0 + .08, 'opacity: .4; transform: scale(1)'), (t0 + .3, 'opacity: 0; transform: scale(1.1)'), (L.N, 'opacity: 0; transform: scale(1.25)')], 'opacity: 0; ')
         return f'<span class="{q}" aria-hidden="true" style="position: absolute; left: {x - 17}px; top: {y - 17}px; width: 34px; height: 34px; border-radius: 17px; background: #7A8090; z-index: 9"></span>'
     toast = (f'<div class="{L.show((6.7, 10.4), up=.25, down=.25)}" role="status" style="position: absolute; left: 0; right: 0; bottom: 140px; z-index: 6; display: flex; justify-content: center"><div style="height: 40px; padding: 0 10px 0 14px; border-radius: 20px; display: flex; align-items: center; gap: 8px; white-space: nowrap; {glass(th, True)}">'
              f'{ic("checks", 17, tone(th, "emerald", True), 2.4)}<span style="font-size: 14px; font-weight: 600">Marked 6 as read</span><span style="width: 1px; height: 18px; background: {t["hair2"]}"></span><span style="font-size: 14px; font-weight: 600; padding: 0 4px">Undo</span></div></div>')
-    return base + toast + tap(1.55, 318, 188) + tap(5.55, 306, 188) + L.style()
+    return base + toast + tap(1.55, 318, 166) + tap(5.55, 306, 166) + L.style()
 
 
 page('v2-ios-home-actions-motion', 'PocketIon v4 · Home · Approve all, then Mark all read (motion)', motion('light'), W, H, 'light')

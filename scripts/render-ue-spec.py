@@ -654,6 +654,9 @@ def text(d: dict) -> str:
     o += ["The mark is always the blue and gold ring with `>_`, only the dot says the state. A ring without `>_` is progress. One colour only where the system gives it, and in grey when it is not connected.", ""]
     o += table(["The mark", "", "Name"], [[use, num(v), f"`Mark.{k}`"] for k, (use, v) in d["mark"].items()])
 
+    o += ["## Where a pull request is", "", "The same on its card under a reply and in Artifacts. The colours are the ones people know from GitHub; as a state, violet says merged and nothing else.", ""]
+    o += table(["State", "Colour", "Glyph", "Word"], [[p["name"], p["accent"] or "none", p["glyph"], " · ".join(d["words"]["fixed"][p["word"]][:2]) if p["word"] else "none"] for p in d["pullRequest"]])
+    o += ["Not known until GitHub has answered, and when it can’t: never open by guess.", ""]
     o += ["## From a tap to its result", ""] + table(["After", "", "What happens"], [[f"{ms} ms", a, b] for ms, _, a, b in d["wait"].values()])
     o += table(d["result"]["columns"], d["result"]["rows"]) + [f"A toast stays {num(d['toast']['plain'] / 1000)} s, with a button {num(d['toast']['withAction'] / 1000)} s, one that explains in sentences what went wrong {num(d['toast']['notice'] / 1000)} s. With VoiceOver or TalkBack one with a button stays until it is closed.", "", "### Ask first, or undo", ""]
     o += table(["When", "What", "For example"], d["ask"]) + ["### Under the finger", ""] + table(d["touch"]["columns"], d["touch"]["rows"]) + [d["touch"]["note"], ""]
