@@ -6,22 +6,25 @@ import dev.antigravity.shared.protocol.HostBusinessSyncState
 /**
  * What a Running row on Home may claim, given the state of the computer that runs the conversation.
  *
- * The row stays when the computer cannot be reached, but it does not say that the run goes on: the
- * ring and the time stop, and the line below the title says what is known. Kept in step with the
- * Swift copy.
+ * The row stays when the computer cannot be reached. A ring never stands still: while the computer
+ * is reconnecting the ring keeps turning, and once offline a muted dot takes its place while the
+ * elapsed time stops and the line below the title says what is known. Kept in step with the Swift
+ * copy.
  */
 public enum class HomeRunningRowState(
-    /** The ring turns. */
+    /** Whether the row shows a turning ring instead of the muted offline dot. */
+    public val showsRing: Boolean,
+    /** The ring turns. Always `true` whenever [showsRing] is `true` — no ring stands still. */
     public val isAnimated: Boolean,
     /** How long the turn has been running. */
     public val showsElapsedTime: Boolean,
 ) {
-    LIVE(isAnimated = true, showsElapsedTime = true),
+    LIVE(showsRing = true, isAnimated = true, showsElapsedTime = true),
 
     /** The computer answers, but its latest status is late. */
-    SYNCING(isAnimated = true, showsElapsedTime = false),
-    RECONNECTING(isAnimated = false, showsElapsedTime = false),
-    OFFLINE(isAnimated = false, showsElapsedTime = false),
+    SYNCING(showsRing = true, isAnimated = true, showsElapsedTime = false),
+    RECONNECTING(showsRing = true, isAnimated = true, showsElapsedTime = false),
+    OFFLINE(showsRing = false, isAnimated = false, showsElapsedTime = false),
     ;
 
     /** The line below the title. Null when the row shows what the run is doing. */

@@ -24,6 +24,7 @@ class HomeRunningRowStateTest {
         for (host in listOf(HostBusinessSyncState.FRESH, HostBusinessSyncState.SYNCING, HostBusinessSyncState.UNKNOWN)) {
             val row = host.homeRunningRowState()
             assertEquals(HomeRunningRowState.LIVE, row, host.label)
+            assertTrue(row.showsRing)
             assertTrue(row.isAnimated)
             assertTrue(row.showsElapsedTime)
             assertNull(row.subtitle("5m ago", en))
@@ -35,17 +36,40 @@ class HomeRunningRowStateTest {
         for (host in listOf(HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED)) {
             val row = host.homeRunningRowState()
             assertEquals(HomeRunningRowState.SYNCING, row, host.label)
+            assertTrue(row.showsRing)
             assertTrue(row.isAnimated)
             assertFalse(row.showsElapsedTime)
         }
     }
 
     @Test
-    fun aLostComputerStopsTheRingAndTheTime() {
-        for (host in listOf(HostBusinessSyncState.RECONNECTING, HostBusinessSyncState.UNAVAILABLE)) {
+    fun reconnectingKeepsTheRingTurningWithoutElapsedTime() {
+        val row = HostBusinessSyncState.RECONNECTING.homeRunningRowState()
+        assertEquals(HomeRunningRowState.RECONNECTING, row)
+        assertTrue(row.showsRing)
+        assertTrue(row.isAnimated)
+        assertFalse(row.showsElapsedTime)
+    }
+
+    @Test
+    fun offlineShowsDotInsteadOfRingAndStopsElapsedTime() {
+        val row = HostBusinessSyncState.UNAVAILABLE.homeRunningRowState()
+        assertEquals(HomeRunningRowState.OFFLINE, row)
+        assertFalse(row.showsRing)
+        assertFalse(row.isAnimated)
+        assertFalse(row.showsElapsedTime)
+    }
+
+    @Test
+    fun everyHostStateShowsEitherATurningRingOrTheDotNeverAStoppedRing() {
+        for (host in HostBusinessSyncState.entries) {
             val row = host.homeRunningRowState()
-            assertFalse(row.isAnimated, host.label)
-            assertFalse(row.showsElapsedTime, host.label)
+            if (row.showsRing) {
+                assertTrue(row.isAnimated, "${host.label} must never show a ring with isAnimated == false")
+            } else {
+                assertFalse(row.isAnimated, "${host.label} shows the offline dot")
+                assertEquals(HostBusinessSyncState.UNAVAILABLE, host, host.label)
+            }
         }
     }
 

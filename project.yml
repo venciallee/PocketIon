@@ -289,6 +289,20 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
 
+  PocketIonTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: tests/ios-unit
+    dependencies:
+      - target: PocketIon
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANTIGRAVITY_BUNDLE_PREFIX).tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+
   PocketIonUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -336,12 +350,14 @@ schemes:
             bash "${SRCROOT}/scripts/sync-xcode.sh" --ensure-kmp-for-xcode "${PROJECT_FILE_PATH}"
       targets:
         PocketIon: all
+        PocketIonTests: [test]
         PocketIonUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
+        - name: PocketIonTests
         - name: PocketIonUITests
     archive:
       config: Release

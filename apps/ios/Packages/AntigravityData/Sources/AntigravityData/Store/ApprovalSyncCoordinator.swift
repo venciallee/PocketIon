@@ -59,7 +59,7 @@ public enum HostTransportState: String, Sendable, Equatable {
     case unavailable = "unavailable"
 }
 
-public enum HostBusinessSyncState: String, Sendable, Equatable {
+public enum HostBusinessSyncState: String, Sendable, Equatable, CaseIterable {
     case unknown = "unknown"
     case syncing = "syncing"
     case fresh = "fresh"

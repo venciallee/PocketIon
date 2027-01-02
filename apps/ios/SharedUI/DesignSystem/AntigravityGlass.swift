@@ -64,7 +64,7 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
 
     final class RotatingArcLayerView: UIView {
         private let trackLayer = CAShapeLayer()
-        private let arcLayer = CAShapeLayer()
+        internal let arcLayer = CAShapeLayer()
         private var configuredSize: CGFloat = 0
         private var configuredStartRadians: Double = -.pi / 2
         private var configuredDuration: CFTimeInterval = PocketIonMotionSpec.ringRotateDuration
@@ -151,13 +151,17 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
                 CATransaction.setDisableActions(true)
                 arcLayer.transform = CATransform3DMakeRotation(CGFloat(nextStartRadians), 0, 0, 1)
                 CATransaction.commit()
-            } else if timingChanged && window != nil {
-                stopAnimations()
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                arcLayer.transform = CATransform3DIdentity
-                CATransaction.commit()
-                startSpinAnimationIfNeeded()
+            } else {
+                if timingChanged {
+                    stopAnimations()
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    arcLayer.transform = CATransform3DIdentity
+                    CATransaction.commit()
+                }
+                if window != nil {
+                    startSpinAnimationIfNeeded()
+                }
             }
         }
 

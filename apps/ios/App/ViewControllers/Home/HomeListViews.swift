@@ -314,6 +314,34 @@ struct HomeDotMark: View {
     }
 }
 
+/// Mark of a Running row or `N more running`: a turning ring while it works, a muted dot centered in
+/// the ring's room while offline, cross-fading in 200 ms.
+struct HomeRunningMark: View {
+    let showsRing: Bool
+    /// False only for still screenshots / verification mode.
+    let isAnimated: Bool
+    var size: CGFloat = PocketIonSpec.Ring.row
+    var tint: Color? = nil
+
+    var body: some View {
+        ZStack {
+            if showsRing {
+                PocketIonRingSpinner(isAnimated: isAnimated, size: size, tint: tint)
+                    .transition(.opacity)
+            } else {
+                HomeDotMark(color: AntigravityTheme.inkMuted)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size, height: size)
+        .animation(
+            isAnimated ? .easeInOut(duration: PocketIonSpec.Motion.Base.fade) : nil,
+            value: showsRing
+        )
+        .accessibilityHidden(true)
+    }
+}
+
 /// What waits (command, page, question) → ring while the ask is on its way → check when it went through.
 struct HomeApprovalMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

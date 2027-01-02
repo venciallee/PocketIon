@@ -2,9 +2,10 @@ import Foundation
 
 /// What a Running row on Home may claim, given the state of the computer that runs the conversation.
 ///
-/// The row stays when the computer cannot be reached, but it does not say that the run goes on: the
-/// ring and the time stop, and the line below the title says what is known. Kept in step with the
-/// Kotlin copy (`shared/core-domain` `HomeRunningRowState`).
+/// The row stays when the computer cannot be reached. A ring never stands still: while the computer
+/// is reconnecting the ring keeps turning, and once offline a muted dot takes its place while the
+/// elapsed time stops and the line below the title says what is known. Kept in step with the Kotlin
+/// copy (`shared/core-domain` `HomeRunningRowState`).
 public enum HomeRunningRowState: Sendable, Equatable {
     case live
     /// The computer answers, but its latest status is late.
@@ -21,8 +22,11 @@ public enum HomeRunningRowState: Sendable, Equatable {
         }
     }
 
-    /// The ring turns.
-    public var isAnimated: Bool { self == .live || self == .syncing }
+    /// Whether the row shows a turning ring instead of the muted offline dot.
+    public var showsRing: Bool { self != .offline }
+
+    /// The ring turns. Always `true` whenever `showsRing` is `true` — no ring stands still.
+    public var isAnimated: Bool { showsRing }
 
     /// How long the turn has been running.
     public var showsElapsedTime: Bool { self == .live }

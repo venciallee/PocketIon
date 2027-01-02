@@ -1346,11 +1346,12 @@ fun AgentsHomeScreen(
             spokenSubtitle = if (saysWhen) lateSubtitle(UeTime.Style.VOICE) else null,
             seconds = homeSeconds,
             startedAt = activity.second?.takeIf { rowState.showsElapsedTime && it > 1_000_000_000_000L },
-            isRingAnimated = rowState.isAnimated,
+            showsRunningRing = rowState.showsRing,
             isWaiting = false,
             waitingIcon = HomeRowGlyphs.Command,
             motion = homeMotion,
             segmentPosition = pos,
+            cascadeIdForTags = if (inSheet) "sheet-${summary.cascadeId}" else summary.cascadeId,
             onClick = { openHomeRow(summary.cascadeId, inSheet) },
             modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
         )
@@ -1463,13 +1464,13 @@ fun AgentsHomeScreen(
                                 modifier = section.wave.dotModifier(index, homeMotion),
                             )
                         }
-                        HomeList.RUNNING -> PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                            PocketIonBrandRingSpinner(
-                                size = UeSpec.Ring.ROW.dp,
-                                tint = colors.inkSecondary,
-                                animated = !coordinator.isPictureMode && more.rows.any { runningRowState(it).isAnimated },
-                            )
-                        }
+                        HomeList.RUNNING -> HomeRunningMark(
+                            showsRing = more.rows.any { runningRowState(it).showsRing },
+                            motion = homeMotion,
+                            ringTint = colors.inkSecondary,
+                            ringTag = "home-running-overflow-ring",
+                            dotTag = "home-running-overflow-dot",
+                        )
                     }
                 },
             )
@@ -3085,6 +3086,61 @@ private fun HomeWaitingMark(
     }
 }
 
+/**
+ * Mark of a Running row or `N more running`: a turning ring while it works, a muted dot centered
+ * in the ring's room while offline, cross-fading in 200 ms (`UeSpec.Motion.Base.FADE`).
+ */
+@Composable
+private fun HomeRunningMark(
+    showsRing: Boolean,
+    motion: HomeMotion,
+    ringTint: Color = LocalPocketIonStyle.current.colors.brandRingStroke,
+    ringTag: String? = null,
+    dotTag: String? = null,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+        AnimatedContent(
+            targetState = showsRing,
+            transitionSpec = {
+                if (motion == HomeMotion.NONE) {
+                    ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+                } else {
+                    ContentTransform(
+                        targetContentEnter = fadeIn(tween(UeSpec.Motion.Base.FADE)),
+                        initialContentExit = fadeOut(tween(UeSpec.Motion.Base.FADE)),
+                        sizeTransform = null,
+                    )
+                }
+            },
+            contentAlignment = Alignment.Center,
+            label = "homeRunningMark",
+        ) { isRing ->
+            if (isRing) {
+                PocketIonBrandRingSpinner(
+                    size = UeSpec.Ring.ROW.dp,
+                    tint = ringTint,
+                    animated = motion != HomeMotion.NONE,
+                    modifier = if (ringTag != null) Modifier.testTag(ringTag) else Modifier,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(UeSpec.Ring.ROW.dp)
+                        .then(if (dotTag != null) Modifier.testTag(dotTag) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    StatusDot(
+                        color = colors.inkMuted,
+                        size = HomeUnreadDotSize,
+                        glow = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** Marks and words change over in place, out a little quicker than in. */
 private fun homeChangeOver(motion: HomeMotion): ContentTransform =
     if (motion == HomeMotion.NONE) {
@@ -3114,7 +3170,7 @@ private fun HomeNeedsYouSegmentedRow(
     spokenSubtitle: String? = null,
     seconds: PageSeconds? = null,
     startedAt: Long? = null,
-    isRingAnimated: Boolean = true,
+    showsRunningRing: Boolean = true,
     isOffline: Boolean = false,
     isRisky: Boolean = false,
     isChecking: Boolean = false,
@@ -3168,12 +3224,12 @@ private fun HomeNeedsYouSegmentedRow(
                 )
             }
         } else {
-            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                PocketIonBrandRingSpinner(
-                    size = UeSpec.Ring.ROW.dp,
-                    animated = isRingAnimated && motion != HomeMotion.NONE,
-                )
-            }
+            HomeRunningMark(
+                showsRing = showsRunningRing,
+                motion = motion,
+                ringTag = cascadeIdForTags?.let { "home-running-ring-$it" },
+                dotTag = cascadeIdForTags?.let { "home-running-dot-$it" },
+            )
         }
 
         Column(

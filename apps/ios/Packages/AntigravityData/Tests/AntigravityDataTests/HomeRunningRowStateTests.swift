@@ -15,6 +15,7 @@ final class HomeRunningRowStateTests: XCTestCase {
         for host in [HostBusinessSyncState.fresh, .syncing, .unknown] {
             let row = HomeRunningRowState(host: host)
             XCTAssertEqual(row, .live, "\(host)")
+            XCTAssertTrue(row.showsRing)
             XCTAssertTrue(row.isAnimated)
             XCTAssertTrue(row.showsElapsedTime)
             XCTAssertNil(row.subtitle(relativeTime: "5m ago", language: .english))
@@ -25,16 +26,37 @@ final class HomeRunningRowStateTests: XCTestCase {
         for host in [HostBusinessSyncState.stale, .degraded] {
             let row = HomeRunningRowState(host: host)
             XCTAssertEqual(row, .syncing, "\(host)")
+            XCTAssertTrue(row.showsRing)
             XCTAssertTrue(row.isAnimated)
             XCTAssertFalse(row.showsElapsedTime)
         }
     }
 
-    func testLostComputerStopsTheRingAndTheTime() {
-        for host in [HostBusinessSyncState.reconnecting, .unavailable] {
+    func testReconnectingKeepsTheRingTurningWithoutElapsedTime() {
+        let row = HomeRunningRowState(host: .reconnecting)
+        XCTAssertEqual(row, .reconnecting)
+        XCTAssertTrue(row.showsRing)
+        XCTAssertTrue(row.isAnimated)
+        XCTAssertFalse(row.showsElapsedTime)
+    }
+
+    func testOfflineShowsDotInsteadOfRingAndStopsElapsedTime() {
+        let row = HomeRunningRowState(host: .unavailable)
+        XCTAssertEqual(row, .offline)
+        XCTAssertFalse(row.showsRing)
+        XCTAssertFalse(row.isAnimated)
+        XCTAssertFalse(row.showsElapsedTime)
+    }
+
+    func testEveryHostStateShowsEitherATurningRingOrTheDotNeverAStoppedRing() {
+        for host in HostBusinessSyncState.allCases {
             let row = HomeRunningRowState(host: host)
-            XCTAssertFalse(row.isAnimated, "\(host)")
-            XCTAssertFalse(row.showsElapsedTime, "\(host)")
+            if row.showsRing {
+                XCTAssertTrue(row.isAnimated, "\(host) must never show a ring with isAnimated == false")
+            } else {
+                XCTAssertFalse(row.isAnimated, "\(host) shows the offline dot")
+                XCTAssertEqual(host, .unavailable, "\(host)")
+            }
         }
     }
 
