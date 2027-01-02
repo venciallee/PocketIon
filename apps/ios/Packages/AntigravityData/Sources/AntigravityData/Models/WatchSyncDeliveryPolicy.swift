@@ -92,6 +92,19 @@ public enum WatchSyncDeliveryPolicy {
     public static let liveContactRenewalProbeInterval: TimeInterval = 25.0
     /// Minimum cooldown between automatic unreachable wake probes while the Watch app is active.
     public static let unreachableProbeCooldownInterval: TimeInterval = 15.0
+    /// Watchdog timeout for a Watch `.requestRefresh` `sendMessage` round-trip so a stalled or
+    /// dropped WCSession callback can never wedge `isRefreshingFromPhone == true` permanently.
+    public static let refreshRequestTimeoutInterval: TimeInterval = 12.0
+    /// Timeout for interactive live-reply Watch commands (`fetchSessionDetail`, `selectDevice`, etc.)
+    /// so Watch loading rings never spin indefinitely when WCSession stalls.
+    public static let liveCommandReplyTimeoutInterval: TimeInterval = 15.0
+    /// Extended timeout for live-reply Watch commands that await a host-side approval or question RPC.
+    public static let liveApprovalReplyTimeoutInterval: TimeInterval = 25.0
+
+    /// Returns the bounded reply timeout for a live `WCSession.sendMessage` command from Watch.
+    public static func liveReplyTimeout(for kind: WatchRemoteCommandKind) -> TimeInterval {
+        kind.requiresLivePathOnly ? liveApprovalReplyTimeoutInterval : liveCommandReplyTimeoutInterval
+    }
 
     /// Resolves effective Watch<->iPhone reachability without letting stale `WCSession.isReachable == false`
     /// ticks immediately overwrite a just-completed live exchange or flash "No iPhone" while an initial

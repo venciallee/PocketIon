@@ -1068,17 +1068,91 @@ public enum WatchMarkVariant: Equatable, Sendable {
     }
 }
 
-/// The mark on the Watch, in the whole 24 square: ring blue and gold, prompt in ink. Only the dot in the gap says the
-/// state. When disconnected or queued (`cached`), the ring and prompt turn grey while keeping the status dot.
-/// `openRingOnly` is progress and has no prompt.
-public struct WatchPocketIonMark: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// GPU/Render-Server continuous rotation wrapper for Watch status rings.
+///
+/// Replaces 15 FPS main-thread `TimelineView` ticking with a scoped linear `repeatForever`
+/// rotation transform so Core Animation drives native 60 FPS spinning with zero per-frame
+/// SwiftUI body evaluations. Pauses in Always-On Display (`isLuminanceReduced`) and
+/// `.background`, keeps turning during transient `.inactive` system overlays while the
+/// display is bright, and cleanly re-attaches the animation when returning to `.active`
+/// or re-entering a `LazyVStack` / `NavigationStack`.
+struct WatchSpinningRing<Content: View>: View {
+    let isSpinning: Bool
+    var baseAngle: Double = 0
+    var duration: Double = WatchMotion.ringSpinDuration
+    @ViewBuilder let content: () -> Content
+
     @Environment(\.scenePhase) private var scenePhase
     #if os(watchOS)
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     #else
     private var isLuminanceReduced: Bool { false }
     #endif
+
+    @State private var startAngle: Double = 0
+    @State private var isRotating: Bool = false
+    @State private var restartEpoch: UInt64 = 0
+
+    private var shouldAnimate: Bool {
+        isSpinning && !isLuminanceReduced && scenePhase != .background
+    }
+
+    private struct SpinTrigger: Equatable {
+        let shouldAnimate: Bool
+        let epoch: UInt64
+    }
+
+    private static func phaseAlignedAngle(duration: Double) -> Double {
+        guard duration > 0 else { return 0 }
+        let phase = (Date.timeIntervalSinceReferenceDate / duration)
+            .truncatingRemainder(dividingBy: 1.0)
+        return (phase < 0 ? phase + 1.0 : phase) * 360.0
+    }
+
+    var body: some View {
+        let activeAngle = isRotating ? (startAngle + 360.0) : startAngle
+        let angle = shouldAnimate ? (baseAngle + activeAngle) : baseAngle
+        content()
+            .rotationEffect(.degrees(angle))
+            .animation(
+                isRotating ? .linear(duration: duration).repeatForever(autoreverses: false) : nil,
+                value: isRotating
+            )
+            .transaction { transaction in
+                if !isRotating {
+                    transaction.animation = nil
+                }
+            }
+            .onChange(of: scenePhase) { oldPhase, newPhase in
+                if newPhase == .active && oldPhase != .active && shouldAnimate {
+                    restartEpoch &+= 1
+                }
+            }
+            .onDisappear {
+                isRotating = false
+            }
+            .task(id: SpinTrigger(shouldAnimate: shouldAnimate, epoch: restartEpoch)) {
+                guard shouldAnimate else {
+                    isRotating = false
+                    startAngle = 0
+                    return
+                }
+                startAngle = Self.phaseAlignedAngle(duration: duration)
+                isRotating = false
+                // Defer 1 frame so Core Animation commits the starting angle outside any
+                // enclosing LazyVStack / NavigationStack transition before starting the loop.
+                try? await Task.sleep(for: .milliseconds(20))
+                guard !Task.isCancelled else { return }
+                isRotating = true
+            }
+    }
+}
+
+/// The mark on the Watch, in the whole 24 square: ring blue and gold, prompt in ink. Only the dot in the gap says the
+/// state. When disconnected or queued (`cached`), the ring and prompt turn grey while keeping the status dot.
+/// `openRingOnly` is progress and has no prompt.
+public struct WatchPocketIonMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let variant: WatchMarkVariant
     public var size: CGFloat
     public var strokeWidth: CGFloat?
@@ -1142,22 +1216,13 @@ public struct WatchPocketIonMark: View {
 
     private var isSpinning: Bool {
         guard case .running(isAnimated: true) = variant else { return false }
-        return !reduceMotion && !isLuminanceReduced && scenePhase == .active
+        return !reduceMotion
     }
 
     public var body: some View {
-        // Drawn once: each frame only turns it.
-        let ring = openRing
         ZStack {
-            if isSpinning {
-                TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate
-                    let angle = (t / WatchMotion.ringSpinDuration * 360.0)
-                        .truncatingRemainder(dividingBy: 360.0)
-                    ring.rotationEffect(.degrees(angle))
-                }
-            } else {
-                ring
+            WatchSpinningRing(isSpinning: isSpinning) {
+                openRing
             }
             promptAndDot
         }
@@ -1218,12 +1283,6 @@ public struct WatchPocketIonMark: View {
 /// Determinate or spinning progress ring (`1 turn/s` = `WatchMotion.ringSpinDuration`).
 public struct WatchProgressRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    #if os(watchOS)
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
-    #else
-    private var isLuminanceReduced: Bool { false }
-    #endif
     public var progress: Double?
     public var size: CGFloat
     public var lineWidth: CGFloat
@@ -1257,30 +1316,19 @@ public struct WatchProgressRing: View {
                     .animation(WatchMotion.adaptive(WatchMotion.fade, reduceMotion: reduceMotion), value: clamped)
             }
             .frame(width: size, height: size)
-        } else if isAnimated && !isLuminanceReduced && scenePhase == .active {
-            // With Reduce Motion too: it says that something works.
-            TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: false)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let angle = (t / WatchMotion.ringSpinDuration * 360.0)
-                    .truncatingRemainder(dividingBy: 360.0)
-                spinningRing(degrees: angle - 90.0, opacity: 1.0)
-            }
         } else {
-            spinningRing(degrees: -90.0, opacity: 1.0)
+            // With Reduce Motion too: it says that something works.
+            ZStack {
+                Circle()
+                    .stroke(WatchTheme.platter, lineWidth: lineWidth)
+                WatchSpinningRing(isSpinning: isAnimated, baseAngle: -90.0) {
+                    Circle()
+                        .trim(from: 0.0, to: 0.34)
+                        .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                }
+            }
+            .frame(width: size, height: size)
         }
-    }
-
-    private func spinningRing(degrees: Double, opacity: Double) -> some View {
-        ZStack {
-            Circle()
-                .stroke(WatchTheme.platter, lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0.0, to: 0.34)
-                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(degrees))
-                .opacity(opacity)
-        }
-        .frame(width: size, height: size)
     }
 }
 

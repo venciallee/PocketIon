@@ -181,6 +181,35 @@ extension WatchAppStore {
         }
     }
 
+    /// Re-dispatches any recording left in `.transcribing` across a Watch app restart when no
+    /// matching `WCSession` file transfer is still in flight, preventing a 2-minute stuck spinner.
+    func resumeOrphanedTranscriptions() {
+        #if canImport(WatchConnectivity) && os(watchOS)
+        guard !isVerificationMode, WCSession.isSupported() else { return }
+        let orphans = queuedMessages.filter {
+            $0.stage == .transcribing && $0.soundName != nil && !soundsOnTheWay.contains($0.id)
+        }
+        guard !orphans.isEmpty else { return }
+        Self.transportQueue.async { [weak self] in
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            let inFlightIds = Set(
+                session.outstandingFileTransfers.compactMap { transfer in
+                    transfer.file.metadata.flatMap(WatchVoiceFileNote.init)?.sessionId
+                }
+            )
+            let missing = orphans.filter { !inFlightIds.contains($0.id) }
+            guard !missing.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for message in missing where self.queuedMessages.contains(where: { $0.id == message.id && $0.stage == .transcribing }) {
+                    self.sendFile(message)
+                }
+            }
+        }
+        #endif
+    }
+
     private func newMessage(for target: WatchVoiceTarget, stage: WatchOutgoingStage) -> WatchLocalQueuedMessage {
         let id = UUID().uuidString
         var message = WatchLocalQueuedMessage(

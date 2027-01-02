@@ -74,36 +74,23 @@ struct WatchTurningRing: View {
     private static let strokeShare: CGFloat = 2.2 / 24
     private static let length: CGFloat = 305.0 / 360
     private static let start: Double = -25
-    private static let frame: Double = 1.0 / 15
 
     var size = WatchChatMetrics.ring
     var tint = WatchTheme.ink
     var turns = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.watchHoldsStill) private var holdsStill
 
     var body: some View {
-        if turns, !reduceMotion, !isLuminanceReduced, !holdsStill, scenePhase == .active {
-            TimelineView(.animation(minimumInterval: Self.frame)) { context in
-                let turn = context.date.timeIntervalSinceReferenceDate / WatchMotion.ringSpinDuration
-                ring(at: turn.truncatingRemainder(dividingBy: 1) * 360)
-            }
-        } else {
-            ring(at: 0)
+        WatchSpinningRing(isSpinning: turns && !reduceMotion && !holdsStill, baseAngle: Self.start) {
+            Circle()
+                .trim(from: 0, to: Self.length)
+                .stroke(tint, style: StrokeStyle(lineWidth: size * Self.strokeShare, lineCap: .round))
+                .frame(width: size * Self.share, height: size * Self.share)
         }
-    }
-
-    private func ring(at angle: Double) -> some View {
-        Circle()
-            .trim(from: 0, to: Self.length)
-            .stroke(tint, style: StrokeStyle(lineWidth: size * Self.strokeShare, lineCap: .round))
-            .frame(width: size * Self.share, height: size * Self.share)
-            .rotationEffect(.degrees(Self.start + angle))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 

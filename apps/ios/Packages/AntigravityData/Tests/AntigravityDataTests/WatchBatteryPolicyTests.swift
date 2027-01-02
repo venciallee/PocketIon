@@ -251,6 +251,26 @@ import Testing
         )
         #expect(syncedIdle == .idle)
         #expect(syncedIdle.interval == 30)
+
+        let inFlightVoice = WatchForegroundPolling(
+            openChatStatus: nil,
+            hasActiveWork: false,
+            hasSyncedFromPhone: true,
+            hasInFlightLocalMessages: true
+        )
+        #expect(inFlightVoice == .active)
+        #expect(inFlightVoice.interval == 8)
+    }
+
+    @Test("Watch refresh and live-command reply timeouts stay bounded so spinners cannot hang forever")
+    func watchReplyWatchdogTimeoutsStayBounded() {
+        #expect(WatchSyncDeliveryPolicy.refreshRequestTimeoutInterval >= 8)
+        #expect(WatchSyncDeliveryPolicy.refreshRequestTimeoutInterval < WatchForegroundPolling.idle.interval)
+        #expect(WatchSyncDeliveryPolicy.liveReplyTimeout(for: .fetchSessionDetail) == WatchSyncDeliveryPolicy.liveCommandReplyTimeoutInterval)
+        #expect(WatchSyncDeliveryPolicy.liveReplyTimeout(for: .selectDevice) == WatchSyncDeliveryPolicy.liveCommandReplyTimeoutInterval)
+        #expect(WatchSyncDeliveryPolicy.liveReplyTimeout(for: .approveCommand) == WatchSyncDeliveryPolicy.liveApprovalReplyTimeoutInterval)
+        #expect(WatchSyncDeliveryPolicy.liveReplyTimeout(for: .answerQuestion) == WatchSyncDeliveryPolicy.liveApprovalReplyTimeoutInterval)
+        #expect(WatchSyncDeliveryPolicy.liveApprovalReplyTimeoutInterval >= WatchSyncDeliveryPolicy.liveCommandReplyTimeoutInterval)
     }
 
     // MARK: - Leading-edge swipe-back

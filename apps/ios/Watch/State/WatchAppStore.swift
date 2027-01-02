@@ -141,6 +141,8 @@ public final class WatchAppStore {
     private var toastClearTask: Task<Void, Never>?
     private var queueExpiryTask: Task<Void, Never>?
     private var refreshRetryTask: Task<Void, Never>?
+    private var refreshWatchdogTask: Task<Void, Never>?
+    private var refreshRequestGeneration: UInt64 = 0
     private var foregroundRefreshTask: Task<Void, Never>?
     private var snapshotPersistTask: Task<Void, Never>?
     @ObservationIgnored private let queuedMessagesWriter = LatestWinsAsyncWriter<[WatchLocalQueuedMessage]>(
@@ -166,6 +168,7 @@ public final class WatchAppStore {
     private var complicationReloadTask: Task<Void, Never>?
     private var lastWidgetVoiceAvailable: Bool? = nil
     private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
+    @ObservationIgnored var earlierLoadGenerationByCascadeId: [String: UInt64] = [:]
     private var deviceSwitchGeneration: UInt64 = 0
     #if canImport(WatchConnectivity) && os(watchOS)
     private var sessionDelegateProxy: WatchSessionDelegateProxy?
@@ -772,6 +775,11 @@ public final class WatchAppStore {
         snapshot.sessions.first { $0.cascadeId == cascadeId } ?? guestSessions[cascadeId]
     }
 
+    /// True while any Watch-originated voice recording or new task is still transcribing or starting.
+    public var hasInFlightQueuedMessages: Bool {
+        queuedMessages.contains { $0.stage == .transcribing || $0.stage == .starting }
+    }
+
     /// Queued or failed Watch message associated with `cascadeId` (for `W01` row subtitle & `W03` bubble).
     public func localQueuedMessages(for cascadeId: String) -> [WatchLocalQueuedMessage] {
         queuedMessages.filter { $0.cascadeId == cascadeId }
@@ -1083,6 +1091,13 @@ public final class WatchAppStore {
         stopSayingStatus()
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
+        refreshWatchdogTask?.cancel()
+        refreshWatchdogTask = nil
+        if isRefreshingFromPhone {
+            refreshRequestGeneration &+= 1
+            isRefreshingFromPhone = false
+            refreshInitialSyncRunningState()
+        }
     }
 
     /// The app is about to be suspended, so nothing may be left waiting.
@@ -1207,6 +1222,7 @@ public final class WatchAppStore {
             expectingProbe: shouldAutoRefresh && !session.isReachable
         )
         scheduleReceivedContextCheckOffMain()
+        resumeOrphanedTranscriptions()
         if shouldAutoRefresh {
             lastAutoRefreshAt = Date()
             requestRefreshFromPhone(
@@ -1329,7 +1345,8 @@ public final class WatchAppStore {
                     let polling = WatchForegroundPolling(
                         openChatStatus: openChatStatus,
                         hasActiveWork: self.snapshot.hasActiveWork,
-                        hasSyncedFromPhone: self.hasSyncedFromPhone
+                        hasSyncedFromPhone: self.hasSyncedFromPhone,
+                        hasInFlightLocalMessages: self.hasInFlightQueuedMessages
                     )
                     guard polling.isDue(
                         lastRequestAt: self.lastRefreshRequestedAt,
@@ -1456,8 +1473,20 @@ public final class WatchAppStore {
             watchTelemetry: piggybackedTelemetry
         )
         let shouldQueueFallback = decision.shouldQueueUserInfoFallbackOnFailure
+        refreshRequestGeneration &+= 1
+        let requestGen = refreshRequestGeneration
+        refreshWatchdogTask?.cancel()
         isRefreshingFromPhone = true
         lastRefreshRequestedAt = Date()
+        refreshWatchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(WatchSyncDeliveryPolicy.refreshRequestTimeoutInterval))
+            guard !Task.isCancelled, let self, self.refreshRequestGeneration == requestGen else { return }
+            self.refreshWatchdogTask = nil
+            if self.isRefreshingFromPhone {
+                self.isRefreshingFromPhone = false
+                self.refreshInitialSyncRunningState()
+            }
+        }
         syncWatchSessionFlags(
             activated: true,
             reachable: sessionReachable,
@@ -1475,8 +1504,11 @@ public final class WatchAppStore {
         Self.transportQueue.async { [weak self] in
             guard let data = WatchConnectivityCodec.encodeCommand(command) else {
                 Task { @MainActor [weak self] in
-                    self?.isRefreshingFromPhone = false
-                    self?.refreshInitialSyncRunningState()
+                    guard let self, self.refreshRequestGeneration == requestGen else { return }
+                    self.refreshWatchdogTask?.cancel()
+                    self.refreshWatchdogTask = nil
+                    self.isRefreshingFromPhone = false
+                    self.refreshInitialSyncRunningState()
                 }
                 return
             }
@@ -1504,7 +1536,12 @@ public final class WatchAppStore {
                     }
                     Task { @MainActor [weak self] in
                         guard let self else { return }
-                        self.isRefreshingFromPhone = false
+                        let isCurrent = (self.refreshRequestGeneration == requestGen)
+                        if isCurrent {
+                            self.refreshWatchdogTask?.cancel()
+                            self.refreshWatchdogTask = nil
+                            self.isRefreshingFromPhone = false
+                        }
                         self.recordLivePhoneContact()
                         if ack.accepted { self.coldWakeRetries = 0 }
                         if let updated = ack.updatedSnapshot {
@@ -1512,10 +1549,12 @@ public final class WatchAppStore {
                             if let detail = ack.sessionDetail {
                                 self.applyHydratedSessionDetail(detail, stamp: ack.detailStamp)
                             }
-                        } else if !ack.accepted && allowColdWakeRetry {
+                        } else if isCurrent && !ack.accepted && allowColdWakeRetry {
                             self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
                         }
-                        self.refreshInitialSyncRunningState()
+                        if isCurrent {
+                            self.refreshInitialSyncRunningState()
+                        }
                     }
                 },
                 errorHandler: { [weak self] error in
@@ -1542,6 +1581,12 @@ public final class WatchAppStore {
                     }
                     Task { @MainActor [weak self] in
                         guard let self else { return }
+                        if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
+                            self.applyReceivedSnapshot(fallbackContext)
+                        }
+                        guard self.refreshRequestGeneration == requestGen else { return }
+                        self.refreshWatchdogTask?.cancel()
+                        self.refreshWatchdogTask = nil
                         self.isRefreshingFromPhone = false
                         self.syncWatchSessionFlags(
                             activated: activated,
@@ -1551,11 +1596,9 @@ public final class WatchAppStore {
                             invalidateLiveContact: !reachable,
                             confirmUnreachable: !reachable
                         )
-                        if let fallbackContext, (!self.hasSyncedFromPhone || fallbackContext.generatedAt > self.snapshot.generatedAt) {
-                            self.applyReceivedSnapshot(fallbackContext)
-                        } else if !self.hasSyncedFromPhone && reachable && allowColdWakeRetry {
+                        if fallbackContext == nil && !self.hasSyncedFromPhone && reachable && allowColdWakeRetry {
                             self.scheduleColdWakeRefreshRetry(focusCascadeId: focusCascadeId)
-                        } else if userInitiated {
+                        } else if fallbackContext == nil && userInitiated {
                             self.showToast(PocketIonWords.noIPhone(self.language))
                         }
                         self.refreshInitialSyncRunningState()
@@ -1750,11 +1793,22 @@ public final class WatchAppStore {
             return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         let telemetry = self.telemetry
+        let replyTimeout = WatchSyncDeliveryPolicy.liveReplyTimeout(for: command.kind)
         let outcome: (ack: WatchCommandAck, transportSucceeded: Bool) = await withCheckedContinuation { continuation in
+            let oneShot = WatchOneShotContinuation<(ack: WatchCommandAck, transportSucceeded: Bool)>(continuation)
+            let timeoutTask = Task.detached(priority: .utility) {
+                try? await Task.sleep(for: .seconds(replyTimeout))
+                guard !Task.isCancelled else { return }
+                if oneShot.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false)) {
+                    telemetry.recordCommandFailed()
+                }
+            }
             Self.transportQueue.async {
                 guard let data = WatchConnectivityCodec.encodeCommand(command) else {
-                    telemetry.recordCommandFailed()
-                    continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
+                    timeoutTask.cancel()
+                    if oneShot.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false)) {
+                        telemetry.recordCommandFailed()
+                    }
                     return
                 }
                 let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
@@ -1764,17 +1818,20 @@ public final class WatchAppStore {
                 WCSession.default.sendMessageNonisolated(
                     payload,
                     replyHandler: { reply in
+                        timeoutTask.cancel()
                         WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
                         let elapsed = startedAt.duration(to: .now)
                         let rttMs = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
                         telemetry.recordCommandCompleted(rttMs: rttMs)
                         let ack = WatchConnectivityCodec.decodeCommandAckPayload(reply)
-                        continuation.resume(returning: (ack, true))
+                        _ = oneShot.resume(returning: (ack, true))
                     },
                     errorHandler: { _ in
+                        timeoutTask.cancel()
                         WatchPerfSignpost.end(WatchPerfSignpost.watchCommandSend, signpost)
-                        telemetry.recordCommandFailed()
-                        continuation.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false))
+                        if oneShot.resume(returning: (WatchCommandAck(accepted: false, reason: notSent), false)) {
+                            telemetry.recordCommandFailed()
+                        }
                     }
                 )
             }
@@ -2217,6 +2274,7 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
                 weakStore.applyReceivedSnapshot(existingSnapshot)
             }
             if activated {
+                weakStore.resumeOrphanedTranscriptions()
                 weakStore.requestRefreshFromPhone(allowUnreachableProbe: true, ignoreProbeCooldown: true)
             }
         }
@@ -2389,6 +2447,28 @@ private final class WatchSessionDelegateProxy: NSObject, WCSessionDelegate, @unc
         guard error != nil, let note = fileTransfer.file.metadata.flatMap(WatchVoiceFileNote.init) else { return }
         let weakStore = store
         Task { @MainActor in weakStore?.fileFailed(note.sessionId) }
+    }
+}
+
+/// Thread-safe one-shot wrapper around `CheckedContinuation` so a `WCSession.sendMessage`
+/// reply/error callback racing with a watchdog timeout resumes the continuation exactly once.
+private final class WatchOneShotContinuation<T: Sendable>: Sendable {
+    private let state: OSAllocatedUnfairLock<CheckedContinuation<T, Never>?>
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.state = OSAllocatedUnfairLock(initialState: continuation)
+    }
+
+    @discardableResult
+    func resume(returning value: T) -> Bool {
+        let continuation = state.withLock { current -> CheckedContinuation<T, Never>? in
+            let next = current
+            current = nil
+            return next
+        }
+        guard let continuation else { return false }
+        continuation.resume(returning: value)
+        return true
     }
 }
 

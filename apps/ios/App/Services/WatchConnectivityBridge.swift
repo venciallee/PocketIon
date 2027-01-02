@@ -818,6 +818,9 @@ public final class WatchConnectivityBridge: NSObject {
                 raceState.completed = true
                 if raceState.timedOut {
                     self.pushSnapshotNow(from: store, immediate: true, force: false)
+                    #if canImport(WatchConnectivity) && os(iOS)
+                    await self.wireWriter.drainAll()
+                    #endif
                     #if canImport(UIKit) && os(iOS)
                     bgTaskBox.endIfNeeded()
                     #endif
@@ -901,7 +904,12 @@ public final class WatchConnectivityBridge: NSObject {
                 keepBackgroundTaskAlive = true
                 Task { @MainActor [weak self, weak store] in
                     await store?.finishPendingSends()
-                    if let self, let store { self.pushSnapshotNow(from: store) }
+                    if let self, let store {
+                        self.pushSnapshotNow(from: store, immediate: true)
+                        #if canImport(WatchConnectivity) && os(iOS)
+                        await self.wireWriter.drainAll()
+                        #endif
+                    }
                     bgTaskBox.endIfNeeded()
                 }
             }

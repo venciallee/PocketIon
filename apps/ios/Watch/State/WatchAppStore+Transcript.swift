@@ -68,17 +68,21 @@ extension WatchAppStore {
               earlierLoads[cascadeId] == nil || isRetry,
               earlierLoads[cascadeId] != .loading,
               canReachPhone else { return }
+        let nextGen = (earlierLoadGenerationByCascadeId[cascadeId] ?? 0) &+ 1
+        earlierLoadGenerationByCascadeId[cascadeId] = nextGen
         earlierLoads[cascadeId] = .loading
         Task { @MainActor [weak self] in
             guard let self else { return }
             var (ack, failure) = await self.fetchSessionDetail(cascadeId, before: cursor)
             if failure?.allowsAutomaticRetry == true {
                 try? await Task.sleep(for: Self.earlierRetryDelay)
-                guard self.earlierLoads[cascadeId] == .loading else { return }
+                guard self.earlierLoadGenerationByCascadeId[cascadeId] == nextGen,
+                      self.earlierLoads[cascadeId] == .loading else { return }
                 (ack, failure) = await self.fetchSessionDetail(cascadeId, before: cursor)
             }
             await self.waitForScrollToStop()
-            guard let transcript = self.transcripts[cascadeId] else { return }
+            guard self.earlierLoadGenerationByCascadeId[cascadeId] == nextGen,
+                  let transcript = self.transcripts[cascadeId] else { return }
             if let failure {
                 self.earlierLoads[cascadeId] = .failed(failure)
                 return
@@ -128,6 +132,7 @@ extension WatchAppStore {
         questionAnswers = questionAnswers.filter { open.contains($0.key) }
         transcripts = transcripts.filter { open.contains($0.key) }
         earlierLoads = earlierLoads.filter { open.contains($0.key) }
+        earlierLoadGenerationByCascadeId = earlierLoadGenerationByCascadeId.filter { open.contains($0.key) }
         detailStamps = detailStamps.filter { open.contains($0.key) }
     }
 

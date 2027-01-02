@@ -16,7 +16,8 @@ public enum WatchForegroundPolling: Equatable, Sendable {
     public init(
         openChatStatus: WatchSessionStatus?,
         hasActiveWork: Bool,
-        hasSyncedFromPhone: Bool = true
+        hasSyncedFromPhone: Bool = true,
+        hasInFlightLocalMessages: Bool = false
     ) {
         if !hasSyncedFromPhone {
             self = .runningChat
@@ -25,7 +26,7 @@ public enum WatchForegroundPolling: Equatable, Sendable {
         switch openChatStatus {
         case .running: self = .runningChat
         case .some: self = .active
-        case nil: self = hasActiveWork ? .active : .idle
+        case nil: self = (hasActiveWork || hasInFlightLocalMessages) ? .active : .idle
         }
     }
 
