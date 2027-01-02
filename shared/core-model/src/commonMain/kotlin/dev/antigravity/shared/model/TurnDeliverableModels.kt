@@ -14,12 +14,16 @@ public enum class TurnDeliverableKind {
 }
 
 /**
- * Monochrome glyph shown in the leading 24x24 slot of a turn deliverable card (`v2-ds-turn-cards`).
+ * Glyph shown in the leading 24x24 slot of a turn deliverable card (`v2-ds-turn-cards`).
  */
 public enum class TurnDeliverableGlyph {
     DOCUMENT,
     GLOBE,
-    PULL_REQUEST,
+    PR_OPEN,
+    PR_MERGED,
+    PR_DRAFT,
+    PR_CLOSED,
+    PR_UNKNOWN,
 }
 
 /**
@@ -70,6 +74,8 @@ public data class TurnDeliverableCard(
     public val accessibilityLabel: String,
     /** Spoken label for the trailing Proceed button (non-null only when `planState` is WAITING_PROCEED or PROCEEDING). */
     public val proceedAccessibilityLabel: String?,
+    /** Associated pull request metadata when this card represents a GitHub pull request. */
+    public val pullRequest: GitHubPullRequestInfo? = null,
 ) {
     public val isWaitingPlan: Boolean
         get() = planState == TurnPlanActionState.WAITING_PROCEED ||
@@ -186,7 +192,12 @@ public object TurnDeliverableResolver {
         }
         val overviewPrByKey = LinkedHashMap<String, GitHubPullRequestInfo>(overviewPullRequests.size)
         for (pr in overviewPullRequests) {
-            overviewPrByKey[pr.canonicalKey] = pr
+            val existing = overviewPrByKey[pr.canonicalKey]
+            overviewPrByKey[pr.canonicalKey] = if (existing == null) {
+                pr
+            } else {
+                mergePullRequestInfo(existing, pr)
+            }
         }
         val normalizedProceeding = proceedingPlanPaths.map(::normalizePathKey).toSet()
         val normalizedProceeded = proceededPlanPaths.map(::normalizePathKey).toSet()
@@ -448,13 +459,17 @@ public object TurnDeliverableResolver {
                     val prInfo = targetUrl.takeIf { it.isNotBlank() }?.let { extractSinglePr(it, bookmark.title) }
                     if (prInfo != null) {
                         if (!seenPrKeys.add(prInfo.canonicalKey)) continue
-                        val enriched = overviewPrByKey[prInfo.canonicalKey]
-                        val title = bookmark.title.ifBlank { enriched?.title?.takeIf { it.isNotBlank() } ?: prInfo.title }
+                        val mergedPr = overviewPrByKey[prInfo.canonicalKey]?.let { mergePullRequestInfo(prInfo, it) } ?: prInfo
+                        val knownTitle = bookmark.title.takeIf { !isGenericPrFallbackTitle(it, mergedPr) }
+                            ?: mergedPr.title.takeIf { !isGenericPrFallbackTitle(it, mergedPr) }
+                            ?: prInfo.title.takeIf { !isGenericPrFallbackTitle(it, mergedPr) }
+                        val resolvedTitle = knownTitle ?: UeWords.pullRequest("#${mergedPr.number}", language)
                         cards.add(
                             buildPullRequestCard(
-                                id = "pr:${prInfo.canonicalKey}",
-                                title = title.ifBlank { UeWords.pullRequest("#${prInfo.number}", language) },
-                                prNumber = prInfo.number,
+                                id = "pr:${mergedPr.canonicalKey}",
+                                pr = mergedPr,
+                                title = resolvedTitle,
+                                hasKnownTitle = knownTitle != null,
                                 host = extractUrlHost(targetUrl).ifBlank { "github.com" },
                                 url = targetUrl,
                                 artifactPath = snap.artifactPath,
@@ -522,17 +537,18 @@ public object TurnDeliverableResolver {
             if (!seenPrKeys.add(pr.canonicalKey)) continue
             val urlKey = normalizeUrlKey(pr.url)
             if (urlKey in embeddedTargets || !seenUrls.add(urlKey)) continue
-            val enriched = overviewPrByKey[pr.canonicalKey]
-            val title = enriched?.title?.takeIf { it.isNotBlank() && !isGenericPrFallbackTitle(it, pr) }
-                ?: pr.title.takeIf { it.isNotBlank() && !isGenericPrFallbackTitle(it, pr) }
-                ?: UeWords.pullRequest("#${pr.number}", language)
+            val mergedPr = overviewPrByKey[pr.canonicalKey]?.let { mergePullRequestInfo(pr, it) } ?: pr
+            val knownTitle = mergedPr.title.takeIf { !isGenericPrFallbackTitle(it, mergedPr) }
+                ?: pr.title.takeIf { !isGenericPrFallbackTitle(it, mergedPr) }
+            val resolvedTitle = knownTitle ?: UeWords.pullRequest("#${mergedPr.number}", language)
             cards.add(
                 buildPullRequestCard(
-                    id = "pr:${pr.canonicalKey}",
-                    title = title,
-                    prNumber = pr.number,
-                    host = extractUrlHost(pr.url).ifBlank { "github.com" },
-                    url = pr.url,
+                    id = "pr:${mergedPr.canonicalKey}",
+                    pr = mergedPr,
+                    title = resolvedTitle,
+                    hasKnownTitle = knownTitle != null,
+                    host = extractUrlHost(mergedPr.url).ifBlank { "github.com" },
+                    url = mergedPr.url,
                     artifactPath = null,
                     language = language,
                 ),
@@ -661,20 +677,64 @@ public object TurnDeliverableResolver {
 
     private fun buildPullRequestCard(
         id: String,
+        pr: GitHubPullRequestInfo,
         title: String,
-        prNumber: Int,
+        hasKnownTitle: Boolean,
         host: String,
         url: String,
         artifactPath: String?,
         language: AppLanguage,
     ): TurnDeliverableCard {
-        val secondText = UeWords.pullRequest("#$prNumber · $host", language)
+        val state = pr.normalizedState
+        val glyph = when (state) {
+            "OPEN" -> TurnDeliverableGlyph.PR_OPEN
+            "MERGED" -> TurnDeliverableGlyph.PR_MERGED
+            "DRAFT" -> TurnDeliverableGlyph.PR_DRAFT
+            "CLOSED" -> TurnDeliverableGlyph.PR_CLOSED
+            else -> TurnDeliverableGlyph.PR_UNKNOWN
+        }
+        val statePart: SheetRowLine.Part? = when (state) {
+            "OPEN" -> SheetRowLine.Part(UeWords.prOpen(language), tone = SheetRowLine.Tone.OPEN)
+            "MERGED" -> SheetRowLine.Part(UeWords.prMerged(language), tone = SheetRowLine.Tone.MERGED)
+            "DRAFT" -> SheetRowLine.Part(UeWords.draft(language), tone = SheetRowLine.Tone.SECONDARY)
+            "CLOSED" -> SheetRowLine.Part(UeWords.prClosed(language), tone = SheetRowLine.Tone.FAILED)
+            else -> null
+        }
+        val repoOrHost = pr.resolvedOwnerRepo.ifBlank { host }
+        val locationText = if (hasKnownTitle) {
+            "$repoOrHost #${pr.number}"
+        } else {
+            repoOrHost
+        }
+        val secondLine = SheetRowLine(
+            listOfNotNull(
+                statePart,
+                SheetRowLine.Part(locationText, tone = SheetRowLine.Tone.QUIET),
+            ),
+        )
+        val spokenState = statePart?.text?.let { word ->
+            if (language == AppLanguage.ENGLISH) word.lowercase() else word
+        }
+        val a11yParts = if (hasKnownTitle) {
+            listOfNotNull(
+                title,
+                language.t("pull request ${pr.number}", "拉取请求 ${pr.number}"),
+                spokenState,
+                repoOrHost,
+            )
+        } else {
+            listOfNotNull(
+                language.t("Pull request ${pr.number}", "拉取请求 ${pr.number}"),
+                spokenState,
+                repoOrHost,
+            )
+        }
         return TurnDeliverableCard(
             id = id,
             kind = TurnDeliverableKind.LINK,
-            glyph = TurnDeliverableGlyph.PULL_REQUEST,
+            glyph = glyph,
             title = title,
-            secondLine = SheetRowLine(secondText),
+            secondLine = secondLine,
             isPathSecondLine = false,
             artifactPath = artifactPath,
             url = url,
@@ -683,8 +743,33 @@ public object TurnDeliverableResolver {
             opensPlanReview = false,
             actionLabel = UeWords.open(language),
             showsTitleChevron = false,
-            accessibilityLabel = "$title, $secondText",
+            accessibilityLabel = a11yParts.joinToString(", "),
             proceedAccessibilityLabel = null,
+            pullRequest = pr,
+        )
+    }
+
+    private fun mergePullRequestInfo(
+        base: GitHubPullRequestInfo,
+        incoming: GitHubPullRequestInfo,
+    ): GitHubPullRequestInfo {
+        val baseKnown = base.normalizedState != "UNKNOWN"
+        val incomingKnown = incoming.normalizedState != "UNKNOWN"
+        val chosenState = when {
+            incomingKnown -> incoming.state
+            baseKnown -> base.state
+            else -> "UNKNOWN"
+        }
+        val chosenTitle = incoming.title.takeIf { !isGenericPrFallbackTitle(it, incoming) }
+            ?: base.title.takeIf { !isGenericPrFallbackTitle(it, base) }
+            ?: incoming.title.ifBlank { base.title }
+        return base.copy(
+            title = chosenTitle,
+            state = chosenState,
+            checksStatus = incoming.checksStatus.ifBlank { base.checksStatus },
+            ownerRepo = incoming.ownerRepo.ifBlank { base.ownerRepo },
+            additions = if (incoming.additions > 0) incoming.additions else base.additions,
+            deletions = if (incoming.deletions > 0) incoming.deletions else base.deletions,
         )
     }
 
@@ -834,6 +919,8 @@ public object TurnDeliverableResolver {
                         number = number,
                         title = label,
                         url = url,
+                        state = "UNKNOWN",
+                        checksStatus = "",
                         ownerRepo = "$owner/$repo",
                     )
                     if (seen.add(info.canonicalKey)) out.add(info)
@@ -847,6 +934,8 @@ public object TurnDeliverableResolver {
                         number = number,
                         title = "",
                         url = url,
+                        state = "UNKNOWN",
+                        checksStatus = "",
                         ownerRepo = "$owner/$repo",
                     )
                     if (seen.add(info.canonicalKey)) out.add(info)
@@ -863,6 +952,8 @@ public object TurnDeliverableResolver {
             number = number,
             title = title,
             url = url.trim(),
+            state = "UNKNOWN",
+            checksStatus = "",
             ownerRepo = "${m.groupValues[1]}/${m.groupValues[2]}",
         )
     }
@@ -873,7 +964,10 @@ public object TurnDeliverableResolver {
         if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) return true
         if (trimmed.equals("#${pr.number}", ignoreCase = true)) return true
         if (trimmed.equals("PR #${pr.number}", ignoreCase = true)) return true
+        if (trimmed.equals("Pull request #${pr.number}", ignoreCase = true)) return true
+        if (trimmed.equals("拉取请求 #${pr.number}", ignoreCase = true)) return true
         if (pr.resolvedOwnerRepo.isNotEmpty() && trimmed.equals("${pr.resolvedOwnerRepo}#${pr.number}", ignoreCase = true)) return true
+        if (pr.resolvedOwnerRepo.isNotEmpty() && trimmed.equals("${pr.resolvedOwnerRepo} #${pr.number}", ignoreCase = true)) return true
         return false
     }
 

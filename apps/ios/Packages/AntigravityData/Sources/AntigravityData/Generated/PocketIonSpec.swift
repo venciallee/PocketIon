@@ -520,7 +520,7 @@ public enum PocketIonSpec {
             /// Getting large: this much after the rest began to move they come back
             public static let inAfter: Double = 0.2
             /// in
-            public static let in: Double = 0.2
+            public static let `in`: Double = 0.2
             /// The logo’s size when it isn’t there
             public static let scale: CGFloat = 0.9
         }

@@ -224,18 +224,32 @@ def swift(d: dict) -> str:
     return "\n".join(o)
 
 
+SWIFT_KEYWORDS = frozenset({
+    "associatedtype", "class", "deinit", "enum", "extension", "fileprivate", "func", "import",
+    "init", "inout", "internal", "let", "open", "operator", "private", "precedencegroup",
+    "protocol", "public", "rethrows", "static", "struct", "subscript", "typealias", "var",
+    "break", "case", "catch", "continue", "default", "defer", "do", "else", "fallthrough",
+    "for", "guard", "if", "in", "repeat", "return", "throw", "switch", "where", "while",
+    "as", "false", "is", "nil", "self", "Self", "super", "throws", "true", "try",
+})
+
+
+def swift_ident(name: str) -> str:
+    return f"`{name}`" if name in SWIFT_KEYWORDS else name
+
+
 def swift_motion(m: dict) -> list[str]:
     o = ["    /// What moves, and how. Seconds, points, shares of 1 and degrees.", "    public enum Motion {", "        public enum Spring {"]
     for k, (use, response, damping, _) in m["spring"].items():
         o += [f"            /// {use}", f"            public static let {k}Response: Double = {num(response)}", f"            public static let {k}Damping: Double = {num(damping)}"]
     o += ["        }", "", "        /// Cubic curves: x1, y1, x2, y2", "        public enum Curve {"]
     for k, (use, *c) in m["curve"].items():
-        o += [f"            /// {use}", f"            public static let {k}: [Double] = [{', '.join(map(num, c))}]"]
+        o += [f"            /// {use}", f"            public static let {swift_ident(k)}: [Double] = [{', '.join(map(num, c))}]"]
     for group, items in m["value"].items():
         o += ["        }", "", f"        public enum {cap(group)} {{"]
         for k, (use, v, unit) in items.items():
             value = f"Int = {v}" if unit == "n" else f"CGFloat = {num(v)}" if unit in ("pt", "px", "x") else f"Double = {num(v / 1000 if unit == 'ms' else v)}"
-            o += [f"            /// {use}", f"            public static let {k}: {value}"]
+            o += [f"            /// {use}", f"            public static let {swift_ident(k)}: {value}"]
     return o + ["        }", "    }"]
 
 

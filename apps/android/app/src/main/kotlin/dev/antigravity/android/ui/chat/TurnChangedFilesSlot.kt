@@ -118,6 +118,24 @@ internal fun TurnBottomCardsSlot(
         }
     }
 
+    val pullRequestsInSlot = remember(deliverablesSlot) {
+        deliverablesSlot?.visibleCards
+            ?.mapNotNull { it.pullRequest }
+            ?.distinctBy { it.canonicalKey }
+            .orEmpty()
+    }
+    val pullRequestResolutionKey = remember(pullRequestsInSlot) {
+        pullRequestsInSlot.map { it.canonicalKey }.sorted().joinToString("|")
+    }
+    LaunchedEffect(pullRequestResolutionKey, isTimelineScrolling) {
+        if (pullRequestsInSlot.isNotEmpty() && !isTimelineScrolling) {
+            val candidates = pullRequestsInSlot.map { pr ->
+                coordinator.orchestrationStore.state.value.resolvedPullRequest(pr)
+            }
+            coordinator.resolveGitHubPullRequests(candidates, forceRefresh = false)
+        }
+    }
+
     val hasDeliverables = deliverablesSlot != null && !deliverablesSlot.isEmpty
     val hasAnyCard = hasDeliverables || summary != null
 

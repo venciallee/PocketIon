@@ -551,6 +551,9 @@ private fun SheetRowLine.annotated(): AnnotatedString {
             val look = when (part.tone) {
                 SheetRowLine.Tone.QUIET -> SpanStyle()
                 SheetRowLine.Tone.COMMAND -> command
+                SheetRowLine.Tone.SECONDARY -> SpanStyle(color = style.colors.inkSecondary)
+                SheetRowLine.Tone.OPEN -> SpanStyle(color = PocketIonAccentSlot.EMERALD.textColor(style.colors))
+                SheetRowLine.Tone.MERGED -> SpanStyle(color = PocketIonAccentSlot.VIOLET.textColor(style.colors))
                 SheetRowLine.Tone.NEEDS_YOU -> SpanStyle(color = PocketIonAccentSlot.AMBER.textColor(style.colors))
                 SheetRowLine.Tone.FAILED -> SpanStyle(color = PocketIonAccentSlot.CORAL.textColor(style.colors))
             }

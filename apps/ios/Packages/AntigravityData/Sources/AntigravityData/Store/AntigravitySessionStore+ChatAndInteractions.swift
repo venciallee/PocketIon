@@ -5072,6 +5072,11 @@ extension AntigravitySessionStore {
                     appendUnique(resolvedPullRequest(pr))
                 }
             }
+            if let output = step.runCommand?.outputPreview, output.localizedCaseInsensitiveContains("github.com") {
+                for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: output) {
+                    appendUnique(resolvedPullRequest(pr))
+                }
+            }
             if let bookmark = step.codeAction?.parsedUrlArtifact {
                 for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: bookmark.url) {
                     var seeded = pr
@@ -5140,6 +5145,11 @@ extension AntigravitySessionStore {
         for step in steps {
             if let resp = step.plannerResponse?.response {
                 for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: resp) {
+                    appendPr(pr)
+                }
+            }
+            if let output = step.runCommand?.outputPreview, output.localizedCaseInsensitiveContains("github.com") {
+                for pr in AntigravityMarkdownParser.extractGitHubPRLinks(from: output) {
                     appendPr(pr)
                 }
             }

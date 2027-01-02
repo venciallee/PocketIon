@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -26,6 +25,7 @@ import dev.antigravity.android.core.ui.components.PocketIonInkButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.isLargeText
+import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -100,10 +100,20 @@ internal fun ArtifactPullRequestRow(pr: GitHubPullRequestInfo, onClick: () -> Un
         },
         onClick = onClick,
         leadingContent = {
-            PocketIonLeadingIconBox(icon = Icons.Rounded.DeviceHub, slot = state?.second ?: PocketIonAccentSlot.NEUTRAL)
+            PocketIonLeadingIconBox(
+                icon = pullRequestGlyph(pr.normalizedState),
+                slot = state?.second ?: PocketIonAccentSlot.NEUTRAL,
+            )
         },
         modifier = Modifier.testTag("btn-overview-open-pull-request-${pr.number}"),
     )
+}
+
+private fun pullRequestGlyph(normalizedState: String): ImageVector = when (normalizedState) {
+    "MERGED" -> LineGlyphs.PrMerged
+    "DRAFT" -> LineGlyphs.PrDraft
+    "CLOSED" -> LineGlyphs.PrClosed
+    else -> LineGlyphs.PrOpen
 }
 
 /** A changed file. With large text its numbers go under its name, so that both stay whole. */

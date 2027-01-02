@@ -139,8 +139,10 @@ class TurnDeliverableModelsTest {
 
         assertEquals("Rate limits per tenant", slot.allCards[3].title)
         assertEquals(TurnDeliverableKind.LINK, slot.allCards[3].kind)
-        assertEquals(TurnDeliverableGlyph.PULL_REQUEST, slot.allCards[3].glyph)
-        assertEquals("Pull request #42 · github.com", slot.allCards[3].secondLine.text)
+        assertEquals(TurnDeliverableGlyph.PR_OPEN, slot.allCards[3].glyph)
+        assertEquals("Open · acme/ledger-svc #42", slot.allCards[3].secondLine.text)
+        assertEquals(SheetRowLine.Tone.OPEN, slot.allCards[3].secondLine.parts[0].tone)
+        assertEquals("Rate limits per tenant, pull request 42, open, acme/ledger-svc", slot.allCards[3].accessibilityLabel)
     }
 
     @Test
@@ -310,7 +312,125 @@ class TurnDeliverableModelsTest {
         assertNull(slot.visibleCards[1].proceedAccessibilityLabel)
 
         assertEquals("按租户限流", slot.visibleCards[2].title)
-        assertEquals("拉取请求 #42 · github.com", slot.visibleCards[2].secondLine.text)
+        assertEquals("已提交 · acme/ledger-svc #42", slot.visibleCards[2].secondLine.text)
+        assertEquals(TurnDeliverableGlyph.PR_OPEN, slot.visibleCards[2].glyph)
+        assertEquals("按租户限流, 拉取请求 42, 已提交, acme/ledger-svc", slot.visibleCards[2].accessibilityLabel)
+    }
+
+    @Test
+    fun extractedPullRequestIsUnknownUntilResolvedAndNeverGuessedOpen() {
+        val steps = listOf(
+            user(0, "Open a PR"),
+            artifactEdit(
+                1,
+                "/brain/Rate limits.url.json",
+                """{"url":"https://github.com/acme/pocketion/pull/42","title":"Rate limits per tenant"}""",
+            ),
+            reply(2, "Created https://github.com/acme/pocketion/pull/43"),
+        )
+        val slot = TurnDeliverableResolver.resolve(
+            steps = steps,
+            remoteArtifacts = emptyList(),
+            overviewPullRequests = emptyList(),
+            language = AppLanguage.ENGLISH,
+        )[steps[2].id]!!
+
+        assertEquals(2, slot.visibleCards.size)
+
+        // 1. Named PR from .url.json before GitHub answers: unknown state, no state word, secondary pr-open glyph.
+        val named = slot.visibleCards[0]
+        assertEquals("Rate limits per tenant", named.title)
+        assertEquals(TurnDeliverableGlyph.PR_UNKNOWN, named.glyph)
+        assertEquals("UNKNOWN", named.pullRequest?.normalizedState)
+        assertEquals("", named.pullRequest?.checksStatus)
+        assertEquals("acme/pocketion #42", named.secondLine.text)
+        assertEquals(listOf(SheetRowLine.Part("acme/pocketion #42", SheetRowLine.Tone.QUIET)), named.secondLine.parts)
+        assertEquals("Rate limits per tenant, pull request 42, acme/pocketion", named.accessibilityLabel)
+
+        // 2. Unnamed PR from prose before GitHub answers: number appears once (in title), second line is owner/repo only.
+        val unnamed = slot.visibleCards[1]
+        assertEquals("Pull request #43", unnamed.title)
+        assertEquals(TurnDeliverableGlyph.PR_UNKNOWN, unnamed.glyph)
+        assertEquals("UNKNOWN", unnamed.pullRequest?.normalizedState)
+        assertEquals("acme/pocketion", unnamed.secondLine.text)
+        assertEquals("Pull request 43, acme/pocketion", unnamed.accessibilityLabel)
+    }
+
+    @Test
+    fun pullRequestFiveStatesAndUnnamedCardMatchStandardInEnglishAndChinese() {
+        val steps = listOf(
+            user(0, "Ship PRs"),
+            reply(
+                1,
+                listOf(
+                    "https://github.com/acme/pocketion/pull/42",
+                    "https://github.com/acme/pocketion/pull/41",
+                    "https://github.com/acme/pocketion/pull/40",
+                    "https://github.com/acme/pocketion/pull/38",
+                    "https://github.com/acme/pocketion/pull/37",
+                    "https://github.com/acme/pocketion/pull/36",
+                ).joinToString(" "),
+            ),
+        )
+        val resolved = listOf(
+            GitHubPullRequestInfo(42, "Rate limits per tenant", "https://github.com/acme/pocketion/pull/42", state = "OPEN", checksStatus = "", ownerRepo = "acme/pocketion"),
+            GitHubPullRequestInfo(41, "Retry with a delay", "https://github.com/acme/pocketion/pull/41", state = "MERGED", checksStatus = "", ownerRepo = "acme/pocketion"),
+            GitHubPullRequestInfo(40, "Limits in the config", "https://github.com/acme/pocketion/pull/40", state = "DRAFT", checksStatus = "", ownerRepo = "acme/pocketion"),
+            GitHubPullRequestInfo(38, "One bucket for all", "https://github.com/acme/pocketion/pull/38", state = "CLOSED", checksStatus = "", ownerRepo = "acme/pocketion"),
+            GitHubPullRequestInfo(37, "Rate limits per tenant", "https://github.com/acme/pocketion/pull/37", state = "UNKNOWN", checksStatus = "", ownerRepo = "acme/pocketion"),
+            GitHubPullRequestInfo(36, "", "https://github.com/acme/pocketion/pull/36", state = "OPEN", checksStatus = "", ownerRepo = "acme/pocketion"),
+            // Trailing UNKNOWN entry must never overwrite the resolved MERGED state for #41.
+            GitHubPullRequestInfo(41, "", "https://github.com/acme/pocketion/pull/41", state = "UNKNOWN", checksStatus = "", ownerRepo = "acme/pocketion"),
+        )
+
+        val enCards = TurnDeliverableResolver.resolve(
+            steps = steps,
+            remoteArtifacts = emptyList(),
+            overviewPullRequests = resolved,
+            language = AppLanguage.ENGLISH,
+        )[steps[1].id]!!.allCards
+
+        assertEquals(6, enCards.size)
+        // Open
+        assertEquals(TurnDeliverableGlyph.PR_OPEN, enCards[0].glyph)
+        assertEquals("Open · acme/pocketion #42", enCards[0].secondLine.text)
+        assertEquals(SheetRowLine.Tone.OPEN, enCards[0].secondLine.parts[0].tone)
+        assertEquals("Rate limits per tenant, pull request 42, open, acme/pocketion", enCards[0].accessibilityLabel)
+        // Merged (preserved despite trailing UNKNOWN)
+        assertEquals(TurnDeliverableGlyph.PR_MERGED, enCards[1].glyph)
+        assertEquals("Merged · acme/pocketion #41", enCards[1].secondLine.text)
+        assertEquals(SheetRowLine.Tone.MERGED, enCards[1].secondLine.parts[0].tone)
+        assertEquals("Retry with a delay, pull request 41, merged, acme/pocketion", enCards[1].accessibilityLabel)
+        // Draft
+        assertEquals(TurnDeliverableGlyph.PR_DRAFT, enCards[2].glyph)
+        assertEquals("Draft · acme/pocketion #40", enCards[2].secondLine.text)
+        assertEquals(SheetRowLine.Tone.SECONDARY, enCards[2].secondLine.parts[0].tone)
+        // Closed
+        assertEquals(TurnDeliverableGlyph.PR_CLOSED, enCards[3].glyph)
+        assertEquals("Closed · acme/pocketion #38", enCards[3].secondLine.text)
+        assertEquals(SheetRowLine.Tone.FAILED, enCards[3].secondLine.parts[0].tone)
+        // Unknown
+        assertEquals(TurnDeliverableGlyph.PR_UNKNOWN, enCards[4].glyph)
+        assertEquals("acme/pocketion #37", enCards[4].secondLine.text)
+        assertEquals(1, enCards[4].secondLine.parts.size)
+        // Unnamed Open -> number appears once
+        assertEquals("Pull request #36", enCards[5].title)
+        assertEquals("Open · acme/pocketion", enCards[5].secondLine.text)
+        assertEquals("Pull request 36, open, acme/pocketion", enCards[5].accessibilityLabel)
+
+        val zhCards = TurnDeliverableResolver.resolve(
+            steps = steps,
+            remoteArtifacts = emptyList(),
+            overviewPullRequests = resolved,
+            language = AppLanguage.ZH_HANS,
+        )[steps[1].id]!!.allCards
+        assertEquals("已提交 · acme/pocketion #42", zhCards[0].secondLine.text)
+        assertEquals("已合入 · acme/pocketion #41", zhCards[1].secondLine.text)
+        assertEquals("草稿 · acme/pocketion #40", zhCards[2].secondLine.text)
+        assertEquals("已关闭 · acme/pocketion #38", zhCards[3].secondLine.text)
+        assertEquals("acme/pocketion #37", zhCards[4].secondLine.text)
+        assertEquals("拉取请求 #36", zhCards[5].title)
+        assertEquals("已提交 · acme/pocketion", zhCards[5].secondLine.text)
     }
 
     @Test

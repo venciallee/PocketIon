@@ -513,8 +513,8 @@ internal fun ChatTimelineListContent(
         lang,
     ) {
         val overviewPrs = buildList {
-            addAll(orchestrationState.resolvedPullRequests.values)
             addAll(orchestrationState.overview.linkedPullRequests)
+            addAll(orchestrationState.resolvedPullRequests.values)
         }
         dev.antigravity.shared.model.TurnDeliverableResolver.resolve(
             steps = chatState.activeSteps,

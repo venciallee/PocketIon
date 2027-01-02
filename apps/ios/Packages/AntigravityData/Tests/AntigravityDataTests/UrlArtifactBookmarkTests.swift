@@ -113,9 +113,9 @@ struct UrlArtifactBookmarkTests {
         let slot = slots[steps[3].id]
         #expect(slot?.visibleCards.count == 1)
         #expect(slot?.visibleCards.first?.kind == .link)
-        #expect(slot?.visibleCards.first?.glyph == .pullRequest)
+        #expect(slot?.visibleCards.first?.glyph == .prUnknown)
         #expect(slot?.visibleCards.first?.title == "Fix header jump (#916)")
-        #expect(slot?.visibleCards.first?.secondLine.text == "Pull request #916 · github.com")
+        #expect(slot?.visibleCards.first?.secondLine.text == "demo/repo #916")
         #expect(slot?.visibleCards.first?.url == "https://github.com/demo/repo/pull/916")
     }
 

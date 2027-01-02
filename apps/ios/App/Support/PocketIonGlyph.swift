@@ -13,6 +13,10 @@ enum PocketIonGlyph: String {
     case folderPlus = "folder-plus"
     case globe
     case laptop
+    case prClosed = "pr-closed"
+    case prDraft = "pr-draft"
+    case prMerged = "pr-merged"
+    case prOpen = "pr-open"
     case puzzle
     case queue
 }

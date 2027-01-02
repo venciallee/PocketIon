@@ -79,10 +79,12 @@ extension AntigravitySessionStore {
         let offlineComputer: String? = isConversationHostKnownOffline(for: cid)
             ? openConversationComputerName(appearancePreferences.language)
             : nil
+        let mergedOverviewPullRequests: [GitHubPullRequestInfo] =
+            conversationOverview.pullRequests + Array(resolvedPullRequestsByKey.values)
         let slots = TurnDeliverableResolver.resolve(
             steps: steps,
             remoteArtifacts: activeArtifacts,
-            overviewPullRequests: conversationOverview.pullRequests,
+            overviewPullRequests: mergedOverviewPullRequests,
             projectRoot: activeSummary?.workspaceUri ?? selectedWorkspaceUri,
             isConversationRunning: isRunning,
             isReadOnly: isReadOnly,

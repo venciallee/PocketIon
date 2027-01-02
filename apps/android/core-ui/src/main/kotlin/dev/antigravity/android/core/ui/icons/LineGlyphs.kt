@@ -121,8 +121,76 @@ object LineGlyphs {
             "M14 14h2.5v2.5M20 14v0.01M14 20h0.01M17.5 20H20v-2.5",
         )
     }
+    /** Pull request: open (also used in secondary when state is not yet known). */
+    val PrOpen: ImageVector by lazy {
+        lineGlyph(
+            "PrOpen", PR_STROKE,
+            PR_TOP_LEFT_CIRCLE,
+            PR_BOTTOM_LEFT_CIRCLE,
+            "M6.5 8v8",
+            PR_BOTTOM_RIGHT_CIRCLE,
+            "M17.5 16V9.2a3 3 0 0 0 -3 -3H12",
+            "M14.3 3.5L11.6 6.2l2.7 2.7",
+        )
+    }
+    /** Pull request: draft (dotted incoming branch). */
+    val PrDraft: ImageVector by lazy {
+        val ink = SolidColor(Color.Black)
+        ImageVector.Builder(
+            name = "Line.PrDraft",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            for (path in listOf(PR_TOP_LEFT_CIRCLE, PR_BOTTOM_LEFT_CIRCLE, "M6.5 8v8", PR_BOTTOM_RIGHT_CIRCLE)) {
+                addPath(
+                    pathData = addPathNodes(path),
+                    fill = null,
+                    stroke = ink,
+                    strokeLineWidth = PR_STROKE,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+            addPath(
+                pathData = addPathNodes("M17.5 5.6v0.4M17.5 11v0.4"),
+                fill = null,
+                stroke = ink,
+                strokeLineWidth = 2.6f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }.build()
+    }
+    /** Pull request: merged. */
+    val PrMerged: ImageVector by lazy {
+        lineGlyph(
+            "PrMerged", PR_STROKE,
+            PR_TOP_LEFT_CIRCLE,
+            PR_BOTTOM_LEFT_CIRCLE,
+            "M6.5 8v8",
+            "M15.2 13.6a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0",
+            "M6.5 8c0.5 3.4 3.3 5.6 8.7 5.6",
+        )
+    }
+    /** Pull request: closed without merging. */
+    val PrClosed: ImageVector by lazy {
+        lineGlyph(
+            "PrClosed", PR_STROKE,
+            PR_TOP_LEFT_CIRCLE,
+            PR_BOTTOM_LEFT_CIRCLE,
+            "M6.5 8v8",
+            PR_BOTTOM_RIGHT_CIRCLE,
+            "M17.5 16v-3.6M15 3.7l5 5M20 3.7l-5 5",
+        )
+    }
 
     private const val RING = "M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0"
+    private const val PR_TOP_LEFT_CIRCLE = "M4.2 5.7a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0"
+    private const val PR_BOTTOM_LEFT_CIRCLE = "M4.2 18.3a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0"
+    private const val PR_BOTTOM_RIGHT_CIRCLE = "M15.2 18.3a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0"
+    private const val PR_STROKE = 2f
     private const val CHEVRON_STROKE = 2.2f
     private const val LINE_STROKE = 1.9f
 }

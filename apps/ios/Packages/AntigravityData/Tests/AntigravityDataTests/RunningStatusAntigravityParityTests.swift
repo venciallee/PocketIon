@@ -640,11 +640,11 @@ struct RunningStatusAntigravityParityTests {
                 value: .object([
                     "summary": .string("Background build watch"),
                     "status": .string("CASCADE_RUN_STATUS_IDLE"),
-                    "stepCount": .number(42),
+                    "stepCount": .int(42),
                     "lastModifiedTime": .string("2026-12-21T23:50:00Z"),
                     "notFullyIdle": .bool(true),
                     "hasActivity": .bool(true),
-                    "backgroundTaskCount": .number(1),
+                    "backgroundTaskCount": .int(1),
                     "workspaces": .array([
                         .object(["workspaceFolderAbsoluteUri": .string("file:///Users/dev/sample-svc")])
                     ])
@@ -661,7 +661,7 @@ struct RunningStatusAntigravityParityTests {
                 value: .object([
                     "summary": .string("Background build watch"),
                     "status": .string("CASCADE_RUN_STATUS_IDLE"),
-                    "stepCount": .number(42),
+                    "stepCount": .int(42),
                     "lastModifiedTime": .string("2026-12-21T23:51:00Z"),
                     "workspaces": .array([
                         .object(["workspaceFolderAbsoluteUri": .string("file:///Users/dev/sample-svc")])

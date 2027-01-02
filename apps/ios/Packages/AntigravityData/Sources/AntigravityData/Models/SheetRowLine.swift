@@ -2,8 +2,8 @@ import Foundation
 
 /// The second line of a row, in pieces with " · " between them. A state is a coloured word in it, never a pill: what is
 /// shaped like a pill can be tapped. Kotlin has the same in `SheetRowLine.kt`.
-public struct SheetRowLine: Sendable, Equatable {
-    public struct Part: Sendable, Equatable {
+public struct SheetRowLine: Sendable, Equatable, Hashable {
+    public struct Part: Sendable, Equatable, Hashable {
         public let text: String
         public let tone: Tone
 
@@ -13,11 +13,17 @@ public struct SheetRowLine: Sendable, Equatable {
         }
     }
 
-    public enum Tone: Sendable, Equatable {
+    public enum Tone: Sendable, Equatable, Hashable {
         /// Secondary text.
         case quiet
         /// A command: secondary text in mono, 12.
         case command
+        /// Secondary text (e.g. Draft pull request state).
+        case secondary
+        /// Emerald text (e.g. Open pull request state).
+        case open
+        /// Violet text (e.g. Merged pull request state).
+        case merged
         /// Amber text: it waits for you.
         case needsYou
         /// Coral text.

@@ -464,7 +464,7 @@ public struct GitHubPullRequestInfo: Codable, Sendable, Equatable, Identifiable 
         case closed
         case unknown
 
-        public static var unknownFallback: PRState { .open }
+        public static var unknownFallback: PRState { .unknown }
 
         public static func normalized(
             rawState: String?,

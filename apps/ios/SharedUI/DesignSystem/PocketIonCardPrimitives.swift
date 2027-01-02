@@ -615,7 +615,9 @@ public struct PocketIonRowLineText: View {
             ? Self.command.font(scaledSize: commandSize)
             : Self.quiet.font(scaledSize: quietSize)
         piece.foregroundColor = switch tone {
-        case .quiet, .command: AntigravityTheme.inkSecondary
+        case .quiet, .command, .secondary: AntigravityTheme.inkSecondary
+        case .open: PocketIonAccentSlot.emerald.textColor
+        case .merged: PocketIonAccentSlot.violet.textColor
         case .needsYou: PocketIonAccentSlot.amber.textColor
         case .failed: PocketIonAccentSlot.coral.textColor
         }
