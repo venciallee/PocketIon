@@ -237,9 +237,11 @@ class RelayBlipStatusE2eTest {
     }
 
     @Test
-    fun aRunningRowStaysButStopsMovingWhileItsComputerIsLost() {
+    fun aRunningRowKeepsTurningWhileReconnectingAndShowsMutedDotWhenOffline() {
         val coordinator = waitingCoordinator()
         val row = "home-running-item-$cid"
+        val ring = "home-running-ring-$cid"
+        val dot = "home-running-dot-$cid"
         try {
             coordinator.conversationSyncStore.updateSummaries { rows ->
                 rows.map { it.copy(status = CortexStepStatus.IN_PROGRESS, statusSubtitle = "", updatedAtEpochMs = System.currentTimeMillis() - 5 * 60_000L) }
@@ -262,18 +264,69 @@ class RelayBlipStatusE2eTest {
                 }
             }
             advanceUntil { has(row) && shows("Working…") && runningTime().startsWith("7:") }
+            assertTrue(has(ring) && !has(dot))
             assertTrue(isRingTurning(row))
 
             isTunnelUp = false
             coordinator.hostSyncHealthTracker.recordHostListOfflineHint(hostId)
             advanceUntil { shows("Updated 5m ago · Syncing") }
             assertTrue(has(row) && !shows("Working…") && runningTime().isEmpty())
-            assertFalse(isRingTurning(row))
+            assertTrue(has(ring) && !has(dot))
+            assertTrue(isRingTurning(row))
 
             coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
-            advanceUntil { shows("Last synced while running") }
+            advanceUntil { shows("Last synced while running") && has(dot) && !has(ring) }
             assertTrue(has(row) && !shows("Working…") && runningTime().isEmpty())
             assertFalse(isRingTurning(row))
+
+            isTunnelUp = true
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Satisfied(interfaceFingerprint = "wifi", isExpensive = false, isConstrained = false))
+            advanceUntil { has(ring) && !has(dot) }
+            assertTrue(isRingTurning(row))
+        } finally {
+            runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun runningOverflowDisclosureShowsMutedDotWhenHiddenRowsAreOfflineAndTurnsAgainOnRecovery() {
+        val coordinator = waitingCoordinator()
+        val overflow = "home-running-overflow"
+        val overflowRing = "home-running-overflow-ring"
+        val overflowDot = "home-running-overflow-dot"
+        try {
+            val baseTime = System.currentTimeMillis() - 5 * 60_000L
+            coordinator.conversationSyncStore.updateSummaries { _ ->
+                (1..5).map { idx ->
+                    CascadeSummary(
+                        cascadeId = "cas-run-overflow-$idx",
+                        title = "Running task $idx",
+                        workspaceUri = "file:///Users/dev/sample-app",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = idx,
+                        updatedAtEpochMs = baseTime + idx * 1_000L,
+                        originInstanceUuid = hostId,
+                        originHostName = "Demo-Mac",
+                    )
+                }
+            }
+            composeRule.mainClock.autoAdvance = false
+            composeRule.setContent {
+                rootView = LocalView.current
+                AntigravityTheme(darkTheme = false) {
+                    AgentsHomeScreen(coordinator = coordinator, onOpenSidebar = {}, onOpenConversation = {})
+                }
+            }
+            advanceUntil { has(overflow) && has(overflowRing) && !has(overflowDot) }
+            assertTrue(isRingTurning(overflow))
+
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Unsatisfied)
+            advanceUntil { has(overflow) && has(overflowDot) && !has(overflowRing) }
+            assertFalse(isRingTurning(overflow))
+
+            coordinator.connectionStore.onNetworkStatusChanged(NetworkReachabilityStatus.Satisfied(interfaceFingerprint = "wifi", isExpensive = false, isConstrained = false))
+            advanceUntil { has(overflow) && has(overflowRing) && !has(overflowDot) }
+            assertTrue(isRingTurning(overflow))
         } finally {
             runBlocking { coordinator.close() }
         }

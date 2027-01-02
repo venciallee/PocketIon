@@ -1207,10 +1207,10 @@ public struct AgentsHomeViewController: View {
                     autoDismissMilliseconds: ActionFeedback.autoDismissNoticeMilliseconds,
                     needs: .nothing
                 )
-                store.postActionFeedback(
-                    feedback,
-                    onAction: reason.needsSignIn ? { activeHomeSheet = .googleSignIn } : nil
-                )
+                let onAction: (@MainActor () -> Void)? = reason.needsSignIn
+                    ? { @MainActor in activeHomeSheet = .googleSignIn }
+                    : nil
+                store.postActionFeedback(feedback, onAction: onAction)
             } else {
                 // Visual toast is throttled for 30 s, but VoiceOver double tap says the sentence every time.
                 announceForVoiceOver(spokenSentence)
@@ -1488,8 +1488,8 @@ public struct AgentsHomeViewController: View {
                         count: live.count - visibleRunning.count,
                         section: .running,
                         order: live,
-                        isRingAnimated: summaries.dropFirst(rowLimit).contains {
-                            store.homeRunningRowState(for: $0).isAnimated
+                        showsRunningRing: summaries.dropFirst(rowLimit).contains {
+                            store.homeRunningRowState(for: $0).showsRing
                         }
                     )
                     .transition(homeListTransition)
@@ -1530,7 +1530,10 @@ public struct AgentsHomeViewController: View {
                 subtitle: subtitle,
                 time: RowTime(id: summary.cascadeId, runningSince: start, language: lang, leading: PocketIonSpacing.s12)
             ) {
-                PocketIonRingSpinner(isAnimated: isAnimated && rowState.isAnimated)
+                HomeRunningMark(
+                    showsRing: rowState.showsRing,
+                    isAnimated: isAnimated
+                )
             }
         }
         .buttonStyle(.pocketIonRow)
@@ -1545,7 +1548,7 @@ public struct AgentsHomeViewController: View {
         order: [CascadeSummary],
         hiddenApprovals: [HomeApprovalRow] = [],
         offlineCount: Int = 0,
-        isRingAnimated: Bool = true,
+        showsRunningRing: Bool = true,
         isRead: Bool = false,
         index: Int = 0
     ) -> some View {
@@ -1585,8 +1588,9 @@ public struct AgentsHomeViewController: View {
                 case .unread:
                     HomeDotMark(color: PocketIonAccentSlot.emerald.swatchColor, isOut: isRead, index: index)
                 case .running:
-                    PocketIonRingSpinner(
-                        isAnimated: isRingAnimated && !store.isVerificationMode,
+                    HomeRunningMark(
+                        showsRing: showsRunningRing,
+                        isAnimated: isHomeRingAnimated,
                         size: PocketIonSpec.Ring.inline,
                         tint: AntigravityTheme.inkSecondary
                     )
