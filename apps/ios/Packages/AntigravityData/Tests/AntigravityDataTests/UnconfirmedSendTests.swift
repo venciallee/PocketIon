@@ -228,4 +228,138 @@ struct UnconfirmedSendTests {
             "the bubble must not pass for the new step of the host"
         )
     }
+
+    @Test("A brand-new conversation's first message (step 0) settles on hydration when host steps exist")
+    func brandNewFirstMessageSettlesOnHydration() async {
+        let firstMsg = PersistedFailedSendRecord(
+            cascadeId: cascadeId,
+            stepIndex: 0,
+            message: "Apple Watch spinner is stuck",
+            errorMessage: "Request timed out",
+            attemptCount: 0,
+            failedAt: Date().addingTimeInterval(-60),
+            clientMessageId: "msg-first",
+            deliveryStateCode: SendDeliveryState.unknownPendingReconciliation.rawValue,
+            baselineMaxStepIndex: -1
+        )
+        await projection.saveProjectedSteps([user(0, "Apple Watch spinner is stuck"), work(1)], for: cascadeId)
+        await projection.saveFailedSend(firstMsg)
+        let store = makeStore()
+        defer { store.suspendNetworkingForBackground() }
+
+        await store.hydratePersistedDeliveryState()
+
+        #expect(!store.hasFailedSend(for: cascadeId))
+        #expect(await projection.loadFailedSends().isEmpty)
+    }
+
+    @Test("A brand-new conversation's first message (step 0) settles when earlier page loads step 0")
+    func brandNewFirstMessageSettlesOnEarlierPage() async {
+        let firstMsg = PersistedFailedSendRecord(
+            cascadeId: cascadeId,
+            stepIndex: 0,
+            message: "Apple Watch spinner is stuck",
+            errorMessage: "Request timed out",
+            attemptCount: 0,
+            failedAt: Date().addingTimeInterval(-60),
+            clientMessageId: "msg-first",
+            deliveryStateCode: SendDeliveryState.unknownPendingReconciliation.rawValue,
+            baselineMaxStepIndex: -1
+        )
+        await projection.saveFailedSend(firstMsg)
+        let store = makeStore()
+        defer { store.suspendNetworkingForBackground() }
+        await store.hydratePersistedDeliveryState()
+
+        receive((40...79).map(work), in: store)
+        #expect(store.hasFailedSend(for: cascadeId))
+
+        let firstPage = [user(0, "Apple Watch spinner is stuck")] + (1...39).map(work)
+        store.commitStepsWithSemantics(
+            cascadeId: cascadeId,
+            incoming: firstPage,
+            semantics: .earlierPage(approvedRange: StepInterval(startInclusive: 0, endExclusive: 40)),
+            persistToDisk: false
+        )
+
+        #expect(!store.hasFailedSend(for: cascadeId))
+        #expect(shownTexts(store) == ["Apple Watch spinner is stuck"])
+    }
+
+    @Test("When KMP settles a tracked failed send, iOS removes the local failed bubble and error summary")
+    func kmpSettlementCleansUpBubbleAndSummary() async {
+        let store = await givenUnconfirmed()
+        defer { store.suspendNetworkingForBackground() }
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cascadeId,
+                title: "Demo",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .error,
+                stepCount: 80,
+                currentStepIndex: 80,
+                totalSteps: 80,
+                updatedAt: Date(),
+                statusSubtitle: AntigravitySessionStore.failedSendSubtitle(for: "Request timed out")
+            )
+        ]
+        store.kmpTrackedFailedSendCascadeIds.insert(cascadeId)
+
+        store.applyKmpChatDeliveryStateSnapshot(
+            KmpChatDeliveryStateSnapshot(
+                pendingOutboxCount: 0,
+                failedSendsByCascadeId: [:],
+                retryingByCascadeId: [:]
+            )
+        )
+
+        #expect(!store.hasFailedSend(for: cascadeId))
+        #expect(shownTexts(store).isEmpty)
+        #expect(store.summaries.first?.status == .done)
+    }
+
+    @Test("Image-only failed send settles when host user step carries media")
+    func imageOnlyFailedSendSettles() async {
+        let photoChip = ComposerAttachmentChip(
+            id: "chip-1",
+            kind: .imageScreenshot,
+            label: "photo.jpg",
+            targetUri: "attachment://photo/chip-1/photo.jpg",
+            mimeType: "image/jpeg"
+        )
+        let failed = PersistedFailedSendRecord(
+            cascadeId: cascadeId,
+            stepIndex: 0,
+            message: "",
+            attachments: [photoChip],
+            errorMessage: "Request timed out",
+            attemptCount: 0,
+            failedAt: Date().addingTimeInterval(-60),
+            clientMessageId: "msg-photo-only",
+            deliveryStateCode: SendDeliveryState.unknownPendingReconciliation.rawValue,
+            baselineMaxStepIndex: -1
+        )
+        let hostSteps = [
+            user(
+                0,
+                "",
+                media: [StepMediaAttachment(id: "srv-1", label: "uploaded_media_123.jpg", mimeType: "image/jpeg")]
+            ),
+            work(1),
+        ]
+
+        #expect(AntigravitySessionStore.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: hostSteps))
+    }
+
+    @Test("First uncovered gap detects skipped step 0 when only tail slice is loaded")
+    func firstUncoveredGapDetectsSkippedStepZero() {
+        let tail = (40...79).map(work)
+        let gap = AntigravitySessionStore.firstUncoveredGap(since: 0, in: tail, upTo: 80)
+        #expect(gap == StepInterval(startInclusive: 0, endExclusive: 40))
+
+        let full = (0...9).map(work)
+        #expect(AntigravitySessionStore.firstUncoveredGap(since: 5, in: full, upTo: 10) == nil)
+    }
 }

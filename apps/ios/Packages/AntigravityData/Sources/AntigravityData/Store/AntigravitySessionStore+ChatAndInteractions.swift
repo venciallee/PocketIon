@@ -1087,6 +1087,16 @@ extension AntigravitySessionStore {
                                 baselineMaxStepIndex: firstSentBaseline,
                                 draftParts: draftPartsSnapshot
                             )
+                            if self.isClientMessageConfirmed(clientMessageId, for: targetCascadeId)
+                                || self.isFailedMessageOnHost(
+                                    failedRecord,
+                                    in: targetCascadeId,
+                                    steps: self.allKnownConfirmedSteps(for: targetCascadeId)
+                                ) {
+                                self.inFlightClientMessageIds.remove(clientMessageId)
+                                self.clearResolvedFailedSend(for: targetCascadeId, notifyKmp: true)
+                                return
+                            }
                             self.markUndelivered(
                                 clientMessageId: clientMessageId,
                                 in: targetCascadeId,
@@ -1095,6 +1105,7 @@ extension AntigravitySessionStore {
                             await storeRef.saveFailedSend(failedRecord)
                             self.inFlightClientMessageIds.remove(clientMessageId)
                             self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
+                            self.kmpTrackedFailedSendCascadeIds.insert(targetCascadeId)
                             self.showSendFailure(formatted, in: targetCascadeId)
                             if returnsWhenRefused { self.putBackInComposer(failedRecord) }
                             if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
@@ -1645,7 +1656,7 @@ extension AntigravitySessionStore {
             let currentSum = summaries.first(where: { $0.cascadeId == cid })
             let isCloud = currentSum.map { isSummaryCloudRuntime($0) } ?? false
             let originUuid = currentSum?.originInstanceUuid
-            let existingConfirmed = confirmedServerSteps(for: cid)
+            let existingConfirmed = allKnownConfirmedSteps(for: cid)
             let knownCount = max(CascadeStep.coveredStepExtent(in: existingConfirmed), failed.earliestStepIndex + 1)
             let storeRef = projectionStore
             Task { @MainActor [weak self] in
@@ -1665,11 +1676,45 @@ extension AntigravitySessionStore {
                           current.clientMessageId == failed.clientMessageId,
                           current.stepIndex == failed.stepIndex,
                           current.message == failed.message else { return }
-                    if self.isFailedMessage(failed, in: cid, amongHostSteps: probeSteps) {
+                    var inspected = existingConfirmed + probeSteps
+                    var foundOnHost = self.isFailedMessage(failed, in: cid, amongHostSteps: inspected)
+                    var remainingReads = 3
+                    while !foundOnHost,
+                          remainingReads > 0,
+                          let gap = Self.firstUncoveredGap(
+                              since: failed.earliestStepIndex,
+                              in: inspected,
+                              upTo: max(knownCount, CascadeStep.coveredStepExtent(in: inspected))
+                          ) {
+                        remainingReads -= 1
+                        let page = try await clientRef.fetchBoundedHistoryPage(
+                            cascadeId: cid,
+                            startIndex: gap.startIndex,
+                            endIndexExclusive: gap.endIndexExclusive,
+                            knownStepCount: max(knownCount, CascadeStep.coveredStepExtent(in: inspected)),
+                            isCloud: isCloud,
+                            instanceUuidOverride: originUuid,
+                            timeoutSeconds: 10.0
+                        )
+                        let confirmedPage = MessageEchoReconciler.extractConfirmedServerSteps(page)
+                        guard !confirmedPage.isEmpty else { break }
+                        var rangeCache = self.prefetchedHistoryStepsByCascadeId[cid] ?? [:]
+                        for step in confirmedPage {
+                            rangeCache[step.stepIndex] = step
+                        }
+                        self.prefetchedHistoryStepsByCascadeId[cid] = rangeCache
+                        inspected.append(contentsOf: confirmedPage)
+                        foundOnHost = self.isFailedMessage(failed, in: cid, amongHostSteps: inspected)
+                    }
+                    guard let currentAfter = self.lastFailedSendByCascadeId[cid],
+                          currentAfter.clientMessageId == failed.clientMessageId,
+                          currentAfter.stepIndex == failed.stepIndex,
+                          currentAfter.message == failed.message else { return }
+                    if foundOnHost {
                         self.lastFailedSendByCascadeId.removeValue(forKey: cid)
                         self.kmpTrackedFailedSendCascadeIds.remove(cid)
                         self.retryingOutboxByCascadeId.removeValue(forKey: cid)
-                        self.prunePendingOptimisticTurn(forCascadeId: cid, matching: failed)
+                        self.removeFailedBubble(for: cid, currentAfter)
                         if self.activeCascadeId == cid { self.stepLoadErrorText = nil }
                         await storeRef.removeFailedSend(cascadeId: cid)
                         self.stepsByCascadeId[cid] = CacheValueTierPolicy.mergeTailAwareStepSlices(
@@ -1681,7 +1726,7 @@ extension AntigravitySessionStore {
                         return
                     }
                     // The newest steps alone do not show the place where the message would be.
-                    guard Self.coversEverything(since: failed.earliestStepIndex, in: existingConfirmed + probeSteps) else {
+                    guard Self.coversEverything(since: failed.earliestStepIndex, in: inspected) else {
                         if self.activeCascadeId == cid {
                             self.stepLoadErrorText = Self.formatSendBannerMessage(PocketIonAppNotes.checkingArrival)
                         }
@@ -1865,7 +1910,12 @@ extension AntigravitySessionStore {
             case .httpError(let statusCode, let body):
                 let lower = body.lowercased()
                 if lower.contains("tunnel session closed") { return true }
-                if statusCode == 408 || statusCode == 504 { return true }
+                if statusCode == 503 && lower.contains("selected antigravity desktop host is offline") {
+                    return false
+                }
+                if statusCode == 408 || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504 {
+                    return true
+                }
                 return (lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline exceeded"))
                     && !lower.contains("connect timed out")
                     && !lower.contains("connection timed out")
@@ -1874,14 +1924,19 @@ extension AntigravitySessionStore {
             }
         }
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorTimedOut {
+        if nsError.domain == NSURLErrorDomain
+            && (nsError.code == NSURLErrorTimedOut || nsError.code == NSURLErrorNetworkConnectionLost) {
             return true
         }
         let lower = error.localizedDescription.lowercased()
         if lower.contains("connect timed out") || lower.contains("connection timed out") {
             return false
         }
-        return lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline exceeded")
+        return lower.contains("timed out")
+            || lower.contains("timeout")
+            || lower.contains("deadline exceeded")
+            || lower.contains("connection reset")
+            || lower.contains("connection lost")
     }
 
     /// Explicitly records a real user open/read on `projectionStore` (never called by background
@@ -3071,7 +3126,7 @@ extension AntigravitySessionStore {
                     !step.isQueuedInOutbox && !step.isOptimisticLocal
                         && (step.clientMessageId == nil || step.clientMessageId != failed.clientMessageId)
                 }
-                if failed.stepIndex > 0,
+                if failed.stepIndex > 0 || failed.baselineMaxStepIndex != nil,
                    stepsOfHost.contains(where: { $0.stepIndex > failed.stepIndex }),
                    isFailedMessage(failed, in: cid, amongHostSteps: stepsOfHost) {
                     failedMap.removeValue(forKey: cid)
@@ -3109,8 +3164,9 @@ extension AntigravitySessionStore {
                     protectedStep.clientMessageId = failedClientId
                     protectedStep.localDisplayId = protectedStep.localDisplayId ?? failedClientId
                     protectedStep.isOptimisticLocal = true
-                    let confirmed = confirmedServerSteps(for: cid)
-                    let preExisting = Set(confirmed.filter { $0.type == .userInput }.map(\.stepIndex))
+                    let confirmed = allKnownConfirmedSteps(for: cid)
+                    let failedBaseline = failed.baselineMaxStepIndex ?? max(-1, failed.stepIndex - 1)
+                    let preExisting = Set(confirmed.filter { $0.type == .userInput && $0.stepIndex <= failedBaseline }.map(\.stepIndex))
                     let identity = MessageIdentity(
                         clientMessageId: failedClientId,
                         hostId: activeMessageHostScope(for: cid),
@@ -3125,11 +3181,11 @@ extension AntigravitySessionStore {
                     pendingOptimisticTurnsByCascadeId[cid, default: []].append(
                         PendingMessageRecord(
                             identity: identity,
-                            baselineMaxStepIndex: confirmed.map(\.stepIndex).max() ?? max(-1, preservedStep.stepIndex - 1),
+                            baselineMaxStepIndex: failedBaseline,
                             preExistingUserStepIndices: preExisting,
                             normalizedPrompt: Self.normalizeOptimisticPrompt(failedFull),
                             attachmentSignature: AttachmentMatchSignature.fromStep(protectedStep),
-                            isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
+                            isBrandNewSession: Self.isOptimisticLocalDraftId(cid) || failedBaseline < 0,
                             deliveryState: failed.deliveryState,
                             step: protectedStep,
                             expiresAt: now.addingTimeInterval(60),

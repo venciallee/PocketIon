@@ -98,4 +98,20 @@ class DeliveryCheckTest {
         assertEquals(DeliveryEvidence.UNCLEAR, check(steps(0..4) + steps(900..940)))
         assertEquals(listOf("5-45", "45-85", "85-125", "125-165"), reads)
     }
+
+    @Test
+    fun `firstUncoveredGap finds skipped step 0 behind a tail slice and returns null when covered`() {
+        assertEquals(
+            StepInterval(0, 40),
+            DeliveryCheck.firstUncoveredGap(firstStepIndex = 0, stepsOnPhone = steps(40..79), extent = 80),
+        )
+        assertEquals(
+            null,
+            DeliveryCheck.firstUncoveredGap(firstStepIndex = 5, stepsOnPhone = steps(0..9), extent = 10),
+        )
+        assertEquals(
+            StepInterval(5, 30),
+            DeliveryCheck.firstUncoveredGap(firstStepIndex = 5, stepsOnPhone = steps(0..4) + steps(30..59), extent = 60),
+        )
+    }
 }

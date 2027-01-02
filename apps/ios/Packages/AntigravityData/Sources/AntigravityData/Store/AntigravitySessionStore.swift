@@ -2835,6 +2835,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
     /// Conversations whose failed message is being looked up on the host.
     @ObservationIgnored internal var deliveryChecksInProgress: Set<String> = []
+    @ObservationIgnored internal var lastAutoDeliveryCheckByKey: [String: (at: Date, extent: Int, coveredCount: Int)] = [:]
     @ObservationIgnored internal var nextSendSequence: Int64 = 0
     @ObservationIgnored internal var stepMergeRevisionByCascadeId: [String: Int64] = [:]
     @ObservationIgnored internal var messageDeliveryDiagnostics: MessageDeliveryDiagnostics = .shared
@@ -3586,9 +3587,26 @@ public final class AntigravitySessionStore {
         let incomingFailedIds = Set(snapshot.failedSendsByCascadeId.keys)
         let storeRef = projectionStore
         for staleCid in kmpTrackedFailedSendCascadeIds where !incomingFailedIds.contains(staleCid) {
-            if lastFailedSendByCascadeId.removeValue(forKey: staleCid) != nil {
+            if let removed = lastFailedSendByCascadeId.removeValue(forKey: staleCid) {
+                let stepsBefore = stepsByCascadeId[staleCid]
+                removeFailedBubble(for: staleCid, removed)
+                let stepsAfter = stepsByCascadeId[staleCid]
+                if stepsBefore != stepsAfter, let updated = stepsAfter {
+                    Task { await storeRef.saveProjectedSteps(updated, for: staleCid) }
+                }
                 if activeCascadeId == staleCid {
                     stepLoadErrorText = nil
+                }
+                if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == staleCid }),
+                   summaries[sumIdx].status == .error,
+                   summaries[sumIdx].statusSubtitle == Self.failedSendSubtitle(for: removed.errorMessage) {
+                    summaries[sumIdx].status = .done
+                    summaries[sumIdx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                        status: .unspecified,
+                        stepCount: summaries[sumIdx].stepCount,
+                        isUnread: summaries[sumIdx].isUnread
+                    )
+                    scheduleDebouncedHostProjectionPersist(for: summaries[sumIdx])
                 }
                 Task { await storeRef.removeFailedSend(cascadeId: staleCid) }
             }
@@ -3598,7 +3616,7 @@ public final class AntigravitySessionStore {
         let now = Date()
         for (cid, failed) in snapshot.failedSendsByCascadeId {
             // The host may have accepted the message although its answer was lost (e.g. a 504 timeout).
-            let confirmed = confirmedServerSteps(for: cid)
+            let confirmed = allKnownConfirmedSteps(for: cid)
             if isFailedMessageOnHost(failed, in: cid, steps: confirmed) {
                 clearResolvedFailedSend(for: cid)
                 continue
@@ -3661,7 +3679,8 @@ public final class AntigravitySessionStore {
                 protectedStep.clientMessageId = failedClientId
                 protectedStep.localDisplayId = protectedStep.localDisplayId ?? failedClientId
                 protectedStep.isOptimisticLocal = true
-                let preExisting = Set(confirmed.filter { $0.type == .userInput }.map(\.stepIndex))
+                let failedBaseline = failed.baselineMaxStepIndex ?? max(-1, failed.stepIndex - 1)
+                let preExisting = Set(confirmed.filter { $0.type == .userInput && $0.stepIndex <= failedBaseline }.map(\.stepIndex))
                 let identity = MessageIdentity(
                     clientMessageId: failedClientId,
                     hostId: activeMessageHostScope(for: cid),
@@ -3676,11 +3695,11 @@ public final class AntigravitySessionStore {
                 pendingOptimisticTurnsByCascadeId[cid, default: []].append(
                     PendingMessageRecord(
                         identity: identity,
-                        baselineMaxStepIndex: confirmed.map(\.stepIndex).max() ?? max(-1, preservedStep.stepIndex - 1),
+                        baselineMaxStepIndex: failedBaseline,
                         preExistingUserStepIndices: preExisting,
                         normalizedPrompt: Self.normalizeOptimisticPrompt(failedFullPrompt),
                         attachmentSignature: AttachmentMatchSignature.fromStep(protectedStep),
-                        isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
+                        isBrandNewSession: Self.isOptimisticLocalDraftId(cid) || failedBaseline < 0,
                         deliveryState: failed.deliveryState,
                         step: protectedStep,
                         expiresAt: now.addingTimeInterval(60),
@@ -4067,17 +4086,27 @@ public final class AntigravitySessionStore {
         confirmedServerSteps: [CascadeStep]
     ) -> Bool {
         guard !confirmedServerSteps.isEmpty else { return false }
-        let normalizedFailed = normalizeOptimisticPrompt(failed.message)
+        let pastedTexts = failed.attachments.compactMap(\.decodedPromptTextItem)
+        let assembled = LongText.assemblePrompt(typedText: failed.message, pastedTexts: pastedTexts)
+        let fullPrompt = assembled.hasPastedTexts ? assembled.fullPromptText : failed.message
+        let normalizedFailed = normalizeOptimisticPrompt(fullPrompt)
+        let minMatchIndex = failed.earliestStepIndex
+        let hasValidOriginProof = minMatchIndex > 0
+            || failed.baselineMaxStepIndex != nil
+            || confirmedServerSteps.contains { $0.type != .userInput }
+        guard hasValidOriginProof else { return false }
         if !normalizedFailed.isEmpty {
-            let minMatchIndex = failed.earliestStepIndex
-            let matchedConfirmedPrompt = confirmedServerSteps.contains { step in
+            return confirmedServerSteps.contains { step in
                 step.type == .userInput
                     && step.stepIndex >= minMatchIndex
                     && optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: normalizedFailed)
             }
-            if matchedConfirmedPrompt
-                && (minMatchIndex > 0 || confirmedServerSteps.contains { $0.type != .userInput }) {
-                return true
+        }
+        if !failed.attachments.isEmpty {
+            return confirmedServerSteps.contains { step in
+                step.type == .userInput
+                    && step.stepIndex >= minMatchIndex
+                    && !step.attachedMedia.isEmpty
             }
         }
         return false

@@ -807,7 +807,11 @@ public object MessageEchoReconciler {
             lower.startsWith("image-") ||
             lower.startsWith("media-") ||
             lower.startsWith("media_") ||
-            lower.startsWith("attachment-")
+            lower.startsWith("attachment-") ||
+            lower.startsWith("photo.") ||
+            lower.startsWith("photo-") ||
+            lower.startsWith("photo_") ||
+            lower.startsWith("uploaded_media")
     }
 
     private fun scopeMatches(stored: String, expected: String): Boolean {
