@@ -333,7 +333,7 @@ rules = [('One line', 'Every row is one line (lineLimit 1). Long objects truncat
          ('Newest in view', 'The newest 8 steps while it runs. Older ones are the rail’s first item, “76 earlier steps ›”, 30 more per tap, without moving what you are reading. Never “Show more” at the bottom.'),
          ('Levels', 'The turn’s line, then its steps, then one step’s detail, then full screen. One tap each, opened in place. A task with several steps is one row in the agent’s words, “Ran 4 commands, edited 1 file ›”; never a level that only repeats its child.'),
          ('Background tasks', 'Not rows on the rail. “2 tasks running ›” at the end of the turn opens Background tasks, and a task there opens its output. Done, it is a step like any other: “Watched the iOS CI run ›”.'),
-         ('Not steps', 'Lines the computer adds (“[quota] …”, “[board] …”) are not shown. A read that fails tries again by itself; after 10 s the live line says “Reconnecting to MacBook Pro…”. Process rows are never blue.'),
+         ('Not steps', 'Lines the computer adds (“[quota] …”, “[board] …”) are not shown. A read that fails tries again by itself; after 10 s the end of the conversation says it: v2-ds-top-of-list. Process rows are never blue.'),
          ('Not added', 'No output cards in the stream (Overview already gathers changes, artifacts and PRs, like Antigravity’s panel). No icons per row, no per-row timestamps.')]
 lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
 

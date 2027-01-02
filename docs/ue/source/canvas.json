@@ -84,7 +84,7 @@
    "x": 1800,
    "y": 0,
    "w": 1720,
-   "h": 5382,
+   "h": 5480,
    "title": "零件：每种只有一个组件",
    "page": "standard"
   },
@@ -692,20 +692,20 @@
    "x": 7804,
    "y": 0,
    "w": 1700,
-   "h": 1640,
+   "h": 1700,
    "title": "两个按钮",
    "page": "home"
   },
   "v2-ds-approve-all.dc.html": {
    "x": 9584,
    "y": 0,
-   "w": 1440,
-   "h": 2060,
-   "title": "全部批准的规则",
+   "w": 1720,
+   "h": 6864,
+   "title": "全部批准，以及电脑离线时",
    "page": "home"
   },
   "v2-ios-review-asks.dc.html": {
-   "x": 11184,
+   "x": 11464,
    "y": 0,
    "w": 390,
    "h": 844,
@@ -715,7 +715,7 @@
    "is_interactive": true
   },
   "v2-ios-home-unread-marked.dc.html": {
-   "x": 11676,
+   "x": 11956,
    "y": 0,
    "w": 390,
    "h": 844,
@@ -725,7 +725,7 @@
    "is_interactive": true
   },
   "v2-ios-home-actions-motion.dc.html": {
-   "x": 12168,
+   "x": 12448,
    "y": 0,
    "w": 390,
    "h": 844,
@@ -735,7 +735,7 @@
    "is_interactive": true
   },
   "v2-and-review-asks.dc.html": {
-   "x": 11184,
+   "x": 11464,
    "y": 964,
    "w": 412,
    "h": 915,
@@ -746,7 +746,7 @@
   },
   "v2-ds-home-greeting.dc.html": {
    "x": 0,
-   "y": 3523,
+   "y": 7484,
    "w": 1720,
    "h": 1816,
    "title": "问候怎么变小、变大",
@@ -754,7 +754,7 @@
   },
   "v2-ds-host-status.dc.html": {
    "x": 1800,
-   "y": 3523,
+   "y": 7484,
    "w": 1720,
    "h": 2324,
    "title": "电脑胶囊怎么变",
@@ -762,7 +762,7 @@
   },
   "v2-ios-home-greeting-motion.dc.html": {
    "x": 3680,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "问候变小、变大，会动 · iPhone",
@@ -772,7 +772,7 @@
   },
   "v2-ios-host-status-motion.dc.html": {
    "x": 4172,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "离线到在线，会动 · iPhone",
@@ -782,7 +782,7 @@
   },
   "v2-ios-host-late-motion.dc.html": {
    "x": 4664,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "同步变慢，会动 · iPhone",
@@ -792,7 +792,7 @@
   },
   "v2-ds-drawer-computers.dc.html": {
    "x": 6294,
-   "y": 3523,
+   "y": 7484,
    "w": 1816,
    "h": 2292,
    "title": "电脑、项目、会话",
@@ -800,7 +800,7 @@
   },
   "v2-ios-drawer.dc.html": {
    "x": 8270,
-   "y": 3523,
+   "y": 7484,
    "w": 402,
    "h": 874,
    "title": "侧栏 · iPhone",
@@ -810,7 +810,7 @@
   },
   "v2-ios-drawer-pinned.dc.html": {
    "x": 8762,
-   "y": 3523,
+   "y": 7484,
    "w": 402,
    "h": 874,
    "title": "置顶展开 · iPhone",
@@ -820,7 +820,7 @@
   },
   "v2-ios-display-options.dc.html": {
    "x": 9254,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "显示选项 · iPhone",
@@ -830,7 +830,7 @@
   },
   "v2-ios-drawer-light.dc.html": {
    "x": 8270,
-   "y": 4517,
+   "y": 8478,
    "w": 402,
    "h": 874,
    "title": "侧栏 · iPhone 浅色",
@@ -840,7 +840,7 @@
   },
   "v2-ios-drawer-pinned-light.dc.html": {
    "x": 8762,
-   "y": 4517,
+   "y": 8478,
    "w": 402,
    "h": 874,
    "title": "置顶展开 · iPhone 浅色",
@@ -850,7 +850,7 @@
   },
   "v2-and-drawer.dc.html": {
    "x": 8270,
-   "y": 5511,
+   "y": 9472,
    "w": 412,
    "h": 915,
    "title": "侧栏 · Android",
@@ -860,7 +860,7 @@
   },
   "v2-and-drawer-pinned.dc.html": {
    "x": 8762,
-   "y": 5511,
+   "y": 9472,
    "w": 412,
    "h": 915,
    "title": "置顶展开 · Android",
@@ -870,7 +870,7 @@
   },
   "v2-and-display-options.dc.html": {
    "x": 9254,
-   "y": 5511,
+   "y": 9472,
    "w": 412,
    "h": 915,
    "title": "显示选项 · Android",
@@ -880,7 +880,7 @@
   },
   "v2-and-drawer-light.dc.html": {
    "x": 8270,
-   "y": 6546,
+   "y": 10507,
    "w": 412,
    "h": 915,
    "title": "侧栏 · Android 浅色",
@@ -890,7 +890,7 @@
   },
   "v2-and-drawer-pinned-light.dc.html": {
    "x": 8762,
-   "y": 6546,
+   "y": 10507,
    "w": 412,
    "h": 915,
    "title": "置顶展开 · Android 浅色",
@@ -900,7 +900,7 @@
   },
   "v2-ds-menus.dc.html": {
    "x": 10906,
-   "y": 3523,
+   "y": 7484,
    "w": 1720,
    "h": 2330,
    "title": "一套菜单",
@@ -908,7 +908,7 @@
   },
   "v2-ios-context-menu.dc.html": {
    "x": 12786,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "长按一条会话 · iPhone",
@@ -918,7 +918,7 @@
   },
   "v2-ios-chat-menu.dc.html": {
    "x": 13278,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "会话里的 ••• · iPhone",
@@ -928,7 +928,7 @@
   },
   "v2-ios-menu-pinned.dc.html": {
    "x": 13770,
-   "y": 3523,
+   "y": 7484,
    "w": 390,
    "h": 844,
    "title": "置顶以后 · iPhone",
@@ -938,7 +938,7 @@
   },
   "v2-ios-context-menu-light.dc.html": {
    "x": 12786,
-   "y": 4487,
+   "y": 8448,
    "w": 390,
    "h": 844,
    "title": "长按一条会话 · iPhone 浅色",
@@ -948,7 +948,7 @@
   },
   "v2-ios-chat-menu-light.dc.html": {
    "x": 13278,
-   "y": 4487,
+   "y": 8448,
    "w": 390,
    "h": 844,
    "title": "会话里的 ••• · iPhone 浅色",
@@ -958,7 +958,7 @@
   },
   "v2-ios-menu-pinned-light.dc.html": {
    "x": 13770,
-   "y": 4487,
+   "y": 8448,
    "w": 390,
    "h": 844,
    "title": "置顶以后 · iPhone 浅色",
@@ -968,7 +968,7 @@
   },
   "v2-ios-menu-archived-light.dc.html": {
    "x": 14262,
-   "y": 4487,
+   "y": 8448,
    "w": 390,
    "h": 844,
    "title": "归档以后 · iPhone 浅色",
@@ -978,7 +978,7 @@
   },
   "v2-ios-menu-failed-light.dc.html": {
    "x": 14754,
-   "y": 4487,
+   "y": 8448,
    "w": 390,
    "h": 844,
    "title": "没成功 · iPhone 浅色",
@@ -988,7 +988,7 @@
   },
   "v2-and-context-menu.dc.html": {
    "x": 12786,
-   "y": 5451,
+   "y": 9412,
    "w": 412,
    "h": 915,
    "title": "长按一条会话 · Android",
@@ -998,7 +998,7 @@
   },
   "v2-and-chat-menu.dc.html": {
    "x": 13278,
-   "y": 5451,
+   "y": 9412,
    "w": 412,
    "h": 915,
    "title": "会话里的 ••• · Android",
@@ -1008,7 +1008,7 @@
   },
   "v2-and-menu-pinned.dc.html": {
    "x": 13770,
-   "y": 5451,
+   "y": 9412,
    "w": 412,
    "h": 915,
    "title": "置顶以后 · Android",
@@ -1018,7 +1018,7 @@
   },
   "v2-and-menu-archived.dc.html": {
    "x": 14262,
-   "y": 5451,
+   "y": 9412,
    "w": 412,
    "h": 915,
    "title": "归档以后 · Android",
@@ -1526,8 +1526,8 @@
    "x": 17550,
    "y": 0,
    "w": 1720,
-   "h": 2960,
-   "title": "加载更早的消息、下拉刷新",
+   "h": 5664,
+   "title": "对话的两头：更早的消息、它的电脑；下拉刷新",
    "page": "chat"
   },
   "v2-ds-chat-render.dc.html": {
@@ -4424,7 +4424,7 @@
    "x": 0,
    "y": 0,
    "w": 1720,
-   "h": 5784,
+   "h": 7772,
    "title": "灵动岛、锁屏、Live Update",
    "page": "live"
   },
@@ -4529,7 +4529,7 @@
    "x": 9081,
    "y": 0,
    "w": 1440,
-   "h": 1300,
+   "h": 1384,
    "title": "每种机型的尺寸",
    "page": "live"
   },
@@ -5613,14 +5613,14 @@
    "x": 7804,
    "y": -300,
    "text": "全部批准、全部已读",
-   "maxW": 4754,
+   "maxW": 5034,
    "w": 240,
    "page": "home"
   },
   "home2": {
    "kind": "title1",
    "x": 0,
-   "y": 3223,
+   "y": 7184,
    "text": "问候和顶部的电脑",
    "maxW": 5054,
    "w": 240,
@@ -5629,7 +5629,7 @@
   "home3": {
    "kind": "title1",
    "x": 6294,
-   "y": 3223,
+   "y": 7184,
    "text": "侧栏",
    "maxW": 3372,
    "w": 240,
@@ -5638,7 +5638,7 @@
   "home4": {
    "kind": "title1",
    "x": 10906,
-   "y": 3223,
+   "y": 7184,
    "text": "菜单",
    "maxW": 4238,
    "w": 240,
@@ -5675,7 +5675,7 @@
    "kind": "title1",
    "x": 17550,
    "y": -300,
-   "text": "列表的顶部",
+   "text": "加载",
    "maxW": 1720,
    "w": 240,
    "page": "chat"

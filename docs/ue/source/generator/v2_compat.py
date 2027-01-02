@@ -209,13 +209,12 @@ def state_d(th):
 
 def state_offline(th):
     t = T[th]
-    live = (f'<div style="display: flex; flex-direction: column; gap: 2px"><div style="display: flex; align-items: center; gap: 8px">{arc(th, 12, 1.8, t["sec"])}'
-            f'<span style="font-size: 13px; font-weight: 500; color: {t["sec"]}">Reconnecting to MacBook Pro…</span></div>'
-            f'<span style="padding-left: 20px; font-size: 12px; color: {t["muted"]}">Last update 2 min ago · the agent keeps running there</span></div>')
+    live = (f'<div style="height: 44px; margin-bottom: -10px; display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: {t["muted"]}">{arc(th, 12, 1.8, t["sec"])}'
+            '<span>Reconnecting to MacBook Pro · last synced 2m ago</span></div>')
     items = [bubble(th, 'Add a retry budget per tenant to the limiter.'), para(th, 'Adding the budget and a test for it.'), live]
-    body = (mist(th, 150) + I.nav_chat(th, dot_tone='coral')
+    body = (mist(th, 150) + I.nav_chat(th)
             + f'<div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 96px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
-            + ios_composer(th, 'Queue for when it’s back'))
+            + ios_composer(th, '<span style="font-size: 15px; letter-spacing: -0.02em">Queue a message for when it’s back</span>'))
     return body
 
 
@@ -336,7 +335,7 @@ row1 = (mini('A', 'PC behind', 'Chat and approvals keep working. A slim banner s
         + gap + mini('B', 'PC too old', 'Blocking, centred. Both numbers, the steps, Check again. Ways out: Switch host · Browse offline.', state_b('dark'), bad=True)
         + gap + mini('C', 'PocketIon too old', 'Only when a core call fails to decode. Update PocketIon; technical details open in place.', state_c('dark'), bad=True))
 row2 = (mini('D', 'Can’t confirm versions', 'Neutral: this phone’s version, “Couldn’t read” for the PC, the code. Retry · Copy diagnostics.', state_d('dark'))
-        + gap + mini('Offline', 'Not a version problem', 'Red dot on the host pill and “Reconnecting…”. No card, no upgrade words.', state_offline('dark'))
+        + gap + mini('Offline', 'Not a version problem', 'One line at the end of the conversation: v2-ds-top-of-list. No card, no upgrade words.', state_offline('dark'))
         + gap + mini('B · C', 'Browse offline', 'Read-only list from this phone, one line says why and links back to the fix.', state_cache('dark'))
         + gap + mini('A', 'Light', 'Same components on Ion light.', state_a('light'), 'light')
         + gap + mini('B', 'Light', '', state_b('light'), 'light')

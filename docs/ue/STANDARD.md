@@ -71,7 +71,8 @@ Everything that fills the screen. Top bar, content 16 from the edges, one thing 
 
 - The content runs under the bars, never under a control
 - On open it shows what the phone has stored, then what is new
-- A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself
+- A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself, also when the computer comes back later
+- What the computer of a conversation is doing is said once, at the end of it. The bar has the project and the branch, never a state
 - One solid button per page
 - A number is said once, beside the name of what it counts. No line above adds them up
 
@@ -147,7 +148,8 @@ Doing something. One or two words that say what happens, or a glyph everyone kno
 
 - One solid button per page, never for something that deletes
 - Works on it: the ring takes the place of the words or the glyph, the button keeps its size
-- Can’t be used now: say why beside it, don’t only grey it out
+- Can’t be used now: say why on the page, don’t only grey it out. It stays where it is, in the colour off, and a tap on it says why
+- It is hidden only if it could never do anything here
 
 iPhone `PocketIonCapsuleButton, AntigravityGlassIconButton` · Android `PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton` · Watch WatchTheme’s shapes
 
@@ -314,6 +316,7 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Top | iPhone | Android | Name |
 |---|---|---|---|
 | Room on top of a conversation, the same in every state | 44 | 44 | `Top.place` |
+| Room at its end, for its computer, the same in every state. It ends 4 above the composer | 44 | 44 | `Top.end` |
 | What it says there about earlier messages | 30 | 34 | `Top.capsule` |
 | The ring there, alone or before the words | 14 | 14 | `Top.ring` |
 | The ring of a list that is pulled, with what is around it | 40 | 40 | `Top.refresh` |
@@ -412,6 +415,7 @@ Lines of chips above the text, and half of the next one, which shows that there 
 | body | Long text | #2A2C31 | #D4D6DA |
 | secondary | Second line, section title | #55585F | #8B8D93 |
 | muted | Placeholder, arrow, disabled | #686B72 | #808288 |
+| off | A button that can’t be used now, with a hairline round it. What is on it is muted | #EBECEE | #141516 |
 | blue | Opens something, the cursor, progress | #255CE6 | #8EB4FF |
 | amber | Needs you | #C27A0E text #8F5600 | #F2B866 |
 | emerald | Unread, online, added | #198754 text #157347 | #6FD8A6 |
@@ -432,7 +436,7 @@ The first that is true. The same in lists, on the mark, in the island, on the Lo
 | Read | none | no | none |
 | Not connected | none | no | Not live · 未实时同步 |
 
-Not connected takes the place of Needs you and Running only, and makes the whole mark grey. The dot goes out when you open the conversation or mark it as read. Finished is not a state: it is unread, then read.
+Not connected takes the place of Needs you and Running only, and makes the whole mark grey. Outside the app it is the last thing known and how long ago, in one line: Not live · 4 of 7, 9m ago. Without a button, a clock or a bar, because nobody knows if they are still true. A number alone in the island is how many cards are inside, live or not. The dot goes out when you open the conversation or mark it as read. Finished is not a state: it is unread, then read.
 
 The mark is always the blue and gold ring with `>_`, only the dot says the state. A ring without `>_` is progress. One colour only where the system gives it, and in grey when it is not connected.
 
@@ -474,6 +478,7 @@ Not known until GitHub has answered, and when it can’t: never open by guess.
 | 450 ms | A sheet has come up | Only now is what it shows asked for again, so that nothing in it changes on the way. |
 | 120 ms | The last key, when the phone has what is searched | The list changes. |
 | 250 ms | The last key, when the computer has to be asked | It is asked. |
+| 30000 ms | A tap on what can’t be used now has said why | It says so again only after this, or when the reason is another one. VoiceOver and TalkBack say it every time. |
 
 | What happened | What you see | What you feel |
 |---|---|---|
@@ -781,6 +786,7 @@ That is iPhone. Android has the ripple.
 | Getting earlier messages | 正在获取更早消息 | On top of a conversation, while they come, for more than 2 s | Loading earlier messages |
 | Slow connection | 网络较慢 | On top of a conversation after 10 s with stored messages and a delayed read. Keep Retry available while online | Slow network |
 | Couldn’t load earlier messages | 无法加载更早消息 | On top of a conversation, when they didn’t come. With Retry | Retry loading earlier messages |
+| Earlier messages aren’t on this phone | 更早的消息不在这部手机上 | On top of a conversation, while its computer can’t be reached and the phone has no more. Plain, nothing to tap | Offline, Load failed |
 | Beginning | 最早的消息 | On top of a conversation, between two lines, when nothing is older | Reached earliest message |
 | Refreshing | 正在刷新 | Only read aloud, for the ring of a list that was pulled | Loading |
 | Pull to refresh | 下拉刷新 | Only read aloud, for the ring of a list while the finger pulls it | Release to refresh |
@@ -1110,6 +1116,9 @@ That is iPhone. Android has the ripple.
 | Running {what}… | 正在运行{what}… | The step it is at. what: load test · 压测 | Executing |
 | To {what} | 发给 {what} | Who hears it, while you speak. what: the conversation’s title | Recipient, Target |
 | On {what} | 在 {what} 上 | Where a new task runs, while you speak. what: the computer’s name | Host |
+| last synced {what} | 上次同步 {what} | At the end of a conversation, behind Reconnecting to or is offline. what: 1h ago | showing state as of last sync, Last update |
+| Worked for {what} so far | 已工作 {what} | The work line of a turn that hadn’t ended when the phone last heard of it. what: 36m | Worked for |
+| {what}. Approve when connected again. | {what}，连上后再批准。 | A tap on the grey Approve. what: the reason, MacBook Pro is offline, 2 computers are offline, No internet connection, Sign in needed | Can’t approve, Try again later |
 | Last synced {what}. | 上次同步：{what}。 | When the Watch last got something. what: 12m ago | Updated |
 | {what} offline | {what} 离线 | The same as is offline, in the second line of a row. what: its name | Host offline |
 | Online {what} | {what}在线 | A computer while the Watch can’t ask. what: 12m ago | Last seen |

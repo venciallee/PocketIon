@@ -190,6 +190,8 @@ public object UeSpec {
     public object Top {
         /** Room on top of a conversation, the same in every state */
         public const val PLACE: Int = 44
+        /** Room at its end, for its computer, the same in every state. It ends 4 above the composer */
+        public const val END: Int = 44
         /** What it says there about earlier messages */
         public const val CAPSULE: Int = 34
         /** The ring there, alone or before the words */
@@ -366,6 +368,9 @@ public object UeSpec {
         /** Placeholder, arrow, disabled */
         public const val MUTED_LIGHT: Long = 0xFF686B72
         public const val MUTED_DARK: Long = 0xFF808288
+        /** A button that can’t be used now, with a hairline round it. What is on it is muted */
+        public const val OFF_LIGHT: Long = 0xFFEBECEE
+        public const val OFF_DARK: Long = 0xFF141516
         /** Opens something, the cursor, progress */
         public const val BLUE_LIGHT: Long = 0xFF255CE6
         public const val BLUE_TEXT_LIGHT: Long = 0xFF255CE6
@@ -406,6 +411,8 @@ public object UeSpec {
         public const val TYPING_HERE: Long = 120L
         /** The last key, when the computer has to be asked. It is asked. */
         public const val TYPING: Long = 250L
+        /** A tap on what can’t be used now has said why. It says so again only after this, or when the reason is another one. VoiceOver and TalkBack say it every time. */
+        public const val HINT_AGAIN: Long = 30000L
     }
 
     /** Milliseconds a toast stays */
@@ -891,6 +898,8 @@ public object UeWords {
     public fun slowConnection(language: AppLanguage): String = language.t("Slow connection", "网络较慢")
     /** On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages */
     public fun couldntLoadEarlier(language: AppLanguage): String = language.t("Couldn’t load earlier messages", "无法加载更早消息")
+    /** On top of a conversation, while its computer can’t be reached and the phone has no more. Plain, nothing to tap. Not: Offline, Load failed */
+    public fun earlierNotHere(language: AppLanguage): String = language.t("Earlier messages aren’t on this phone", "更早的消息不在这部手机上")
     /** On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message */
     public fun beginning(language: AppLanguage): String = language.t("Beginning", "最早的消息")
     /** Only read aloud, for the ring of a list that was pulled. Not: Loading */
@@ -1495,6 +1504,10 @@ public object UeWords {
     public fun moreLines(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count more line" else "$count more lines", "还有 $count 行")
     public fun words(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count word" else "$count words", "$count 字")
     public fun moreOnIPhone(count: Int, language: AppLanguage): String = language.t("$count more on iPhone", "iPhone 上还有 $count 条")
+    public fun computersOffline(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count computer is offline" else "$count computers are offline", "$count 台电脑已离线")
+    public fun waitingOffline(count: Int, language: AppLanguage): String = language.t("$count offline", "$count 项离线")
+    public fun moreOffline(count: Int, language: AppLanguage): String = language.t("$count more offline", "还有 $count 个离线")
+    public fun moreLater(count: Int, language: AppLanguage): String = language.t("$count more when connected again", "连上后还有 $count 项")
     public fun moreWaiting(count: Int, language: AppLanguage): String = language.t("$count more waiting", "还有 $count 个等待确认")
     public fun newMessages(count: Int, language: AppLanguage): String = language.t("$count new", "$count 条新消息")
     public fun commandsFailed(count: Int, language: AppLanguage): String = language.t("$count failed", "$count 个失败")
@@ -1592,6 +1605,12 @@ public object UeWords {
     public fun to(what: String, language: AppLanguage): String = language.t("To ${what}", "发给 ${what}")
     /** Where a new task runs, while you speak. what: the computer’s name. Not: Host */
     public fun on(what: String, language: AppLanguage): String = language.t("On ${what}", "在 ${what} 上")
+    /** At the end of a conversation, behind Reconnecting to or is offline. what: 1h ago. Not: showing state as of last sync, Last update */
+    public fun lastSyncedPart(what: String, language: AppLanguage): String = language.t("last synced ${what}", "上次同步 ${what}")
+    /** The work line of a turn that hadn’t ended when the phone last heard of it. what: 36m. Not: Worked for */
+    public fun workedSoFar(what: String, language: AppLanguage): String = language.t("Worked for ${what} so far", "已工作 ${what}")
+    /** A tap on the grey Approve. what: the reason, MacBook Pro is offline, 2 computers are offline, No internet connection, Sign in needed. Not: Can’t approve, Try again later */
+    public fun approveLater(what: String, language: AppLanguage): String = language.t("${what}. Approve when connected again.", "${what}，连上后再批准。")
     /** When the Watch last got something. what: 12m ago. Not: Updated */
     public fun lastSynced(what: String, language: AppLanguage): String = language.t("Last synced ${what}.", "上次同步：${what}。")
     /** The same as is offline, in the second line of a row. what: its name. Not: Host offline */
