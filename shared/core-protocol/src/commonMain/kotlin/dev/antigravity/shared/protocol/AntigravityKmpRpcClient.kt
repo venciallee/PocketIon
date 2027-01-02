@@ -755,6 +755,19 @@ public class AntigravityKmpRpcClient(
             "SearchWorkspaceFiles",
             "ReadDir",
         )
+        /**
+         * Closed allow-list of Cloud Relay `ProxyCommand` RPC methods whose transient transport
+         * failures may count against Desktop host liveness.
+         *
+         * A transient failure may count against host liveness only when the request exists to
+         * establish liveness (end-to-end reachability probes, heartbeats, and idle-stream
+         * watchdogs all use `GetWorkspaceInfos`). `GetAllCascadeTrajectories` and trajectory/step
+         * reads are deliberately excluded because their latency reflects Language Server load
+         * rather than tunnel liveness.
+         */
+        internal val HOST_HEALTH_VOTER_PROXY_METHODS: Set<String> = setOf(
+            "GetWorkspaceInfos",
+        )
         internal val EXPLICIT_USER_INTERACTIVE_WRITE_METHODS: Set<String> = setOf(
             "HandleCascadeUserInteraction",
             "SendUserCascadeMessage",
@@ -4627,6 +4640,13 @@ public class AntigravityKmpRpcClient(
         return false
     }
 
+    internal suspend fun isRelayInstanceInTimeoutCooldown(
+        uuid: String,
+        nowMs: Long = currentTimeMillis(),
+    ): Boolean = stateMutex.withLock {
+        isRelayInstanceInTimeoutCooldownLocked(uuid, nowMs)
+    }
+
     private fun applyHealthCooldownsLocked(
         instances: List<RelayInstanceInfo>,
         respectDeadCooldown: Boolean = true,
@@ -4698,8 +4718,7 @@ public class AntigravityKmpRpcClient(
             } else {
                 val failures = (consecutiveTransientProbeFailuresByUuid[clean] ?: 0) + 1
                 consecutiveTransientProbeFailuresByUuid[clean] = failures
-                val isNonPrimaryPeer = resolvedInstanceUuidState != null && resolvedInstanceUuidState != clean
-                if (isNonPrimaryPeer || failures >= TRANSIENT_PROBE_OFFLINE_THRESHOLD) {
+                if (failures >= TRANSIENT_PROBE_OFFLINE_THRESHOLD) {
                     lastEndToEndVerifiedAtMsByUuid.remove(clean)
                     timedOutInstanceUntilMsByUuid[clean] = nowMs + TIMED_OUT_INSTANCE_COOLDOWN_MS
                 }
@@ -7823,6 +7842,7 @@ public class AntigravityKmpRpcClient(
             val isTightBudgetTimeout = isTransportTimeout && perCallTimeoutMs != null && perCallTimeoutMs < 5_000L
             val isNonCriticalMetadataRpc = method in NON_CRITICAL_METADATA_RPC_METHODS
             val isBestEffortSearchRpc = method in BEST_EFFORT_SEARCH_PROXY_METHODS
+            val isHostHealthVoter = method in HOST_HEALTH_VOTER_PROXY_METHODS
             // Only an answer from the relay can say anything about the Desktop host behind it.
             val isPhonePathFailure = e is AntigravityRpcError.HttpError && e.isPhonePathFailure
             val isTransientRelayTransportError = !isPhonePathFailure && (
@@ -7838,18 +7858,13 @@ public class AntigravityKmpRpcClient(
             }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = true)
-            } else if (isTransientRelayTransportError &&
+            } else if (isHostHealthVoter &&
+                isTransientRelayTransportError &&
                 !ignoreCachedOfflineStatus &&
-                !isHeavyInteractiveWrite &&
-                !isNonCriticalMetadataRpc &&
-                !isBestEffortSearchRpc &&
-                !isTightBudgetTimeout &&
-                method !in TRAJECTORY_READ_METHODS
+                !isTightBudgetTimeout
             ) {
-                // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtMsByUuid`
-                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads,
-                // best-effort workspace file searches, or sub-5s tight budget caps timing out over VPN
-                // poison overall Desktop host liveness.
+                // Only opt-in liveness voter RPCs may count transient failures against host
+                // liveness; 2-strike tracking prevents a single edge blip from poisoning a host.
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = false, requestStartedAtMs = callStartMs)
             }
             if (!isNonCriticalMetadataRpc) {

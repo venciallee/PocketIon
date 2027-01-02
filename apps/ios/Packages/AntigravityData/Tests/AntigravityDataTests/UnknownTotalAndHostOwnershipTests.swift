@@ -648,4 +648,208 @@ final class UnknownTotalAndHostOwnershipTests: XCTestCase {
         XCTAssertEqual(pageCalls.first?.boundsStart, 100)
         XCTAssertEqual(pageCalls.last?.boundsStart, 110)
     }
+
+    func testNonVoterTimeoutsNeverPoisonPeerHost() async throws {
+        let primaryUuid = "inst-swift-voter-primary"
+        let peerUuid = "inst-swift-voter-peer"
+        let nonVoterMethods = [
+            "UpdateConversationAnnotations",
+            "GetTurnDiff",
+            "ListBackgroundTasks",
+            "GetAllCascadeTrajectories",
+        ]
+        for method in nonVoterMethods {
+            XCTAssertFalse(AntigravityRPCClient.hostHealthVoterProxyMethods.contains(method))
+        }
+
+        let box = RecordedWireBox()
+        UnknownTotalMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "https://antigravity.google.com")!
+            if url.path.hasSuffix("/ListInstances") {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"[[["\#(primaryUuid)",["mbp01a2b3c-dark-ray","2.36.0",true],1,[1740000000,0]],["\#(peerUuid)",["imac99z8y7-blue-sky","2.36.0",true],1,[1740000000,0]]],5]"#.utf8)
+                )
+            }
+            let call = Self.parseRelayCall(path: url.path, body: req.httpBody ?? Data())
+            box.append(call)
+            if nonVoterMethods.contains(call.method) {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 504),
+                    Data(#"[4,"deadline_exceeded: timed out"]"#.utf8)
+                )
+            }
+            if call.method == "GetCascadeTrajectorySteps" {
+                let b64 = Self.buildBinaryChatSteps(0..<5).base64EncodedString()
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"["\#(b64)",[["content-type","application/proto"]]]"#.utf8)
+                )
+            }
+            return (
+                Self.makeHTTPResponse(url: url, status: 200),
+                Data(#"["e30=",[["content-type","application/json"]]]"#.utf8)
+            )
+        }
+
+        let client = Self.makeRelayClient(primaryUuid: primaryUuid, primaryName: "mbp01a2b3c-dark-ray")
+        _ = try await client.resolveCloudRelayInstance()
+
+        for method in nonVoterMethods {
+            box.clear()
+            for _ in 0..<5 {
+                do {
+                    _ = try await client.callUnaryJSON(
+                        method: method,
+                        body: [:],
+                        instanceUuidOverride: peerUuid,
+                        allowCrossHostFailover: false,
+                        timeoutInterval: 8.0
+                    )
+                    XCTFail("Expected HTTP 504 for \(method)")
+                } catch {
+                    // expected transient failure
+                }
+            }
+
+            let peerStatus = await client.cachedRelayInstances.first(where: { $0.uuid == peerUuid })?.status
+            let inCooldown = await client.isRelayInstanceInTimeoutCooldown(peerUuid)
+            let failureStrikes = await client.consecutiveTransientProbeFailuresByUuid[peerUuid]
+            XCTAssertEqual(peerStatus, .connected, "\(method) timeouts must keep peer reachable")
+            XCTAssertFalse(inCooldown, "\(method) timeouts must never put peer into timeout cooldown")
+            XCTAssertNil(failureStrikes, "\(method) timeouts must not accumulate transient health strikes")
+
+            let steps = try await client.fetchTrajectoryStepsProtobuf(
+                cascadeId: "cas-swift-peer-\(method)",
+                startIndex: 0,
+                endIndex: 5,
+                instanceUuidOverride: peerUuid,
+                allowCrossHostFailover: false,
+                allowNonCriticalRepair: false,
+                repairUnknownSteps: false
+            )
+            XCTAssertEqual(steps.count, 5)
+            XCTAssertTrue(
+                box.snapshot().contains { $0.method == "GetCascadeTrajectorySteps" && $0.targetUuid == peerUuid },
+                "GetCascadeTrajectorySteps to peer must hit wire after \(method) timeouts"
+            )
+        }
+
+        // Client-side URLError(.timedOut) on GetTurnDiff / ListBackgroundTasks must also never
+        // poison the peer's reachability or timeout cooldown.
+        UnknownTotalMockURLProtocol.storage.setHandler { _ in
+            throw URLError(.timedOut)
+        }
+        let coldClient = Self.makeRelayClient(primaryUuid: primaryUuid, primaryName: "mbp01a2b3c-dark-ray")
+        await coldClient.seedRelayState(
+            resolvedInstanceUuid: primaryUuid,
+            authUser: "0",
+            relayApiKey: "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            relayInstances: [
+                RelayInstanceInfo(uuid: primaryUuid, name: "mbp01a2b3c-dark-ray", status: .connected),
+                RelayInstanceInfo(uuid: peerUuid, name: "imac99z8y7-blue-sky", status: .connected),
+            ]
+        )
+        for method in ["GetTurnDiff", "ListBackgroundTasks"] {
+            for _ in 0..<2 {
+                _ = try? await coldClient.callUnaryJSON(
+                    method: method,
+                    body: [:],
+                    instanceUuidOverride: peerUuid,
+                    allowCrossHostFailover: false,
+                    timeoutInterval: 8.0
+                )
+            }
+        }
+        let coldPeerStatus = await coldClient.cachedRelayInstances.first(where: { $0.uuid == peerUuid })?.status
+        let coldCooldown = await coldClient.isRelayInstanceInTimeoutCooldown(peerUuid)
+        let coldStrikes = await coldClient.consecutiveTransientProbeFailuresByUuid[peerUuid]
+        XCTAssertEqual(coldPeerStatus, .connected, "Client timeout on GetTurnDiff/ListBackgroundTasks must keep peer reachable")
+        XCTAssertFalse(coldCooldown, "Client timeout on GetTurnDiff/ListBackgroundTasks must not put peer in cooldown")
+        XCTAssertNil(coldStrikes, "Client timeout on GetTurnDiff/ListBackgroundTasks must not accumulate health strikes")
+    }
+
+    func testPrimaryAndPeerShareTransientVoterThreshold() async throws {
+        XCTAssertEqual(AntigravityRPCClient.hostHealthVoterProxyMethods, ["GetWorkspaceInfos"])
+        let primaryUuid = "inst-swift-threshold-primary"
+        let peerUuid = "inst-swift-threshold-peer"
+
+        UnknownTotalMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "https://antigravity.google.com")!
+            if url.path.hasSuffix("/ListInstances") {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"[[["\#(primaryUuid)",["mbp01a2b3c-dark-ray","2.36.0",true],1,[1740000000,0]],["\#(peerUuid)",["imac99z8y7-blue-sky","2.36.0",true],1,[1740000000,0]]],5]"#.utf8)
+                )
+            }
+            return (
+                Self.makeHTTPResponse(url: url, status: 504),
+                Data(#"[4,"deadline_exceeded: timed out"]"#.utf8)
+            )
+        }
+
+        for targetUuid in [primaryUuid, peerUuid] {
+            let client = Self.makeRelayClient(primaryUuid: primaryUuid, primaryName: "mbp01a2b3c-dark-ray")
+            _ = try await client.resolveCloudRelayInstance()
+
+            // Strike 1 on voter method: leaves host out of cooldown for both primary and peer.
+            _ = try? await client.callUnaryJSON(
+                method: "GetWorkspaceInfos",
+                body: [:],
+                instanceUuidOverride: targetUuid,
+                allowCrossHostFailover: false,
+                timeoutInterval: 8.0
+            )
+            let cooldownAfter1 = await client.isRelayInstanceInTimeoutCooldown(targetUuid)
+            XCTAssertFalse(cooldownAfter1, "1st voter timeout must leave \(targetUuid) out of cooldown")
+
+            // Strike 2 on voter method: enters cooldown equally for primary and peer.
+            _ = try? await client.callUnaryJSON(
+                method: "GetWorkspaceInfos",
+                body: [:],
+                instanceUuidOverride: targetUuid,
+                allowCrossHostFailover: false,
+                timeoutInterval: 8.0
+            )
+            let cooldownAfter2 = await client.isRelayInstanceInTimeoutCooldown(targetUuid)
+            XCTAssertTrue(cooldownAfter2, "2nd voter timeout must put \(targetUuid) into cooldown")
+        }
+    }
+
+    func testTunnelUnavailableFromNonVoterImmediatelyMarksHostDisconnected() async throws {
+        let primaryUuid = "inst-swift-tunnel-primary"
+        let peerUuid = "inst-swift-tunnel-peer"
+        let boqTunnelNotFound = #"[,[9,"tunnel not found",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]"#
+
+        UnknownTotalMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "https://antigravity.google.com")!
+            if url.path.hasSuffix("/ListInstances") {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"[[["\#(primaryUuid)",["mbp01a2b3c-dark-ray","2.36.0",true],1,[1740000000,0]],["\#(peerUuid)",["imac99z8y7-blue-sky","2.36.0",true],1,[1740000000,0]]],5]"#.utf8)
+                )
+            }
+            return (
+                Self.makeHTTPResponse(url: url, status: 400),
+                Data(boqTunnelNotFound.utf8)
+            )
+        }
+
+        let client = Self.makeRelayClient(primaryUuid: primaryUuid, primaryName: "mbp01a2b3c-dark-ray")
+        _ = try await client.resolveCloudRelayInstance()
+        _ = try? await client.callUnaryJSON(
+            method: "UpdateConversationAnnotations",
+            body: [:],
+            instanceUuidOverride: peerUuid,
+            allowCrossHostFailover: false,
+            timeoutInterval: 8.0
+        )
+
+        let peerStatus = await client.cachedRelayInstances.first(where: { $0.uuid == peerUuid })?.status
+        let primaryStatus = await client.cachedRelayInstances.first(where: { $0.uuid == primaryUuid })?.status
+        let selectedPeer = await client.selectReachableRelayUuid(preferred: peerUuid, allowCrossHostFailover: false)
+        XCTAssertEqual(peerStatus, .disconnected, "Single TUNNEL_UNAVAILABLE from non-voter must mark peer disconnected")
+        XCTAssertEqual(primaryStatus, .connected)
+        XCTAssertNil(selectedPeer)
+    }
 }
