@@ -307,7 +307,7 @@ struct UnconfirmedSendTests {
         ]
         store.kmpTrackedFailedSendCascadeIds.insert(cascadeId)
 
-        store.applyKmpChatDeliveryStateSnapshot(
+        store.applyKmpChatDeliveryState(
             KmpChatDeliveryStateSnapshot(
                 pendingOutboxCount: 0,
                 failedSendsByCascadeId: [:],

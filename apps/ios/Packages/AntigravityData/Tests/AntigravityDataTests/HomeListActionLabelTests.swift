@@ -98,17 +98,26 @@ struct HomeListActionLabelTests {
         let macOffline = HomeApproveOfflineReason.computerOffline("MacBook Pro")
         let noNet = HomeApproveOfflineReason.noInternet
 
-        #expect(throttle.shouldShowToast(reason: macOffline, nowSeconds: 1.0))
-        #expect(!throttle.shouldShowToast(reason: macOffline, nowSeconds: 15.0))
-        #expect(!throttle.shouldShowToast(reason: macOffline, nowSeconds: 30.9))
-        #expect(throttle.shouldShowToast(reason: macOffline, nowSeconds: 31.0))
+        // `shouldShowToast` mutates the throttle, and `#expect` cannot call a mutating member
+        // on a value it captures, so each answer is taken first.
+        let firstShown = throttle.shouldShowToast(reason: macOffline, nowSeconds: 1.0)
+        let repeatedSoon = throttle.shouldShowToast(reason: macOffline, nowSeconds: 15.0)
+        let repeatedJustBefore = throttle.shouldShowToast(reason: macOffline, nowSeconds: 30.9)
+        let repeatedAfterCooldown = throttle.shouldShowToast(reason: macOffline, nowSeconds: 31.0)
+        #expect(firstShown)
+        #expect(!repeatedSoon)
+        #expect(!repeatedJustBefore)
+        #expect(repeatedAfterCooldown)
 
         // Different reason shows immediately even inside the 30 s window.
-        #expect(throttle.shouldShowToast(reason: noNet, nowSeconds: 35.0))
-        #expect(!throttle.shouldShowToast(reason: noNet, nowSeconds: 40.0))
+        let otherReasonShown = throttle.shouldShowToast(reason: noNet, nowSeconds: 35.0)
+        let otherReasonRepeated = throttle.shouldShowToast(reason: noNet, nowSeconds: 40.0)
+        #expect(otherReasonShown)
+        #expect(!otherReasonRepeated)
 
         throttle.reset()
-        #expect(throttle.shouldShowToast(reason: noNet, nowSeconds: 41.0))
+        let shownAfterReset = throttle.shouldShowToast(reason: noNet, nowSeconds: 41.0)
+        #expect(shownAfterReset)
     }
 
     @Test
