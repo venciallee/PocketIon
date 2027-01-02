@@ -1,0 +1,34 @@
+{
+  "r3_platform_sync_identifiers": [
+    "kmpDeltaOffsetIgnoredHosts",
+    "shouldDeferIdleLargeRelayLiveStream",
+    "tryFetchKmpIncrementalBinaryDelta"
+  ],
+  "rules": {
+    "r1-global-push-health-flag": {
+      "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/liveprogress/AgentProgressForegroundService.kt": 1,
+      "apps/android/app/src/main/kotlin/dev/antigravity/android/ui/pairing/SettingsScreen.kt": 3,
+      "apps/ios/App/Bridge/KmpCoreEngineAdapter.swift": 2,
+      "apps/ios/App/ViewControllers/Home/AgentsHomeViewController.swift": 1,
+      "apps/ios/App/ViewControllers/Pairing/RemotePairingViewController.swift": 1,
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore+Connection.swift": 4,
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore+NavigationAndHome.swift": 5,
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore+ProjectsAndAutomations.swift": 3,
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore+Sync.swift": 11,
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore.swift": 3,
+      "shared/core-domain/src/commonMain/kotlin/dev/antigravity/shared/domain/AntigravityCoreCoordinator.kt": 16,
+      "shared/core-domain/src/commonMain/kotlin/dev/antigravity/shared/domain/ConnectionDomainStore.kt": 2,
+      "shared/core-domain/src/commonMain/kotlin/dev/antigravity/shared/domain/ConversationSyncStore.kt": 4,
+      "shared/core-protocol/src/commonMain/kotlin/dev/antigravity/shared/protocol/ConnectionLifecyclePolicy.kt": 3,
+      "shared/core-protocol/src/commonMain/kotlin/dev/antigravity/shared/protocol/SmartHeartbeatAndEvidenceArbiter.kt": 1
+    },
+    "r2b-liveness-voter-callers": {
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Protocol/AntigravityRPCClient.swift": 1,
+      "shared/core-protocol/src/commonMain/kotlin/dev/antigravity/shared/protocol/AntigravityKmpRpcClient.kt": 1
+    },
+    "r3-platform-sync-decisions": {
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore+Sync.swift": 4,
+      "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/AntigravitySessionStore.swift": 1
+    }
+  }
+}

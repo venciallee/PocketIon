@@ -28,3 +28,12 @@ description: Domain invariants for PocketIon networking, host/session state scop
 - **GPU-Offloaded Large-Surface & Launch Motion**: Drive launch reveals, home scale-ins, and sheet translations via CoreAnimation springs/curves or Compose `graphicsLayer { translationY }`, never main-thread 60/120Hz `CustomAnimation` / `GeometryEffect` or layout `.offset`.
 - **Android Release DEX UI Budget**: Keep every Release `dev.antigravity.android.ui.*` and `dev.antigravity.android.core.ui.*` method `< 8,500` code units (strictly below ART's `10,000` cu JIT/AOT compiler ceiling).
 - **Multi-Round Release Profiling**: Verify perf, sheet, shell, and launch-motion PRs with multi-round Release build profiles (real device or Release APK/iOS build) rather than single-sample Debug runs.
+
+## 5. Multi-Host Relay Sync
+- **Per-Host Health Queries**: Ask every push-health or reachability question with a non-blank host ID (e.g. `hasHealthySummaryStreamForTarget(hostId)`). Never decide a conversation's sync behavior from the selected host's state unless that conversation lives on the selected host.
+- **Guaranteed Tail Convergence**: For any open conversation on a reachable host, the covered step range must catch up with the server within two probe intervals regardless of step-stream or summary-push state; treat the step stream as an accelerator and close tail gaps with bounded delta reads.
+- **Strict Host Isolation**: Events on host B (failure, recovery, or focus change) must never restart, degrade, or block host A's streams, health, or circuit breaker.
+- **Opt-In Liveness Votes**: Only requests that exist to prove liveness may count a transient failure against a host. Slowness evidence may pause optional traffic for that host for a bounded time, but must never reject essential reads or mark a host offline.
+- **Shared-Only Sync Decisions**: iOS and Android only open/close conversations and render state; delta merging, stream deferral, and sync retries live exclusively in `shared/`. A new periodic poll in the chat loop replaces an existing one and is never added beside it.
+
+Enforced by the source-scan ratchet in `verification/verify_relay_sync_guards.py`: run `python3 verification/verify_relay_sync_guards.py` (or `--update-baseline` after lowering counts).

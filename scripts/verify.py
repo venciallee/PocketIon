@@ -83,6 +83,10 @@ PY_COMPILE_FILES = [
     "verification/verify_ui_standard.py",
     "verification/verify_no_prod_mock_leak.py",
     "verification/verify_advisory_hygiene.py",
+    "verification/verify_relay_sync_guards.py",
+    "verification/relay_sync_guards_lexer.py",
+    "verification/relay_sync_guards_rules.py",
+    "verification/relay_sync_guards_selftest.py",
     "verification/verify_doc_hygiene.py",
     "verification/verify-compat-matrix.py",
     "verification/e2e_impact_planner.py",
@@ -594,16 +598,67 @@ def run_spec_gate(args: argparse.Namespace) -> GateResult:
                 tail_log=(advisory_warnings or filter_noise_lines(adv_out))[-args.tail_lines :],
             )
 
+    relay_guard_notices: list[str] = []
+    relay_guards_path = VERIFICATION_DIR / "verify_relay_sync_guards.py"
+    if not relay_guards_path.exists():
+        return GateResult(
+            name="spec",
+            status="failed",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            command="python3 verification/verify_relay_sync_guards.py --self-test",
+            summary="Missing required guard script: verification/verify_relay_sync_guards.py",
+        )
+    rg_st_rc, rg_st_out = run_subprocess([sys.executable, str(relay_guards_path), "--self-test"])
+    if rg_st_rc != 0:
+        return GateResult(
+            name="spec",
+            status="failed",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            command="python3 verification/verify_relay_sync_guards.py --self-test",
+            summary="verify_relay_sync_guards.py --self-test failed",
+            tail_log=filter_noise_lines(rg_st_out)[-args.tail_lines :],
+        )
+    rg_rc, rg_out = run_subprocess([sys.executable, str(relay_guards_path), "--json"])
+    try:
+        rg_payload = json.loads(rg_out)
+        if not isinstance(rg_payload, dict):
+            raise ValueError("JSON root is not an object")
+    except (json.JSONDecodeError, ValueError) as exc:
+        return GateResult(
+            name="spec",
+            status="failed",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            command="python3 verification/verify_relay_sync_guards.py --json",
+            summary=f"Unable to parse verify_relay_sync_guards.py JSON output ({exc})",
+            tail_log=filter_noise_lines(rg_out)[-args.tail_lines :],
+        )
+    rg_violations = [
+        f"[FAIL] [{w.get('check_id', 'relay-sync')}] {w.get('file', '?')}:{w.get('line', 1)} — {w.get('message', '')}"
+        for w in rg_payload.get("warnings", [])
+    ]
+    for notice in rg_payload.get("notices", []):
+        relay_guard_notices.append(f"[NOTICE] {notice}")
+    if rg_rc != 0:
+        return GateResult(
+            name="spec",
+            status="failed",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            command="python3 verification/verify_relay_sync_guards.py",
+            summary=f"Multi-host relay sync architecture guards failed ({len(rg_violations)} violation(s))",
+            tail_log=(rg_violations + relay_guard_notices or filter_noise_lines(rg_out))[-args.tail_lines :],
+        )
+
     duration_ms = int((time.monotonic() - t0) * 1000)
     adv_suffix = f", {len(advisory_warnings)} advisory warning(s)" if advisory_warnings else ", 0 advisory warnings"
+    relay_suffix = f"; {relay_guard_notices[0]}" if relay_guard_notices else ""
     summary = (
         f"py_compile ({len(py_files)} files) + impact-planner + "
         f"{payload.get('stateCount', 0)} states, "
         f"{payload.get('claimCount', 0)} claims, "
         f"{payload.get('selectorCount', 0)} selectors, "
-        f"{payload.get('swiftFileCount', 0)} Swift files, 0 secret hits{adv_suffix}"
+        f"{payload.get('swiftFileCount', 0)} Swift files, 0 secret hits{adv_suffix}{relay_suffix}"
     )
-    tail = (payload.get("checks", []) if args.verbose else []) + advisory_warnings
+    tail = (payload.get("checks", []) if args.verbose else []) + advisory_warnings + relay_guard_notices
     return GateResult(
         name="spec",
         status="passed",
