@@ -68,25 +68,41 @@ extension WatchAppStore {
               earlierLoads[cascadeId] == nil || isRetry,
               earlierLoads[cascadeId] != .loading,
               canReachPhone else { return }
+        let nextGen = (earlierLoadGenerationByCascadeId[cascadeId] ?? 0) &+ 1
+        earlierLoadGenerationByCascadeId[cascadeId] = nextGen
         earlierLoads[cascadeId] = .loading
         Task { @MainActor [weak self] in
             guard let self else { return }
             var (ack, failure) = await self.fetchSessionDetail(cascadeId, before: cursor)
-            if failure?.allowsAutomaticRetry == true {
+            if failure?.allowsAutomaticRetry == true,
+               self.canReachPhone,
+               self.earlierLoadGenerationByCascadeId[cascadeId] == nextGen {
                 try? await Task.sleep(for: Self.earlierRetryDelay)
-                guard self.earlierLoads[cascadeId] == .loading else { return }
+                guard self.canReachPhone,
+                      self.earlierLoadGenerationByCascadeId[cascadeId] == nextGen,
+                      self.earlierLoads[cascadeId] == .loading else { return }
                 (ack, failure) = await self.fetchSessionDetail(cascadeId, before: cursor)
             }
-            await self.waitForScrollToStop()
-            guard let transcript = self.transcripts[cascadeId] else { return }
+            guard self.earlierLoadGenerationByCascadeId[cascadeId] == nextGen,
+                  self.transcripts[cascadeId] != nil else { return }
             if let failure {
-                self.earlierLoads[cascadeId] = .failed(failure)
+                self.earlierLoads[cascadeId] = self.canReachPhone ? .failed(failure) : nil
+                return
+            }
+            await self.waitForScrollToStop()
+            guard self.earlierLoadGenerationByCascadeId[cascadeId] == nextGen,
+                  let transcript = self.transcripts[cascadeId] else { return }
+            guard let page = ack.sessionDetail else {
+                self.earlierLoads[cascadeId] = .failed(.temporary)
+                return
+            }
+            let updated = transcript.applyingEarlier(page, requestedBefore: cursor)
+            if updated.earlierCursor == transcript.earlierCursor {
+                self.earlierLoads[cascadeId] = transcript.earlierCursor == cursor ? .failed(.temporary) : nil
                 return
             }
             self.earlierLoads[cascadeId] = nil
-            if let page = ack.sessionDetail {
-                self.transcripts[cascadeId] = transcript.applyingEarlier(page, requestedBefore: cursor)
-            }
+            self.transcripts[cascadeId] = updated
         }
     }
 
@@ -106,6 +122,7 @@ extension WatchAppStore {
     /// Leaves the older messages being read when the conversation has moved on past them.
     func showLatestMessages(for cascadeId: String) {
         guard let transcript = transcripts[cascadeId], transcript.hasNewerPage else { return }
+        earlierLoadGenerationByCascadeId[cascadeId] = (earlierLoadGenerationByCascadeId[cascadeId] ?? 0) &+ 1
         transcripts[cascadeId] = transcript.movingToLatest()
         earlierLoads[cascadeId] = nil
     }
@@ -128,6 +145,7 @@ extension WatchAppStore {
         questionAnswers = questionAnswers.filter { open.contains($0.key) }
         transcripts = transcripts.filter { open.contains($0.key) }
         earlierLoads = earlierLoads.filter { open.contains($0.key) }
+        earlierLoadGenerationByCascadeId = earlierLoadGenerationByCascadeId.filter { open.contains($0.key) }
         detailStamps = detailStamps.filter { open.contains($0.key) }
     }
 
@@ -137,7 +155,8 @@ extension WatchAppStore {
     ) async -> (WatchCommandAck, WatchDetailFailure?) {
         if isVerificationMode { return await verificationHistoryReply(before: cursor) }
         let ack = await sendLiveCommandWithReply(
-            WatchRemoteCommand(kind: .fetchSessionDetail, cascadeId: cascadeId, beforeStepIndex: cursor)
+            WatchRemoteCommand(kind: .fetchSessionDetail, cascadeId: cascadeId, beforeStepIndex: cursor),
+            timeoutSeconds: 15
         )
         return (ack, ack.detailFailure ?? (ack.sessionDetail == nil ? .temporary : nil))
     }

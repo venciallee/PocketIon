@@ -248,6 +248,29 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func loadWatchEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [AntigravityData.CascadeStep] {
+        do {
+            let steps = try await coordinator.loadWatchEarlierHistorySlice(
+                cascadeId: cascadeId,
+                beforeStepIndex: Int32(beforeStepIndex),
+                pageSize: Int32(pageSize),
+                knownStepCount: Int32(knownStepCount),
+                isCloud: isCloud,
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return steps.map(KmpModelConverters.toSwiftStep)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func prefetchEarlierHistoryPageToCache(
         cascadeId: String,
         beforeStepIndex: Int,

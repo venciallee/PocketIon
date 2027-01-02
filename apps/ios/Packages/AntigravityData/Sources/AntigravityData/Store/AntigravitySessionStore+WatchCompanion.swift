@@ -30,8 +30,13 @@ extension AntigravitySessionStore {
 
     /// Loads the page of messages before `beforeStepIndex`. iPhone's own timeline is left as it is.
     public func watchEarlierHistory(for cascadeId: String, beforeStepIndex: Int) async -> WatchDetailReply {
-        guard beforeStepIndex > 0,
-              let summary = summaryForWatch(cascadeId),
+        guard beforeStepIndex > 0 else {
+            return WatchDetailReply(detail: nil, failure: .temporary)
+        }
+        if summaryForWatch(cascadeId) == nil {
+            await prepareReplyFromWatch(to: cascadeId)
+        }
+        guard let summary = summaryForWatch(cascadeId),
               var detail = WatchCompanionProjector.projectSessionDetail(cascadeId: summary.cascadeId, from: self) else {
             return WatchDetailReply(detail: nil, failure: .temporary)
         }

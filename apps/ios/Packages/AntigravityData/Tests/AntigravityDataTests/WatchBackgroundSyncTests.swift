@@ -188,6 +188,19 @@ struct WatchEarlierHistoryTests {
         #expect(reply.failure == .temporary)
         #expect(reply.detail == nil)
     }
+
+    @Test("Earlier history uses the background-safe Watch loader and looks up unlisted conversations on cold wake")
+    func usesBackgroundWatchLoaderAndRecoversMissingSummary() async throws {
+        let fixture = await WatchSyncFixture(steps: WatchSyncFixture.turns(45), phoneInBackground: true)
+        fixture.store.summaries = []
+
+        let reply = await fixture.store.watchEarlierHistory(for: fixture.cascadeId, beforeStepIndex: 25)
+
+        #expect(reply.failure == nil)
+        let page = try #require(reply.detail)
+        #expect(page.recentMessages.compactMap(\.stepIndex) == Array(15..<25))
+        #expect(await fixture.engine.watchEarlierReads.isEmpty == false)
+    }
 }
 
 @MainActor
