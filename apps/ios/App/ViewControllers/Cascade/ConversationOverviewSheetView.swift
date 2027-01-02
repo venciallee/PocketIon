@@ -475,7 +475,7 @@ public struct ConversationOverviewSheetView: View {
 
     private func pullRequestRow(_ pr: GitHubPullRequestInfo, opens: Bool) -> some View {
         PocketIonListRow(
-            leading: .badge(systemName: "arrow.triangle.pull", slot: pullRequestSlot(for: pr.state)),
+            leading: .badge(glyph: pullRequestGlyph(for: pr.state), slot: pullRequestSlot(for: pr.state)),
             title: "\(pr.ownerRepo) #\(pr.number)",
             subtitle: pullRequestLine(pr)
         ) {
@@ -526,6 +526,15 @@ public struct ConversationOverviewSheetView: View {
         case .imageAsset: return "photo.fill"
         case .videoAsset: return "play.rectangle.fill"
         case .unsupportedAsset: return "doc.fill"
+        }
+    }
+
+    private func pullRequestGlyph(for state: GitHubPullRequestInfo.PRState) -> PocketIonGlyph {
+        switch state {
+        case .open, .unknown: return .prOpen
+        case .merged: return .prMerged
+        case .draft: return .prDraft
+        case .closed: return .prClosed
         }
     }
 

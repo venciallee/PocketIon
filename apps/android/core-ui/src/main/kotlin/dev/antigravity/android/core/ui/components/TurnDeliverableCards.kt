@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material3.Icon
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.icons.LineGlyphs
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.shared.model.SheetRowLine
 import dev.antigravity.shared.model.TurnDeliverableCard
 import dev.antigravity.shared.model.TurnDeliverableGlyph
@@ -265,24 +265,36 @@ private fun TwoActionPlanCardBody(
 
 @Composable
 private fun TurnDeliverableLeadingGlyph(glyph: TurnDeliverableGlyph) {
-    val colors = LocalPocketIonStyle.current.colors
-    val vector = when (glyph) {
-        TurnDeliverableGlyph.DOCUMENT -> Icons.Rounded.Description
-        TurnDeliverableGlyph.GLOBE -> Icons.Rounded.Language
-        TurnDeliverableGlyph.PULL_REQUEST -> Icons.AutoMirrored.Rounded.CallMerge
-    }
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val animSpec = if (style.reducedMotion) tween<Float>(0) else tween<Float>(200)
     Box(
         modifier = Modifier
             .size(24.dp)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = vector,
-            contentDescription = null,
-            tint = colors.inkSecondary,
-            modifier = Modifier.size(20.dp),
-        )
+        Crossfade(
+            targetState = glyph,
+            animationSpec = animSpec,
+            label = "turn_card_glyph",
+        ) { target ->
+            val (vector, tint) = when (target) {
+                TurnDeliverableGlyph.DOCUMENT -> Icons.Rounded.Description to colors.inkSecondary
+                TurnDeliverableGlyph.GLOBE -> Icons.Rounded.Language to colors.inkSecondary
+                TurnDeliverableGlyph.PR_OPEN -> LineGlyphs.PrOpen to PocketIonAccentSlot.EMERALD.textColor(colors)
+                TurnDeliverableGlyph.PR_MERGED -> LineGlyphs.PrMerged to PocketIonAccentSlot.VIOLET.textColor(colors)
+                TurnDeliverableGlyph.PR_DRAFT -> LineGlyphs.PrDraft to colors.inkSecondary
+                TurnDeliverableGlyph.PR_CLOSED -> LineGlyphs.PrClosed to PocketIonAccentSlot.CORAL.textColor(colors)
+                TurnDeliverableGlyph.PR_UNKNOWN -> LineGlyphs.PrOpen to colors.inkSecondary
+            }
+            Icon(
+                imageVector = vector,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -365,22 +377,37 @@ private fun TurnDeliverableSecondLine(
         animationSpec = animSpec,
         label = "turn_card_second_line",
     ) { line ->
-        val hasTone = line.parts.any { it.tone == SheetRowLine.Tone.NEEDS_YOU }
+        val hasTone = line.parts.any {
+            it.tone != SheetRowLine.Tone.QUIET && it.tone != SheetRowLine.Tone.COMMAND
+        }
+        val hasTrailingNeedsYou = line.parts.any { it.tone == SheetRowLine.Tone.NEEDS_YOU }
         if (hasTone) {
             val annotated = buildAnnotatedString {
                 line.parts.forEachIndexed { idx, part ->
                     if (idx > 0) {
                         withStyle(SpanStyle(color = colors.inkMuted)) { append(" · ") }
                     }
-                    val color = if (part.tone == SheetRowLine.Tone.NEEDS_YOU) colors.statusWaiting else colors.inkMuted
+                    val color = when (part.tone) {
+                        SheetRowLine.Tone.OPEN -> PocketIonAccentSlot.EMERALD.textColor(colors)
+                        SheetRowLine.Tone.MERGED -> PocketIonAccentSlot.VIOLET.textColor(colors)
+                        SheetRowLine.Tone.SECONDARY -> colors.inkSecondary
+                        SheetRowLine.Tone.NEEDS_YOU -> PocketIonAccentSlot.AMBER.textColor(colors)
+                        SheetRowLine.Tone.FAILED -> PocketIonAccentSlot.CORAL.textColor(colors)
+                        SheetRowLine.Tone.QUIET, SheetRowLine.Tone.COMMAND -> colors.inkMuted
+                    }
                     withStyle(SpanStyle(color = color)) { append(part.text) }
                 }
             }
-            // A state (`Needs review`) is never cut.
+            // A state (`Needs review` or PR state) is never cut; PR cards keep one line so height stays stable.
             Text(
                 text = annotated,
                 style = style.typography.bodySmall,
-                maxLines = if (isLargeText) Int.MAX_VALUE else 2,
+                maxLines = when {
+                    isLargeText -> Int.MAX_VALUE
+                    hasTrailingNeedsYou -> 2
+                    else -> 1
+                },
+                overflow = if (isLargeText || hasTrailingNeedsYou) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
         } else {
             val text = if (card.isPathSecondLine && !isLargeText) {

@@ -123,14 +123,6 @@ internal struct TurnDeliverableCardView: View {
         card.hasSolidProceedButton ? .prominent : .tonal
     }
 
-    private var glyphName: String {
-        switch card.glyph {
-        case .document: return "doc.text"
-        case .globe: return "globe"
-        case .pullRequest: return "arrow.triangle.pull"
-        }
-    }
-
     private var cardAccessibilityId: String {
         if card.opensPlanReview {
             return "card-artifact-plan"
@@ -163,6 +155,8 @@ internal struct TurnDeliverableCardView: View {
         }
         .markdownSurface()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: card.planState)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: card.glyph)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: card.secondLine)
     }
 
     private var singleActionCardBody: some View {
@@ -273,11 +267,37 @@ internal struct TurnDeliverableCardView: View {
     }
 
     private var leadingGlyph: some View {
-        Image(systemName: glyphName)
-            .font(.system(size: 20, weight: .regular))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .frame(width: 24, height: 24)
-            .accessibilityHidden(true)
+        ZStack {
+            switch card.glyph {
+            case .document:
+                Image(systemName: "doc.text")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            case .globe:
+                Image(systemName: "globe")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            case .prOpen:
+                PocketIonGlyphView(.prOpen, side: 20)
+                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+            case .prMerged:
+                PocketIonGlyphView(.prMerged, side: 20)
+                    .foregroundStyle(PocketIonAccentSlot.violet.textColor)
+            case .prDraft:
+                PocketIonGlyphView(.prDraft, side: 20)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            case .prClosed:
+                PocketIonGlyphView(.prClosed, side: 20)
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+            case .prUnknown:
+                PocketIonGlyphView(.prOpen, side: 20)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+        }
+        .id(card.glyph)
+        .transition(.opacity)
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -311,7 +331,7 @@ internal struct TurnDeliverableCardView: View {
 
     private var secondLineText: some View {
         let parts = card.secondLine.parts
-        let hasTone = parts.contains(where: { $0.tone == .needsYou })
+        let hasTone = parts.contains(where: { $0.tone != .quiet && $0.tone != .command })
         return Group {
             if hasTone {
                 styledSecondLine(parts)
@@ -323,7 +343,7 @@ internal struct TurnDeliverableCardView: View {
                     .truncationMode(card.isPathSecondLine ? .middle : .tail)
             }
         }
-        .id(card.secondLine.text)
+        .id(card.secondLine)
         .transition(.opacity)
     }
 
@@ -333,13 +353,19 @@ internal struct TurnDeliverableCardView: View {
             if idx > 0 {
                 result = result + Text(" · ").font(.footnote).foregroundStyle(AntigravityTheme.inkMuted)
             }
-            let color: Color = part.tone == .needsYou
-                ? PocketIonAccentSlot.amber.textColor
-                : AntigravityTheme.inkMuted
+            let color: Color = switch part.tone {
+            case .open: PocketIonAccentSlot.emerald.textColor
+            case .merged: PocketIonAccentSlot.violet.textColor
+            case .secondary: AntigravityTheme.inkSecondary
+            case .needsYou: PocketIonAccentSlot.amber.textColor
+            case .failed: PocketIonAccentSlot.coral.textColor
+            case .quiet, .command: AntigravityTheme.inkMuted
+            }
             result = result + Text(verbatim: part.text).font(.footnote).foregroundStyle(color)
         }
         return result
             .lineLimit(isAccessibilityText ? nil : 1)
+            .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -484,6 +510,30 @@ internal struct TurnBottomCardsSlotView: View {
                 stepIndex: anchor.queryStepIndex
             )
         }
+        .task(id: unresolvedPullRequestResolutionKey(in: slot)) {
+            let prs = unresolvedPullRequests(in: slot)
+            guard !prs.isEmpty else { return }
+            store.resolveGitHubPullRequests(prs, forceRefresh: false)
+        }
+    }
+
+    private func unresolvedPullRequests(in slot: TurnDeliverablesSlot?) -> [GitHubPullRequestInfo] {
+        guard let slot else { return [] }
+        var seen: Set<String> = []
+        var out: [GitHubPullRequestInfo] = []
+        for card in slot.visibleCards {
+            guard let pr = card.pullRequest else { continue }
+            if seen.insert(pr.canonicalKey).inserted {
+                out.append(store.resolvedPullRequest(pr))
+            }
+        }
+        return out
+    }
+
+    private func unresolvedPullRequestResolutionKey(in slot: TurnDeliverablesSlot?) -> String {
+        guard let slot else { return "" }
+        let keys = Set(slot.visibleCards.compactMap { $0.pullRequest?.canonicalKey }).sorted()
+        return keys.joined(separator: "|")
     }
 
     private func handleOpen(_ card: TurnDeliverableCard) {

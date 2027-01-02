@@ -16,6 +16,15 @@ public data class SheetRowLine(public val parts: List<Part>) {
         /** A command: secondary text in mono, 12. */
         COMMAND,
 
+        /** Secondary text (e.g. Draft pull request state). */
+        SECONDARY,
+
+        /** Emerald text (e.g. Open pull request state). */
+        OPEN,
+
+        /** Violet text (e.g. Merged pull request state). */
+        MERGED,
+
         /** Amber text: it waits for you. */
         NEEDS_YOU,
 

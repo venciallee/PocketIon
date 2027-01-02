@@ -909,7 +909,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(try decodeUnknown(RequestedInteraction.MemberKind.self), .approvalInteraction)
         XCTAssertEqual(try decodeUnknown(TaskChecklistStatus.self), .pending)
         XCTAssertEqual(try decodeUnknown(GitFileStatusLetter.self), .modified)
-        XCTAssertEqual(try decodeUnknown(GitHubPullRequestInfo.PRState.self), .open)
+        XCTAssertEqual(try decodeUnknown(GitHubPullRequestInfo.PRState.self), .unknown)
         XCTAssertEqual(try decodeUnknown(McpServerStatusItem.ConnectionState.self), .stopped)
         XCTAssertEqual(try decodeUnknown(CapabilitySupportState.self), .unknown)
         XCTAssertEqual(try decodeUnknown(SemanticIcon.self), .embedArtifact)

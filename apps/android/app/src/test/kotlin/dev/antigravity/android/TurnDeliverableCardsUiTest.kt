@@ -288,4 +288,59 @@ class TurnDeliverableCardsUiTest {
         composeRule.onNodeWithTag("card-generic-gate-2").assertIsDisplayed()
         composeRule.onNodeWithTag("card-generic-gate-1").assertDoesNotExist()
     }
+
+    @Test
+    fun pullRequestFiveStatesAndUnnamedCardRenderWithLocalizedCopyAndSpokenLabel() {
+        val steps = listOf(
+            CascadeStep(cascadeId = "c-pr", stepIndex = 0, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE, userInput = "Ship"),
+            CascadeStep(
+                cascadeId = "c-pr",
+                stepIndex = 1,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(
+                    response = listOf(
+                        "https://github.com/acme/pocketion/pull/42",
+                        "https://github.com/acme/pocketion/pull/41",
+                        "https://github.com/acme/pocketion/pull/40",
+                        "https://github.com/acme/pocketion/pull/38",
+                        "https://github.com/acme/pocketion/pull/37",
+                        "https://github.com/acme/pocketion/pull/36",
+                    ).joinToString(" "),
+                ),
+            ),
+        )
+        val prs = listOf(
+            dev.antigravity.shared.model.GitHubPullRequestInfo(42, "Rate limits per tenant", "https://github.com/acme/pocketion/pull/42", state = "OPEN", checksStatus = "", ownerRepo = "acme/pocketion"),
+            dev.antigravity.shared.model.GitHubPullRequestInfo(41, "Retry with a delay", "https://github.com/acme/pocketion/pull/41", state = "MERGED", checksStatus = "", ownerRepo = "acme/pocketion"),
+            dev.antigravity.shared.model.GitHubPullRequestInfo(40, "Limits in the config", "https://github.com/acme/pocketion/pull/40", state = "DRAFT", checksStatus = "", ownerRepo = "acme/pocketion"),
+            dev.antigravity.shared.model.GitHubPullRequestInfo(38, "One bucket for all", "https://github.com/acme/pocketion/pull/38", state = "CLOSED", checksStatus = "", ownerRepo = "acme/pocketion"),
+            dev.antigravity.shared.model.GitHubPullRequestInfo(37, "Pending state", "https://github.com/acme/pocketion/pull/37", state = "UNKNOWN", checksStatus = "", ownerRepo = "acme/pocketion"),
+            dev.antigravity.shared.model.GitHubPullRequestInfo(36, "", "https://github.com/acme/pocketion/pull/36", state = "OPEN", checksStatus = "", ownerRepo = "acme/pocketion"),
+        )
+        val cards = dev.antigravity.shared.model.TurnDeliverableResolver.resolve(
+            steps = steps,
+            remoteArtifacts = emptyList(),
+            overviewPullRequests = prs,
+            language = AppLanguage.ENGLISH,
+        )[steps[1].id]!!.allCards
+
+        composeRule.setContent {
+            AntigravityTheme(language = AppLanguage.ENGLISH) {
+                androidx.compose.foundation.layout.Column {
+                    cards.forEach { card ->
+                        PocketIonTurnDeliverableCard(card = card, onOpen = {}, onProceed = {})
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Open · acme/pocketion #42", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Merged · acme/pocketion #41", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Draft · acme/pocketion #40", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Closed · acme/pocketion #38", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("acme/pocketion #37", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Pull request #36", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Open · acme/pocketion", useUnmergedTree = true).assertIsDisplayed()
+    }
 }

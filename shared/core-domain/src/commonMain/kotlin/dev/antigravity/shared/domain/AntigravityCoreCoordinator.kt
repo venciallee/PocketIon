@@ -17551,6 +17551,12 @@ public class AntigravityCoreCoordinator(
                     addPr(pr)
                 }
             }
+            val output = step.runCommand?.outputPreview.orEmpty()
+            if (output.contains("github.com", ignoreCase = true)) {
+                for (pr in AntigravityMarkdownParser.extractGitHubPRLinks(output)) {
+                    addPr(pr)
+                }
+            }
             val bookmark = step.codeAction?.parsedUrlArtifact
             if (bookmark != null) {
                 for (pr in AntigravityMarkdownParser.extractGitHubPRLinks(bookmark.url)) {

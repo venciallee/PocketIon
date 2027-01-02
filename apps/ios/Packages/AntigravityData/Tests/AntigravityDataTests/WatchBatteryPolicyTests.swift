@@ -772,7 +772,16 @@ import Testing
         )
         bridgeTelemetry.recordCommandReceived(watchTelemetry: watchSnap)
 
-        let store = AntigravitySessionStore()
+        let store = AntigravitySessionStore(
+            activeHost: RemoteHostInstance(
+                instanceId: "test-watch-diag",
+                hostname: "Dev Mac",
+                channel: .cloudRelay,
+                endpointURL: URL(string: "https://example.invalid/r/test-watch-diag")!,
+                isOnline: true
+            ),
+            createInitialRPCClient: false
+        )
         store.watchDiagnosticsLinesProvider = {
             bridgeTelemetry.formatDiagnosticLines(
                 isPaired: true,

@@ -299,9 +299,9 @@ class TurnChangedFilesCardUiTest {
         val prCard = TurnDeliverableCard(
             id = "pr-954",
             kind = TurnDeliverableKind.LINK,
-            glyph = TurnDeliverableGlyph.PULL_REQUEST,
+            glyph = TurnDeliverableGlyph.PR_UNKNOWN,
             title = "Pull request #954",
-            secondLine = SheetRowLine("Pull request #954 · github.com"),
+            secondLine = SheetRowLine("example/repo"),
             isPathSecondLine = false,
             artifactPath = null,
             url = "https://github.com/example/repo/pull/954",
@@ -310,7 +310,7 @@ class TurnChangedFilesCardUiTest {
             opensPlanReview = false,
             actionLabel = "Open",
             showsTitleChevron = false,
-            accessibilityLabel = "Pull request #954",
+            accessibilityLabel = "Pull request 954, example/repo",
             proceedAccessibilityLabel = null,
         )
         val deliverablesSlot = TurnDeliverablesSlot(

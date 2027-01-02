@@ -128,9 +128,9 @@ class UrlArtifactBookmarkTest {
         assertEquals(1, slot.visibleCards.size)
         val prCard = slot.visibleCards[0]
         assertEquals(TurnDeliverableKind.LINK, prCard.kind)
-        assertEquals(TurnDeliverableGlyph.PULL_REQUEST, prCard.glyph)
+        assertEquals(TurnDeliverableGlyph.PR_UNKNOWN, prCard.glyph)
         assertEquals("Fix header jump (#916)", prCard.title)
-        assertEquals("Pull request #916 · github.com", prCard.secondLine.text)
+        assertEquals("demo/repo #916", prCard.secondLine.text)
         assertEquals("https://github.com/demo/repo/pull/916", prCard.url)
     }
 

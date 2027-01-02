@@ -83,7 +83,7 @@ class UrlArtifactCardUiTest {
         }
 
         composeRule.onNodeWithText("Fix header subtitle jump", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Pull request #916 · github.com", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("demo/repo #916", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Open", useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithText("Fix header subtitle jump", useUnmergedTree = true).performClick()

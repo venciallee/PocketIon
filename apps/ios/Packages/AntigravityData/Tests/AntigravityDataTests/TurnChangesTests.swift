@@ -246,7 +246,10 @@ final class TurnChangesTests: XCTestCase {
         XCTAssertEqual(slot?.allCards[0].actionLabel, "Proceed")
         XCTAssertTrue(slot?.allCards[0].showsTitleChevron == true)
         XCTAssertEqual(slot?.allCards[2].secondLine.text, "reports/latency.html")
-        XCTAssertEqual(slot?.allCards[3].secondLine.text, "Pull request #42 · github.com")
+        XCTAssertEqual(slot?.allCards[3].glyph, .prOpen)
+        XCTAssertEqual(slot?.allCards[3].secondLine.text, "Open · acme/ledger-svc #42")
+        XCTAssertEqual(slot?.allCards[3].secondLine.parts.first?.tone, .open)
+        XCTAssertEqual(slot?.allCards[3].accessibilityLabel, "Rate limits per tenant, pull request 42, open, acme/ledger-svc")
 
         // Offline switches waiting plan to Open with "<Computer> is offline"
         let offlineSlot = TurnDeliverableResolver.resolve(
@@ -260,6 +263,103 @@ final class TurnChangesTests: XCTestCase {
         XCTAssertEqual(offlineSlot?.visibleCards[0].planState, .offlineOpen)
         XCTAssertEqual(offlineSlot?.visibleCards[0].secondLine.text, "MacBook Pro is offline")
         XCTAssertEqual(offlineSlot?.visibleCards[0].actionLabel, "Open")
+    }
+
+    func testExtractedPullRequestIsUnknownUntilResolvedAndRendersAllFiveStates() {
+        let cid = "cas-pr-states"
+        let steps: [CascadeStep] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Ship PRs"),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 1, type: .codeAction, status: .done,
+                codeAction: CodeActionPayload(
+                    targetFileUri: "/brain/Rate limits.url.json",
+                    description: "Bookmark PR",
+                    additions: 2,
+                    deletions: 0,
+                    isArtifactFile: true,
+                    fileContent: #"{"url":"https://github.com/acme/pocketion/pull/42","title":"Rate limits per tenant"}"#,
+                    isUserFacingArtifact: true
+                )
+            ),
+            CascadeStep(
+                cascadeId: cid, stepIndex: 2, type: .plannerResponse, status: .done,
+                plannerResponse: PlannerResponsePayload(
+                    response: [
+                        "https://github.com/acme/pocketion/pull/41",
+                        "https://github.com/acme/pocketion/pull/40",
+                        "https://github.com/acme/pocketion/pull/38",
+                        "https://github.com/acme/pocketion/pull/37",
+                        "https://github.com/acme/pocketion/pull/36",
+                    ].joined(separator: " ")
+                )
+            ),
+        ]
+
+        // 1. Before GitHub answers: every extracted PR is .unknown with no state word.
+        let unresolved = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: [],
+            overviewPullRequests: [],
+            language: .english
+        )[steps[2].id]!.allCards
+        XCTAssertEqual(unresolved.count, 6)
+        XCTAssertEqual(unresolved[0].glyph, .prUnknown)
+        XCTAssertEqual(unresolved[0].pullRequest?.state, .unknown)
+        XCTAssertEqual(unresolved[0].pullRequest?.checksSummary, "")
+        XCTAssertEqual(unresolved[0].secondLine.text, "acme/pocketion #42")
+        XCTAssertEqual(unresolved[0].accessibilityLabel, "Rate limits per tenant, pull request 42, acme/pocketion")
+        // Unnamed PR shows number once (in title only).
+        XCTAssertEqual(unresolved[5].title, "Pull request #36")
+        XCTAssertEqual(unresolved[5].secondLine.text, "acme/pocketion")
+        XCTAssertEqual(unresolved[5].accessibilityLabel, "Pull request 36, acme/pocketion")
+
+        // 2. All five states + unnamed open PR + trailing unknown does not overwrite merged.
+        let resolved: [GitHubPullRequestInfo] = [
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 42, title: "Rate limits per tenant", state: .open, checksSummary: "", url: "https://github.com/acme/pocketion/pull/42"),
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 41, title: "Retry with a delay", state: .merged, checksSummary: "", url: "https://github.com/acme/pocketion/pull/41"),
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 40, title: "Limits in the config", state: .draft, checksSummary: "", url: "https://github.com/acme/pocketion/pull/40"),
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 38, title: "One bucket for all", state: .closed, checksSummary: "", url: "https://github.com/acme/pocketion/pull/38"),
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 37, title: "Pending lookup", state: .unknown, checksSummary: "", url: "https://github.com/acme/pocketion/pull/37"),
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 36, title: "", state: .open, checksSummary: "", url: "https://github.com/acme/pocketion/pull/36"),
+            GitHubPullRequestInfo(ownerRepo: "acme/pocketion", number: 41, title: "", state: .unknown, checksSummary: "", url: "https://github.com/acme/pocketion/pull/41"),
+        ]
+        let en = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: [],
+            overviewPullRequests: resolved,
+            language: .english
+        )[steps[2].id]!.allCards
+        XCTAssertEqual(en[0].glyph, .prOpen)
+        XCTAssertEqual(en[0].secondLine.text, "Open · acme/pocketion #42")
+        XCTAssertEqual(en[0].secondLine.parts.first?.tone, .open)
+        XCTAssertEqual(en[1].glyph, .prMerged)
+        XCTAssertEqual(en[1].secondLine.text, "Merged · acme/pocketion #41")
+        XCTAssertEqual(en[1].secondLine.parts.first?.tone, .merged)
+        XCTAssertEqual(en[1].accessibilityLabel, "Retry with a delay, pull request 41, merged, acme/pocketion")
+        XCTAssertEqual(en[2].glyph, .prDraft)
+        XCTAssertEqual(en[2].secondLine.text, "Draft · acme/pocketion #40")
+        XCTAssertEqual(en[2].secondLine.parts.first?.tone, .secondary)
+        XCTAssertEqual(en[3].glyph, .prClosed)
+        XCTAssertEqual(en[3].secondLine.text, "Closed · acme/pocketion #38")
+        XCTAssertEqual(en[3].secondLine.parts.first?.tone, .failed)
+        XCTAssertEqual(en[4].glyph, .prUnknown)
+        XCTAssertEqual(en[4].secondLine.text, "acme/pocketion #37")
+        XCTAssertEqual(en[5].title, "Pull request #36")
+        XCTAssertEqual(en[5].secondLine.text, "Open · acme/pocketion")
+
+        let zh = TurnDeliverableResolver.resolve(
+            steps: steps,
+            remoteArtifacts: [],
+            overviewPullRequests: resolved,
+            language: .zhHans
+        )[steps[2].id]!.allCards
+        XCTAssertEqual(zh[0].secondLine.text, "已提交 · acme/pocketion #42")
+        XCTAssertEqual(zh[1].secondLine.text, "已合入 · acme/pocketion #41")
+        XCTAssertEqual(zh[2].secondLine.text, "草稿 · acme/pocketion #40")
+        XCTAssertEqual(zh[3].secondLine.text, "已关闭 · acme/pocketion #38")
+        XCTAssertEqual(zh[4].secondLine.text, "acme/pocketion #37")
+        XCTAssertEqual(zh[5].title, "拉取请求 #36")
+        XCTAssertEqual(zh[5].secondLine.text, "已提交 · acme/pocketion")
     }
 
     @MainActor

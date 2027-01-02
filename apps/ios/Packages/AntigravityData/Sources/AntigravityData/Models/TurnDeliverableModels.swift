@@ -7,11 +7,15 @@ public enum TurnDeliverableKind: String, Hashable, Sendable {
     case link
 }
 
-/// Monochrome glyph shown in the leading 24x24 slot of a turn deliverable card (`v2-ds-turn-cards`).
+/// Glyph shown in the leading 24x24 slot of a turn deliverable card (`v2-ds-turn-cards`).
 public enum TurnDeliverableGlyph: String, Hashable, Sendable {
     case document
     case globe
-    case pullRequest
+    case prOpen
+    case prMerged
+    case prDraft
+    case prClosed
+    case prUnknown
 }
 
 /// Plan-specific action state for a turn deliverable card (`v2-ds-turn-cards`).
@@ -41,6 +45,7 @@ public struct TurnDeliverableCard: Equatable, Sendable, Identifiable {
     public let showsTitleChevron: Bool
     public let accessibilityLabel: String
     public let proceedAccessibilityLabel: String?
+    public let pullRequest: GitHubPullRequestInfo?
 
     public var isWaitingPlan: Bool {
         planState == .waitingProceed || planState == .proceeding || planState == .offlineOpen
@@ -69,7 +74,8 @@ public struct TurnDeliverableCard: Equatable, Sendable, Identifiable {
         actionLabel: String,
         showsTitleChevron: Bool,
         accessibilityLabel: String,
-        proceedAccessibilityLabel: String?
+        proceedAccessibilityLabel: String?,
+        pullRequest: GitHubPullRequestInfo? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -86,6 +92,7 @@ public struct TurnDeliverableCard: Equatable, Sendable, Identifiable {
         self.showsTitleChevron = showsTitleChevron
         self.accessibilityLabel = accessibilityLabel
         self.proceedAccessibilityLabel = proceedAccessibilityLabel
+        self.pullRequest = pullRequest
     }
 }
 
@@ -199,7 +206,11 @@ public enum TurnDeliverableResolver {
         }
         var overviewPrByKey: [String: GitHubPullRequestInfo] = [:]
         for pr in overviewPullRequests {
-            overviewPrByKey[pr.canonicalKey] = pr
+            if let existing = overviewPrByKey[pr.canonicalKey] {
+                overviewPrByKey[pr.canonicalKey] = mergePullRequestInfo(existing, pr)
+            } else {
+                overviewPrByKey[pr.canonicalKey] = pr
+            }
         }
         let normalizedProceeding = Set(proceedingPlanPaths.map(normalizePathKey))
         let normalizedProceeded = Set(proceededPlanPaths.map(normalizePathKey))
@@ -446,18 +457,24 @@ public enum TurnDeliverableResolver {
                 if !targetUrl.isEmpty, embeddedTargets.contains(normalizeUrlKey(targetUrl)) { continue }
                 if !targetUrl.isEmpty, let prInfo = extractSinglePr(url: targetUrl, title: bookmark.title) {
                     guard seenPrKeys.insert(prInfo.canonicalKey).inserted else { continue }
-                    let enriched = overviewPrByKey[prInfo.canonicalKey]
-                    let title = !bookmark.title.isEmpty
-                        ? bookmark.title
-                        : (!(enriched?.title.isEmpty ?? true) ? enriched!.title : prInfo.title)
-                    let resolvedTitle = title.isEmpty
-                        ? PocketIonWords.pullRequest("#\(prInfo.number)", language)
-                        : title
+                    let mergedPr = overviewPrByKey[prInfo.canonicalKey].map { mergePullRequestInfo(prInfo, $0) } ?? prInfo
+                    let knownTitle: String?
+                    if !isGenericPrFallbackTitle(bookmark.title, pr: mergedPr) {
+                        knownTitle = bookmark.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if !isGenericPrFallbackTitle(mergedPr.title, pr: mergedPr) {
+                        knownTitle = mergedPr.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if !isGenericPrFallbackTitle(prInfo.title, pr: mergedPr) {
+                        knownTitle = prInfo.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else {
+                        knownTitle = nil
+                    }
+                    let resolvedTitle = knownTitle ?? PocketIonWords.pullRequest("#\(mergedPr.number)", language)
                     cards.append(
                         buildPullRequestCard(
-                            id: "pr:\(prInfo.canonicalKey)",
+                            id: "pr:\(mergedPr.canonicalKey)",
+                            pr: mergedPr,
                             title: resolvedTitle,
-                            prNumber: prInfo.number,
+                            hasKnownTitle: knownTitle != nil,
                             host: extractUrlHost(targetUrl).isEmpty ? "github.com" : extractUrlHost(targetUrl),
                             url: targetUrl,
                             artifactPath: snap.artifactPath,
@@ -521,23 +538,25 @@ public enum TurnDeliverableResolver {
             guard seenPrKeys.insert(pr.canonicalKey).inserted else { continue }
             let urlKey = normalizeUrlKey(pr.url)
             guard !embeddedTargets.contains(urlKey), seenUrls.insert(urlKey).inserted else { continue }
-            let enriched = overviewPrByKey[pr.canonicalKey]
-            let title: String
-            if let t = enriched?.title, !t.isEmpty, !isGenericPrFallbackTitle(t, pr: pr) {
-                title = t
-            } else if !pr.title.isEmpty, !isGenericPrFallbackTitle(pr.title, pr: pr) {
-                title = pr.title
+            let mergedPr = overviewPrByKey[pr.canonicalKey].map { mergePullRequestInfo(pr, $0) } ?? pr
+            let knownTitle: String?
+            if !isGenericPrFallbackTitle(mergedPr.title, pr: mergedPr) {
+                knownTitle = mergedPr.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if !isGenericPrFallbackTitle(pr.title, pr: mergedPr) {
+                knownTitle = pr.title.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                title = PocketIonWords.pullRequest("#\(pr.number)", language)
+                knownTitle = nil
             }
-            let host = extractUrlHost(pr.url).isEmpty ? "github.com" : extractUrlHost(pr.url)
+            let resolvedTitle = knownTitle ?? PocketIonWords.pullRequest("#\(mergedPr.number)", language)
+            let host = extractUrlHost(mergedPr.url).isEmpty ? "github.com" : extractUrlHost(mergedPr.url)
             cards.append(
                 buildPullRequestCard(
-                    id: "pr:\(pr.canonicalKey)",
-                    title: title,
-                    prNumber: pr.number,
+                    id: "pr:\(mergedPr.canonicalKey)",
+                    pr: mergedPr,
+                    title: resolvedTitle,
+                    hasKnownTitle: knownTitle != nil,
                     host: host,
-                    url: pr.url,
+                    url: mergedPr.url,
                     artifactPath: nil,
                     language: language
                 )
@@ -656,20 +675,68 @@ public enum TurnDeliverableResolver {
 
     private static func buildPullRequestCard(
         id: String,
+        pr: GitHubPullRequestInfo,
         title: String,
-        prNumber: Int,
+        hasKnownTitle: Bool,
         host: String,
         url: String,
         artifactPath: String?,
         language: AppLanguage
     ) -> TurnDeliverableCard {
-        let secondText = PocketIonWords.pullRequest("#\(prNumber) · \(host)", language)
+        let glyph: TurnDeliverableGlyph
+        let statePart: SheetRowLine.Part?
+        switch pr.state {
+        case .open:
+            glyph = .prOpen
+            statePart = SheetRowLine.Part(PocketIonWords.prOpen(language), tone: .open)
+        case .merged:
+            glyph = .prMerged
+            statePart = SheetRowLine.Part(PocketIonWords.prMerged(language), tone: .merged)
+        case .draft:
+            glyph = .prDraft
+            statePart = SheetRowLine.Part(PocketIonWords.draft(language), tone: .secondary)
+        case .closed:
+            glyph = .prClosed
+            statePart = SheetRowLine.Part(PocketIonWords.prClosed(language), tone: .failed)
+        case .unknown:
+            glyph = .prUnknown
+            statePart = nil
+        }
+        let repoOrHost = pr.ownerRepo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? host
+            : pr.ownerRepo.trimmingCharacters(in: .whitespacesAndNewlines)
+        let locationText = hasKnownTitle ? "\(repoOrHost) #\(pr.number)" : repoOrHost
+        var parts: [SheetRowLine.Part] = []
+        if let statePart {
+            parts.append(statePart)
+        }
+        parts.append(SheetRowLine.Part(locationText, tone: .quiet))
+        let secondLine = SheetRowLine(parts)
+
+        let spokenState: String? = statePart.map { part in
+            language == .english ? part.text.lowercased() : part.text
+        }
+        let a11yParts: [String]
+        if hasKnownTitle {
+            a11yParts = [
+                title,
+                language.t("pull request \(pr.number)", "拉取请求 \(pr.number)"),
+                spokenState,
+                repoOrHost,
+            ].compactMap { $0 }
+        } else {
+            a11yParts = [
+                language.t("Pull request \(pr.number)", "拉取请求 \(pr.number)"),
+                spokenState,
+                repoOrHost,
+            ].compactMap { $0 }
+        }
         return TurnDeliverableCard(
             id: id,
             kind: .link,
-            glyph: .pullRequest,
+            glyph: glyph,
             title: title,
-            secondLine: SheetRowLine(secondText),
+            secondLine: secondLine,
             isPathSecondLine: false,
             artifactPath: artifactPath,
             url: url,
@@ -678,8 +745,41 @@ public enum TurnDeliverableResolver {
             opensPlanReview: false,
             actionLabel: PocketIonWords.open(language),
             showsTitleChevron: false,
-            accessibilityLabel: "\(title), \(secondText)",
-            proceedAccessibilityLabel: nil
+            accessibilityLabel: a11yParts.joined(separator: ", "),
+            proceedAccessibilityLabel: nil,
+            pullRequest: pr
+        )
+    }
+
+    private static func mergePullRequestInfo(
+        _ base: GitHubPullRequestInfo,
+        _ incoming: GitHubPullRequestInfo
+    ) -> GitHubPullRequestInfo {
+        let chosenState: GitHubPullRequestInfo.PRState
+        if incoming.state != .unknown {
+            chosenState = incoming.state
+        } else if base.state != .unknown {
+            chosenState = base.state
+        } else {
+            chosenState = .unknown
+        }
+        let chosenTitle: String
+        if !isGenericPrFallbackTitle(incoming.title, pr: incoming) {
+            chosenTitle = incoming.title
+        } else if !isGenericPrFallbackTitle(base.title, pr: base) {
+            chosenTitle = base.title
+        } else {
+            chosenTitle = incoming.title.isEmpty ? base.title : incoming.title
+        }
+        return GitHubPullRequestInfo(
+            ownerRepo: incoming.ownerRepo.isEmpty ? base.ownerRepo : incoming.ownerRepo,
+            number: base.number,
+            title: chosenTitle,
+            state: chosenState,
+            checksSummary: incoming.checksSummary.isEmpty ? base.checksSummary : incoming.checksSummary,
+            url: base.url,
+            additions: incoming.additions > 0 ? incoming.additions : base.additions,
+            deletions: incoming.deletions > 0 ? incoming.deletions : base.deletions
         )
     }
 
@@ -857,7 +957,7 @@ public enum TurnDeliverableResolver {
                             ownerRepo: "\(owner)/\(repo)",
                             number: number,
                             title: label,
-                            state: .open,
+                            state: .unknown,
                             checksSummary: "",
                             url: url,
                             additions: 0,
@@ -876,7 +976,7 @@ public enum TurnDeliverableResolver {
                             ownerRepo: "\(owner)/\(repo)",
                             number: number,
                             title: "",
-                            state: .open,
+                            state: .unknown,
                             checksSummary: "",
                             url: url,
                             additions: 0,
@@ -904,7 +1004,7 @@ public enum TurnDeliverableResolver {
             ownerRepo: "\(owner)/\(repo)",
             number: number,
             title: title,
-            state: .open,
+            state: .unknown,
             checksSummary: "",
             url: trimmed,
             additions: 0,
@@ -918,7 +1018,8 @@ public enum TurnDeliverableResolver {
         let lower = trimmed.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return true }
         if lower == "#\(pr.number)" || lower == "pr #\(pr.number)" { return true }
-        if !pr.ownerRepo.isEmpty && lower == "\(pr.ownerRepo.lowercased())#\(pr.number)" { return true }
+        if lower == "pull request #\(pr.number)" || trimmed == "拉取请求 #\(pr.number)" { return true }
+        if !pr.ownerRepo.isEmpty && (lower == "\(pr.ownerRepo.lowercased())#\(pr.number)" || lower == "\(pr.ownerRepo.lowercased()) #\(pr.number)") { return true }
         return false
     }
 
