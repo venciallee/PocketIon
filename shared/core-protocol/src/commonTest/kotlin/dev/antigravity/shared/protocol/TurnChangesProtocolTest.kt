@@ -194,4 +194,53 @@ class TurnChangesProtocolTest {
         )
         assertTrue(focusBytes.decodeToString().contains("middleware/config.go"))
     }
+
+    @Test
+    fun parseTurnChangesSummarySortsFileDiffsMapByUriAndKeepsArrayOrder() {
+        val mapResponse = Json.parseToJsonElement(
+            """
+            {
+              "turnStartIndex": 3,
+              "fileDiffs": {
+                "file:///workspace/z.go": {"additions": 3, "deletions": 0},
+                "file:///workspace/a.go": {"additions": 1, "deletions": 0},
+                "file:///workspace/m.go": {"additions": 2, "deletions": 0}
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val mapSummary = V233RpcPayloadCodec.parseTurnChangesSummary(
+            response = mapResponse,
+            cascadeId = "cas-order",
+            requestStepIndex = 3,
+        )
+        assertEquals(
+            listOf("file:///workspace/a.go", "file:///workspace/m.go", "file:///workspace/z.go"),
+            mapSummary.files.map { it.uri },
+            "fileDiffs map answers must be sorted by URI",
+        )
+
+        val arrayResponse = Json.parseToJsonElement(
+            """
+            {
+              "turnStartIndex": 3,
+              "files": [
+                {"filePath": "file:///workspace/z.go", "additions": 3, "deletions": 0},
+                {"filePath": "file:///workspace/a.go", "additions": 1, "deletions": 0},
+                {"filePath": "file:///workspace/m.go", "additions": 2, "deletions": 0}
+              ]
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val arraySummary = V233RpcPayloadCodec.parseTurnChangesSummary(
+            response = arrayResponse,
+            cascadeId = "cas-order",
+            requestStepIndex = 3,
+        )
+        assertEquals(
+            listOf("file:///workspace/z.go", "file:///workspace/a.go", "file:///workspace/m.go"),
+            arraySummary.files.map { it.uri },
+            "files[] array answers must keep host order",
+        )
+    }
 }

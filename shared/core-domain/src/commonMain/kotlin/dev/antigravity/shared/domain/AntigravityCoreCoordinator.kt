@@ -17841,6 +17841,59 @@ public class AntigravityCoreCoordinator(
         )
     }
 
+    @Throws(Throwable::class)
+    public suspend fun getTurnChanges(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String? = null,
+        isCloudHint: Boolean = false,
+    ): TurnChangesSummary {
+        val client = connectionStore.activeClient()
+            ?: throw AntigravityRpcError.HttpError(503, "Host not connected.")
+        return client.getTurnChanges(
+            cascadeId = cascadeId,
+            stepIndex = stepIndex,
+            instanceUuidOverride = instanceUuidOverride,
+            isCloudHint = isCloudHint,
+        )
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun getTurnDiff(
+        cascadeId: String,
+        turnNumber: Int? = null,
+        mode: dev.antigravity.shared.model.DiffCompareMode = dev.antigravity.shared.model.DiffCompareMode.TURN,
+        instanceUuidOverride: String? = null,
+        stepIndex: Int? = null,
+        isCloudHint: Boolean = false,
+        fileUris: List<String> = emptyList(),
+    ): List<FilePatchDiff> {
+        val client = connectionStore.activeClient()
+            ?: throw AntigravityRpcError.HttpError(503, "Host not connected.")
+        return client.getTurnDiff(
+            cascadeId = cascadeId,
+            turnNumber = turnNumber,
+            mode = mode,
+            instanceUuidOverride = instanceUuidOverride,
+            stepIndex = stepIndex,
+            isCloudHint = isCloudHint,
+            fileUris = fileUris,
+        )
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun listRunningTasks(
+        conversationId: String,
+        instanceUuid: String? = null,
+    ): List<dev.antigravity.shared.model.BackgroundTaskItem> {
+        val client = connectionStore.activeClient()
+            ?: throw AntigravityRpcError.HttpError(503, "Host not connected.")
+        return client.listRunningTasks(
+            conversationId = conversationId,
+            instanceUuid = instanceUuid,
+        )
+    }
+
     public fun allowTurnChangesRetry(cascadeId: String? = null) {
         val scopeKey = cascadeId?.let { turnChangesScopeKey(it) }
         turnChangesStore.allowRetryAfterReconnectOrReopen(scopeKey = scopeKey, cascadeId = cascadeId)

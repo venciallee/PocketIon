@@ -259,6 +259,68 @@ class TurnDiffProtocolTest {
         assertFalse(file.isArtifactFile)
     }
 
+    @Test
+    fun parseFilePatchDiffsSortsFileDiffsMapByUriAndKeepsArrayOrder() {
+        val mapResponse = json.parseToJsonElement(
+            """
+            {
+              "fileDiffs": {
+                "file:///workspace/src/Zebra.kt": {
+                  "additions": 1,
+                  "deletions": 0,
+                  "originalContents": "",
+                  "modifiedContents": "z\n"
+                },
+                "file:///workspace/src/Alpha.kt": {
+                  "additions": 1,
+                  "deletions": 0,
+                  "originalContents": "",
+                  "modifiedContents": "a\n"
+                },
+                "file:///workspace/src/Middle.kt": {
+                  "additions": 1,
+                  "deletions": 0,
+                  "originalContents": "",
+                  "modifiedContents": "m\n"
+                }
+              }
+            }
+            """.trimIndent(),
+        ) as JsonObject
+        val mapDiffs = V233RpcPayloadCodec.parseFilePatchDiffs(mapResponse)
+        assertEquals(
+            listOf(
+                "file:///workspace/src/Alpha.kt",
+                "file:///workspace/src/Middle.kt",
+                "file:///workspace/src/Zebra.kt",
+            ),
+            mapDiffs.map { it.filePath },
+            "fileDiffs map answers must be sorted by URI",
+        )
+
+        val diffsArrayResponse = json.parseToJsonElement(
+            """
+            {
+              "diffs": [
+                {"uri": "file:///workspace/src/Zebra.kt", "originalContent": "", "modifiedContent": "z\n"},
+                {"uri": "file:///workspace/src/Alpha.kt", "originalContent": "", "modifiedContent": "a\n"},
+                {"uri": "file:///workspace/src/Middle.kt", "originalContent": "", "modifiedContent": "m\n"}
+              ]
+            }
+            """.trimIndent(),
+        ) as JsonObject
+        val arrayDiffs = V233RpcPayloadCodec.parseFilePatchDiffs(diffsArrayResponse)
+        assertEquals(
+            listOf(
+                "file:///workspace/src/Zebra.kt",
+                "file:///workspace/src/Alpha.kt",
+                "file:///workspace/src/Middle.kt",
+            ),
+            arrayDiffs.map { it.filePath },
+            "diffs[] array answers must keep host order",
+        )
+    }
+
     private fun makeDirectHostClient(engine: MockEngine): AntigravityKmpRpcClient =
         AntigravityKmpRpcClient(
             host = RemoteHostInstance(

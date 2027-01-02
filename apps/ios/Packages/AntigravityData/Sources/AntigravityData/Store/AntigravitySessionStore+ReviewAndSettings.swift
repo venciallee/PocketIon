@@ -1553,7 +1553,11 @@ extension AntigravitySessionStore {
         }
         artifactsOwnerCascadeId = cid
         let fallbackSteps = stepsByCascadeId[cid] ?? activeSteps
-        guard let client = rpcClient else {
+        let engineRef = kmpEngine
+        let kmpCanLoadTurnDiff = (engineRef?.supportsNativeTurnDiff ?? false)
+            && (engineRef?.hasActiveBackendClient ?? false)
+        let clientRef = rpcClient
+        guard kmpCanLoadTurnDiff || clientRef != nil else {
             if includeArtifacts {
                 // Nothing was asked: what is there stays, with what the steps add, and none isn't "none".
                 artifactsLoadFailure = failureWithoutClient
@@ -1604,10 +1608,10 @@ extension AntigravitySessionStore {
         // Run `GetArtifactSnapshots` and `GetTurnDiff` concurrently so Artifacts + Diff loading
         // never pays a serial 2x RPC waterfall.
         async let remoteArtifactsTask: Result<[ArtifactSnapshot], any Error>? = {
-            guard includeArtifacts else { return nil }
+            guard includeArtifacts, let clientRef else { return nil }
             do {
                 return .success(
-                    try await client.getArtifactSnapshots(
+                    try await clientRef.getArtifactSnapshots(
                         cascadeId: cid,
                         instanceUuidOverride: targetInstanceUuid
                     )
@@ -1618,7 +1622,7 @@ extension AntigravitySessionStore {
         }()
 
         do {
-            let diffs = try await client.getTurnDiff(
+            let diffs = try await fetchTurnDiffViaKmpOrSwift(
                 cascadeId: cid,
                 turnNumber: targetTurnNumber,
                 compareMode: targetCompareMode,
@@ -1628,7 +1632,12 @@ extension AntigravitySessionStore {
             )
             let artifactsAnswer = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
-            if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
+            if let artifactsAnswer {
+                applyArtifacts(artifactsAnswer, steps: fallbackSteps)
+            } else if includeArtifacts, clientRef == nil {
+                artifactsLoadFailure = failureWithoutClient
+                showArtifacts(remote: activeArtifacts, steps: fallbackSteps)
+            }
             outcome = diffs.isEmpty ? "remoteEmpty" : "remote"
             if !diffs.isEmpty {
                 activeTurnDiffs = diffs
@@ -1648,7 +1657,12 @@ extension AntigravitySessionStore {
         } catch {
             let artifactsAnswer = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
-            if let artifactsAnswer { applyArtifacts(artifactsAnswer, steps: fallbackSteps) }
+            if let artifactsAnswer {
+                applyArtifacts(artifactsAnswer, steps: fallbackSteps)
+            } else if includeArtifacts, clientRef == nil {
+                artifactsLoadFailure = failureWithoutClient
+                showArtifacts(remote: activeArtifacts, steps: fallbackSteps)
+            }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
                 unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(

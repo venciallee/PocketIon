@@ -5263,14 +5263,52 @@ extension AntigravitySessionStore {
 
     public func listRunningTasks() async throws -> [BackgroundTaskItem] {
         guard !isVerificationMode, let summary = activeSummary, !summary.isCloud,
-              let client = rpcClient, !activeCascadeId.isEmpty, summary.cascadeId == activeCascadeId else { return [] }
-        let result = try await client.callUnaryJSON(
-            method: "ListBackgroundTasks", instanceUuidOverride: summary.originInstanceUuid,
-            allowCrossHostFailover: false, timeoutInterval: 5
-        )
+              !activeCascadeId.isEmpty, summary.cascadeId == activeCascadeId else { return [] }
+        let engineRef = kmpEngine
+        let kmpCanListTasks = (engineRef?.supportsNativeBackgroundTaskList ?? false)
+            && (engineRef?.hasActiveBackendClient ?? false)
+        let clientRef = rpcClient
+        guard kmpCanListTasks || clientRef != nil else { return [] }
+
+        let tasks: [BackgroundTaskItem]
+        if let engineRef, kmpCanListTasks {
+            do {
+                tasks = try await engineRef.listRunningTasks(
+                    conversationId: summary.cascadeId,
+                    instanceUuid: summary.originInstanceUuid
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let reason = Self.classifyKmpFallbackReason(
+                    hasKmpEngine: true,
+                    kmpSupportsCapability: true,
+                    kmpHasActiveClient: engineRef.hasActiveBackendClient,
+                    returnedEmptyOrNil: false,
+                    error: error
+                )
+                guard reason.allowsSwiftRpcFallback, let clientRef else {
+                    throw error
+                }
+                let result = try await clientRef.callUnaryJSON(
+                    method: "ListBackgroundTasks", instanceUuidOverride: summary.originInstanceUuid,
+                    allowCrossHostFailover: false, timeoutInterval: 5
+                )
+                tasks = Self.scopedRunningTasks(result, id: summary.cascadeId)
+            }
+        } else if let clientRef {
+            let result = try await clientRef.callUnaryJSON(
+                method: "ListBackgroundTasks", instanceUuidOverride: summary.originInstanceUuid,
+                allowCrossHostFailover: false, timeoutInterval: 5
+            )
+            tasks = Self.scopedRunningTasks(result, id: summary.cascadeId)
+        } else {
+            return []
+        }
+
         try Task.checkCancellation()
         guard activeCascadeId == summary.cascadeId, activeSummary?.originInstanceUuid == summary.originInstanceUuid else { return [] }
-        return Self.scopedRunningTasks(result, id: summary.cascadeId)
+        return tasks
     }
 
     static func scopedRunningTasks(_ result: [String: JSONValue], id: String) -> [BackgroundTaskItem] {

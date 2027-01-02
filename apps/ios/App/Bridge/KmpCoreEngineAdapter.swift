@@ -1380,6 +1380,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var supportsNativeRepoBranches: Bool { true }
     public var supportsNativeAutomations: Bool { true }
     public var supportsNativeUserProfile: Bool { true }
+    public var supportsNativeTurnDiff: Bool { true }
+    public var supportsNativeBackgroundTaskList: Bool { true }
 
     public func handleMemoryPressure(levelCode: Int) {
         coordinator.handleMemoryPressure(levelCode: Int32(levelCode))
@@ -2098,6 +2100,74 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             .map(KmpModelConverters.toSwiftListFailure)
     }
 
+    public func getTurnChanges(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String?,
+        isCloudHint: Bool
+    ) async throws -> AntigravityData.TurnChangesSummary {
+        do {
+            let kmp = try await coordinator.getTurnChanges(
+                cascadeId: cascadeId,
+                stepIndex: Int32(stepIndex),
+                instanceUuidOverride: instanceUuidOverride,
+                isCloudHint: isCloudHint
+            )
+            return KmpModelConverters.toSwiftTurnChangesSummary(kmp)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func getTurnDiff(
+        cascadeId: String,
+        turnNumber: Int?,
+        compareMode: AntigravityData.DiffCompareMode,
+        instanceUuidOverride: String?,
+        stepIndex: Int?,
+        isCloudHint: Bool,
+        fileUris: [String]
+    ) async throws -> [AntigravityData.FilePatchDiff] {
+        do {
+            try Task.checkCancellation()
+            // Convert large multi-thousand-line diffs off the main actor.
+            let task = Task.detached(priority: .userInitiated) { [self] in
+                let kmpDiffs = try await self.coordinator.getTurnDiff(
+                    cascadeId: cascadeId,
+                    turnNumber: turnNumber.map { KotlinInt(value: Int32($0)) },
+                    mode: KmpModelConverters.toKmpDiffCompareMode(compareMode),
+                    instanceUuidOverride: instanceUuidOverride,
+                    stepIndex: stepIndex.map { KotlinInt(value: Int32($0)) },
+                    isCloudHint: isCloudHint,
+                    fileUris: fileUris
+                )
+                return KmpModelConverters.toSwiftFilePatchDiffs(kmpDiffs)
+            }
+            return try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func listRunningTasks(
+        conversationId: String,
+        instanceUuid: String?
+    ) async throws -> [AntigravityData.BackgroundTaskItem] {
+        do {
+            let kmpTasks = try await coordinator.listRunningTasks(
+                conversationId: conversationId,
+                instanceUuid: instanceUuid
+            )
+            return kmpTasks.map { KmpModelConverters.toSwiftBackgroundTask($0, canCancel: false) }
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func createWorktree(
         repoUri: String,
         baseBranchName: String,
@@ -2282,6 +2352,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var supportsNativeRepoBranches: Bool { false }
     public var supportsNativeAutomations: Bool { false }
     public var supportsNativeUserProfile: Bool { false }
+    public var supportsNativeTurnDiff: Bool { false }
+    public var supportsNativeBackgroundTaskList: Bool { false }
     public func handleMemoryPressure(levelCode: Int) {}
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async throws -> AntigravityData.ResolvedEmbedResource? { nil }

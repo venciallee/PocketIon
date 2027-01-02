@@ -722,6 +722,7 @@ public class AntigravityKmpRpcClient(
             "GetSidecarEvents",
             "ListTriggers",
             "GetTriggerOptions",
+            "ListBackgroundTasks",
         )
         private val TRAJECTORY_READ_METHODS: Set<String> = setOf(
             "GetCascadeTrajectorySteps",
@@ -21182,11 +21183,12 @@ public class AntigravityKmpRpcClient(
         instanceUuid: String?,
     ): List<dev.antigravity.shared.model.BackgroundTaskItem> {
         require(conversationId.isNotBlank())
+        val timeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 10_000L else 5_000L
         val response = callUnaryJson(
             method = "ListBackgroundTasks",
             instanceUuidOverride = instanceUuid,
             allowCrossHostFailover = false,
-            perCallTimeoutMs = 5000L,
+            perCallTimeoutMs = timeoutMs,
         )
         return V233RpcPayloadCodec.runningTasks(response, conversationId)
     }

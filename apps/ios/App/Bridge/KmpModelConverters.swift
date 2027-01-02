@@ -1387,5 +1387,118 @@ enum KmpModelConverters {
             coordinatorConversationId: sw.coordinatorConversationId
         )
     }
+
+    // MARK: - Turn Diff, Turn Changes & Background Tasks
+
+    public static func toKmpDiffCompareMode(
+        _ swift: AntigravityData.DiffCompareMode
+    ) -> AntigravityShared.DiffCompareMode {
+        switch swift {
+        case .turn: return .turn
+        case .uncommitted: return .workingTree
+        case .branch: return .branchBase
+        case .agentEdits: return .staged
+        }
+    }
+
+    public static func toSwiftDiffCompareMode(
+        _ kmp: AntigravityShared.DiffCompareMode
+    ) -> AntigravityData.DiffCompareMode {
+        switch kmp {
+        case .turn: return .turn
+        case .workingTree: return .uncommitted
+        case .branchBase: return .branch
+        case .staged: return .agentEdits
+        default: return .turn
+        }
+    }
+
+    public static func toSwiftDiffLine(
+        _ line: AntigravityShared.DiffLine
+    ) -> AntigravityData.DiffLine {
+        let kind: AntigravityData.DiffLine.Kind
+        switch line.kind {
+        case .context: kind = .context
+        case .addition: kind = .addition
+        case .deletion: kind = .deletion
+        case .hunkHeader: kind = .hunkHeader
+        default: kind = .context
+        }
+        let ranges: [Range<Int>] = line.emphasizedRanges.compactMap { span in
+            let start = Int(span.start)
+            let end = Int(span.endExclusive)
+            guard end >= start else { return nil }
+            return start..<end
+        }
+        return AntigravityData.DiffLine(
+            id: Int(line.id),
+            kind: kind,
+            oldLineNumber: line.oldLineNumber.map { Int($0.int32Value) },
+            newLineNumber: line.newLineNumber.map { Int($0.int32Value) },
+            text: native(line.text),
+            wordHighlightRange: native(line.wordHighlightRange),
+            emphasizedRanges: ranges
+        )
+    }
+
+    public static func toSwiftFilePatchDiff(
+        _ kmp: AntigravityShared.FilePatchDiff
+    ) -> AntigravityData.FilePatchDiff {
+        AntigravityData.FilePatchDiff(
+            turnNumber: Int(kmp.turnNumber),
+            filePath: native(kmp.filePath),
+            additions: Int(kmp.additions),
+            deletions: Int(kmp.deletions),
+            hunkHeader: native(kmp.hunkHeader),
+            isReviewed: kmp.isReviewed,
+            statusLetter: AntigravityData.GitFileStatusLetter(rawValue: native(kmp.statusLetter.code)) ?? .modified,
+            isStaged: kmp.isStaged,
+            compareScope: toSwiftDiffCompareMode(kmp.compareScope),
+            lines: kmp.lines.map(toSwiftDiffLine)
+        )
+    }
+
+    public static func toSwiftFilePatchDiffs(
+        _ kmpDiffs: [AntigravityShared.FilePatchDiff]
+    ) -> [AntigravityData.FilePatchDiff] {
+        kmpDiffs.map(toSwiftFilePatchDiff)
+    }
+
+    public static func toSwiftTurnChangesSummary(
+        _ kmp: AntigravityShared.TurnChangesSummary
+    ) -> AntigravityData.TurnChangesSummary {
+        let files = kmp.files.map { file in
+            AntigravityData.TurnChangeFileSummary(
+                uri: native(file.uri),
+                additions: Int(file.additions),
+                deletions: Int(file.deletions),
+                hasLineCounts: file.hasLineCounts
+            )
+        }
+        return AntigravityData.TurnChangesSummary(
+            cascadeId: native(kmp.cascadeId),
+            requestStepIndex: Int(kmp.requestStepIndex),
+            turnStartIndex: Int(kmp.turnStartIndex),
+            turnEndIndexExclusive: Int(kmp.turnEndIndexExclusive),
+            files: files,
+            totalAdditions: Int(kmp.totalAdditions),
+            totalDeletions: Int(kmp.totalDeletions)
+        )
+    }
+
+    public static func toSwiftBackgroundTask(
+        _ kmp: AntigravityShared.BackgroundTaskItem,
+        canCancel: Bool = false
+    ) -> AntigravityData.BackgroundTaskItem {
+        let elapsed = native(kmp.elapsedLabel)
+        return AntigravityData.BackgroundTaskItem(
+            id: native(kmp.id),
+            title: native(kmp.title),
+            commandSummary: native(kmp.commandOrKind),
+            status: AntigravityData.CortexStepStatus(rawValue: Int(kmp.status.rawValue)) ?? .inProgress,
+            elapsedLabel: elapsed.isEmpty ? "running" : elapsed,
+            canCancel: canCancel
+        )
+    }
 }
 #endif

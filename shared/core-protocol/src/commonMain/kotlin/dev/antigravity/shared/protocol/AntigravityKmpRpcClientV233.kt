@@ -1337,8 +1337,8 @@ internal object V233RpcPayloadCodec {
 
     /**
      * Parses a `GetTurnDiffResponse` (from `GetTurnDiff(stats_only = true)`) into a lightweight
-     * [TurnChangesSummary], filtering out all `isArtifactFile == true` entries while preserving
-     * host order.
+     * [TurnChangesSummary], filtering out all `isArtifactFile == true` entries. `fileDiffs` map
+     * answers are sorted by URI key (matching Swift); array answers keep host order.
      */
     fun parseTurnChangesSummary(
         response: JsonObject,
@@ -1349,7 +1349,7 @@ internal object V233RpcPayloadCodec {
         val turnEndIndexExclusive = response.int("turnEndIndexExclusive") ?: 0
         val fileDiffsMap = response.obj("fileDiffs")
         val files = if (fileDiffsMap != null) {
-            fileDiffsMap.entries.mapNotNull { (uriKey, rawValue) ->
+            fileDiffsMap.entries.sortedBy { it.key }.mapNotNull { (uriKey, rawValue) ->
                 val obj = rawValue as? JsonObject ?: return@mapNotNull null
                 if (obj.bool("isArtifactFile") == true) return@mapNotNull null
                 val path = nonEmpty(uriKey) ?: return@mapNotNull null
@@ -1405,7 +1405,7 @@ internal object V233RpcPayloadCodec {
         // 1. Upstream `GetTurnDiffResponse`: `fileDiffs` map (`{ "<uri>": FileDiffData }`)
         val fileDiffsMap = response.obj("fileDiffs")
         if (fileDiffsMap != null) {
-            return fileDiffsMap.entries.mapNotNull { (uriKey, rawValue) ->
+            return fileDiffsMap.entries.sortedBy { it.key }.mapNotNull { (uriKey, rawValue) ->
                 val obj = rawValue as? JsonObject ?: return@mapNotNull null
                 if (obj.bool("isArtifactFile") == true) return@mapNotNull null
                 val path = nonEmpty(uriKey) ?: return@mapNotNull null

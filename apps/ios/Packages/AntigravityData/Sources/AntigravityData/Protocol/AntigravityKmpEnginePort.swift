@@ -752,6 +752,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
     var supportsNativeRepoBranches: Bool { get }
     var supportsNativeAutomations: Bool { get }
     var supportsNativeUserProfile: Bool { get }
+    var supportsNativeTurnDiff: Bool { get }
+    var supportsNativeBackgroundTaskList: Bool { get }
 
     /// Notifies KMP of OS memory pressure (`0` normal, `1` moderate, `2` critical) so rebuildable
     /// caches drop first and value-tiered step-window trimming runs without evicting Running/Unread.
@@ -990,6 +992,31 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Why the last `fetchRepoBranches` brought nothing. `nil`: it did, or the folder has no repository.
     func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure?
+
+    /// Fetches lightweight per-turn changed-file statistics via KMP (`GetTurnDiff(stats_only = true)`).
+    func getTurnChanges(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String?,
+        isCloudHint: Bool
+    ) async throws -> TurnChangesSummary
+
+    /// Fetches full file diffs for a conversation or scoped turn via KMP (`GetTrajectoryFileDiffs` / `GetTurnDiff`).
+    func getTurnDiff(
+        cascadeId: String,
+        turnNumber: Int?,
+        compareMode: DiffCompareMode,
+        instanceUuidOverride: String?,
+        stepIndex: Int?,
+        isCloudHint: Bool,
+        fileUris: [String]
+    ) async throws -> [FilePatchDiff]
+
+    /// Lists active background tasks for `conversationId` via KMP (`ListBackgroundTasks`).
+    func listRunningTasks(
+        conversationId: String,
+        instanceUuid: String?
+    ) async throws -> [BackgroundTaskItem]
 
     /// Creates an isolated Git worktree from `baseBranchName` (`CreateWorktree`).
     func createWorktree(
@@ -1381,6 +1408,27 @@ public extension AntigravityKmpEnginePort {
         forceRefresh: Bool
     ) async throws -> RepoBranchesSnapshot? { nil }
     func repoBranchFailure(repoUri: String, instanceUuid: String?) -> SheetListFailure? { nil }
+    func getTurnChanges(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String?,
+        isCloudHint: Bool
+    ) async throws -> TurnChangesSummary {
+        TurnChangesSummary(cascadeId: cascadeId, requestStepIndex: stepIndex)
+    }
+    func getTurnDiff(
+        cascadeId: String,
+        turnNumber: Int?,
+        compareMode: DiffCompareMode,
+        instanceUuidOverride: String?,
+        stepIndex: Int?,
+        isCloudHint: Bool,
+        fileUris: [String]
+    ) async throws -> [FilePatchDiff] { [] }
+    func listRunningTasks(
+        conversationId: String,
+        instanceUuid: String?
+    ) async throws -> [BackgroundTaskItem] { [] }
     func createWorktree(
         repoUri: String,
         baseBranchName: String,
@@ -1820,6 +1868,8 @@ public extension AntigravityKmpEnginePort {
     var supportsNativeRepoBranches: Bool { false }
     var supportsNativeAutomations: Bool { false }
     var supportsNativeUserProfile: Bool { false }
+    var supportsNativeTurnDiff: Bool { false }
+    var supportsNativeBackgroundTaskList: Bool { false }
     func handleMemoryPressure(levelCode: Int) {}
     var hasActiveBackendClient: Bool { true }
     func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }

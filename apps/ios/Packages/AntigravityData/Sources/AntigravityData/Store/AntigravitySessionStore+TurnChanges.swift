@@ -198,6 +198,15 @@ extension AntigravitySessionStore {
         turnChangesOfflineNoticeByKey.removeValue(forKey: key)
     }
 
+    private var canUseKmpTurnDiff: Bool {
+        guard let engineRef = kmpEngine else { return false }
+        return engineRef.supportsNativeTurnDiff && engineRef.hasActiveBackendClient
+    }
+
+    private var canLoadTurnDiff: Bool {
+        canUseKmpTurnDiff || rpcClient != nil
+    }
+
     /// Enqueues a lightweight `GetTurnDiff(stats_only = true)` fetch for one ended turn.
     /// Serialized one turn at a time; never mutates `activeTurnDiffs`; never synthesizes from steps.
     public func requestTurnChangesSummary(
@@ -206,7 +215,7 @@ extension AntigravitySessionStore {
         forceRefresh: Bool = false
     ) {
         guard !isVerificationMode, !cascadeId.isEmpty, stepIndex >= 0 else { return }
-        guard rpcClient != nil else { return }
+        guard canLoadTurnDiff else { return }
         let scopeKey = turnChangesScopeKey(for: cascadeId)
         let key = TurnChangesKey(scopeKey: scopeKey, cascadeId: cascadeId, stepIndex: stepIndex)
         if !forceRefresh {
@@ -235,11 +244,11 @@ extension AntigravitySessionStore {
             while let self, !self.turnChangesFetchQueue.isEmpty {
                 let item = self.turnChangesFetchQueue.removeFirst()
                 if self.turnChangesSummaries[item.key] != nil { continue }
-                guard let client = self.rpcClient else { continue }
+                guard self.canLoadTurnDiff else { continue }
                 self.inFlightTurnChangesKeys.insert(item.key)
                 defer { self.inFlightTurnChangesKeys.remove(item.key) }
                 do {
-                    let summary = try await client.getTurnChanges(
+                    let summary = try await self.fetchTurnChangesViaKmpOrSwift(
                         cascadeId: item.cascadeId,
                         stepIndex: item.stepIndex,
                         instanceUuidOverride: item.instanceUuid,
@@ -248,7 +257,10 @@ extension AntigravitySessionStore {
                     self.storeTurnChangesEntry(.loaded(summary), for: item.key)
                     self.clearTurnChangesOfflineNotice(for: item.key)
                 } catch is CancellationError {
-                    return
+                    if Task.isCancelled {
+                        return
+                    }
+                    self.storeTurnChangesEntry(.failed, for: item.key)
                 } catch {
                     self.storeTurnChangesEntry(.failed, for: item.key)
                 }
@@ -315,7 +327,7 @@ extension AntigravitySessionStore {
             clearTurnChangesOfflineNotice(for: summaryKey)
             return
         }
-        guard let client = rpcClient else { return }
+        guard canLoadTurnDiff else { return }
 
         var loadingState = existing ?? ScopedTurnDiffState()
         loadingState.isLoading = true
@@ -332,15 +344,26 @@ extension AntigravitySessionStore {
         do {
             // Stage 1: Prioritize the tapped file via `file_uris`.
             if let focusUri, !focusUri.isEmpty, !(existing?.loadedFullTurn ?? false) {
-                if let focused = try? await client.getTurnDiff(
-                    cascadeId: scope.cascadeId,
-                    turnNumber: nil,
-                    compareMode: .turn,
-                    instanceUuidOverride: instanceUuid,
-                    stepIndex: scope.turnStepIndex,
-                    isCloudHint: isCloud,
-                    fileUris: [focusUri]
-                ), !focused.isEmpty {
+                let focused: [FilePatchDiff]?
+                do {
+                    focused = try await fetchTurnDiffViaKmpOrSwift(
+                        cascadeId: scope.cascadeId,
+                        turnNumber: nil,
+                        compareMode: .turn,
+                        instanceUuidOverride: instanceUuid,
+                        stepIndex: scope.turnStepIndex,
+                        isCloudHint: isCloud,
+                        fileUris: [focusUri]
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard Self.isScopedDiffFilterCapabilityError(error) else {
+                        throw error
+                    }
+                    focused = nil
+                }
+                if let focused, !focused.isEmpty {
                     var partial = scopedTurnDiffs[reviewKey] ?? ScopedTurnDiffState()
                     partial.diffs = Self.mergeScopedTurnDiffs(
                         existing: partial.diffs,
@@ -354,8 +377,10 @@ extension AntigravitySessionStore {
                 }
             }
 
+            try Task.checkCancellation()
+
             // Stage 2: Load the rest of the turn.
-            let fullDiffs = try await client.getTurnDiff(
+            let fullDiffs = try await fetchTurnDiffViaKmpOrSwift(
                 cascadeId: scope.cascadeId,
                 turnNumber: nil,
                 compareMode: .turn,
@@ -390,6 +415,127 @@ extension AntigravitySessionStore {
             )
             storeScopedTurnDiff(failed, for: reviewKey)
         }
+    }
+
+    private static func isScopedDiffFilterCapabilityError(_ error: Error) -> Bool {
+        if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+            return true
+        }
+        if case let AntigravityRPCError.httpError(code, body) = error,
+           code == 400,
+           let unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(from: body)?.lowercased(),
+           unknownField == "fileuris" || unknownField == "file_uris" {
+            return true
+        }
+        return false
+    }
+
+    private func fetchTurnChangesViaKmpOrSwift(
+        cascadeId: String,
+        stepIndex: Int,
+        instanceUuidOverride: String?,
+        isCloudHint: Bool
+    ) async throws -> TurnChangesSummary {
+        let engineRef = kmpEngine
+        let clientRef = rpcClient
+        if let engineRef, engineRef.supportsNativeTurnDiff, engineRef.hasActiveBackendClient {
+            do {
+                return try await engineRef.getTurnChanges(
+                    cascadeId: cascadeId,
+                    stepIndex: stepIndex,
+                    instanceUuidOverride: instanceUuidOverride,
+                    isCloudHint: isCloudHint
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let reason = Self.classifyKmpFallbackReason(
+                    hasKmpEngine: true,
+                    kmpSupportsCapability: true,
+                    kmpHasActiveClient: engineRef.hasActiveBackendClient,
+                    returnedEmptyOrNil: false,
+                    error: error
+                )
+                guard reason.allowsSwiftRpcFallback, let clientRef else {
+                    throw error
+                }
+                return try await clientRef.getTurnChanges(
+                    cascadeId: cascadeId,
+                    stepIndex: stepIndex,
+                    instanceUuidOverride: instanceUuidOverride,
+                    isCloudHint: isCloudHint
+                )
+            }
+        }
+        guard let clientRef else {
+            throw AntigravityRPCError.httpError(statusCode: 503, body: "Host not connected.")
+        }
+        return try await clientRef.getTurnChanges(
+            cascadeId: cascadeId,
+            stepIndex: stepIndex,
+            instanceUuidOverride: instanceUuidOverride,
+            isCloudHint: isCloudHint
+        )
+    }
+
+    internal func fetchTurnDiffViaKmpOrSwift(
+        cascadeId: String,
+        turnNumber: Int?,
+        compareMode: DiffCompareMode,
+        instanceUuidOverride: String?,
+        stepIndex: Int?,
+        isCloudHint: Bool,
+        fileUris: [String] = []
+    ) async throws -> [FilePatchDiff] {
+        let engineRef = kmpEngine
+        let clientRef = rpcClient
+        if let engineRef, engineRef.supportsNativeTurnDiff, engineRef.hasActiveBackendClient {
+            do {
+                return try await engineRef.getTurnDiff(
+                    cascadeId: cascadeId,
+                    turnNumber: turnNumber,
+                    compareMode: compareMode,
+                    instanceUuidOverride: instanceUuidOverride,
+                    stepIndex: stepIndex,
+                    isCloudHint: isCloudHint,
+                    fileUris: fileUris
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let reason = Self.classifyKmpFallbackReason(
+                    hasKmpEngine: true,
+                    kmpSupportsCapability: true,
+                    kmpHasActiveClient: engineRef.hasActiveBackendClient,
+                    returnedEmptyOrNil: false,
+                    error: error
+                )
+                guard reason.allowsSwiftRpcFallback, let clientRef else {
+                    throw error
+                }
+                return try await clientRef.getTurnDiff(
+                    cascadeId: cascadeId,
+                    turnNumber: turnNumber,
+                    compareMode: compareMode,
+                    instanceUuidOverride: instanceUuidOverride,
+                    stepIndex: stepIndex,
+                    isCloudHint: isCloudHint,
+                    fileUris: fileUris
+                )
+            }
+        }
+        guard let clientRef else {
+            throw AntigravityRPCError.httpError(statusCode: 503, body: "Host not connected.")
+        }
+        return try await clientRef.getTurnDiff(
+            cascadeId: cascadeId,
+            turnNumber: turnNumber,
+            compareMode: compareMode,
+            instanceUuidOverride: instanceUuidOverride,
+            stepIndex: stepIndex,
+            isCloudHint: isCloudHint,
+            fileUris: fileUris
+        )
     }
 
     private func storeTurnChangesEntry(_ entry: TurnChangesEntry, for key: TurnChangesKey) {
