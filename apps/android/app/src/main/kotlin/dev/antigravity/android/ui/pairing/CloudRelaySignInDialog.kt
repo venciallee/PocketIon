@@ -11,7 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -104,7 +106,9 @@ fun CloudRelaySignInScreen(
     hostName: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val canvasColor = LocalPocketIonStyle.current.colors.canvasObsidian.toArgb()
+    val styleColors = LocalPocketIonStyle.current.colors
+    val isDarkTheme = styleColors.isDark
+    val canvasColor = styleColors.canvasObsidian.toArgb()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val normalizedUrl = remember(targetRelayUrl) { normalizeRelayStartUrl(targetRelayUrl) }
@@ -251,8 +255,15 @@ fun CloudRelaySignInScreen(
         AndroidHeadlessCookieRenewer.beginInteractiveSignIn()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> autoRetryGate.recordOnPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    autoRetryGate.recordOnPause()
+                    runCatching { webViewRef?.onPause() }
+                }
                 Lifecycle.Event.ON_RESUME -> {
+                    runCatching {
+                        webViewRef?.onResume()
+                        webViewRef?.invalidate()
+                    }
                     if (autoRetryGate.shouldAutoRetryOnResume(
                             hasActiveError = loadErrorMeta != null,
                             isLoading = isLoading,
@@ -344,6 +355,15 @@ fun CloudRelaySignInScreen(
     BackHandler(enabled = !isClosing) { dismissSignIn() }
 
     val stage = rememberSignInStage(page)
+    LaunchedEffect(stage.hasCover) {
+        if (!stage.hasCover) {
+            webViewRef?.let { wv ->
+                runCatching { wv.onResume() }
+                wv.requestLayout()
+                wv.invalidate()
+            }
+        }
+    }
     SignInPageFrame(
         stage = stage,
         address = page.address,
@@ -391,10 +411,16 @@ fun CloudRelaySignInScreen(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                WebView(ctx).apply {
+                val themedContext = ContextThemeWrapper(ctx, signInWebViewThemeRes(isDarkTheme))
+                WebView(themedContext).apply {
                     webViewRef = this
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
                     // Until the first page is there: no white in dark.
                     setBackgroundColor(canvasColor)
+                    runCatching { onResume() }
                     val cookieManager = CookieManager.getInstance()
                     cookieManager.setAcceptCookie(true)
                     cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -402,6 +428,8 @@ fun CloudRelaySignInScreen(
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
                         allowFileAccess = false
                         allowContentAccess = false
                         @Suppress("DEPRECATION")
@@ -533,7 +561,10 @@ fun CloudRelaySignInScreen(
                             }
                             val host = hostOf(url)
                             // Back to white: a page without a background of its own counts on it.
-                            if (loadErrorMeta == null && host != null) view?.setBackgroundColor(Color.WHITE)
+                            if (loadErrorMeta == null && host != null) {
+                                view?.setBackgroundColor(Color.WHITE)
+                                view?.invalidate()
+                            }
                             tell(CloudRelaySignInPage.Event.Committed(host))
                             // A short page can have finished before it is seen for the first time.
                             if (view?.progress == FULL_PROGRESS) tell(CloudRelaySignInPage.Event.Loaded(host))
@@ -556,10 +587,17 @@ fun CloudRelaySignInScreen(
                             isLoading = false
                             // Whole when it was the last load, less when the next one has already begun.
                             loadProgress = (view?.progress ?: FULL_PROGRESS) / FULL_PROGRESS.toFloat()
+                            val finishedHost = hostOf(url)
                             if (loadErrorMeta == null) {
+                                // Some Chromium loads (e.g., SW-intercepted or fast SPA commits) finish without
+                                // firing `onPageCommitVisible`; ensure the WebView background still flips to white.
+                                if (finishedHost != null) {
+                                    view?.setBackgroundColor(Color.WHITE)
+                                    view?.invalidate()
+                                }
                                 signInEventsAfterLoad(
                                     hasPage = page.pageHost != null,
-                                    finishedHost = hostOf(url),
+                                    finishedHost = finishedHost,
                                     hostThere = hostOf(view?.url),
                                     isComplete = view?.progress == FULL_PROGRESS,
                                 ).forEach(::tell)
@@ -609,6 +647,9 @@ fun CloudRelaySignInScreen(
                 }
             },
             update = {
+                if (!hasCommittedPage) {
+                    it.setBackgroundColor(canvasColor)
+                }
                 // Under the cover nothing of the page is read out or typed into.
                 if (stage.hasCover) {
                     it.clearFocus()
@@ -705,6 +746,13 @@ fun RemoteControlLinkDialog(
 /** The small print of an error: its number, else its name. */
 internal fun cloudRelayErrorCode(errorCode: Int?, rawDescription: String?): String =
     errorCode?.toString() ?: rawDescription?.trim().orEmpty().ifEmpty { "ERR" }
+
+/**
+ * Matches Chromium WebView's `AwDarkMode` (`android:isLightTheme`) to PocketIon's active appearance
+ * so light mode never forces `prefers-color-scheme: dark` inside the sign-in WebView.
+ */
+internal fun signInWebViewThemeRes(isDarkTheme: Boolean): Int =
+    if (isDarkTheme) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
 
 /**
  * What the end of a load says about the page. A web view also reports the end of a load that was stopped or led nowhere.

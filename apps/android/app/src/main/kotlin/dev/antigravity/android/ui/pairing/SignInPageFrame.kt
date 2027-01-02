@@ -173,7 +173,11 @@ internal fun SignInPageFrame(
             )
             .testTag("cloud-relay-signin-screen"),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.canvasObsidian),
+        ) {
             SignInBar(address = address, actions = actions)
             HorizontalDivider(color = colors.subtleDivider, modifier = Modifier.align(Alignment.BottomCenter))
             if (isLoading && stage != Stage.UNREACHABLE) {
@@ -191,10 +195,15 @@ internal fun SignInPageFrame(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .background(colors.canvasObsidian)
                 // The larger of the two: with the keyboard open, the room for three buttons is part of it.
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.tappableElement).only(WindowInsetsSides.Bottom)),
         ) {
-            Box(modifier = Modifier.fillMaxSize().then(if (hasCover) SilentForTalkBack else Modifier)) { web() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (hasCover) SilentForTalkBack else Modifier),
+            ) { web() }
             if (hasCover || isCoverThere) {
                 SignInCover(
                     stage = lastCover[0],

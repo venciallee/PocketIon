@@ -27,6 +27,8 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.AppRoute
+import dev.antigravity.android.ui.shouldAnimateAppRouteTransition
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,9 +73,9 @@ class SignInPageE2eTest {
     private val web: WebView get() = checkNotNull(find(composeRule.activity.window.decorView)) { "no web view" }
     private val client: WebViewClient get() = shadowOf(web).webViewClient
 
-    private fun open() {
+    private fun open(darkTheme: Boolean = true) {
         composeRule.setContent {
-            AntigravityTheme(darkTheme = true) {
+            AntigravityTheme(darkTheme = darkTheme) {
                 CloudRelaySignInScreen(
                     targetRelayUrl = RELAY_URL,
                     onAuthenticated = { signedIn += it },
@@ -290,6 +292,49 @@ class SignInPageE2eTest {
         assertBehindThePage(canvas)
         isSeen(GOOGLE_URL)
         assertBehindThePage(Color.WHITE)
+    }
+
+    @Test
+    fun onPageFinishedTurnsBackgroundWhiteEvenIfCommitVisibleWasSkipped() {
+        open(darkTheme = true)
+        val canvas = AntigravityDesignTokens.extendedColors(darkTheme = true).canvasObsidian.toArgb()
+        composeRule.runOnIdle { assertEquals(canvas, shadowOf(web).backgroundColor) }
+        starts(GOOGLE_URL)
+        finishes("about:blank")
+        composeRule.runOnIdle { assertEquals(canvas, shadowOf(web).backgroundColor) }
+        finishes(GOOGLE_URL)
+        composeRule.runOnIdle { assertEquals(Color.WHITE, shadowOf(web).backgroundColor) }
+    }
+
+    @Test
+    fun webViewUsesMatchParentViewportAndLightThemeInLightMode() {
+        open(darkTheme = false)
+        val lightCanvas = AntigravityDesignTokens.extendedColors(darkTheme = false).canvasObsidian.toArgb()
+        composeRule.runOnIdle {
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, web.layoutParams?.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, web.layoutParams?.height)
+            assertTrue("useWideViewPort enabled for responsive sign-in pages", web.settings.useWideViewPort)
+            assertTrue("loadWithOverviewMode enabled for responsive sign-in pages", web.settings.loadWithOverviewMode)
+            assertEquals(lightCanvas, shadowOf(web).backgroundColor)
+            val attrs = web.context.theme.obtainStyledAttributes(intArrayOf(android.R.attr.isLightTheme))
+            try {
+                assertTrue("WebView context reports light theme in light mode", attrs.getBoolean(0, false))
+            } finally {
+                attrs.recycle()
+            }
+        }
+        assertEquals(android.R.style.Theme_Material_Light_NoActionBar, signInWebViewThemeRes(isDarkTheme = false))
+        assertEquals(android.R.style.Theme_Material_NoActionBar, signInWebViewThemeRes(isDarkTheme = true))
+    }
+
+    @Test
+    fun routeTransitionDisablesOffscreenAnimationLayerForCloudRelaySignIn() {
+        val signIn = AppRoute.CloudRelaySignIn(RELAY_URL)
+        assertFalse(shouldAnimateAppRouteTransition(AppRoute.Pairing, signIn, isLaunchCovering = false))
+        assertFalse(shouldAnimateAppRouteTransition(signIn, AppRoute.NewConversationHome, isLaunchCovering = false))
+        assertFalse(shouldAnimateAppRouteTransition(AppRoute.Pairing, AppRoute.NewConversationHome, isLaunchCovering = true))
+        assertTrue(shouldAnimateAppRouteTransition(AppRoute.Pairing, AppRoute.NewConversationHome, isLaunchCovering = false))
+        assertTrue(shouldAnimateAppRouteTransition(AppRoute.NewConversationHome, AppRoute.Settings, isLaunchCovering = false))
     }
 
     @Test

@@ -5628,7 +5628,7 @@ class AndroidInteractiveE2eTest {
             0.01f,
         )
         assertEquals(
-            2.5f,
+            3.5f,
             dev.antigravity.android.ui.pairing.computeSuggestedQrZoomRatio(3.5f, 1.0f, 1.0f, 4.0f)!!,
             0.01f,
         )

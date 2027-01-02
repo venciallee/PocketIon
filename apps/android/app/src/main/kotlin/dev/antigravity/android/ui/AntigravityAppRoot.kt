@@ -31,7 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -702,7 +702,11 @@ private fun AntigravityAppShell(
                     targetState = if (currentRoute.opensOverHome) AppRoute.NewConversationHome else currentRoute,
                     transitionSpec = {
                         // Under the launch picture Home takes Welcome's place at once, or both would be there when it opens.
-                        if (Snapshot.withoutReadObservation { launchMotion?.isCovering == true }) {
+                        // CloudRelaySignIn embeds an Android WebView (`AwDrawFn` hardware functor); wrapping its
+                        // initial attach in `fadeIn + scaleIn` offscreen `graphicsLayer` causes black-frame compositing
+                        // corruption on Android 15/16 (One UI 8 / Chromium WebView).
+                        val isLaunchCovering = Snapshot.withoutReadObservation { launchMotion?.isCovering == true }
+                        if (!shouldAnimateAppRouteTransition(initialState, targetState, isLaunchCovering)) {
                             ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
                         } else {
                             AntigravityMotion.routeTransition(designProfile, style.reducedMotion)
@@ -710,17 +714,9 @@ private fun AntigravityAppShell(
                     },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val p = if (style.reducedMotion) 0f else predictiveBackProgress.coerceIn(0f, 1f)
-                            if (p > 0.001f) {
-                                val minScale = AntigravityMotion.Navigation.PREDICTIVE_BACK_MIN_SCALE
-                                val s = 1f - (1f - minScale) * p
-                                scaleX = s
-                                scaleY = s
-                                shape = RoundedCornerShape(AntigravityMotion.Navigation.PredictiveBackCornerRadius * p)
-                                clip = true
-                            }
-                        },
+                        .predictiveBackLayer(
+                            progress = { if (style.reducedMotion) 0f else predictiveBackProgress },
+                        ),
                     label = "antigravityRouteTransition",
                 ) { route ->
                     AppRouteContent(
@@ -819,6 +815,46 @@ private fun AntigravityAppShell(
 
                 PairingLinkDialog(coordinator)
             }
+        }
+    }
+}
+
+/**
+ * Whether [AnimatedContent] should wrap a route swap in `fadeIn + scaleIn` (`graphicsLayer`).
+ *
+ * Disabled while the launch cover hides the swap, and whenever [AppRoute.CloudRelaySignIn] is
+ * entering or exiting because attaching an Android `WebView` (`AwDrawFn` hardware functor) inside
+ * an animating `alpha < 1` / `scale < 1` offscreen `graphicsLayer` causes black-screen compositing
+ * corruption on Android 15/16 (One UI 8 / Chromium WebView).
+ */
+internal fun shouldAnimateAppRouteTransition(
+    initialRoute: AppRoute,
+    targetRoute: AppRoute,
+    isLaunchCovering: Boolean,
+): Boolean = !isLaunchCovering &&
+    initialRoute !is AppRoute.CloudRelaySignIn &&
+    targetRoute !is AppRoute.CloudRelaySignIn
+
+/**
+ * Applies the predictive-back scale & rounded clip ONLY while a back gesture is active.
+ * When idle (`progress <= 0.001f`), places children directly without allocating a `RenderNode`
+ * `graphicsLayer` ancestor over embedded `AndroidView` surfaces such as `WebView`.
+ */
+private fun Modifier.predictiveBackLayer(progress: () -> Float): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        val p = progress().coerceIn(0f, 1f)
+        if (p > 0.001f) {
+            placeable.placeWithLayer(0, 0) {
+                val minScale = AntigravityMotion.Navigation.PREDICTIVE_BACK_MIN_SCALE
+                val s = 1f - (1f - minScale) * p
+                scaleX = s
+                scaleY = s
+                shape = RoundedCornerShape(AntigravityMotion.Navigation.PredictiveBackCornerRadius * p)
+                clip = true
+            }
+        } else {
+            placeable.place(0, 0)
         }
     }
 }

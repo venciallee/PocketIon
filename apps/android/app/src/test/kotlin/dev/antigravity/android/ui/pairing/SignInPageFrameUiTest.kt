@@ -123,6 +123,7 @@ class SignInPageFrameUiTest {
     private fun show(
         fontScale: Float = 1f,
         reducedMotion: Boolean = false,
+        darkTheme: Boolean = true,
         page: (() -> CloudRelaySignInPage)? = null,
         clock: () -> Long = { 0L },
         insets: WindowInsetsCompat? = null,
@@ -132,7 +133,7 @@ class SignInPageFrameUiTest {
         composeRule.setContent {
             view = LocalView.current
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                AntigravityTheme(darkTheme = true, language = language, reducedMotionOverride = reducedMotion) {
+                AntigravityTheme(darkTheme = darkTheme, language = language, reducedMotionOverride = reducedMotion) {
                     val frame = @androidx.compose.runtime.Composable {
                         val now = page?.invoke()
                         SignInPageFrame(
@@ -693,6 +694,28 @@ class SignInPageFrameUiTest {
 
     @Test
     fun theKeyboardCountsOnce() = assertDp("bottom", (915 - 300).dp, pageBottom(tappable = 48, keyboard = 300))
+
+    @Test
+    fun lightThemeTitleBarAndBottomInsetStayLightCanvasWhileLoadingAndAfterReveal() {
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+            .setInsets(WindowInsetsCompat.Type.tappableElement(), Insets.of(0, 0, 0, 48))
+            .build()
+        val lightCanvas = AntigravityDesignTokens.extendedColors(darkTheme = false).canvasObsidian.toArgb()
+        show(darkTheme = false, insets = insets)
+
+        val duringLoading = picture()
+        assertEquals("status/title bar ground stays light canvas while loading", lightCanvas, duringLoading.getPixel(206, 8))
+        assertEquals("bottom nav inset stays light canvas while loading", lightCanvas, duringLoading.getPixel(206, 900))
+        assertEquals("cover ground stays light canvas while loading", lightCanvas, duringLoading.getPixel(20, 760))
+
+        turnTo(Stage.PAGE)
+        val afterReveal = picture()
+        assertEquals("status/title bar ground stays light canvas after reveal", lightCanvas, afterReveal.getPixel(206, 8))
+        assertEquals("bottom nav inset stays light canvas after reveal", lightCanvas, afterReveal.getPixel(206, 900))
+        assertEquals("middle page is visible after reveal", Color.White.toArgb(), afterReveal.getPixel(20, 760))
+    }
 
     // Held sideways
 

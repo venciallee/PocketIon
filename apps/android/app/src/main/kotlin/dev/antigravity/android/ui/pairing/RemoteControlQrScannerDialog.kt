@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
@@ -17,7 +19,10 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -85,6 +90,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
@@ -100,7 +106,11 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -193,6 +203,7 @@ fun RemoteControlQrScannerDialog(
         if (camera.isAllowed) {
             CameraXQrPreviewView(
                 isTorchEnabled = isTorchOn,
+                isScanningActive = scan.code == null,
                 onQrDetected = { raw ->
                     // While a code is kept the camera has nothing to add.
                     if (scan.code == null) {
@@ -403,6 +414,7 @@ internal fun QrViewfinderGlassButton(
 @Composable
 private fun CameraXQrPreviewView(
     isTorchEnabled: Boolean,
+    isScanningActive: Boolean,
     onQrDetected: (String) -> Boolean,
     onCameraUnavailable: (String) -> Unit,
     onCapabilitiesChanged: (currentZoom: Float, maxZoom: Float, hasFlashUnit: Boolean) -> Unit,
@@ -428,26 +440,47 @@ private fun CameraXQrPreviewView(
     var focusRingCenter by remember { mutableStateOf<Offset?>(null) }
     var focusRingPulseNonce by remember { mutableIntStateOf(0) }
     val userManuallyAdjustedZoom = remember { AtomicBoolean(false) }
+    val scanningActiveRef = remember { AtomicBoolean(isScanningActive) }
+    val zoomCurrentRef = remember { AtomicReference(1f) }
+    val zoomMinRef = remember { AtomicReference(1f) }
+    val zoomMaxRef = remember { AtomicReference(2f) }
+    val lastUserTapTimestampMs = remember { AtomicLong(-1L) }
+    val lastAutoFocusTimestampMs = remember { AtomicLong(-1L) }
+
+    scanningActiveRef.set(isScanningActive)
 
     val latestOnQrDetected by rememberUpdatedState(onQrDetected)
     val latestOnCameraUnavailable by rememberUpdatedState(onCameraUnavailable)
     val latestOnCapabilitiesChanged by rememberUpdatedState(onCapabilitiesChanged)
 
-    fun triggerFocusAndExposure(x: Float, y: Float, showRing: Boolean) {
-        val camera = boundCamera ?: return
-        if (previewView.width <= 0 || previewView.height <= 0) return
+    fun triggerFocusAndExposure(x: Float, y: Float, showRing: Boolean): Boolean {
+        val camera = boundCamera ?: return false
+        if (previewView.width <= 0 || previewView.height <= 0) return false
         val point = previewView.meteringPointFactory.createPoint(x, y)
         val action = FocusMeteringAction.Builder(
             point,
             FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
         )
-            .setAutoCancelDuration(1500, TimeUnit.MILLISECONDS)
+            .setAutoCancelDuration(QR_FOCUS_AUTO_CANCEL_MS, TimeUnit.MILLISECONDS)
             .build()
         runCatching { camera.cameraControl.startFocusAndMetering(action) }
         if (showRing) {
+            lastUserTapTimestampMs.set(SystemClock.elapsedRealtime())
             focusRingCenter = Offset(x, y)
             focusRingPulseNonce += 1
         }
+        return true
+    }
+
+    fun triggerCenterFocusAndExposure(): Boolean {
+        val width = previewView.width
+        val height = previewView.height
+        if (width <= 0 || height <= 0) return false
+        val triggered = triggerFocusAndExposure(width / 2f, height / 2f, showRing = false)
+        if (triggered) {
+            lastAutoFocusTimestampMs.set(SystemClock.elapsedRealtime())
+        }
+        return triggered
     }
 
     fun applyZoom(targetZoom: Float, isUserInitiated: Boolean = true) {
@@ -455,30 +488,33 @@ private fun CameraXQrPreviewView(
         if (isUserInitiated) {
             userManuallyAdjustedZoom.set(true)
         }
-        val clamped = targetZoom.coerceIn(minZoomRatio, maxZoomRatio)
+        val minBound = if (isUserInitiated) minZoomRatio else maxOf(QR_AUTO_ZOOM_MIN_RATIO, minZoomRatio)
+        val clamped = targetZoom.coerceIn(minBound, maxZoomRatio)
         currentZoomRatio = clamped
+        zoomCurrentRef.set(clamped)
         runCatching { camera.cameraControl.setZoomRatio(clamped) }
         latestOnCapabilitiesChanged(clamped, maxZoomRatio, camera.cameraInfo.hasFlashUnit())
     }
 
-    // Bind CameraX Preview + 1920x1080 ImageAnalysis + ML Kit QR Scanner with Auto-Zoom
+    // Bind CameraX Preview + 4:3 high-res ImageAnalysis (with ViewPort) + ML Kit QR Scanner with bidirectional auto-zoom
     DisposableEffect(lifecycleOwner, previewView) {
         val executor = Executors.newSingleThreadExecutor()
         val isDisposed = AtomicBoolean(false)
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val zoomSuggestionOptions = ZoomSuggestionOptions.Builder { suggestedRatio ->
-            if (isDisposed.get() || userManuallyAdjustedZoom.get()) {
+            if (isDisposed.get() || userManuallyAdjustedZoom.get() || !scanningActiveRef.get()) {
                 false
             } else {
                 val target = computeSuggestedQrZoomRatio(
                     suggestedZoom = suggestedRatio,
-                    currentZoom = currentZoomRatio,
-                    minZoom = minZoomRatio,
-                    maxZoom = maxZoomRatio,
+                    currentZoom = zoomCurrentRef.get(),
+                    minZoom = zoomMinRef.get(),
+                    maxZoom = zoomMaxRef.get(),
                 )
                 if (target != null) {
+                    zoomCurrentRef.set(target)
                     mainExecutor.execute {
-                        if (!isDisposed.get() && !userManuallyAdjustedZoom.get()) {
+                        if (!isDisposed.get() && !userManuallyAdjustedZoom.get() && scanningActiveRef.get()) {
                             applyZoom(target, isUserInitiated = false)
                         }
                     }
@@ -488,7 +524,7 @@ private fun CameraXQrPreviewView(
                 }
             }
         }
-            .setMaxSupportedZoomRatio(2.5f)
+            .setMaxSupportedZoomRatio(QR_AUTO_ZOOM_MAX_RATIO)
             .build()
         val scanner = BarcodeScanning.getClient(
             BarcodeScannerOptions.Builder()
@@ -496,90 +532,143 @@ private fun CameraXQrPreviewView(
                 .setZoomSuggestionOptions(zoomSuggestionOptions)
                 .build(),
         )
+        // Dedicated scanner without auto-zoom so center-cropped frames never skew full-frame zoom suggestions.
+        val roiScanner = BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build(),
+        )
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         var boundProvider: ProcessCameraProvider? = null
+        var boundAnalysis: ImageAnalysis? = null
 
         cameraProviderFuture.addListener(
             {
                 if (isDisposed.get()) return@addListener
-                runCatching {
-                    val provider = cameraProviderFuture.get()
-                    boundProvider = provider
-                    if (!provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                        latestOnCameraUnavailable("No back camera available on this device.")
-                        return@addListener
-                    }
-
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
-
-                    val resolutionSelector = ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(1920, 1080),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                            ),
-                        )
-                        .build()
-
-                    val analysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(resolutionSelector)
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-
-                    analysis.setAnalyzer(executor) { imageProxy ->
-                        if (isDisposed.get()) {
-                            imageProxy.close()
-                            return@setAnalyzer
+                // Post onto previewView so its ViewPort and layout bounds are ready before binding UseCaseGroup.
+                previewView.post {
+                    if (isDisposed.get()) return@post
+                    runCatching {
+                        val provider = cameraProviderFuture.get()
+                        boundProvider = provider
+                        if (!provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                            latestOnCameraUnavailable("No back camera available on this device.")
+                            return@post
                         }
-                        val mediaImage = imageProxy.image
-                        if (mediaImage == null) {
-                            imageProxy.close()
-                            return@setAnalyzer
+
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = previewView.surfaceProvider
                         }
-                        val inputImage = InputImage.fromMediaImage(
-                            mediaImage,
-                            imageProxy.imageInfo.rotationDegrees,
-                        )
-                        scanner.process(inputImage)
-                            .addOnSuccessListener(mainExecutor) { barcodes ->
-                                if (isDisposed.get()) return@addOnSuccessListener
-                                for (barcode in barcodes) {
-                                    val raw = barcode.rawValue?.trim().orEmpty()
-                                    if (raw.isNotEmpty() && latestOnQrDetected(raw)) {
-                                        break
+
+                        val resolutionSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(1920, 1440),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build()
+
+                        val analysis = ImageAnalysis.Builder()
+                            .setResolutionSelector(resolutionSelector)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                        boundAnalysis = analysis
+
+                        var framesSinceLastRoi = 0
+                        var lastRoiRunMs = -1L
+
+                        analysis.setAnalyzer(executor) { imageProxy ->
+                            try {
+                                if (isDisposed.get() || !scanningActiveRef.get()) return@setAnalyzer
+                                val mediaImage = imageProxy.image ?: return@setAnalyzer
+                                val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+                                val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
+                                val fullBarcodes = awaitBarcodeScan(scanner, inputImage)
+                                val fullValues = extractNonEmptyQrValues(fullBarcodes)
+                                if (fullValues.isNotEmpty()) {
+                                    framesSinceLastRoi = 0
+                                    dispatchQrValues(mainExecutor, isDisposed, fullValues) { latestOnQrDetected(it) }
+                                    return@setAnalyzer
+                                }
+
+                                framesSinceLastRoi += 1
+                                val nowMs = SystemClock.elapsedRealtime()
+                                if (
+                                    !isDisposed.get() &&
+                                    scanningActiveRef.get() &&
+                                    shouldRunQrCenterRoiFallback(
+                                        framesSinceLastRoi = framesSinceLastRoi,
+                                        nowMs = nowMs,
+                                        lastRoiRunMs = lastRoiRunMs,
+                                    )
+                                ) {
+                                    framesSinceLastRoi = 0
+                                    lastRoiRunMs = nowMs
+                                    val roiValues = decodeCenterRoiQrValues(
+                                        imageProxy = imageProxy,
+                                        rotationDegrees = rotationDegrees,
+                                        roiScanner = roiScanner,
+                                        isDisposed = isDisposed,
+                                    )
+                                    if (roiValues.isNotEmpty()) {
+                                        dispatchQrValues(mainExecutor, isDisposed, roiValues) { latestOnQrDetected(it) }
                                     }
                                 }
-                            }
-                            .addOnCompleteListener {
+                            } catch (error: OutOfMemoryError) {
+                                Log.w(PAIRING_SCANNER_LOG_TAG, "QR frame analysis skipped: low memory", error)
+                            } catch (error: Exception) {
+                                Log.w(PAIRING_SCANNER_LOG_TAG, "QR frame analysis failed", error)
+                            } finally {
                                 imageProxy.close()
                             }
+                        }
+
+                        val useCaseGroupBuilder = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(analysis)
+                        previewView.viewPort?.let { useCaseGroupBuilder.setViewPort(it) }
+
+                        provider.unbindAll()
+                        val camera = provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            useCaseGroupBuilder.build(),
+                        )
+                        boundCamera = camera
+
+                        val zoomState = camera.cameraInfo.zoomState.value
+                        val hardwareMin = zoomState?.minZoomRatio?.takeIf { it.isFinite() && it > 0f } ?: 1f
+                        val hardwareMax = zoomState?.maxZoomRatio?.takeIf { it.isFinite() && it >= hardwareMin }
+                            ?: maxOf(2f, hardwareMin)
+                        val autoMinZoom = maxOf(QR_AUTO_ZOOM_MIN_RATIO, hardwareMin)
+                        val clampedMaxZoom = minOf(QR_AUTO_ZOOM_MAX_RATIO, maxOf(autoMinZoom, hardwareMax))
+                        val initialZoom = (zoomState?.zoomRatio ?: autoMinZoom).coerceIn(autoMinZoom, clampedMaxZoom)
+                        minZoomRatio = minOf(hardwareMin, autoMinZoom)
+                        maxZoomRatio = clampedMaxZoom
+                        currentZoomRatio = initialZoom
+                        zoomMinRef.set(minZoomRatio)
+                        zoomMaxRef.set(maxZoomRatio)
+                        zoomCurrentRef.set(initialZoom)
+                        runCatching { camera.cameraControl.setZoomRatio(initialZoom) }
+                        latestOnCapabilitiesChanged(
+                            currentZoomRatio,
+                            maxZoomRatio,
+                            camera.cameraInfo.hasFlashUnit(),
+                        )
+
+                        // Lock initial AF/AE metering onto the reticle center (helps against bright monitors).
+                        if (scanningActiveRef.get() && !triggerCenterFocusAndExposure()) {
+                            previewView.post {
+                                if (!isDisposed.get() && scanningActiveRef.get()) {
+                                    triggerCenterFocusAndExposure()
+                                }
+                            }
+                        }
+                    }.onFailure { err ->
+                        latestOnCameraUnavailable(err.message ?: "Unable to start camera preview.")
                     }
-
-                    provider.unbindAll()
-                    val camera = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
-                    )
-                    boundCamera = camera
-
-                    val zoomState = camera.cameraInfo.zoomState.value
-                    val hardwareMin = zoomState?.minZoomRatio ?: 1f
-                    val hardwareMax = zoomState?.maxZoomRatio ?: 2f
-                    minZoomRatio = maxOf(1f, hardwareMin)
-                    maxZoomRatio = minOf(4f, maxOf(minZoomRatio, hardwareMax))
-                    currentZoomRatio = (zoomState?.zoomRatio ?: 1f).coerceIn(minZoomRatio, maxZoomRatio)
-                    runCatching { camera.cameraControl.setZoomRatio(currentZoomRatio) }
-                    latestOnCapabilitiesChanged(
-                        currentZoomRatio,
-                        maxZoomRatio,
-                        camera.cameraInfo.hasFlashUnit(),
-                    )
-                }.onFailure { err ->
-                    latestOnCameraUnavailable(err.message ?: "Unable to start camera preview.")
                 }
             },
             mainExecutor,
@@ -587,11 +676,39 @@ private fun CameraXQrPreviewView(
 
         onDispose {
             isDisposed.set(true)
+            runCatching { boundAnalysis?.clearAnalyzer() }
             runCatching { boundCamera?.cameraControl?.enableTorch(false) }
             runCatching { boundProvider?.unbindAll() }
             boundCamera = null
-            runCatching { scanner.close() }
+            runCatching {
+                executor.execute {
+                    runCatching { scanner.close() }
+                    runCatching { roiScanner.close() }
+                }
+            }.onFailure {
+                runCatching { scanner.close() }
+                runCatching { roiScanner.close() }
+            }
             executor.shutdown()
+        }
+    }
+
+    // Periodic center AF/AE nudge while actively scanning without a recent user tap.
+    LaunchedEffect(boundCamera, isScanningActive) {
+        if (boundCamera == null || !isScanningActive) return@LaunchedEffect
+        while (true) {
+            delay(QR_CENTER_AF_POLL_INTERVAL_MS)
+            val nowMs = SystemClock.elapsedRealtime()
+            if (
+                shouldTriggerPeriodicCenterAfAe(
+                    isScanningActive = scanningActiveRef.get(),
+                    nowMs = nowMs,
+                    lastAutoMeteringMs = lastAutoFocusTimestampMs.get(),
+                    lastUserTapMs = lastUserTapTimestampMs.get(),
+                )
+            ) {
+                triggerCenterFocusAndExposure()
+            }
         }
     }
 
@@ -692,13 +809,219 @@ private fun pictureNotRead(error: Exception): Result<List<String>> {
     return Result.failure(error)
 }
 
+internal const val QR_AUTO_ZOOM_MIN_RATIO = 1.0f
+internal const val QR_AUTO_ZOOM_MAX_RATIO = 4.0f
+internal const val QR_AUTO_ZOOM_DEADBAND = 0.12f
+private const val QR_AUTO_ZOOM_RESET_EPSILON = 0.05f
+
+internal const val QR_ROI_CROP_FRACTION = 0.55f
+internal const val QR_ROI_MIN_EDGE_PX = 240
+internal const val QR_ROI_FALLBACK_MIN_INTERVAL_MS = 250L
+internal const val QR_ROI_FALLBACK_FRAME_STRIDE = 3
+
+internal const val QR_FOCUS_AUTO_CANCEL_MS = 2500L
+internal const val QR_CENTER_AF_PERIOD_MS = 3500L
+internal const val QR_USER_TAP_AF_COOLDOWN_MS = 5000L
+private const val QR_CENTER_AF_POLL_INTERVAL_MS = 500L
+private const val QR_SCANNER_TASK_TIMEOUT_MS = 3000L
+
+internal data class QrCropRect(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+) {
+    val right: Int get() = left + width
+    val bottom: Int get() = top + height
+}
+
 internal fun computeSuggestedQrZoomRatio(
     suggestedZoom: Float,
     currentZoom: Float,
     minZoom: Float,
     maxZoom: Float,
 ): Float? {
-    val upperBound = minOf(2.5f, maxOf(minZoom, maxZoom))
-    val clamped = suggestedZoom.coerceIn(minZoom, upperBound)
-    return if (clamped - currentZoom >= 0.12f) clamped else null
+    if (!suggestedZoom.isFinite() || !currentZoom.isFinite()) return null
+    val minAutoZoom = maxOf(QR_AUTO_ZOOM_MIN_RATIO, minZoom)
+    val upperBound = minOf(QR_AUTO_ZOOM_MAX_RATIO, maxOf(minAutoZoom, maxZoom))
+    val clamped = suggestedZoom.coerceIn(minAutoZoom, upperBound)
+    val isResetRequest = suggestedZoom <= minAutoZoom + QR_AUTO_ZOOM_RESET_EPSILON &&
+        currentZoom > minAutoZoom + QR_AUTO_ZOOM_RESET_EPSILON
+    if (isResetRequest) return minAutoZoom
+    return if (abs(clamped - currentZoom) >= QR_AUTO_ZOOM_DEADBAND) clamped else null
+}
+
+internal fun computeQrCenterRoiCropRect(
+    imageWidth: Int,
+    imageHeight: Int,
+    cropLeft: Int = 0,
+    cropTop: Int = 0,
+    cropRight: Int = imageWidth,
+    cropBottom: Int = imageHeight,
+    roiFraction: Float = QR_ROI_CROP_FRACTION,
+): QrCropRect? {
+    if (imageWidth <= 0 || imageHeight <= 0) return null
+    val fraction = roiFraction.takeIf { it.isFinite() }?.coerceIn(0.1f, 1.0f) ?: QR_ROI_CROP_FRACTION
+
+    val safeLeft = cropLeft.coerceIn(0, imageWidth)
+    val safeTop = cropTop.coerceIn(0, imageHeight)
+    val safeRight = cropRight.coerceIn(0, imageWidth)
+    val safeBottom = cropBottom.coerceIn(0, imageHeight)
+
+    val baseLeft: Int
+    val baseTop: Int
+    val baseWidth: Int
+    val baseHeight: Int
+    if (safeRight > safeLeft && safeBottom > safeTop) {
+        baseLeft = safeLeft
+        baseTop = safeTop
+        baseWidth = safeRight - safeLeft
+        baseHeight = safeBottom - safeTop
+    } else {
+        baseLeft = 0
+        baseTop = 0
+        baseWidth = imageWidth
+        baseHeight = imageHeight
+    }
+
+    val targetWidth = maxOf(
+        (baseWidth * fraction).roundToInt(),
+        minOf(baseWidth, QR_ROI_MIN_EDGE_PX),
+    ).coerceIn(1, baseWidth)
+    val targetHeight = maxOf(
+        (baseHeight * fraction).roundToInt(),
+        minOf(baseHeight, QR_ROI_MIN_EDGE_PX),
+    ).coerceIn(1, baseHeight)
+
+    val left = (baseLeft + (baseWidth - targetWidth) / 2).coerceIn(0, imageWidth - targetWidth)
+    val top = (baseTop + (baseHeight - targetHeight) / 2).coerceIn(0, imageHeight - targetHeight)
+    return QrCropRect(left = left, top = top, width = targetWidth, height = targetHeight)
+}
+
+internal fun shouldRunQrCenterRoiFallback(
+    framesSinceLastRoi: Int,
+    nowMs: Long,
+    lastRoiRunMs: Long,
+    frameStride: Int = QR_ROI_FALLBACK_FRAME_STRIDE,
+    minIntervalMs: Long = QR_ROI_FALLBACK_MIN_INTERVAL_MS,
+): Boolean {
+    if (framesSinceLastRoi < frameStride.coerceAtLeast(1)) return false
+    if (lastRoiRunMs < 0L) return true
+    return (nowMs - lastRoiRunMs) >= minIntervalMs.coerceAtLeast(0L)
+}
+
+internal fun shouldTriggerPeriodicCenterAfAe(
+    isScanningActive: Boolean,
+    nowMs: Long,
+    lastAutoMeteringMs: Long,
+    lastUserTapMs: Long,
+    periodMs: Long = QR_CENTER_AF_PERIOD_MS,
+    userTapCooldownMs: Long = QR_USER_TAP_AF_COOLDOWN_MS,
+): Boolean {
+    if (!isScanningActive) return false
+    if (lastUserTapMs >= 0L && (nowMs - lastUserTapMs) < userTapCooldownMs) return false
+    if (lastAutoMeteringMs < 0L) return true
+    return (nowMs - lastAutoMeteringMs) >= periodMs
+}
+
+private fun awaitBarcodeScan(scanner: BarcodeScanner, inputImage: InputImage): List<Barcode> = try {
+    Tasks.await(scanner.process(inputImage), QR_SCANNER_TASK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+} catch (_: InterruptedException) {
+    Thread.currentThread().interrupt()
+    emptyList()
+} catch (_: TimeoutException) {
+    Log.w(PAIRING_SCANNER_LOG_TAG, "QR scan timed out")
+    emptyList()
+} catch (error: ExecutionException) {
+    Log.w(PAIRING_SCANNER_LOG_TAG, "QR scan failed", error)
+    emptyList()
+}
+
+private fun extractNonEmptyQrValues(barcodes: List<Barcode>): List<String> =
+    barcodes.mapNotNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) }
+
+private fun dispatchQrValues(
+    mainExecutor: java.util.concurrent.Executor,
+    isDisposed: AtomicBoolean,
+    values: List<String>,
+    onQrDetected: (String) -> Boolean,
+) {
+    mainExecutor.execute {
+        if (isDisposed.get()) return@execute
+        for (raw in values) {
+            if (onQrDetected(raw)) break
+        }
+    }
+}
+
+private fun decodeCenterRoiQrValues(
+    imageProxy: ImageProxy,
+    rotationDegrees: Int,
+    roiScanner: BarcodeScanner,
+    isDisposed: AtomicBoolean,
+): List<String> {
+    if (isDisposed.get()) return emptyList()
+    val cropRect = imageProxy.cropRect
+    computeQrCenterRoiCropRect(
+        imageWidth = imageProxy.width,
+        imageHeight = imageProxy.height,
+        cropLeft = cropRect.left,
+        cropTop = cropRect.top,
+        cropRight = cropRect.right,
+        cropBottom = cropRect.bottom,
+    ) ?: return emptyList()
+
+    var fullBitmap: Bitmap? = null
+    var croppedBitmap: Bitmap? = null
+    var taskTimedOut = false
+    return try {
+        fullBitmap = imageProxy.toBitmap()
+        if (isDisposed.get()) return emptyList()
+        val safeRoi = computeQrCenterRoiCropRect(
+            imageWidth = fullBitmap.width,
+            imageHeight = fullBitmap.height,
+            cropLeft = cropRect.left,
+            cropTop = cropRect.top,
+            cropRight = cropRect.right,
+            cropBottom = cropRect.bottom,
+        ) ?: return emptyList()
+        croppedBitmap = Bitmap.createBitmap(
+            fullBitmap,
+            safeRoi.left,
+            safeRoi.top,
+            safeRoi.width,
+            safeRoi.height,
+        )
+        if (isDisposed.get()) return emptyList()
+        val roiInput = InputImage.fromBitmap(croppedBitmap, rotationDegrees)
+        val barcodes = Tasks.await(
+            roiScanner.process(roiInput),
+            QR_SCANNER_TASK_TIMEOUT_MS,
+            TimeUnit.MILLISECONDS,
+        )
+        extractNonEmptyQrValues(barcodes)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        emptyList()
+    } catch (_: TimeoutException) {
+        taskTimedOut = true
+        Log.w(PAIRING_SCANNER_LOG_TAG, "QR center-crop scan timed out")
+        emptyList()
+    } catch (error: OutOfMemoryError) {
+        Log.w(PAIRING_SCANNER_LOG_TAG, "Skipping QR center-crop fallback: low memory", error)
+        emptyList()
+    } catch (error: IllegalArgumentException) {
+        Log.w(PAIRING_SCANNER_LOG_TAG, "Skipping QR center-crop fallback: invalid crop", error)
+        emptyList()
+    } catch (error: Exception) {
+        Log.w(PAIRING_SCANNER_LOG_TAG, "QR center-crop fallback failed", error)
+        emptyList()
+    } finally {
+        if (!taskTimedOut && croppedBitmap != null && croppedBitmap !== fullBitmap && !croppedBitmap.isRecycled) {
+            croppedBitmap.recycle()
+        }
+        if (fullBitmap != null && !(taskTimedOut && fullBitmap === croppedBitmap) && !fullBitmap.isRecycled) {
+            fullBitmap.recycle()
+        }
+    }
 }
