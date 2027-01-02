@@ -1127,6 +1127,13 @@ for label, path in (("default", sys.argv[1]), ("idempotent", sys.argv[2]), ("swi
     block = m.group(1)
     matches = re.findall(r"^\s*-\s*target:\s*PocketIonWatch\n\s*embed:\s*true\s*$", block, re.M)
     assert len(matches) == 1, f"{label}: expected exactly 1 embedded PocketIonWatch dep in PocketIon, got {len(matches)}"
+    watch_match = re.search(r"^  PocketIonWatch:\n(.*?)(?=^  \S|\Z)", txt, re.M | re.S)
+    assert watch_match, f"{label}: missing PocketIonWatch target block"
+    assert re.search(
+        r"^\s*WKSupportsLiveActivityLaunchAttributeTypes:\n\s*-\s*AntigravityActivityAttributes\s*$",
+        watch_match.group(1),
+        re.M,
+    ), f"{label}: PocketIonWatch must explicitly declare AntigravityActivityAttributes in WKSupportsLiveActivityLaunchAttributeTypes"
     if label == "swift-only":
         assert "AntigravityShared.xcframework" not in txt, "swift-only+watch must still strip XCFramework"
 PY
