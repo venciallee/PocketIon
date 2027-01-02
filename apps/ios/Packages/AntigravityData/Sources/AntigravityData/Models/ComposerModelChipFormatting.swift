@@ -87,14 +87,49 @@ public enum ComposerModelChipFormatting {
     }
 }
 
-/// Pure horizontal-sizing and TextKit 2 container-sync policy for the iOS inline composer text view.
-/// Keeps `UIViewRepresentable.sizeThatFits` from latching onto narrow or non-finite SwiftUI probes
-/// and keeps `NSTextContainer.size.width` aligned with the text view's real bounds width.
+/// Pure horizontal-sizing, height-clamping, and TextKit 2 container-sync policy for the iOS inline
+/// composer text view. Keeps `UIViewRepresentable.sizeThatFits` from falling back to UIKit's built-in
+/// `UITextView.sizeThatFits` on non-finite/zero probes and keeps `NSTextContainer.size.width` aligned
+/// with the text view's real laid-out bounds width.
 public enum ComposerInlineSizingPolicy {
+    /// Safe unconstrained container height matching UIKit/TextKit's default (`1e7`) without
+    /// risking `CGFloat.greatestFiniteMagnitude` arithmetic issues in TextKit 2 layout passes.
+    public static let unconstrainedContainerHeight: Double = 10_000_000
+
+    /// Layout proposal classification for `UIViewRepresentable.sizeThatFits(_:uiView:context:)`.
+    /// Never returns `nil` to SwiftUI so UIKit's default `UITextView.sizeThatFits` / Auto Layout
+    /// fallback cannot run on zero/unspecified probes and corrupt `NSTextContainer.size`.
+    public enum ProposalResolution: Equatable, Sendable {
+        /// Concrete finite width `> 1pt` proposed by SwiftUI layout.
+        case concrete(Double)
+        /// Collapsed/zero min-size probe (`<= 1pt` and finite) — report flexible zero width and min height.
+        case collapsedMinimum
+        /// Unspecified (`nil`), `.infinity`, or `NaN` probe — measure at a safe full-width fallback.
+        case fallbackFullWidth(Double)
+    }
+
+    /// Resolves any SwiftUI `ProposedViewSize.width` into a concrete sizing strategy without ever
+    /// falling back to `nil` / UIKit's built-in `UITextView.sizeThatFits`.
+    public static func resolveProposal(
+        proposalWidth: Double?,
+        boundsWidth: Double,
+        fallbackWindowWidth: Double?
+    ) -> ProposalResolution {
+        if let proposed = proposalWidth, proposed.isFinite {
+            if proposed > 1 {
+                return .concrete(proposed)
+            }
+            return .collapsedMinimum
+        }
+        let fallback = resolvedLiveMeasurementWidth(
+            boundsWidth: boundsWidth,
+            fallbackWindowWidth: fallbackWindowWidth
+        )
+        return .fallbackFullWidth(fallback)
+    }
+
     /// Returns a concrete measurement width only when SwiftUI offers a finite width `> 1pt`.
-    /// Non-finite (`nil`, `.infinity`, `NaN`) or zero/collapsed (`<= 1pt`) probes return `nil` so
-    /// SwiftUI falls back to horizontally flexible sizing (`intrinsicContentSize.width == noIntrinsicMetric`)
-    /// instead of latching a stale or narrow width.
+    /// Non-finite (`nil`, `.infinity`, `NaN`) or zero/collapsed (`<= 1pt`) probes return `nil`.
     public static func resolvedProposalWidth(_ proposalWidth: Double?) -> Double? {
         guard let proposed = proposalWidth, proposed.isFinite, proposed > 1 else {
             return nil
@@ -149,6 +184,27 @@ public enum ComposerInlineSizingPolicy {
         }
         let windowWidth = (fallbackWindowWidth.flatMap { $0.isFinite && $0 > 1 ? $0 : nil }) ?? 320
         return max(180, windowWidth - 96)
+    }
+
+    /// Pure height clamping and overflow-scroll decision from an offscreen `NSAttributedString`
+    /// measurement, accounting for trailing newlines (`\n` / `\r`) that `boundingRect` omits.
+    public static func resolvedClampedHeight(
+        measuredTextHeight: Double,
+        hasTrailingNewline: Bool,
+        lineHeight: Double,
+        verticalInsets: Double,
+        maxVisibleLines: Int
+    ) -> (clampedHeight: Double, shouldScroll: Bool) {
+        let safeLineH = (lineHeight.isFinite && lineHeight > 0) ? lineHeight : 21
+        let safeInsets = (verticalInsets.isFinite && verticalInsets >= 0) ? verticalInsets : 0
+        let minHeight = ceil(safeLineH + safeInsets)
+        let maxHeight = ceil(safeLineH * Double(max(1, maxVisibleLines)) + safeInsets)
+        let safeMeasured = (measuredTextHeight.isFinite && measuredTextHeight > 0) ? measuredTextHeight : safeLineH
+        let rawTotal = max(safeLineH, safeMeasured) + (hasTrailingNewline ? safeLineH : 0) + safeInsets
+        let ceiled = ceil(max(0, rawTotal - 0.01))
+        let shouldScroll = rawTotal > maxHeight + 0.5
+        let clamped = min(max(minHeight, ceiled), maxHeight)
+        return (clampedHeight: clamped, shouldScroll: shouldScroll)
     }
 }
 

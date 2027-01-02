@@ -238,5 +238,118 @@ final class ComposerModelChipTests: XCTestCase {
             180
         )
     }
+
+    func testInlineSizingPolicyResolveProposalNeverFallsBackToNil() {
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: 338,
+                boundsWidth: 268,
+                fallbackWindowWidth: 402
+            ),
+            .concrete(338)
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: 0,
+                boundsWidth: 338,
+                fallbackWindowWidth: 402
+            ),
+            .collapsedMinimum
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: 1,
+                boundsWidth: 338,
+                fallbackWindowWidth: 402
+            ),
+            .collapsedMinimum
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: -12,
+                boundsWidth: 338,
+                fallbackWindowWidth: 402
+            ),
+            .collapsedMinimum
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: nil,
+                boundsWidth: 338,
+                fallbackWindowWidth: 402
+            ),
+            .fallbackFullWidth(338)
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: .infinity,
+                boundsWidth: 0,
+                fallbackWindowWidth: 402
+            ),
+            .fallbackFullWidth(306)
+        )
+        XCTAssertEqual(
+            ComposerInlineSizingPolicy.resolveProposal(
+                proposalWidth: .nan,
+                boundsWidth: 0,
+                fallbackWindowWidth: nil
+            ),
+            .fallbackFullWidth(224)
+        )
+    }
+
+    func testInlineSizingPolicyClampedHeightHandlesTrailingNewlinesAndOverflow() {
+        XCTAssertEqual(ComposerInlineSizingPolicy.unconstrainedContainerHeight, 10_000_000)
+
+        let singleLine = ComposerInlineSizingPolicy.resolvedClampedHeight(
+            measuredTextHeight: 21.004,
+            hasTrailingNewline: false,
+            lineHeight: 21,
+            verticalInsets: 0,
+            maxVisibleLines: 6
+        )
+        XCTAssertEqual(singleLine.clampedHeight, 21)
+        XCTAssertFalse(singleLine.shouldScroll)
+
+        let withTrailingNewline = ComposerInlineSizingPolicy.resolvedClampedHeight(
+            measuredTextHeight: 21,
+            hasTrailingNewline: true,
+            lineHeight: 21,
+            verticalInsets: 0,
+            maxVisibleLines: 6
+        )
+        XCTAssertEqual(withTrailingNewline.clampedHeight, 42)
+        XCTAssertFalse(withTrailingNewline.shouldScroll)
+
+        let sixLines = ComposerInlineSizingPolicy.resolvedClampedHeight(
+            measuredTextHeight: 126,
+            hasTrailingNewline: false,
+            lineHeight: 21,
+            verticalInsets: 0,
+            maxVisibleLines: 6
+        )
+        XCTAssertEqual(sixLines.clampedHeight, 126)
+        XCTAssertFalse(sixLines.shouldScroll)
+
+        let sixLinesPlusTrailingNewline = ComposerInlineSizingPolicy.resolvedClampedHeight(
+            measuredTextHeight: 126,
+            hasTrailingNewline: true,
+            lineHeight: 21,
+            verticalInsets: 0,
+            maxVisibleLines: 6
+        )
+        XCTAssertEqual(sixLinesPlusTrailingNewline.clampedHeight, 126)
+        XCTAssertTrue(sixLinesPlusTrailingNewline.shouldScroll)
+
+        let nonFiniteMeasured = ComposerInlineSizingPolicy.resolvedClampedHeight(
+            measuredTextHeight: .nan,
+            hasTrailingNewline: false,
+            lineHeight: 21,
+            verticalInsets: 4,
+            maxVisibleLines: 6
+        )
+        XCTAssertEqual(nonFiniteMeasured.clampedHeight, 25)
+        XCTAssertFalse(nonFiniteMeasured.shouldScroll)
+    }
 }
 

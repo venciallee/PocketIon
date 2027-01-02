@@ -1059,6 +1059,7 @@ public struct ChatComposerView: View {
                     .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Pictures, pasted long text, audio/video, and files from this phone above the text.

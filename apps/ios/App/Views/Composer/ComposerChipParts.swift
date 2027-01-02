@@ -169,6 +169,8 @@ internal enum InlineComposerCapsuleRenderer {
 /// - Handles tapping an inline name to select it and show the system Cut/Copy menu.
 /// - Exposes VoiceOver `accessibilityCustomActions` (`"Remove /plan"`).
 internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDelegate {
+    static let unconstrainedContainerHeight = CGFloat(ComposerInlineSizingPolicy.unconstrainedContainerHeight)
+
     var onCopyDraftSlice: ((NSRange) -> String)?
     var onPastePlainText: ((String) -> Void)?
     var onSelectAttachmentAtOffset: ((Int) -> Void)?
@@ -177,16 +179,34 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
     var onHardwareEscape: (() -> Bool)?
     var onTouched: (() -> Void)?
     var onBoundsWidthChanged: ((CGFloat) -> Void)?
+    var onMeasurePureSize: ((CGSize) -> CGSize)?
     var reportedIntrinsicHeight: CGFloat = UIView.noIntrinsicMetric
     var currentLanguage: AppLanguage = .english
     var currentNamesByOffset: [Int: ComposerNameRef] = [:]
     var currentAccessibilityValue: String?
 
+    private(set) var allowsVerticalOverflowScroll: Bool = false
+
     override var intrinsicContentSize: CGSize {
-        // Non-scrolling UITextView advertises its fitted text width by default, which can cause
-        // SwiftUI/Auto Layout to squeeze or over-expand horizontal layout. Report no intrinsic
-        // width so the container always dictates the wrapping width, while keeping clamped height.
+        // Report no intrinsic width so SwiftUI always dictates the wrapping width, while keeping
+        // the clamped height for SwiftUI layout invalidation.
         CGSize(width: UIView.noIntrinsicMetric, height: reportedIntrinsicHeight)
+    }
+
+    override var bounds: CGRect {
+        didSet {
+            if abs(bounds.width - oldValue.width) > 0.5 {
+                ensureTextContainerMatchesBoundsWidth()
+            }
+        }
+    }
+
+    override var frame: CGRect {
+        didSet {
+            if abs(frame.width - oldValue.width) > 0.5 {
+                ensureTextContainerMatchesBoundsWidth()
+            }
+        }
     }
 
     override var accessibilityValue: String? {
@@ -204,6 +224,7 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
     private var editMenuInteraction: UIEditMenuInteraction?
     private var tapRecognizer: UITapGestureRecognizer?
     private var lastSyncedBoundsWidth: CGFloat = 0
+    private var isSyncingContainerWidth: Bool = false
 
     init() {
         // TextKit 2 initialization (`usingTextLayoutManager: true`)
@@ -218,7 +239,16 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
 
     private func setup() {
         backgroundColor = .clear
-        isScrollEnabled = false
+        // Keep `isScrollEnabled = true` at all times so UIKit never enters non-scrolling
+        // auto-shrink mode (which can collapse TextKit 2's container/content width on IME edits
+        // and SwiftUI probes). Overflow scrolling is gated via `bounces` + `showsVerticalScrollIndicator`
+        // + zeroed `contentOffset` when all lines fit inside `maxVisibleLines`.
+        isScrollEnabled = true
+        bounces = false
+        alwaysBounceVertical = false
+        alwaysBounceHorizontal = false
+        contentInsetAdjustmentBehavior = .never
+        font = InlineComposerCapsuleRenderer.bodyFont(for: traitCollection)
         textContainerInset = .zero
         textContainer.lineFragmentPadding = 0
         textContainer.lineBreakMode = .byWordWrapping
@@ -231,8 +261,7 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
         autocorrectionType = .default
         spellCheckingType = .default
         showsHorizontalScrollIndicator = false
-        showsVerticalScrollIndicator = true
-        alwaysBounceVertical = false
+        showsVerticalScrollIndicator = false
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleAttachmentTap(_:)))
         tap.cancelsTouchesInView = false
@@ -245,9 +274,53 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
         self.editMenuInteraction = menu
     }
 
+    func updateOverflowScrolling(enabled: Bool) {
+        if allowsVerticalOverflowScroll != enabled {
+            allowsVerticalOverflowScroll = enabled
+        }
+        if showsVerticalScrollIndicator != enabled {
+            showsVerticalScrollIndicator = enabled
+        }
+        if bounces != enabled {
+            bounces = enabled
+        }
+        if !enabled && !isDragging && !isDecelerating {
+            if abs(contentOffset.x) > 0.5 || abs(contentOffset.y) > 0.5 {
+                setContentOffset(.zero, animated: false)
+            }
+        }
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        if let onMeasurePureSize {
+            return onMeasurePureSize(size)
+        }
+        let fallbackWidth = CGFloat(
+            ComposerInlineSizingPolicy.resolvedLiveMeasurementWidth(
+                boundsWidth: Double(bounds.width),
+                fallbackWindowWidth: window.map { Double($0.bounds.width) }
+            )
+        )
+        let safeWidth = (size.width.isFinite && size.width > 1) ? size.width : fallbackWidth
+        let safeHeight = (reportedIntrinsicHeight.isFinite && reportedIntrinsicHeight > 0)
+            ? reportedIntrinsicHeight
+            : InlineComposerCapsuleRenderer.lineHeight(for: font ?? InlineComposerCapsuleRenderer.bodyFont(for: traitCollection))
+        return CGSize(width: safeWidth, height: safeHeight)
+    }
+
     override func layoutSubviews() {
+        ensureTextContainerMatchesBoundsWidth()
         super.layoutSubviews()
         ensureTextContainerMatchesBoundsWidth()
+        if !isDragging && !isDecelerating {
+            if !allowsVerticalOverflowScroll {
+                if abs(contentOffset.x) > 0.5 || abs(contentOffset.y) > 0.5 {
+                    setContentOffset(.zero, animated: false)
+                }
+            } else if abs(contentOffset.x) > 0.5 {
+                setContentOffset(CGPoint(x: 0, y: contentOffset.y), animated: false)
+            }
+        }
         if bounds.width > 1, abs(bounds.width - lastSyncedBoundsWidth) > 0.5 {
             lastSyncedBoundsWidth = bounds.width
             onBoundsWidthChanged?(bounds.width)
@@ -255,6 +328,7 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
     }
 
     func ensureTextContainerMatchesBoundsWidth() {
+        guard !isSyncingContainerWidth else { return }
         let horizontalInsets = textContainerInset.left + textContainerInset.right
         guard let targetWidthDouble = ComposerInlineSizingPolicy.resolvedContainerWidth(
             boundsWidth: Double(bounds.width),
@@ -266,13 +340,21 @@ internal final class InlineComposerUITextView: UITextView, UIGestureRecognizerDe
         if !textContainer.widthTracksTextView {
             textContainer.widthTracksTextView = true
         }
+        if textContainer.heightTracksTextView {
+            textContainer.heightTracksTextView = false
+        }
         if ComposerInlineSizingPolicy.needsContainerWidthSync(
             currentContainerWidth: Double(textContainer.size.width),
             targetContainerWidth: Double(targetWidth)
         ) {
-            textContainer.size = CGSize(width: targetWidth, height: .greatestFiniteMagnitude)
+            isSyncingContainerWidth = true
+            defer { isSyncingContainerWidth = false }
+            textContainer.size = CGSize(width: targetWidth, height: Self.unconstrainedContainerHeight)
             if let layoutManager = textLayoutManager {
                 layoutManager.invalidateLayout(for: layoutManager.documentRange)
+                if window != nil {
+                    layoutManager.textViewportLayoutController.layoutViewport()
+                }
             }
         }
     }
@@ -456,29 +538,47 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
         uiView: InlineComposerUITextView,
         context: Context
     ) -> CGSize? {
-        let proposedWidth = proposal.width.map({ Double($0) })
-        guard let safeWidthDouble = ComposerInlineSizingPolicy.resolvedProposalWidth(proposedWidth) else {
-            return nil
-        }
-        let safeWidth = CGFloat(safeWidthDouble)
-        let layout = context.coordinator.measuredLayout(
-            for: uiView,
-            width: safeWidth,
-            maxVisibleLines: maxVisibleLines
+        let proposedWidth = proposal.width.map { Double($0) }
+        let windowWidth = uiView.window.map { Double($0.bounds.width) }
+        let resolution = ComposerInlineSizingPolicy.resolveProposal(
+            proposalWidth: proposedWidth,
+            boundsWidth: Double(uiView.bounds.width),
+            fallbackWindowWidth: windowWidth
         )
-        let isSpeculative = ComposerInlineSizingPolicy.isSpeculativeWidthProbe(
-            probeWidth: Double(safeWidth),
-            boundsWidth: Double(uiView.bounds.width)
-        )
-        if !isSpeculative {
-            uiView.reportedIntrinsicHeight = layout.clampedHeight
-            context.coordinator.recordLayoutHeight(layout.clampedHeight)
-            if uiView.isScrollEnabled != layout.shouldScroll {
-                uiView.isScrollEnabled = layout.shouldScroll
-                uiView.ensureTextContainerMatchesBoundsWidth()
+        switch resolution {
+        case .collapsedMinimum:
+            let style = context.coordinator.resolvedStyle(for: uiView.traitCollection)
+            let verticalInsets = uiView.textContainerInset.top + uiView.textContainerInset.bottom
+            let minHeight = ceil(style.lineHeight + verticalInsets)
+            return CGSize(width: 0, height: minHeight)
+
+        case .fallbackFullWidth(let fallbackWidthDouble):
+            let fallbackWidth = CGFloat(fallbackWidthDouble)
+            let layout = context.coordinator.measuredLayout(
+                for: uiView,
+                width: fallbackWidth,
+                maxVisibleLines: maxVisibleLines
+            )
+            return CGSize(width: fallbackWidth, height: layout.clampedHeight)
+
+        case .concrete(let safeWidthDouble):
+            let safeWidth = CGFloat(safeWidthDouble)
+            let layout = context.coordinator.measuredLayout(
+                for: uiView,
+                width: safeWidth,
+                maxVisibleLines: maxVisibleLines
+            )
+            let isSpeculative = ComposerInlineSizingPolicy.isSpeculativeWidthProbe(
+                probeWidth: safeWidthDouble,
+                boundsWidth: Double(uiView.bounds.width)
+            )
+            if !isSpeculative {
+                uiView.reportedIntrinsicHeight = layout.clampedHeight
+                context.coordinator.recordLayoutHeight(layout.clampedHeight)
+                uiView.updateOverflowScrolling(enabled: layout.shouldScroll)
             }
+            return CGSize(width: safeWidth, height: layout.clampedHeight)
         }
-        return CGSize(width: safeWidth, height: layout.clampedHeight)
     }
 
     @MainActor
@@ -535,6 +635,22 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
                 guard let self, let tv else { return }
                 self.cachedMeasurement = nil
                 self.updateHeightIfNeeded(for: tv, allowSyncBindingUpdate: false)
+            }
+            tv.onMeasurePureSize = { [weak self, weak tv] requested in
+                guard let self, let tv else { return requested }
+                let fallbackWidth = CGFloat(
+                    ComposerInlineSizingPolicy.resolvedLiveMeasurementWidth(
+                        boundsWidth: Double(tv.bounds.width),
+                        fallbackWindowWidth: tv.window.map { Double($0.bounds.width) }
+                    )
+                )
+                let safeWidth = (requested.width.isFinite && requested.width > 1) ? requested.width : fallbackWidth
+                let layout = self.measuredLayout(
+                    for: tv,
+                    width: safeWidth,
+                    maxVisibleLines: self.parent.maxVisibleLines
+                )
+                return CGSize(width: safeWidth, height: layout.clampedHeight)
             }
             tv.onCopyDraftSlice = { [weak self, weak tv] range in
                 guard let self, let tv else { return "" }
@@ -624,50 +740,37 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
 
             let verticalInsets = tv.textContainerInset.top + tv.textContainerInset.bottom
             let minHeight = ceil(style.lineHeight + verticalInsets)
-            let maxHeight = ceil(style.lineHeight * CGFloat(max(1, maxVisibleLines)) + verticalInsets)
 
             let clampedHeight: CGFloat
             let shouldScroll: Bool
-            if tv.attributedText.length == 0 {
-                clampedHeight = minHeight
-                shouldScroll = false
-            } else {
+            if let attributed = tv.attributedText, attributed.length > 0 {
+                // Measure purely offscreen via NSAttributedString.boundingRect so speculative
+                // SwiftUI width probes and per-keystroke IME checks never mutate the live
+                // UITextView's NSTextContainer or force TextKit 2 container relayouts.
                 let horizontalInsets = tv.textContainerInset.left + tv.textContainerInset.right
                 let targetContainerWidth = max(1, width - horizontalInsets)
-                let boundsContainerWidth = ComposerInlineSizingPolicy.resolvedContainerWidth(
-                    boundsWidth: Double(tv.bounds.width),
-                    horizontalInsets: Double(horizontalInsets)
-                ).map { CGFloat($0) }
-                let isSpeculativeWidth = ComposerInlineSizingPolicy.isSpeculativeWidthProbe(
-                    probeWidth: Double(width),
-                    boundsWidth: Double(tv.bounds.width)
+                let rawRect = attributed.boundingRect(
+                    with: CGSize(
+                        width: targetContainerWidth,
+                        height: InlineComposerUITextView.unconstrainedContainerHeight
+                    ),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    context: nil
                 )
-
-                if ComposerInlineSizingPolicy.needsContainerWidthSync(
-                    currentContainerWidth: Double(tv.textContainer.size.width),
-                    targetContainerWidth: Double(targetContainerWidth)
-                ) {
-                    tv.textContainer.size = CGSize(width: targetContainerWidth, height: .greatestFiniteMagnitude)
-                }
-
-                let measured = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-
-                if isSpeculativeWidth, let boundsContainerWidth {
-                    if ComposerInlineSizingPolicy.needsContainerWidthSync(
-                        currentContainerWidth: Double(tv.textContainer.size.width),
-                        targetContainerWidth: Double(boundsContainerWidth)
-                    ) {
-                        tv.textContainer.size = CGSize(width: boundsContainerWidth, height: .greatestFiniteMagnitude)
-                    }
-                    if let layoutManager = tv.textLayoutManager {
-                        layoutManager.invalidateLayout(for: layoutManager.documentRange)
-                    }
-                } else {
-                    tv.ensureTextContainerMatchesBoundsWidth()
-                }
-
-                shouldScroll = measured > maxHeight + 0.5
-                clampedHeight = min(max(minHeight, ceil(measured)), maxHeight)
+                let rawString = attributed.string
+                let hasTrailingNewline = rawString.hasSuffix("\n") || rawString.hasSuffix("\r")
+                let resolved = ComposerInlineSizingPolicy.resolvedClampedHeight(
+                    measuredTextHeight: Double(rawRect.height),
+                    hasTrailingNewline: hasTrailingNewline,
+                    lineHeight: Double(style.lineHeight),
+                    verticalInsets: Double(verticalInsets),
+                    maxVisibleLines: maxVisibleLines
+                )
+                clampedHeight = CGFloat(resolved.clampedHeight)
+                shouldScroll = resolved.shouldScroll
+            } else {
+                clampedHeight = minHeight
+                shouldScroll = false
             }
 
             cachedMeasurement = CachedMeasurement(
@@ -694,9 +797,8 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
             )
             let layout = measuredLayout(for: tv, width: safeWidth, maxVisibleLines: parent.maxVisibleLines)
             tv.reportedIntrinsicHeight = layout.clampedHeight
-            if hasBoundsWidth && tv.isScrollEnabled != layout.shouldScroll {
-                tv.isScrollEnabled = layout.shouldScroll
-                tv.ensureTextContainerMatchesBoundsWidth()
+            if hasBoundsWidth {
+                tv.updateOverflowScrolling(enabled: layout.shouldScroll)
             }
             if abs(layout.clampedHeight - lastReportedHeight) > 0.5 {
                 lastReportedHeight = layout.clampedHeight
@@ -736,12 +838,17 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
                 }
             }
 
+            tv.ensureTextContainerMatchesBoundsWidth()
+
             // Never clobber active IME marked text (Chinese/Pinyin composition).
             if tv.markedTextRange != nil {
                 return
             }
 
             let style = resolvedStyle(for: tv.traitCollection)
+            if tv.font == nil || abs((tv.font?.pointSize ?? 0) - style.font.pointSize) > 0.1 {
+                tv.font = style.font
+            }
             let containerWidth = max(180, tv.bounds.width - tv.textContainerInset.left - tv.textContainerInset.right - 4)
             let widthBucket = parent.draft.hasNames ? Int(containerWidth / 16) : 0
             let styleKey = "\(style.fontPointSizeTenths)|\(colorScheme == .dark)|\(Int((displayScale * 10).rounded()))|\(widthBucket)|\(parent.language.rawValue)"
@@ -1159,6 +1266,7 @@ internal struct ComposerInlineTextView: UIViewRepresentable {
                   let tv = textView as? InlineComposerUITextView else { return }
             textVersion &+= 1
             cachedMeasurement = nil
+            tv.ensureTextContainerMatchesBoundsWidth()
             if !parent.hasTouched {
                 parent.hasTouched = true
             }
