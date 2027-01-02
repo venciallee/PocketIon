@@ -967,6 +967,8 @@ public class CascadeChatDomainStore(
     private val syncedMarkersByCascadeId = MutableStateFlow<Map<String, SyncedTrajectoryMarker>>(emptyMap())
     /** Conversations whose failed message is being checked or sent again. */
     private val retriesInProgress = MutableStateFlow<Set<String>>(emptySet())
+    private data class AutoDeliveryCheckStamp(val atEpochMs: Long, val extent: Int, val coveredCount: Int)
+    private val lastAutoDeliveryCheckByKey = MutableStateFlow<Map<String, AutoDeliveryCheckStamp>>(emptyMap())
     private val failedSendsPendingDiskCleanup = MutableStateFlow<Set<String>>(emptySet())
     private val cacheRevalidationWatermarkEpochMs = MutableStateFlow(0L)
     private class UserCancelledInFlightSendException :
@@ -1977,7 +1979,7 @@ public class CascadeChatDomainStore(
                         (failed.clientMessageId != null && it.clientMessageId == failed.clientMessageId)
                 }
                 // Later steps alone prove nothing about the message.
-                val isKnownToHaveArrived = failed.stepIndex > 0 &&
+                val isKnownToHaveArrived = (failed.stepIndex > 0 || failed.baselineMaxStepIndex != null) &&
                     confirmedOnDisk.any { it.stepIndex > failed.stepIndex } &&
                     isFailedSendResolvedByServerSteps(failed, withoutOtherMessages(cid, failed.clientMessageId, confirmedOnDisk))
                 if (isKnownToHaveArrived) {
@@ -2014,8 +2016,11 @@ public class CascadeChatDomainStore(
                 }
                 if (!isClientMessageConfirmed(failedClientId, cid)) {
                     val confirmedForCid = confirmedServerSteps(cid)
-                    val preExisting = confirmedForCid.filter { it.type == CortexStepType.USER_INPUT }.map { it.stepIndex }.toSet()
-                    val baselineIdx = confirmedForCid.maxOfOrNull { it.stepIndex } ?: maxOf(-1, stepToPreserve.stepIndex - 1)
+                    val baselineIdx = failed.baselineMaxStepIndex ?: maxOf(-1, failed.stepIndex - 1)
+                    val preExisting = confirmedForCid
+                        .filter { it.type == CortexStepType.USER_INPUT && it.stepIndex <= baselineIdx }
+                        .map { it.stepIndex }
+                        .toSet()
                     val protectedStep = stepToPreserve.copy(
                         clientMessageId = failedClientId,
                         localDisplayId = stepToPreserve.localDisplayId ?: failedClientId,
@@ -2044,7 +2049,7 @@ public class CascadeChatDomainStore(
                                 preExistingUserStepIndices = preExisting,
                                 normalizedPrompt = normalizeOptimisticPrompt(failedFull),
                                 attachmentSignature = AttachmentMatchSignature.fromStep(protectedStep),
-                                isBrandNewSession = failed.isOptimisticDraft || isOptimisticLocalDraftId(cid),
+                                isBrandNewSession = failed.isOptimisticDraft || isOptimisticLocalDraftId(cid) || baselineIdx < 0,
                                 deliveryState = failed.deliveryState,
                                 step = protectedStep,
                                 expiresAtEpochMs = nowMs + 60_000L,
@@ -3744,21 +3749,36 @@ public class CascadeChatDomainStore(
      * Applies progressive or live-streamed steps immediately to UI state without blocking on disk I/O.
      * Preserves any earlier cached prefix when [steps] is a tail-first partial slice (`first().stepIndex > 0`).
      */
+    private fun normalizedFailedPrompt(failed: FailedSendRequest): String {
+        val pastedTexts = failed.attachments.mapNotNull { it.decodedPromptTextItem() }
+        val assembled = LongText.assemblePrompt(typedText = failed.message, pastedTexts = pastedTexts)
+        val fullPrompt = if (assembled.hasPastedTexts) assembled.fullPromptText else failed.message
+        return normalizeOptimisticPrompt(fullPrompt)
+    }
+
     internal fun isFailedSendResolvedByServerSteps(
         failed: FailedSendRequest,
         confirmedServerSteps: List<CascadeStep>,
     ): Boolean {
         if (confirmedServerSteps.isEmpty()) return false
-        val normalizedFailed = normalizeOptimisticPrompt(failed.message)
+        val normalizedFailed = normalizedFailedPrompt(failed)
+        val minMatchIndex = failed.earliestStepIndex
+        val hasValidOriginProof = minMatchIndex > 0 ||
+            failed.baselineMaxStepIndex != null ||
+            confirmedServerSteps.any { it.type != CortexStepType.USER_INPUT }
+        if (!hasValidOriginProof) return false
         if (normalizedFailed.isNotEmpty()) {
-            val minMatchIndex = failed.earliestStepIndex
-            val matchedConfirmedPrompt = confirmedServerSteps.any { step ->
+            return confirmedServerSteps.any { step ->
                 step.type == CortexStepType.USER_INPUT &&
                     step.stepIndex >= minMatchIndex &&
                     optimisticPromptMatchesRemote(step.userInput, normalizedFailed)
             }
-            if (matchedConfirmedPrompt && (minMatchIndex > 0 || confirmedServerSteps.any { it.type != CortexStepType.USER_INPUT })) {
-                return true
+        }
+        if (failed.attachments.isNotEmpty()) {
+            return confirmedServerSteps.any { step ->
+                step.type == CortexStepType.USER_INPUT &&
+                    step.stepIndex >= minMatchIndex &&
+                    step.attachedMedia.isNotEmpty()
             }
         }
         return false
@@ -4096,7 +4116,8 @@ public class CascadeChatDomainStore(
         val isEarlierPage = writeSemantics == StepWriteSemantics.EARLIER_PAGE
         val settleableFailed = existingFailed?.takeIf {
             // An older page says something about the message only when it is known where the message belongs.
-            writeSemantics != StepWriteSemantics.DETAIL_REPAIR && (!isEarlierPage || it.stepIndex > 0)
+            writeSemantics != StepWriteSemantics.DETAIL_REPAIR &&
+                (!isEarlierPage || it.stepIndex > 0 || it.baselineMaxStepIndex != null)
         }
 
         val effectiveMergeSource = mergeSource ?: when (writeSemantics) {
@@ -4120,7 +4141,7 @@ public class CascadeChatDomainStore(
         val (merged, shouldClearFailed) = mergeAndSettleFailedSend(
             cascadeId = cascadeId,
             failed = settleableFailed,
-            evidence = { if (isEarlierPage) cachedRangeSteps(cascadeId) else confirmedServerSteps(cascadeId) },
+            evidence = { cachedRangeSteps(cascadeId).ifEmpty { confirmedServerSteps(cascadeId) } },
         ) {
             if (writeSemantics == StepWriteSemantics.ROLLBACK) {
                 prefixMerged
@@ -4966,7 +4987,7 @@ public class CascadeChatDomainStore(
                     val (settled, isSettled) = mergeAndSettleFailedSend(
                         cascadeId = cascadeId,
                         failed = existingFailedBeforeMerge,
-                        evidence = { confirmedServerSteps(cascadeId) },
+                        evidence = { cachedRangeSteps(cascadeId).ifEmpty { confirmedServerSteps(cascadeId) } },
                     ) {
                         if (isAuthoritativeSyncRollback) {
                             prefixMerged
@@ -6330,6 +6351,78 @@ public class CascadeChatDomainStore(
         )
     }
 
+    /**
+     * Automatically checks the skipped gap around an unconfirmed failed send (`UNKNOWN_PENDING_RECONCILIATION`)
+     * when the host has already moved past `earliestStepIndex` (e.g., tail-only sync loaded steps 40..79 and
+     * skipped step 0 where the user's message actually landed). Returns `true` if the failure was settled.
+     *
+     * Strictly zero-request when every step from `earliestStepIndex` to `extent` is already cached locally,
+     * single-flight per conversation (shared with [retryLastFailedSend]), and bounded by [DeliveryCheck].
+     */
+    internal suspend fun reconcileUnconfirmedFailedSendIfNeeded(
+        client: AntigravityKmpRpcClient?,
+        cascadeId: String,
+        knownStepCount: Int = 0,
+        isDeviceNetworkReachable: Boolean = true,
+        isVerificationMode: Boolean = this.isVerificationMode,
+    ): Boolean {
+        if (cascadeId.isBlank() || isVerificationMode) return false
+        val failed = _state.value.lastFailedSendByCascadeId[cascadeId] ?: return false
+        if (!failed.mayBeOnHost(cascadeId)) return false
+
+        val cachedSteps = cachedRangeSteps(cascadeId).ifEmpty { confirmedServerSteps(cascadeId) }
+        if (isFailedMessageOnHost(cascadeId, failed, cachedSteps)) {
+            if (isStillFailed(cascadeId, failed)) {
+                settleArrivedMessage(cascadeId, failed, emptyList())
+                return true
+            }
+            return false
+        }
+
+        if (client == null || !isDeviceNetworkReachable) return false
+        val extent = maxOf(knownStepCount, failed.knownStepCount, CascadeStep.coveredStepExtent(cachedSteps))
+        if (DeliveryCheck.firstUncoveredGap(failed.earliestStepIndex, cachedSteps, extent) == null) {
+            return false
+        }
+
+        val nowMs = currentTimeMillis()
+        val dedupKey = "$cascadeId|${failed.clientMessageId.orEmpty()}|${failed.stepIndex}"
+        val prevStamp = lastAutoDeliveryCheckByKey.value[dedupKey]
+        if (prevStamp != null &&
+            prevStamp.extent == extent &&
+            prevStamp.coveredCount == cachedSteps.size &&
+            (nowMs - prevStamp.atEpochMs) in 0L until AUTO_DELIVERY_CHECK_COOLDOWN_MS
+        ) {
+            return false
+        }
+
+        if (cascadeId in retriesInProgress.getAndUpdate { it + cascadeId }) {
+            return false
+        }
+        lastAutoDeliveryCheckByKey.update { prev ->
+            val trimmed = if (prev.size >= 64) prev.entries.drop(16).associate { it.key to it.value } else prev
+            trimmed + (dedupKey to AutoDeliveryCheckStamp(nowMs, extent, cachedSteps.size))
+        }
+        return try {
+            val finding = try {
+                checkDelivery(client, cascadeId, failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: AntigravityRpcError.Unauthorized) {
+                return false
+            }
+            if (!isStillFailed(cascadeId, failed)) return false
+            if (finding.evidence == DeliveryEvidence.ARRIVED) {
+                settleArrivedMessage(cascadeId, failed, finding.newestSteps)
+                true
+            } else {
+                false
+            }
+        } finally {
+            retriesInProgress.update { it - cascadeId }
+        }
+    }
+
     private suspend fun checkDelivery(
         client: AntigravityKmpRpcClient,
         cascadeId: String,
@@ -6337,7 +6430,7 @@ public class CascadeChatDomainStore(
     ): DeliveryFinding {
         if (isClientMessageConfirmed(failed.clientMessageId, cascadeId)) return DeliveryFinding(DeliveryEvidence.ARRIVED)
         val confirmed = confirmedServerSteps(cascadeId)
-        val prompt = normalizeOptimisticPrompt(failed.message)
+        val prompt = normalizedFailedPrompt(failed)
         val check = DeliveryCheck(
             firstStepIndex = failed.earliestStepIndex,
             isMessage = { step ->
@@ -8399,6 +8492,7 @@ public class CascadeChatDomainStore(
         /** How long the check before a retry waits for a first answer, and for one that is still being delivered. */
         private const val DELIVERY_READ_TIMEOUT_MS = 6_000L
         private const val DELIVERY_READ_MAX_MS = 25_000L
+        private const val AUTO_DELIVERY_CHECK_COOLDOWN_MS = 15_000L
 
         public const val DEFAULT_STEP_CACHE_SOFT_TTL_MS: Long = 120_000L
         internal const val KEY_COMPOSER_DRAFTS: String = "antigravity.kmp.composerDrafts.v1"

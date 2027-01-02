@@ -408,4 +408,190 @@ class UnconfirmedSendTest {
             assertTrue(second.minOf { it.first } > first.maxOf { it.last }, "nothing twice: $first then $second")
         }
     }
+
+    @Test
+    fun `first message of a new conversation settles when earlier page loads step 0`() = runTest {
+        val firstFailed = FailedSendRequest(
+            cascadeId = cascadeId,
+            stepIndex = 0,
+            message = "Run the tests",
+            clientMessageId = "msg-first-0",
+            failedAtEpochMs = currentTimeMillis() - 60_000L,
+            deliveryStateCode = SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION.wireValue,
+            baselineMaxStepIndex = -1,
+        )
+        storage.saveFailedSend(firstFailed)
+        store.hydratePersistedDeliveryState()
+
+        receive((40..79).map(::work), StepWriteSemantics.AUTHORITATIVE_SNAPSHOT)
+        assertEquals("Run the tests", failedText())
+
+        receive(listOf(user(0, "Run the tests")) + (1..39).map(::work), StepWriteSemantics.EARLIER_PAGE)
+
+        assertNull(failedText())
+        assertEquals(1, shownTexts().count { it == "Run the tests" })
+    }
+
+    @Test
+    fun `first message of a new conversation settles on restart hydration when host steps exist`() = runTest {
+        val firstFailed = FailedSendRequest(
+            cascadeId = cascadeId,
+            stepIndex = 0,
+            message = "Run the tests",
+            clientMessageId = "msg-first-hydrate",
+            failedAtEpochMs = currentTimeMillis() - 60_000L,
+            deliveryStateCode = SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION.wireValue,
+            baselineMaxStepIndex = -1,
+        )
+        storage.saveSteps(cascadeId, listOf(user(0, "Run the tests"), work(1), work(2)))
+        storage.saveFailedSend(firstFailed)
+
+        store.hydratePersistedDeliveryState()
+
+        assertNull(failedText())
+        assertTrue(storage.loadFailedSends().isEmpty())
+    }
+
+    @Test
+    fun `syncing a tail slice automatically reconciles an unconfirmed first message that landed at step 0`() = runTest {
+        val host = Host(total = 80, messageAt = 0)
+        withHost(host) {
+            val coordinator = AntigravityCoreCoordinator(
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = storage,
+                autoPreloadConversations = false,
+                clientFactory = { _, _, _, _, _, _, _ -> it.client },
+            )
+            store = coordinator.chatStore
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42112", "csrf-unconfirmed", hostName = "Demo-Mac", startSummaryStream = false)
+                storage.saveFailedSend(
+                    FailedSendRequest(
+                        cascadeId = cascadeId,
+                        stepIndex = 0,
+                        message = "Run the tests",
+                        clientMessageId = "msg-first-tail-repro",
+                        failedAtEpochMs = currentTimeMillis() - 60_000L,
+                        deliveryStateCode = SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION.wireValue,
+                        baselineMaxStepIndex = -1,
+                    )
+                )
+                store.hydratePersistedDeliveryState()
+                store.setActiveCascade(cascadeId)
+                coordinator.conversationSyncStore.upsertSummary(
+                    CascadeSummary(
+                        cascadeId = cascadeId,
+                        title = "Demo",
+                        workspaceUri = "file:///Users/dev/demo",
+                        status = CortexStepStatus.ERROR,
+                        statusSubtitle = "Couldn’t send · Tap to retry",
+                        stepCount = 80,
+                    ),
+                )
+
+                // Sync only the tail slice (40..79) — step 0 was skipped by tail-first paging.
+                coordinator.syncSteps(cascadeId, knownStepCount = 80)
+
+                // Background auto-reconcile probes the skipped [0, 40) gap and settles automatically without Retry.
+                withContext(Dispatchers.Default) {
+                    var waited = 0
+                    while (failedText() != null && waited < 200) {
+                        kotlinx.coroutines.delay(25)
+                        waited += 1
+                    }
+                }
+
+                assertNull(failedText(), "auto-reconcile must clear failed send once step 0 is found on host")
+                assertEquals(0, it.sentCount(), "must never re-send a message that already arrived")
+                assertEquals(
+                    CortexStepStatus.DONE,
+                    coordinator.conversationSyncStore.state.value.summaries.single { s -> s.cascadeId == cascadeId }.status,
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun `auto reconcile reads nothing when all steps since earliestStepIndex are already covered`() = runTest {
+        givenUnconfirmed(onDisk = (0..9).map(::work))
+        withHost(Host(total = 10, messageAt = null)) { host ->
+            val settled = store.reconcileUnconfirmedFailedSendIfNeeded(
+                client = host.client,
+                cascadeId = cascadeId,
+                knownStepCount = 10,
+            )
+
+            assertEquals(false, settled)
+            assertEquals(0, host.requestCount())
+            assertEquals("Run the tests", failedText())
+        }
+    }
+
+    @Test
+    fun `auto reconcile keeps failure when skipped gap does not contain the message and caches gap`() = runTest {
+        givenUnconfirmed()
+        receive((40..79).map(::work), StepWriteSemantics.AUTHORITATIVE_SNAPSHOT)
+        withHost(Host(total = 80, messageAt = null)) { host ->
+            val settledFirst = store.reconcileUnconfirmedFailedSendIfNeeded(
+                client = host.client,
+                cascadeId = cascadeId,
+                knownStepCount = 80,
+            )
+            val requestsAfterFirst = host.requestCount()
+
+            assertEquals(false, settledFirst)
+            assertEquals("Run the tests", failedText())
+            assertTrue(requestsAfterFirst > 0)
+
+            // Gap [5, 40) is now cached in range cache, so a second check costs zero requests.
+            val settledSecond = store.reconcileUnconfirmedFailedSendIfNeeded(
+                client = host.client,
+                cascadeId = cascadeId,
+                knownStepCount = 80,
+            )
+            assertEquals(false, settledSecond)
+            assertEquals(requestsAfterFirst, host.requestCount())
+        }
+    }
+
+    @Test
+    fun `image-only failed send settles when host user step has media`() = runTest {
+        val photo = dev.antigravity.shared.model.ComposerAttachmentChip(
+            id = "chip-1",
+            kind = dev.antigravity.shared.model.ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+            label = "photo.jpg",
+            targetUri = "attachment://photo/chip-1/photo.jpg",
+            mimeType = "image/jpeg",
+        )
+        val failed = FailedSendRequest(
+            cascadeId = cascadeId,
+            stepIndex = 0,
+            message = "",
+            attachments = listOf(photo),
+            clientMessageId = "msg-photo-only",
+            deliveryStateCode = SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION.wireValue,
+            baselineMaxStepIndex = -1,
+        )
+        val hostSteps = listOf(
+            CascadeStep(
+                cascadeId = cascadeId,
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                userInput = "",
+                attachedMedia = listOf(
+                    dev.antigravity.shared.model.StepMediaAttachment(
+                        id = "srv-1",
+                        label = "uploaded_media_123.jpg",
+                        mimeType = "image/jpeg",
+                    )
+                ),
+            ),
+            work(1),
+        )
+
+        assertTrue(store.isFailedSendResolvedByServerSteps(failed, hostSteps))
+    }
 }

@@ -764,6 +764,10 @@ public enum MessageEchoReconciler {
             || lower.hasPrefix("media-")
             || lower.hasPrefix("media_")
             || lower.hasPrefix("attachment-")
+            || lower.hasPrefix("photo.")
+            || lower.hasPrefix("photo-")
+            || lower.hasPrefix("photo_")
+            || lower.hasPrefix("uploaded_media")
     }
 
     private static func scopeMatches(_ stored: String, _ expected: String) -> Bool {

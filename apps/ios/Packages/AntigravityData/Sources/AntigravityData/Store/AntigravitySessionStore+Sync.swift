@@ -4440,6 +4440,14 @@ extension AntigravitySessionStore {
                         )
                     if isFailedSendSettled {
                         self.clearResolvedFailedSend(for: cascadeId)
+                    } else if self.lastFailedSendByCascadeId[cascadeId]?.isDeliveryOutcomeUnknown == true {
+                        self.scheduleAutoReconcileUnconfirmedSendIfNeeded(
+                            for: cascadeId,
+                            knownStepCount: max(
+                                CascadeStep.coveredStepExtent(in: confirmedPreloaded),
+                                refreshedSummary?.stepCount ?? 0
+                            )
+                        )
                     }
                     if self.activeCascadeId == cascadeId {
                         let preloadStillNeedsReply = !preloadIsFreshIdle
@@ -4758,6 +4766,14 @@ extension AntigravitySessionStore {
                         }
                         if isFailedSendSettled {
                             self.clearResolvedFailedSend(for: cascadeId)
+                        } else if self.lastFailedSendByCascadeId[cascadeId]?.isDeliveryOutcomeUnknown == true {
+                            self.scheduleAutoReconcileUnconfirmedSendIfNeeded(
+                                for: cascadeId,
+                                knownStepCount: max(
+                                    CascadeStep.coveredStepExtent(in: confirmedMerged),
+                                    self.routingSummary(for: cascadeId)?.stepCount ?? 0
+                                )
+                            )
                         }
                     }
                     if self.stepReadTimeoutCascadeId == cascadeId { self.stepReadTimeoutSince = nil }

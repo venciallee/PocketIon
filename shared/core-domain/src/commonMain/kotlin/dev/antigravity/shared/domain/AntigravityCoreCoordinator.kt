@@ -7321,6 +7321,11 @@ public class AntigravityCoreCoordinator(
                                                 readSource = ChatStepReadSource.LIVE_STREAM_DELTA,
                                             )
                                             chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
+                                            scheduleAutoReconcileUnconfirmedSend(
+                                                cascadeId = cascadeId,
+                                                client = client,
+                                                knownStepCount = update.totalLength ?: 0,
+                                            )
                                         }
                                         if (update.hasWaitingStepsUpdate) {
                                             chatStore.applySubagentWaitingSteps(
@@ -7446,6 +7451,11 @@ public class AntigravityCoreCoordinator(
                                                     readSource = ChatStepReadSource.LIVE_WATCHDOG_CATCH_UP,
                                                 )
                                                 chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
+                                                scheduleAutoReconcileUnconfirmedSend(
+                                                    cascadeId = cascadeId,
+                                                    client = client,
+                                                    knownStepCount = CascadeStep.coveredStepExtent(caughtUp),
+                                                )
                                                 reconcileLiveRunStatusAndOptimisticWindow(
                                                     cascadeId = cascadeId,
                                                     steps = caughtUp,
@@ -7542,6 +7552,11 @@ public class AntigravityCoreCoordinator(
                                                     readSource = ChatStepReadSource.LIVE_WATCHDOG_CATCH_UP,
                                                 )
                                                 chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
+                                                scheduleAutoReconcileUnconfirmedSend(
+                                                    cascadeId = cascadeId,
+                                                    client = client,
+                                                    knownStepCount = CascadeStep.coveredStepExtent(resolvedSteps),
+                                                )
                                                 reconcileLiveRunStatusAndOptimisticWindow(
                                                     cascadeId = cascadeId,
                                                     steps = resolvedSteps,
@@ -8490,6 +8505,11 @@ public class AntigravityCoreCoordinator(
                     defaultWorkspaceUri = fallbackWorkspaceUri,
                 )
             }
+            scheduleAutoReconcileUnconfirmedSend(
+                cascadeId = cascadeId,
+                client = client,
+                knownStepCount = maxOf(effectiveKnownCount, latestPageTotalLength ?: 0),
+            )
             conversationSyncStore.applyHydratedStepsMetadata(
                 host = connectionStore.state.value.activeHost,
                 cascadeId = cascadeId,
@@ -11692,6 +11712,58 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
+     * Automatically reconciles an unconfirmed failed send (`UNKNOWN_PENDING_RECONCILIATION`) in the background
+     * whenever the host has progressed past a skipped gap around its earliest step index, so a message that
+     * actually landed and got a reply never stays stuck showing "Couldn't send".
+     */
+    private fun scheduleAutoReconcileUnconfirmedSend(
+        cascadeId: String,
+        client: AntigravityKmpRpcClient?,
+        knownStepCount: Int = 0,
+    ) {
+        if (cascadeId.isBlank() || isVerificationMode || client == null) return
+        if (!connectionStore.state.value.isDeviceNetworkReachable) return
+        val failed = chatStore.state.value.lastFailedSendByCascadeId[cascadeId] ?: return
+        if (!failed.isDeliveryOutcomeUnknown) return
+        scope.launch {
+            try {
+                val settled = chatStore.reconcileUnconfirmedFailedSendIfNeeded(
+                    client = client,
+                    cascadeId = cascadeId,
+                    knownStepCount = maxOf(
+                        knownStepCount,
+                        conversationSyncStore.state.value.summaries
+                            .firstOrNull { it.cascadeId == cascadeId }?.stepCount ?: 0,
+                    ),
+                    isDeviceNetworkReachable = connectionStore.state.value.isDeviceNetworkReachable,
+                    isVerificationMode = isVerificationMode,
+                )
+                if (settled) {
+                    optimisticSendActiveUntilMsByCascadeId.update { it - cascadeId }
+                    clearFailedSendStatus(cascadeId)
+                    val updatedSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                    if (updatedSteps.isNotEmpty()) {
+                        _liveChatUpdates.tryEmit(
+                            AgentStateLiveUpdate(
+                                cascadeId = cascadeId,
+                                steps = updatedSteps,
+                                totalLength = CascadeStep.coveredStepExtent(updatedSteps),
+                                runStatus = derivedTerminalRunStatus(updatedSteps),
+                                isSnapshotComplete = false,
+                            )
+                        )
+                    }
+                    scheduleOutboxAutoReplay()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort background delivery reconciliation; never crash or surface spurious banners.
+            }
+        }
+    }
+
+    /**
      * Retries a turn that terminated with a Desktop `CORTEX_STEP_TYPE_ERROR_MESSAGE` step,
      * preserving the user's current composer draft and matching Antigravity Desktop's Retry CTA.
      */
@@ -11914,6 +11986,12 @@ public class AntigravityCoreCoordinator(
                     connectionStore.markInstanceOnline(instanceUuid = targetUuid)
                 }
             }
+        } else if (outcome.deliveryOutcomeUnknown && !outcome.queuedInOutbox && effectiveCid.isNotBlank()) {
+            scheduleAutoReconcileUnconfirmedSend(
+                cascadeId = effectiveCid,
+                client = connectionStore.activeClient(),
+                knownStepCount = existingSummary?.stepCount ?: 0,
+            )
         }
         val shouldEnsurePostSendLiveStream = (outcome.dispatchedLive || !outcome.hostOfflineDetected) &&
             effectiveCid.isNotBlank() &&

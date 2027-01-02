@@ -84,6 +84,15 @@ extension AntigravitySessionStore {
         return Self.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: candidates)
     }
 
+    /// All confirmed host steps already in memory (contiguous visible tail plus cached non-adjacent history pages).
+    internal func allKnownConfirmedSteps(for cascadeId: String) -> [CascadeStep] {
+        let visible = confirmedServerSteps(for: cascadeId)
+        guard let extra = prefetchedHistoryStepsByCascadeId[cascadeId], !extra.isEmpty else {
+            return visible
+        }
+        return visible + extra.values
+    }
+
     /// Runs `merge` and tells whether the host turns out to have the failed message. Its bubble is then dropped,
     /// because the message from the host takes its place.
     internal func mergeSettlingFailedSend(
@@ -92,7 +101,7 @@ extension AntigravitySessionStore {
     ) -> (steps: [CascadeStep], isSettled: Bool) {
         let merged = merge()
         guard let failed = lastFailedSendByCascadeId[cascadeId],
-              isFailedMessageOnHost(failed, in: cascadeId, steps: confirmedServerSteps(for: cascadeId)) else {
+              isFailedMessageOnHost(failed, in: cascadeId, steps: allKnownConfirmedSteps(for: cascadeId)) else {
             return (merged, false)
         }
         let pendingBefore = pendingOptimisticTurnsByCascadeId[cascadeId]?.count ?? 0
@@ -150,5 +159,127 @@ extension AntigravitySessionStore {
     internal static func coversEverything(since stepIndex: Int, in steps: [CascadeStep]) -> Bool {
         CascadeStep.coveredStepIntervals(in: steps).max { $0.endIndexExclusive < $1.endIndexExclusive }
             .map { $0.startIndex <= stepIndex } ?? false
+    }
+
+    /// First missing page in `[firstStepIndex, extent)` not yet covered by `steps`, capped to `pageSize` steps.
+    internal static func firstUncoveredGap(
+        since firstStepIndex: Int,
+        in steps: [CascadeStep],
+        upTo extent: Int,
+        pageSize: Int = 40
+    ) -> StepInterval? {
+        let floor = max(0, firstStepIndex)
+        guard extent > floor else { return nil }
+        var next = floor
+        for interval in CascadeStep.coveredStepIntervals(in: steps).sorted(by: { $0.startIndex < $1.startIndex }) {
+            if interval.endIndexExclusive <= next { continue }
+            if interval.startIndex > next {
+                return StepInterval(startInclusive: next, endExclusive: min(interval.startIndex, next + pageSize))
+            }
+            next = interval.endIndexExclusive
+            if next >= extent { return nil }
+        }
+        return next < extent
+            ? StepInterval(startInclusive: next, endExclusive: min(extent, next + pageSize))
+            : nil
+    }
+
+    /// Automatically checks the missing gap around `failed.earliestStepIndex` in pure-Swift mode when the host
+    /// has moved past `earliestStepIndex` via tail-only sync so an actually-delivered message never stays stuck
+    /// showing "Couldn't send" after the assistant already answered.
+    internal func scheduleAutoReconcileUnconfirmedSendIfNeeded(
+        for cascadeId: String,
+        knownStepCount: Int = 0
+    ) {
+        guard kmpEngine == nil,
+              !isVerificationMode,
+              isDeviceNetworkReachable,
+              !cascadeId.isEmpty,
+              !Self.isOptimisticLocalDraftId(cascadeId),
+              let clientRef = rpcClient,
+              let failed = lastFailedSendByCascadeId[cascadeId],
+              failed.isDeliveryOutcomeUnknown else { return }
+
+        let knownSteps = allKnownConfirmedSteps(for: cascadeId)
+        if isFailedMessageOnHost(failed, in: cascadeId, steps: knownSteps) {
+            removeFailedBubble(for: cascadeId, failed)
+            clearResolvedFailedSend(for: cascadeId)
+            return
+        }
+
+        let summarySteps = summaries.first(where: { $0.cascadeId == cascadeId })?.stepCount ?? 0
+        let extent = max(knownStepCount, max(summarySteps, CascadeStep.coveredStepExtent(in: knownSteps)))
+        guard Self.firstUncoveredGap(since: failed.earliestStepIndex, in: knownSteps, upTo: extent) != nil else {
+            return
+        }
+
+        let dedupKey = "\(cascadeId)|\(failed.clientMessageId ?? "")|\(failed.stepIndex)"
+        let now = Date()
+        if let prev = lastAutoDeliveryCheckByKey[dedupKey],
+           prev.extent == extent,
+           prev.coveredCount == knownSteps.count,
+           now.timeIntervalSince(prev.at) < 15.0 {
+            return
+        }
+        guard deliveryChecksInProgress.insert(cascadeId).inserted else { return }
+        lastAutoDeliveryCheckByKey[dedupKey] = (at: now, extent: extent, coveredCount: knownSteps.count)
+
+        let currentSum = summaries.first(where: { $0.cascadeId == cascadeId })
+        let isCloud = currentSum.map { isSummaryCloudRuntime($0) } ?? false
+        let originUuid = currentSum?.originInstanceUuid
+        let storeRef = projectionStore
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.deliveryChecksInProgress.remove(cascadeId) }
+            var inspected = self.allKnownConfirmedSteps(for: cascadeId)
+            for _ in 0..<4 {
+                guard !Task.isCancelled,
+                      let current = self.lastFailedSendByCascadeId[cascadeId],
+                      current.clientMessageId == failed.clientMessageId,
+                      current.stepIndex == failed.stepIndex,
+                      current.message == failed.message else { return }
+                let currentExtent = max(extent, CascadeStep.coveredStepExtent(in: inspected))
+                guard let gap = Self.firstUncoveredGap(
+                    since: failed.earliestStepIndex,
+                    in: inspected,
+                    upTo: currentExtent
+                ) else { return }
+                do {
+                    let page = try await clientRef.fetchBoundedHistoryPage(
+                        cascadeId: cascadeId,
+                        startIndex: gap.startIndex,
+                        endIndexExclusive: gap.endIndexExclusive,
+                        knownStepCount: currentExtent,
+                        isCloud: isCloud,
+                        instanceUuidOverride: originUuid,
+                        timeoutSeconds: 10.0,
+                        isSpeculativePreload: true
+                    )
+                    let confirmedPage = MessageEchoReconciler.extractConfirmedServerSteps(page)
+                    guard !confirmedPage.isEmpty else { return }
+                    var rangeCache = self.prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+                    for step in confirmedPage {
+                        rangeCache[step.stepIndex] = step
+                    }
+                    self.prefetchedHistoryStepsByCascadeId[cascadeId] = rangeCache
+                    inspected = self.allKnownConfirmedSteps(for: cascadeId)
+                    if self.isFailedMessage(failed, in: cascadeId, amongHostSteps: inspected) {
+                        guard let latest = self.lastFailedSendByCascadeId[cascadeId],
+                              latest.clientMessageId == failed.clientMessageId,
+                              latest.stepIndex == failed.stepIndex,
+                              latest.message == failed.message else { return }
+                        self.removeFailedBubble(for: cascadeId, latest)
+                        if let updated = self.stepsByCascadeId[cascadeId] {
+                            Task { await storeRef.saveProjectedSteps(updated, for: cascadeId) }
+                        }
+                        self.clearResolvedFailedSend(for: cascadeId)
+                        return
+                    }
+                } catch {
+                    return
+                }
+            }
+        }
     }
 }
