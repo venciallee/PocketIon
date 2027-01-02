@@ -497,6 +497,12 @@ public actor AntigravityRPCClient {
         Self.logStepSyncDiagnostic("RelayHealth markDead target=\(String(clean.prefix(8))) unregistered=\(reasonIsUnregistered)")
     }
 
+    internal func invalidateRelayInstanceVerification(_ uuid: String) {
+        let clean = uuid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        lastEndToEndVerifiedAtByUuid.removeValue(forKey: clean)
+    }
+
     internal func clearRelayInstanceHealthCooldown(_ uuid: String) {
         let clean = uuid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }

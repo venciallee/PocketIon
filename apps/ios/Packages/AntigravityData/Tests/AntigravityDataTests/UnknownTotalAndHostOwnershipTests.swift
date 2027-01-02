@@ -852,4 +852,291 @@ final class UnknownTotalAndHostOwnershipTests: XCTestCase {
         XCTAssertEqual(primaryStatus, .connected)
         XCTAssertNil(selectedPeer)
     }
+
+    func testFederatedRefreshTimeoutsDoNotPutPeerHostIntoCooldown() async throws {
+        let hostAUuid = "inst-swift-fed-a"
+        let hostBUuid = "inst-swift-fed-b"
+        let box = RecordedWireBox()
+
+        let wsAB64 = Data(
+            #"{"workspaces":[{"workspaceUri":"file:///workspace/project-a","displayName":"project-a"}]}"#.utf8
+        ).base64EncodedString()
+        let trajAB64 = Data(
+            #"{"trajectories":[{"cascadeId":"cas-fed-a-1","title":"Host A Task","workspaceUri":"file:///workspace/project-a","stepCount":4}]}"#.utf8
+        ).base64EncodedString()
+        let stepsBB64 = Self.buildBinaryChatSteps(0..<5).base64EncodedString()
+
+        UnknownTotalMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "https://antigravity.google.com")!
+            if url.path.hasSuffix("/ListInstances") {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"[[["\#(hostAUuid)",["mbp01a2b3c-dark-ray","2.36.0",true],1,[1740000000,0]],["\#(hostBUuid)",["imac99z8y7-blue-sky","2.36.0",true],1,[1740000000,0]]],5]"#.utf8)
+                )
+            }
+            let call = Self.parseRelayCall(path: url.path, body: req.httpBody ?? Data())
+            box.append(call)
+            if call.targetUuid == hostAUuid {
+                if call.method == "GetWorkspaceInfos" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(wsAB64)",[["content-type","application/json"]]]"#.utf8)
+                    )
+                }
+                if call.method == "GetAllCascadeTrajectories" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(trajAB64)",[["content-type","application/json"]]]"#.utf8)
+                    )
+                }
+            }
+            if call.targetUuid == hostBUuid {
+                if call.method == "GetAllCascadeTrajectories" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 504),
+                        Data(#"[4,"deadline_exceeded: timed out"]"#.utf8)
+                    )
+                }
+                if call.method == "GetWorkspaceInfos" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 500),
+                        Data(#"[13,"internal: busy"]"#.utf8)
+                    )
+                }
+                if call.method == "GetCascadeTrajectorySteps" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(stepsBB64)",[["content-type","application/proto"]]]"#.utf8)
+                    )
+                }
+            }
+            return (
+                Self.makeHTTPResponse(url: url, status: 200),
+                Data(#"["e30=",[["content-type","application/json"]]]"#.utf8)
+            )
+        }
+
+        let client = Self.makeRelayClient(primaryUuid: hostAUuid, primaryName: "mbp01a2b3c-dark-ray")
+        _ = try await client.resolveCloudRelayInstance()
+
+        for attempt in 1...2 {
+            box.clear()
+            let refresh = try await client.fetchFederatedWorkspacesAndSummaries(
+                includeLocal: true,
+                includeCloud: false,
+                includeJetboxSnapshot: false
+            )
+            XCTAssertEqual(refresh.succeededInstanceUuids, Set([hostAUuid]), "Refresh #\(attempt) should merge host A")
+            XCTAssertTrue(
+                refresh.workspaces.contains { $0.displayName == "project-a" && $0.originInstanceUuid == hostAUuid },
+                "Host A workspace should be merged on refresh #\(attempt)"
+            )
+            XCTAssertTrue(
+                refresh.summaries.contains { $0.cascadeId == "cas-fed-a-1" && $0.originInstanceUuid == hostAUuid },
+                "Host A summary should be merged on refresh #\(attempt)"
+            )
+            XCTAssertTrue(
+                box.snapshot().contains { $0.targetUuid == hostBUuid && $0.method == "GetAllCascadeTrajectories" },
+                "Host B list read should have been attempted on refresh #\(attempt)"
+            )
+        }
+
+        let inTimeoutCooldown = await client.isRelayInstanceInTimeoutCooldown(hostBUuid)
+        let timedOutUntil = await client.timedOutInstanceUntilByUuid[hostBUuid]
+        let failureStrikes = await client.consecutiveTransientProbeFailuresByUuid[hostBUuid] ?? 0
+        let peerStatus = await client.cachedRelayInstances.first(where: { $0.uuid == hostBUuid })?.status
+        XCTAssertFalse(inTimeoutCooldown, "Two failed federated refreshes must not put host B into timeout cooldown")
+        XCTAssertNil(timedOutUntil, "timedOutInstanceUntilByUuid must stay nil for host B")
+        XCTAssertEqual(failureStrikes, 0, "Transient failures inside federated refresh must not increment strike counter")
+        XCTAssertEqual(peerStatus, .connected, "Host B cached status must remain unchanged")
+
+        box.clear()
+        let steps = try await client.fetchTrajectoryStepsProtobuf(
+            cascadeId: "cas-fed-b-1",
+            startIndex: 0,
+            endIndex: 5,
+            instanceUuidOverride: hostBUuid,
+            allowCrossHostFailover: false,
+            allowNonCriticalRepair: false,
+            repairUnknownSteps: false
+        )
+        XCTAssertEqual(steps.count, 5)
+        XCTAssertTrue(
+            box.snapshot().contains { $0.targetUuid == hostBUuid && $0.method == "GetCascadeTrajectorySteps" },
+            "Following ordinary request to host B must hit the wire instead of being refused locally"
+        )
+    }
+
+    func testFederatedRefreshTransientFailureDropsOnlyVerification() async throws {
+        let hostAUuid = "inst-swift-verify-a"
+        let hostBUuid = "inst-swift-verify-b"
+        let failHostB = LockedFlag()
+
+        let wsAB64 = Data(
+            #"{"workspaces":[{"workspaceUri":"file:///workspace/project-a","displayName":"project-a"}]}"#.utf8
+        ).base64EncodedString()
+        let trajAB64 = Data(
+            #"{"trajectories":[{"cascadeId":"cas-verify-a-1","title":"Host A Task","workspaceUri":"file:///workspace/project-a","stepCount":2}]}"#.utf8
+        ).base64EncodedString()
+
+        UnknownTotalMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "https://antigravity.google.com")!
+            if url.path.hasSuffix("/ListInstances") {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"[[["\#(hostAUuid)",["mbp01a2b3c-dark-ray","2.36.0",true],1,[1740000000,0]],["\#(hostBUuid)",["imac99z8y7-blue-sky","2.36.0",true],1,[1740000000,0]]],5]"#.utf8)
+                )
+            }
+            let call = Self.parseRelayCall(path: url.path, body: req.httpBody ?? Data())
+            if call.targetUuid == hostAUuid {
+                if call.method == "GetWorkspaceInfos" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(wsAB64)",[["content-type","application/json"]]]"#.utf8)
+                    )
+                }
+                if call.method == "GetAllCascadeTrajectories" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(trajAB64)",[["content-type","application/json"]]]"#.utf8)
+                    )
+                }
+            }
+            if call.targetUuid == hostBUuid && failHostB.get() {
+                if call.method == "GetAllCascadeTrajectories" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 504),
+                        Data(#"[4,"deadline_exceeded: timed out"]"#.utf8)
+                    )
+                }
+                return (
+                    Self.makeHTTPResponse(url: url, status: 500),
+                    Data(#"[13,"internal: busy"]"#.utf8)
+                )
+            }
+            return (
+                Self.makeHTTPResponse(url: url, status: 200),
+                Data(#"["e30=",[["content-type","application/json"]]]"#.utf8)
+            )
+        }
+
+        let client = Self.makeRelayClient(primaryUuid: hostAUuid, primaryName: "mbp01a2b3c-dark-ray")
+        _ = try await client.resolveCloudRelayInstance()
+
+        let probeOutcome = try await client.probeRelayInstanceLiveness(instanceUuid: hostBUuid)
+        XCTAssertEqual(probeOutcome, .alive)
+        let verifiedBefore = await client.lastEndToEndVerifiedAtByUuid[hostBUuid]
+        let strikesBefore = await client.consecutiveTransientProbeFailuresByUuid[hostBUuid] ?? 0
+        XCTAssertNotNil(verifiedBefore, "Host B should be verified end to end before the refresh")
+        XCTAssertEqual(strikesBefore, 0)
+
+        failHostB.set(true)
+        let refresh = try await client.fetchFederatedWorkspacesAndSummaries(
+            includeLocal: true,
+            includeCloud: false,
+            includeJetboxSnapshot: false
+        )
+        XCTAssertEqual(refresh.succeededInstanceUuids, Set([hostAUuid]))
+
+        let verifiedAfter = await client.lastEndToEndVerifiedAtByUuid[hostBUuid]
+        let recentlyVerifiedAfter = await client.isRelayInstanceRecentlyVerified(hostBUuid)
+        let strikesAfter = await client.consecutiveTransientProbeFailuresByUuid[hostBUuid] ?? 0
+        let inTimeoutCooldown = await client.isRelayInstanceInTimeoutCooldown(hostBUuid)
+        let peerStatus = await client.cachedRelayInstances.first(where: { $0.uuid == hostBUuid })?.status
+        XCTAssertNil(verifiedAfter, "Transient failure inside federated refresh must remove B's E2E verification mark")
+        XCTAssertFalse(recentlyVerifiedAfter)
+        XCTAssertEqual(strikesAfter, 0, "Transient failure counter for B must remain 0")
+        XCTAssertFalse(inTimeoutCooldown, "B must not enter timeout cooldown")
+        XCTAssertEqual(peerStatus, .connected, "B's cached status must remain unchanged")
+    }
+
+    func testFederatedRefreshUnregisteredHostIsStillMarkedOffline() async throws {
+        let hostAUuid = "inst-swift-unreg-a"
+        let hostBUuid = "inst-swift-unreg-b"
+        let boqTunnelNotFound = #"[,[9,"tunnel not found",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]"#
+
+        let wsAB64 = Data(
+            #"{"workspaces":[{"workspaceUri":"file:///workspace/project-a","displayName":"project-a"}]}"#.utf8
+        ).base64EncodedString()
+        let trajAB64 = Data(
+            #"{"trajectories":[{"cascadeId":"cas-unreg-a-1","title":"Host A Task","workspaceUri":"file:///workspace/project-a","stepCount":2}]}"#.utf8
+        ).base64EncodedString()
+
+        UnknownTotalMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "https://antigravity.google.com")!
+            if url.path.hasSuffix("/ListInstances") {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 200),
+                    Data(#"[[["\#(hostAUuid)",["mbp01a2b3c-dark-ray","2.36.0",true],1,[1740000000,0]],["\#(hostBUuid)",["imac99z8y7-blue-sky","2.36.0",true],1,[1740000000,0]]],5]"#.utf8)
+                )
+            }
+            let call = Self.parseRelayCall(path: url.path, body: req.httpBody ?? Data())
+            if call.targetUuid == hostAUuid {
+                if call.method == "GetWorkspaceInfos" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(wsAB64)",[["content-type","application/json"]]]"#.utf8)
+                    )
+                }
+                if call.method == "GetAllCascadeTrajectories" {
+                    return (
+                        Self.makeHTTPResponse(url: url, status: 200),
+                        Data(#"["\#(trajAB64)",[["content-type","application/json"]]]"#.utf8)
+                    )
+                }
+            }
+            if call.targetUuid == hostBUuid {
+                return (
+                    Self.makeHTTPResponse(url: url, status: 400),
+                    Data(boqTunnelNotFound.utf8)
+                )
+            }
+            return (
+                Self.makeHTTPResponse(url: url, status: 200),
+                Data(#"["e30=",[["content-type","application/json"]]]"#.utf8)
+            )
+        }
+
+        let client = Self.makeRelayClient(primaryUuid: hostAUuid, primaryName: "mbp01a2b3c-dark-ray")
+        _ = try await client.resolveCloudRelayInstance()
+
+        let refresh = try await client.fetchFederatedWorkspacesAndSummaries(
+            includeLocal: true,
+            includeCloud: false,
+            includeJetboxSnapshot: false
+        )
+
+        XCTAssertEqual(refresh.succeededInstanceUuids, Set([hostAUuid]))
+        XCTAssertTrue(refresh.workspaces.contains { $0.displayName == "project-a" && $0.originInstanceUuid == hostAUuid })
+        XCTAssertTrue(refresh.summaries.contains { $0.cascadeId == "cas-unreg-a-1" && $0.originInstanceUuid == hostAUuid })
+
+        let peerStatus = await client.cachedRelayInstances.first(where: { $0.uuid == hostBUuid })?.status
+        let returnedPeerStatus = refresh.availableRelayInstances.first(where: { $0.uuid == hostBUuid })?.status
+        let primaryStatus = await client.cachedRelayInstances.first(where: { $0.uuid == hostAUuid })?.status
+        let inDeadCooldown = await client.isRelayInstanceInDeadCooldown(hostBUuid)
+        let selectedPeer = await client.selectReachableRelayUuid(preferred: hostBUuid, allowCrossHostFailover: false)
+
+        XCTAssertEqual(peerStatus, .disconnected, "Unregistered host B must be marked disconnected")
+        XCTAssertEqual(returnedPeerStatus, .disconnected)
+        XCTAssertEqual(primaryStatus, .connected, "Healthy host A must stay connected")
+        XCTAssertTrue(inDeadCooldown, "Unregistered host B must enter dead cooldown")
+        XCTAssertNil(selectedPeer, "Offline host B must not be selected as reachable")
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func get() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: Bool) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
 }
