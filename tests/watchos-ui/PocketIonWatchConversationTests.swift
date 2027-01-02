@@ -148,9 +148,19 @@ final class PocketIonWatchConversationTests: PocketIonWatchTestCase {
         let app = open("chat-ask")
         let review = app.buttons["watch.chat.reviewButton"]
         XCTAssertTrue(review.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(review.frame.height, 44, "Review pill must have a real 44 pt vertical hit target")
         XCTAssertTrue(element("watch.chat.need", in: app).label.hasPrefix("Needs approval"))
         XCTAssertFalse(app.buttons["watch.chat.voiceFab"].exists, "One thing to do")
         review.tap()
+        XCTAssertTrue(app.buttons["watch.approval.deny"].waitForExistence(timeout: 6))
+    }
+
+    func testNeedsApprovalLineOpensTheApproval() {
+        let app = open("chat-ask")
+        let need = element("watch.chat.need", in: app)
+        XCTAssertTrue(need.waitForExistence(timeout: 8))
+        XCTAssertTrue(need.label.hasPrefix("Needs approval"))
+        need.tap()
         XCTAssertTrue(app.buttons["watch.approval.deny"].waitForExistence(timeout: 6))
     }
 

@@ -49,6 +49,7 @@ private struct WatchConversationView: View {
     let onBack: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.watchLanguage) private var language
     /// Starts without an edge: a position tied to one ignores the first move to an offset.
     @State private var scrollPosition = ScrollPosition()
@@ -63,6 +64,19 @@ private struct WatchConversationView: View {
     private var transcript: WatchTranscript? { store.transcripts[cascadeId] }
     private var isLoading: Bool { store.isLoadingSessionDetail(for: cascadeId) }
     private var hasNewerPage: Bool { transcript?.hasNewerPage == true }
+
+    private func handleBack() {
+        let hadPath = !store.navigationPath.isEmpty
+        onBack()
+        if !hadPath {
+            dismiss()
+        }
+    }
+
+    private func reviewAction(for page: WatchConversationPage) -> (() -> Void)? {
+        guard case .review(let approval) = page.control else { return nil }
+        return { store.activeApprovalSheet = approval }
+    }
 
     /// Messages that arrived below while the user was reading further up.
     private func unseenCount(in messages: [WatchChatBubbleItem]) -> Int {
@@ -90,7 +104,7 @@ private struct WatchConversationView: View {
                     systemName: "chevron.left",
                     accessibilityLabel: PocketIonWords.back(language),
                     accessibilityId: "watch.nav.back",
-                    action: onBack
+                    action: handleBack
                 )
             },
             rightControl: { WatchConversationControl(control: page.control, cascadeId: cascadeId, store: store) },
@@ -140,13 +154,14 @@ private struct WatchConversationView: View {
                   (try? await Task.sleep(for: WatchToldCard.duration)) != nil else { return }
             told = nil
         }
-        .overlay { newMessagesPill(unseenCount(in: messages)) }
+        .overlay(alignment: .bottom) { newMessagesPill(unseenCount(in: messages)) }
     }
 
     // MARK: - Page
 
     @ViewBuilder
     private func content(_ page: WatchConversationPage, isEmpty: Bool) -> some View {
+        let onReview = reviewAction(for: page)
         VStack(alignment: .leading, spacing: WatchMetrics.sibling) {
             if isEmpty, page.items.isEmpty {
                 nothingHere
@@ -156,7 +171,9 @@ private struct WatchConversationView: View {
                 }
                 ForEach(Array(page.items.enumerated()), id: \.element.id) { index, item in
                     if item.id == page.firstWaitingId, let files = page.files { fileCards(files) }
-                    WatchChatItemView(content: item.content, store: store, cascadeId: cascadeId, told: told, onTap: tapCard)
+                    WatchChatItemView(
+                        content: item.content, store: store, cascadeId: cascadeId, told: told, onReview: onReview, onTap: tapCard
+                    )
                         .background { if isOpening, item.id == page.openingId { openingReader } }
                         .padding(.top, page.beginsTurn(at: index) ? WatchChatMetrics.turnGap : 0)
                         .modifier(WatchFadeIn(isNew: !isOpening && transcript?.lastChange == .earlier))
@@ -317,15 +334,15 @@ private struct WatchConversationView: View {
 
     @ViewBuilder
     private func newMessagesPill(_ count: Int) -> some View {
+        let isShown = count > 0 || hasNewerPage
         ZStack {
-            if count > 0 || hasNewerPage {
+            if isShown {
                 WatchNewMessagesPill(count: count, action: showLatest)
                     .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .ignoresSafeArea()
-        .animation(WatchMotion.fade, value: count > 0 || hasNewerPage)
+        .ignoresSafeArea(edges: .bottom)
+        .animation(WatchMotion.fade, value: isShown)
     }
 }
 

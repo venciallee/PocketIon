@@ -95,6 +95,7 @@ public struct WatchHoldToConfirmButton: View {
             .frame(maxWidth: .infinity)
             .frame(height: WatchMetrics.button)
             .clipShape(Capsule())
+            .contentShape(Capsule())
             .scaleEffect(isPressing && !reduceMotion ? WatchMotion.pressScale : 1.0)
             .opacity(isEnabled ? 1.0 : Self.dimmed)
         }
