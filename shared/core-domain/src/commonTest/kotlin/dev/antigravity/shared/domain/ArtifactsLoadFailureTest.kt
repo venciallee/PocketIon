@@ -166,6 +166,43 @@ class ArtifactsLoadFailureTest {
         }
     }
 
+    @Test
+    fun creatingLocalDraftClearsPreviousConversationArtifactsAndSkipsRemoteRpc() = runTest {
+        withContext(Dispatchers.Default) {
+            val mac = DemoMac()
+            val coordinator = coordinatorFor(mac)
+            val okClient = clientResponding(HttpStatusCode.OK, PLAN)
+            coordinator.reviewStore.refreshArtifacts(okClient, "cas-previous")
+            coordinator.orchestrationStore.updateLiveOverview(
+                dev.antigravity.shared.model.ConversationOverviewSnapshot(
+                    modifiedFiles = listOf("src/Monitor.kt"),
+                    artifacts = coordinator.reviewStore.state.value.artifacts,
+                    changedFilesCount = 1,
+                    totalAdditions = 10,
+                ),
+            )
+            assertEquals(1, coordinator.reviewStore.state.value.artifacts.size)
+            assertEquals(1, coordinator.orchestrationStore.state.value.overview.modifiedFiles.size)
+
+            val draftId = coordinator.createLocalDraftConversation(projectSlug = "demo-repo", title = "Fresh chat")
+            assertTrue(coordinator.isLocalDraftCascadeId(draftId))
+            assertTrue(coordinator.reviewStore.state.value.artifacts.isEmpty(), "New draft must not inherit prior artifacts")
+            assertTrue(coordinator.reviewStore.state.value.diffs.isEmpty(), "New draft must not inherit prior diffs")
+            assertTrue(coordinator.orchestrationStore.state.value.overview.artifacts.isEmpty())
+            assertTrue(coordinator.orchestrationStore.state.value.overview.modifiedFiles.isEmpty())
+
+            // Refreshing an unsent local draft must skip backend RPCs and stay cleanly empty without failures.
+            mac.refuses.value = "GetArtifactSnapshots"
+            val beforeReads = mac.artifactReads
+            val overview = coordinator.refreshConversationOverview(draftId)
+            assertEquals(beforeReads, mac.artifactReads, "Unsent local draft must not issue backend artifact RPCs")
+            assertTrue(overview.artifacts.isEmpty())
+            assertTrue(overview.modifiedFiles.isEmpty())
+            assertNull(coordinator.reviewStore.state.value.artifactsLoadFailure)
+            assertNull(coordinator.reviewStore.state.value.turnDiffLoadFailure)
+        }
+    }
+
     private val host = RemoteHostInstance(
         instanceId = "lan-dev",
         hostname = "dev-mac",

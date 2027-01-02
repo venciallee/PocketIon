@@ -62,7 +62,7 @@ public data class ReviewAndVcsState(
     public val selectedDiffFile: FilePatchDiff?
         get() = diffs.getOrNull(selectedDiffFileIndex) ?: diffs.firstOrNull()
 
-    internal fun belongsTo(cascadeId: String): Boolean =
+    public fun belongsTo(cascadeId: String): Boolean =
         this.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(this.cascadeId, cascadeId)
 }
 
@@ -177,13 +177,14 @@ public class ReviewAndVcsStore(
         client: AntigravityKmpRpcClient?,
         cascadeId: String,
         fallbackSteps: List<CascadeStep> = emptyList(),
+        instanceUuidOverride: String? = null,
     ): List<ArtifactSnapshot> {
         startLoadFor(cascadeId)
         var failure: SheetListFailure? = null
         // null: nothing new came, what is there stays.
         val remote = try {
             if (client == null) failure = failureWithoutClient()
-            client?.getArtifactSnapshots(cascadeId)
+            client?.getArtifactSnapshots(cascadeId, instanceUuidOverride = instanceUuidOverride)
         } catch (c: CancellationException) {
             throw c
         } catch (e: Throwable) {

@@ -421,6 +421,11 @@ public final class AntigravitySessionStore {
                 clearStreamingIdleGrace()
                 reconcileStreamingIdleHysteresis()
                 refreshChatActivityButton()
+                if !isVerificationMode,
+                   !AntigravityCloudDetector.matchesCascadeIdentifier(oldValue, activeCascadeId),
+                   (!oldValue.isEmpty || (!artifactsOwnerCascadeId.isEmpty && !AntigravityCloudDetector.matchesCascadeIdentifier(artifactsOwnerCascadeId, activeCascadeId))) {
+                    resetConversationReviewAndOverviewState()
+                }
             }
             guard !isApplyingPersistedDraftMutation else { return }
             let oldKey = Self.canonicalDraftCascadeKey(oldValue)
@@ -1008,6 +1013,8 @@ public final class AntigravitySessionStore {
     public var artifactsLoadFailure: SheetListFailure? = nil
     /// The computer has answered with the artifacts of this conversation, so that none of them means none.
     public internal(set) var hasReadArtifacts: Bool = false
+    /// Whose artifacts and changed files are currently held in `activeArtifacts` / `activeTurnDiffs`.
+    @ObservationIgnored internal var artifactsOwnerCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
     @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
     @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)

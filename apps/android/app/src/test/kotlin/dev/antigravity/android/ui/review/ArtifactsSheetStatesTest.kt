@@ -352,6 +352,21 @@ class ArtifactsSheetStatesTest {
         assertEquals(false, exists("btn-close-overview"))
     }
 
+    @Test
+    fun `a new conversation starts with no artifacts instead of the previous conversation's rows`() {
+        host.storeSampleArtifacts()
+        host.failsWith = HttpStatusCode.InternalServerError
+        host.coordinator.createLocalDraftConversation(projectSlug = "demo-repo", title = "Brand new chat")
+        open()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("overview-empty-state").assertIsDisplayed()
+        composeRule.onNodeWithText("No artifacts yet").assertIsDisplayed()
+        assertEquals(false, exists("artifacts-failed"))
+        assertEquals(false, exists("sheet-skeleton"))
+        composeRule.onAllNodesWithText("Move transfers to the outbox").assertCountEquals(0)
+        composeRule.onAllNodesWithText("TransferLedger.kt", substring = true).assertCountEquals(0)
+    }
+
     private companion object {
         const val WAIT_MS = 20_000L
         const val NO_ARTIFACTS = """{"artifactSnapshots":[]}"""

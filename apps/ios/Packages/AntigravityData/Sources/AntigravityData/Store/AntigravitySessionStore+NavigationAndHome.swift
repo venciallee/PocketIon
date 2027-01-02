@@ -4144,17 +4144,7 @@ extension AntigravitySessionStore {
             }
         }
         if didChangeCascade && !isVerificationMode {
-            activeArtifacts = []
-            selectedArtifactPath = ""
-            planComments = []
-            conversationOverview = ConversationOverviewSnapshot()
-            activeTurnDiffs = []
-            turnDiffLoadFailure = nil
-            artifactsLoadFailure = nil
-            hasReadArtifacts = false
-            selectedDiffFileIndex = 0
-            selectedDiffTurn = 0
-            pendingSelectedDiffFilePath = nil
+            resetConversationReviewAndOverviewState()
             if !isUnsentLocalNewConversation(cascadeId) {
                 composerAttachments = []
                 isSlashPopupDismissedManually = false

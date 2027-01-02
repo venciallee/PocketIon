@@ -554,6 +554,9 @@ extension AntigravitySessionStore {
         if needsNewWorktree {
             pendingWorktreeBaseBranchByCascadeId[optimisticId] = branch
         }
+        if !isVerificationMode {
+            resetConversationReviewAndOverviewState()
+        }
         activeCascadeId = optimisticId
         let resolvedProjectSlug = summaries.first(where: { $0.cascadeId == optimisticId })?.projectSlug ?? effectiveSlug
         selectHomeProject(resolvedProjectSlug, workspaceUri: workspaceUri)
@@ -3402,6 +3405,9 @@ extension AntigravitySessionStore {
             originInstanceUuid: draftOriginUuid,
             originHostName: draftOriginHostName
         )
+        if !isVerificationMode {
+            resetConversationReviewAndOverviewState()
+        }
         activeCascadeId = ""
         selectedProjectId = targetSlug
         selectedWorkspaceUri = workspaceUri

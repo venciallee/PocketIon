@@ -198,6 +198,63 @@ final class ArtifactsLoadFailureTests: XCTestCase {
         XCTAssertNil(store.artifactsLoadFailure)
     }
 
+    func testNewConversationClearsPreviousArtifactsDiffsAndOverviewWithoutLeaking() async {
+        let store = makeStore()
+        let diffJson = """
+        {"files":[{"filePath":"Sources/Monitor.swift","additions":12,"deletions":2,"hunks":[]}]}
+        """
+        ArtifactsHost.answer.set(200, Self.plan)
+        ArtifactsHost.changedFiles.set(200, diffJson)
+        defer {
+            ArtifactsHost.answer.set(200, "{}")
+            ArtifactsHost.changedFiles.set(200, "{}")
+        }
+
+        await store.refreshConversationOverview()
+        XCTAssertEqual(store.activeArtifacts.count, 1)
+        XCTAssertEqual(store.activeTurnDiffs.count, 1)
+        XCTAssertEqual(store.conversationOverview.artifacts.count, 1)
+        XCTAssertEqual(store.conversationOverview.modifiedFiles, ["Sources/Monitor.swift"])
+
+        // Creating a brand-new conversation must immediately wipe the previous chat's artifacts & diffs.
+        let draftId = store.createConversationInProject("demo-repo", title: "New chat")
+        XCTAssertTrue(AntigravitySessionStore.isOptimisticLocalDraftId(draftId))
+        XCTAssertTrue(store.activeArtifacts.isEmpty, "New conversation must not inherit previous artifacts")
+        XCTAssertTrue(store.activeTurnDiffs.isEmpty, "New conversation must not inherit previous diffs")
+        XCTAssertTrue(store.conversationOverview.artifacts.isEmpty)
+        XCTAssertTrue(store.conversationOverview.modifiedFiles.isEmpty)
+        XCTAssertNil(store.artifactsLoadFailure)
+        XCTAssertNil(store.turnDiffLoadFailure)
+
+        // Refreshing the unsent local draft must not hit the server or surface a failure even if the host errors.
+        ArtifactsHost.answer.set(500, "not found")
+        ArtifactsHost.changedFiles.set(500, "not found")
+        await store.refreshConversationOverview()
+        XCTAssertTrue(store.activeArtifacts.isEmpty)
+        XCTAssertTrue(store.activeTurnDiffs.isEmpty)
+        XCTAssertNil(store.artifactsLoadFailure)
+        XCTAssertNil(store.turnDiffLoadFailure)
+        XCTAssertTrue(store.hasReadArtifacts)
+    }
+
+    func testCanonicalCloudIdUpdateKeepsSameConversationArtifactsWhileOtherConversationClearsThem() async {
+        let store = makeStore()
+        store.activeCascadeId = "cas-cloud-123"
+        ArtifactsHost.answer.set(200, Self.plan)
+        defer { ArtifactsHost.answer.set(200, "{}") }
+        await store.refreshConversationOverview()
+        XCTAssertEqual(store.activeArtifacts.count, 1)
+
+        // Canonicalizing the same Cloud conversation ID keeps its artifacts intact.
+        store.activeCascadeId = "conversations/cas-cloud-123"
+        XCTAssertEqual(store.activeArtifacts.count, 1)
+
+        // Switching to an automation pending draft (blank activeCascadeId) wipes them immediately.
+        store.activeCascadeId = ""
+        XCTAssertTrue(store.activeArtifacts.isEmpty)
+        XCTAssertTrue(store.conversationOverview.artifacts.isEmpty)
+    }
+
     private func makeStore(channel: RemoteConnectionChannel = .directHost) -> AntigravitySessionStore {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ArtifactsHost.self]
