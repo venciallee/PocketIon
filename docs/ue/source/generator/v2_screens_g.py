@@ -10,6 +10,7 @@ Writes v2-{ios,and}-home-many (idle), v2-{ios,and}-review-asks (approving) and t
 v2-ds-approve-all (idle -> approving -> done -> one failed, both platforms)."""
 from v2_dsl import *
 import v2_android as A
+import v2_approve_offline as AO
 
 OUT_NAMES = []
 
@@ -208,28 +209,29 @@ and_panels = ''.join(mini(and_home(s), 'and', l, d) for s, l, d in STEPS)
 
 rules = [
     ('One tap', 'Tapping Approve all is the decision, the same as tapping Allow on one ask — single Allow has no biometric gate either.'),
-    ('Nothing extra', '如无必要，勿增实体: no sheet, no checkboxes, no Face ID / fingerprint, no toast or Snackbar, no auto-retry, no second Retry. The rows already show every state.'),
-    ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). The button says how many when that isn’t all of them: “Approve 4” of five. For a single ask it says “Approve”. Shown when at least one can be approved and the host is online.'),
+    ('Nothing extra', '如无必要，勿增实体: no sheet, no checkboxes, no Face ID / fingerprint, no toast for what went through, no auto-retry, no second Retry. The rows already show every state.'),
+    ('What it approves', 'Every waiting command, browser and file ask on this computer, including the ones folded into “N more”. Questions are skipped (they need a typed answer). The button says how many when that isn’t all of them: “Approve 4” of five. For a single ask it says “Approve”. With several computers it asks only those that are there: “Approve 2” of three. Grey while none of them can be reached. Not shown when there are only questions.'),
     ('Risk', 'The Home row carries the risk before the tap: coral sub-line “Merge PR #42 into main · risky” (same classifier as before). Approve all includes risky asks — the row is the review.'),
     ('Progress', 'The button keeps its place and counts, a ring and “1 of 4”. Rows: chevron → spinner. Asks resolve in parallel (max 4) through the same path as a single Allow; each row folds into Running as soon as its own Allow lands.'),
     ('Done', 'The list is the feedback: rows gone, the numbers beside the names recount, success haptic.'),
-    ('Failure', 'The row stays with a coral reason (“Failed · host didn’t answer”) and Retry, which retries only that ask. Error haptic.'),
+    ('Failure', 'The row stays with a coral reason (“Failed · computer didn’t answer”) and Retry, which retries only that ask. Error haptic.'),
     ('Header', '“Needs you” and its count in amber, the button at the right: v2-ds-home-actions.'),
     ('Watch', 'No Approve all on the watch; it keeps hold-to-allow per ask.'),
-    ('中文', '全部批准 ／ 批准 4 项 ／ 失败 · 主机未响应 ／ 重试 ／ 合并 PR #42 到 main · 有风险'),
+    ('中文', '全部批准 ／ 批准 4 项 ／ 失败 · 电脑未响应 ／ 重试 ／ 合并 PR #42 到 main · 有风险'),
 ]
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
 
 board = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; color: {INK}">
-  <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">PocketIon v2 · Approve all, one tap</h1>
-  <span style="font-size: 15px; color: {SEC}">Tap → it runs → the rows are the result; Retry on the one that failed. No sheet, no checkboxes, no Face ID, no toast.</span></div>
+  <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Approve all</h1>
+  <span style="font-size: 15px; color: {SEC}">One tap, and the rows are the result. Then: when a computer is away.</span></div>
   <div style="font-size: 13px; font-weight: 700; color: {SEC}">iOS</div>
   <div style="display: flex; gap: 28px">{ios_panels}</div>
   <div style="font-size: 13px; font-weight: 700; color: {SEC}">Android</div>
   <div style="display: flex; gap: 28px">{and_panels}</div>
   <div style="max-width: 1340px">{rule_html}</div>
+  <div style="display: flex; flex-direction: column; gap: 28px; padding-top: 24px">{AO.sections()}</div>
 </div>'''
-page('v2-ds-approve-all', 'PocketIon v2 · Approve all, one tap', board, 1440, 2060, th, bg='#0B0C0E')
+page('v2-ds-approve-all', 'PocketIon · Approve all, and when a computer is away', board, 1720, 6864, th, bg='#0B0C0E')
 OUT_NAMES.append('v2-ds-approve-all')
 print('G', len(OUT_NAMES))

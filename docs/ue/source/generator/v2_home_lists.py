@@ -114,7 +114,7 @@ def _ios_sheet(kind):
     card = f'<div style="border-radius: 22px; {lg_card(th)}; overflow: hidden; flex: none">{DIV.join(rows)}</div>'
     fade = f'<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(180deg, rgba(28,29,32,0), rgba(28,29,32,0.95))"></div>'
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column">{card}{fade if kind == "run" else ""}</div>'
-    top = 150 if kind == 'run' else 389
+    top = 150 if kind == 'run' else 383
     # Home's sheets keep Home's margin: 16 at the sides, and 16 under the button.
     return ios_home() + SB.scrim(0.35) + SB.ios_sheet_shell(top, head_ + lst + right, title).replace('padding: 6px 16px 22px', 'padding: 6px 16px 16px', 1)
 
@@ -172,12 +172,13 @@ def and_sheet(kind):
         title, right = f'Running · {len(RUN)}', ''
         rows = ''.join(a_run(r, 'first' if i == 0 else ('last' if i == len(RUN) - 1 else 'mid')) for i, r in enumerate(RUN))
     else:
-        title, right = f'Needs you · {len(NEED)}', list_action(th, 'approve', 4, 5, plat='and')
+        title, right = f'Needs you · {len(NEED)}', ''
         rows = ''.join(a_need(i, n, 'first' if i == 0 else ('last' if i == len(NEED) - 1 else 'mid')) for i, n in enumerate(NEED))
     head_ = sheet_top(th, 'and', title, right)
+    low = list_action(th, 'approve', 4, 5, plat='and', wide=True) if kind != 'run' else ''
     lst = f'<div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px">{rows}</div>'
-    top = 150 if kind == 'run' else 453
-    return and_home() + SB.scrim(0.4) + SB.and_sheet_shell(top, head_ + lst, title)
+    top = 150 if kind == 'run' else 383
+    return and_home() + SB.scrim(0.4) + SB.and_sheet_shell(top, head_ + lst + low, title)
 
 
 page('v2-ios-home-running', 'PocketIon v2 · Home · 3 + “N more” per section', ios_home(), 390, 844, th)

@@ -20,7 +20,7 @@ PAGES = [
         ('连上电脑、登录', 'signin|配对和登录', 'welcome|第一次打开;welcome-connect|选怎么连;qr-scan|扫码;welcome-connecting|连接中;welcome-expired|登录过期;signin-opening|正在打开;signin|Google 的页面;signin-slow|超过 5 秒;signin-error|打不开;signin-done|已登录;signin-motion|从头到尾，会动')]),
     ('home', '首页和侧栏', [
         ('首页的三个列表', 'home-unread|三个列表，一套交互;home-lists|3 条，再多进弹窗', 'home|只有一件事;home-unread|三个列表;home-unread-only|只有未读;home-running|每个都很多;home-waiting-sheet|全部等你处理;home-unread-sheet|全部未读;home-running-open|全部运行中'),
-        ('全部批准、全部已读', 'home-actions|两个按钮;approve-all|全部批准的规则', 'review-asks|正在批准;home-unread-marked|已读，可以撤销;home-actions-motion|会动'),
+        ('全部批准、全部已读', 'home-actions|两个按钮;approve-all|全部批准，以及电脑离线时', 'review-asks|正在批准;home-unread-marked|已读，可以撤销;home-actions-motion|会动'),
         ('问候和顶部的电脑', 'home-greeting|问候怎么变小、变大;host-status|电脑胶囊怎么变', 'home-greeting-motion|问候变小、变大，会动;host-status-motion|离线到在线，会动;host-late-motion|同步变慢，会动'),
         ('侧栏', 'drawer-computers|电脑、项目、会话', 'drawer|侧栏;drawer-pinned|置顶展开;display-options|显示选项'),
         ('菜单', 'menus|一套菜单', 'context-menu|长按一条会话;chat-menu|会话里的 •••;menu-pinned|置顶以后;menu-archived|归档以后;menu-failed|没成功')]),
@@ -28,7 +28,7 @@ PAGES = [
         ('读一段会话', 'chat-type|一行过程，然后是回答', 'chat-type-running|运行中;chat-type-done|完成;chat-type-open|点开过程;chat-type-report|长回答;chat-type-report-2|长回答，往下;chat-type-report-open|长回答，点开过程;chat-offline|电脑离线;chat-type-motion|收起和点开，会动'),
         ('步骤', 'steps-rail|一条线、一行字、只写名字', 'steps-rail-running|运行中;steps-rail-done|完成;steps-rail-open|点开一步;steps-rail-waiting|等你批准;steps-plan|计划;steps-messages|消息;steps-asks|几个审批;steps-bg|有后台任务'),
         ('后台任务', '', 'activity|半屏;activity-full|展开;activity-swarm|Swarm;bg-task-output|一个任务的输出;command-detail|一条命令'),
-        ('列表的顶部', 'top-of-list|加载更早的消息、下拉刷新', '')]),
+        ('加载', 'top-of-list|对话的两头：更早的消息、它的电脑；下拉刷新', '')]),
     ('content', '回答里的内容', [
         ('所有类型', 'chat-render|每一种内容', 'rich-markdown|文字、代码;rich-callouts|提示、公式;rich-embeds|文件、视频、音频;rich-media|图片;image-preview|图片，全屏;rich-html|网页;html-full|网页，全屏;rich-mermaid|流程图;mermaid-full|流程图，全屏'),
         ('表格', '', 'rich-table|很多列;table-groups|一个名字管几行;table-full|全屏;rich-table-motion|左右滑、展开，会动'),

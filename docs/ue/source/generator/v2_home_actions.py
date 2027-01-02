@@ -123,6 +123,7 @@ def spec():
     st = [('All of them can go', 'Approve all', lambda th, z: A(th, 'approve', 2, 2, zh=z)),
           ('One needs an answer', 'It says how many: 4 of the 5', lambda th, z: A(th, 'approve', 4, 5, zh=z)),
           ('A single ask', 'No “all”', lambda th, z: A(th, 'approve', 1, 1, zh=z)),
+          ('The computer is offline', 'The same words, grey. A tap says why', lambda th, z: A(th, 'approve', 2, 2, 'off', zh=z)),
           ('While they go through', 'The ring fills with each answer', lambda th, z: A(th, 'approve', 1, 4, 'busy', zh=z)),
           ('Through', 'For half a second, then the list leaves', lambda th, z: A(th, 'approve', 4, 4, 'done', zh=z)),
           ('Mark all read', 'Tonal: it changes nothing on the Mac', lambda th, z: A(th, 'read', zh=z)),
@@ -130,12 +131,12 @@ def spec():
     states = ''.join(f'<div style="display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid {D["hair"]}"><span style="width: 260px; flex: none; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">{a}</span><span style="font-size: 12px; color: {D["sec"]}">{b}</span></span>'
                      f'{sw("light", f("light", False))}{sw("dark", f("dark", False))}<span lang="zh-Hans" style="display: contents">{sw("light", f("light", True))}</span></div>' for a, b, f in st)
     rules = [('One solid button', 'Only the list that waits for you has it. Mark all read is tonal, the same fill as Expand. Both are capsules 32 high on iPhone, 40 on Android, with a touch area of 44 and 48.'),
-             ('The label is true', '“Approve all” when all of them can be approved, “Approve 4” when a fifth needs an answer, “Approve” for one. Not shown when nothing can be approved or the computer is offline, as today.'),
+             ('The label is true', '“Approve all” when all of them can be approved, “Approve 4” when a fifth needs an answer, “Approve” for one. With several computers it counts those that are there. Grey while none can be reached: v2-ds-approve-all. Not shown when there are only questions.'),
              ('Titles lead', 'Headline in ink instead of 13 grey. The count has the colour of the list’s marks: amber waits for you, green is new, grey is running.'),
              ('A tap answers at once', 'Press: 0.96, a light haptic. Approve all: the check becomes a ring, “1 of 4”, each row’s mark becomes a check. Mark all read: the dots go out one after the other, 100 ms apart.'),
              ('Then it leaves', 'The list folds in 300 ms, the one below moves up, Running counts up and gets the room. Mark all read keeps its toast with Undo. A row that failed stays, with Retry, as today.'),
              ('Reduce Motion', 'No folding and no wave: a 200 ms fade.'),
-             ('In the sheets', 'Only Needs you has its button there too: on iPhone under the list at full width, 44 high, on Android beside the title. The Unread sheet only lists them; Mark all read stays on Home.')]
+             ('In the sheets', 'Only Needs you has its button there too: under the list at full width, 50 high on iPhone, 56 on Android. The Unread sheet only lists them; Mark all read stays on Home.')]
     lst = ''.join(f'<div style="display: flex; gap: 14px; padding: 11px 0; border-top: 1px solid {D["hair"]}; font-size: 13px; line-height: 1.5"><span style="width: 150px; flex: none; font-weight: 600">{a}</span><span style="color: {D["body"]}">{b}</span></div>' for a, b in rules)
     hd = lambda s_: f'<div style="font-size: 16px; font-weight: 700; padding-bottom: 12px">{s_}</div>'
     return f'''
@@ -148,5 +149,5 @@ def spec():
 
 
 if __name__ == '__main__':
-    page('v2-ds-home-actions', 'PocketIon v4 · Home’s two buttons', spec(), 1700, 1640, 'dark', bg='#0B0C0E')
+    page('v2-ds-home-actions', 'PocketIon v4 · Home’s two buttons', spec(), 1700, 1700, 'dark', bg='#0B0C0E')
     print('home actions ok')

@@ -619,20 +619,6 @@ B({'id': 'plan-review', 'name': 'Plan review', 'custom': lambda p: artifact_view
 
 
 # ================================================================== 13 · Host offline in a conversation
-def chat_offline(plat):
-    """Host offline: no banner. The live line becomes "Reconnecting to MacBook Pro…" with when it last heard
-    from it; the title dot turns amber; the composer queues. It reconnects by itself (no Retry button)."""
-    line = toolrow(arc(th, 15), 'Reconnecting to MacBook Pro…', 'Last update 2 min ago · the agent keeps running there', plat, mono=False)
-    items = [bub('Add a token-bucket limiter to POST /transfers.', plat), P('Plan approved. Running the load test…', plat), line]
-    if plat == 'ios':
-        comp = f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; z-index: 3; {glass(th)}"><span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Queue for when it’s back</span><span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 21)}</span></div>'
-        return mist(th, 150) + I.nav_chat(th, dot_tone='amber') + stream(items, 'ios', bottom=110) + comp
-    return head('and', None, 'amber') + stream(items, 'and', bottom=110) + A.input_bar('Queue for when it’s back', running=False)
-
-
-B({'id': 'chat-offline', 'name': 'Host offline', 'custom': chat_offline})
-
-
 def chat_noplan(plat):
     items = [bub('Why is TestRetry flaky on CI?', plat), P('Looking at the retry loop and the fake clock…', plat),
              toolrow(arc(th, 15), 'Running the flaky test 200 times…', 'run_command · go test -run TestRetry -count=200 ./internal/...', plat)]

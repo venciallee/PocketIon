@@ -720,12 +720,14 @@ def list_head(th, text, right='', plat='ios'):
 
 def list_action(th, kind, n=0, of=0, state='idle', plat='ios', wide=False, zh=False):
     """approve: the one solid button on Home. n of the list's `of` asks can be allowed at once; it says n only when that is not all.
+    off: the computer is away. The words it will have when it is back, grey.
     read: the quiet tonal one, like Expand. busy: n of `of` are through."""
     t = T[th]
     ios = plat == 'ios'
     solid = kind == 'approve'
-    h, fs, i = (44, 16, 16) if wide else (32, 14, 14) if ios else (40, 14, 18)
+    h, fs, i = (50, 17, 17) if wide and ios else (56, 16, 20) if wide else (32, 14, 14) if ios else (40, 14, 18)
     look = f'background: {t["cta_bg"]}; color: {t["cta_fg"]}' if solid else f'background: {rgba(t["ink"], .07 if th == "light" else .11)}; color: {t["ink"]}'
+    if state == 'off': look = f'background: {_UE["color"]["off"][1 if th == "light" else 2]}; color: {t["muted"]}; box-shadow: inset 0 0 0 1px {t["hair2"]}'
     label = (('全部批准' if zh else 'Approve all') if n == of and n != 1 else ('批准' if zh else 'Approve') if n == 1 and of == 1 else f'批准 {n} 项' if zh else f'Approve {n}') if solid else '全部标为已读' if zh else 'Mark all read'
     icon = ic('check' if solid else 'checks', i if solid else i + 2, sw=2.6)
     if state == 'busy':

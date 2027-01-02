@@ -111,6 +111,7 @@
     },
     "top": {
       "place": ["Room on top of a conversation, the same in every state", 44, 44],
+      "end": ["Room at its end, for its computer, the same in every state. It ends 4 above the composer", 44, 44],
       "capsule": ["What it says there about earlier messages", 30, 34],
       "ring": ["The ring there, alone or before the words", 14, 14],
       "refresh": ["The ring of a list that is pulled, with what is around it", 40, 40],
@@ -199,7 +200,8 @@
     "ink": ["Titles, reading", "#0C0D10", "#F4F5F6"],
     "body": ["Long text", "#2A2C31", "#D4D6DA"],
     "secondary": ["Second line, section title", "#55585F", "#8B8D93"],
-    "muted": ["Placeholder, arrow, disabled", "#686B72", "#808288"]
+    "muted": ["Placeholder, arrow, disabled", "#686B72", "#808288"],
+    "off": ["A button that can’t be used now, with a hairline round it. What is on it is muted", "#EBECEE", "#141516"]
   },
   "accent": {
     "blue": ["Opens something, the cursor, progress", ["#255CE6", "#255CE6"], ["#8EB4FF", "#8EB4FF"]],
@@ -241,7 +243,8 @@
     "hold": [500, "ms", "A ring that shows stays this long", "So it never flickers."],
     "settle": [450, "ms", "A sheet has come up", "Only now is what it shows asked for again, so that nothing in it changes on the way."],
     "typingHere": [120, "ms", "The last key, when the phone has what is searched", "The list changes."],
-    "typing": [250, "ms", "The last key, when the computer has to be asked", "It is asked."]
+    "typing": [250, "ms", "The last key, when the computer has to be asked", "It is asked."],
+    "hintAgain": [30000, "ms", "A tap on what can’t be used now has said why", "It says so again only after this, or when the reason is another one. VoiceOver and TalkBack say it every time."]
   },
   "toast": {"plain": 2000, "withAction": 3000, "notice": 6000},
   "motion": {
@@ -385,7 +388,7 @@
       "name": "Page",
       "use": "Everything that fills the screen",
       "holds": "Top bar, content 16 from the edges, one thing pinned at the bottom",
-      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself", "One solid button per page", "A number is said once, beside the name of what it counts. No line above adds them up"],
+      "rules": ["The content runs under the bars, never under a control", "On open it shows what the phone has stored, then what is new", "A conversation opens with a full screen. If the phone has too little for that, it gets earlier messages by itself, also when the computer comes back later", "What the computer of a conversation is doing is said once, at the end of it. The bar has the project and the branch, never a state", "One solid button per page", "A number is said once, beside the name of what it counts. No line above adds them up"],
       "ios": "NavigationStack with PocketIonPageBar",
       "android": "Scaffold with PocketIonTopAppBar",
       "watch": "NavigationStack"
@@ -477,7 +480,8 @@
       "rules": [
         "One solid button per page, never for something that deletes",
         "Works on it: the ring takes the place of the words or the glyph, the button keeps its size",
-        "Can’t be used now: say why beside it, don’t only grey it out"
+        "Can’t be used now: say why on the page, don’t only grey it out. It stays where it is, in the colour off, and a tap on it says why",
+        "It is hidden only if it could never do anything here"
       ],
       "ios": "PocketIonCapsuleButton, AntigravityGlassIconButton",
       "android": "PocketIonPrimaryButton, PocketIonSecondaryButton, PocketIonTextActionButton, PocketIonTopBarIconButton",
@@ -711,6 +715,7 @@
       "gettingEarlier": ["Getting earlier messages", "正在获取更早消息", "On top of a conversation, while they come, for more than 2 s", "Loading earlier messages"],
       "slowConnection": ["Slow connection", "网络较慢", "On top of a conversation after 10 s with stored messages and a delayed read. Keep Retry available while online", "Slow network"],
       "couldntLoadEarlier": ["Couldn’t load earlier messages", "无法加载更早消息", "On top of a conversation, when they didn’t come. With Retry", "Retry loading earlier messages"],
+      "earlierNotHere": ["Earlier messages aren’t on this phone", "更早的消息不在这部手机上", "On top of a conversation, while its computer can’t be reached and the phone has no more. Plain, nothing to tap", "Offline, Load failed"],
       "beginning": ["Beginning", "最早的消息", "On top of a conversation, between two lines, when nothing is older", "Reached earliest message"],
       "refreshing": ["Refreshing", "正在刷新", "Only read aloud, for the ring of a list that was pulled", "Loading"],
       "pullToRefresh": ["Pull to refresh", "下拉刷新", "Only read aloud, for the ring of a list while the finger pulls it", "Release to refresh"],
@@ -1024,6 +1029,10 @@
       "moreLines": ["{n} more line", "{n} more lines", "还有 {n} 行"],
       "words": ["{n} word", "{n} words", "{n} 字"],
       "moreOnIPhone": ["{n} more on iPhone", "{n} more on iPhone", "iPhone 上还有 {n} 条"],
+      "computersOffline": ["{n} computer is offline", "{n} computers are offline", "{n} 台电脑已离线"],
+      "waitingOffline": ["{n} offline", "{n} offline", "{n} 项离线"],
+      "moreOffline": ["{n} more offline", "{n} more offline", "还有 {n} 个离线"],
+      "moreLater": ["{n} more when connected again", "{n} more when connected again", "连上后还有 {n} 项"],
       "moreWaiting": ["{n} more waiting", "{n} more waiting", "还有 {n} 个等待确认"],
       "newMessages": ["{n} new", "{n} new", "{n} 条新消息"],
       "commandsFailed": ["{n} failed", "{n} failed", "{n} 个失败"],
@@ -1087,6 +1096,9 @@
       "runningWhat": ["Running {what}…", "正在运行{what}…", "The step it is at. what: load test · 压测", "Executing"],
       "to": ["To {what}", "发给 {what}", "Who hears it, while you speak. what: the conversation’s title", "Recipient, Target"],
       "on": ["On {what}", "在 {what} 上", "Where a new task runs, while you speak. what: the computer’s name", "Host"],
+      "lastSyncedPart": ["last synced {what}", "上次同步 {what}", "At the end of a conversation, behind Reconnecting to or is offline. what: 1h ago", "showing state as of last sync, Last update"],
+      "workedSoFar": ["Worked for {what} so far", "已工作 {what}", "The work line of a turn that hadn’t ended when the phone last heard of it. what: 36m", "Worked for"],
+      "approveLater": ["{what}. Approve when connected again.", "{what}，连上后再批准。", "A tap on the grey Approve. what: the reason, MacBook Pro is offline, 2 computers are offline, No internet connection, Sign in needed", "Can’t approve, Try again later"],
       "lastSynced": ["Last synced {what}.", "上次同步：{what}。", "When the Watch last got something. what: 12m ago", "Updated"],
       "whatOffline": ["{what} offline", "{what} 离线", "The same as is offline, in the second line of a row. what: its name", "Host offline"],
       "onlineAgo": ["Online {what}", "{what}在线", "A computer while the Watch can’t ask. what: 12m ago", "Last seen"],

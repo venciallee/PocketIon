@@ -100,7 +100,7 @@ def live_activity():
 
     def expanded_run(w):
         return guard(w, f'''<div style="padding: 14px 16px 14px; display: flex; flex-direction: column; gap: 10px">{head(28)}
-          <span style="display: flex; align-items: center; gap: 8px; font-size: 12.5px">{arc(th, 12)}<span style="{MONO}; color: {t['body']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">go test ./internal/...</span><span style="margin-left: auto; color: {t['sec']}; white-space: nowrap">5 of 7</span></span>
+          <span style="display: flex; align-items: center; gap: 8px; font-size: 12.5px">{arc(th, 12)}<span style="{MONO}; color: {t['body']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">go test ./internal/...</span><span style="margin-left: auto; color: {t['sec']}; white-space: nowrap">4 of 7</span></span>
           {timeline(4)}</div>''')
 
     LS = 'background: rgba(24,25,27,0.78); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14);'
@@ -157,7 +157,7 @@ def live_activity():
       </section>
     </div>
   </div>'''
-    page("v2-live-activity", "PocketIon v2 · Live Activity", body, 1440, 1300, th, bg='#050506')
+    page("v2-live-activity", "PocketIon v2 · Live Activity", body, 1440, 1384, th, bg='#050506')
 
 
 # =============================================================== Apple Watch (46 mm, 208×248)

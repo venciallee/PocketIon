@@ -182,6 +182,8 @@ public enum PocketIonSpec {
     public enum Top {
         /// Room on top of a conversation, the same in every state
         public static let place: CGFloat = 44
+        /// Room at its end, for its computer, the same in every state. It ends 4 above the composer
+        public static let end: CGFloat = 44
         /// What it says there about earlier messages
         public static let capsule: CGFloat = 30
         /// The ring there, alone or before the words
@@ -362,6 +364,9 @@ public enum PocketIonSpec {
         /// Placeholder, arrow, disabled
         public static let mutedLight: UInt32 = 0x686B72
         public static let mutedDark: UInt32 = 0x808288
+        /// A button that can’t be used now, with a hairline round it. What is on it is muted
+        public static let offLight: UInt32 = 0xEBECEE
+        public static let offDark: UInt32 = 0x141516
         /// Opens something, the cursor, progress
         public static let blueLight: UInt32 = 0x255CE6
         public static let blueTextLight: UInt32 = 0x255CE6
@@ -402,6 +407,8 @@ public enum PocketIonSpec {
         public static let typingHere: Double = 0.12
         /// The last key, when the computer has to be asked. It is asked.
         public static let typing: Double = 0.25
+        /// A tap on what can’t be used now has said why. It says so again only after this, or when the reason is another one. VoiceOver and TalkBack say it every time.
+        public static let hintAgain: Double = 30
     }
 
     /// Milliseconds a toast stays
@@ -907,6 +914,8 @@ public enum PocketIonWords {
     public static func slowConnection(_ language: AppLanguage) -> String { language.t("Slow connection", "网络较慢") }
     /// On top of a conversation, when they didn’t come. With Retry. Not: Retry loading earlier messages
     public static func couldntLoadEarlier(_ language: AppLanguage) -> String { language.t("Couldn’t load earlier messages", "无法加载更早消息") }
+    /// On top of a conversation, while its computer can’t be reached and the phone has no more. Plain, nothing to tap. Not: Offline, Load failed
+    public static func earlierNotHere(_ language: AppLanguage) -> String { language.t("Earlier messages aren’t on this phone", "更早的消息不在这部手机上") }
     /// On top of a conversation, between two lines, when nothing is older. Not: Reached earliest message
     public static func beginning(_ language: AppLanguage) -> String { language.t("Beginning", "最早的消息") }
     /// Only read aloud, for the ring of a list that was pulled. Not: Loading
@@ -1511,6 +1520,10 @@ public enum PocketIonWords {
     public static func moreLines(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) more line" : "\(count) more lines", "还有 \(count) 行") }
     public static func words(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) word" : "\(count) words", "\(count) 字") }
     public static func moreOnIPhone(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more on iPhone", "iPhone 上还有 \(count) 条") }
+    public static func computersOffline(_ count: Int, _ language: AppLanguage) -> String { language.t(count == 1 ? "\(count) computer is offline" : "\(count) computers are offline", "\(count) 台电脑已离线") }
+    public static func waitingOffline(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) offline", "\(count) 项离线") }
+    public static func moreOffline(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more offline", "还有 \(count) 个离线") }
+    public static func moreLater(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more when connected again", "连上后还有 \(count) 项") }
     public static func moreWaiting(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) more waiting", "还有 \(count) 个等待确认") }
     public static func newMessages(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) new", "\(count) 条新消息") }
     public static func commandsFailed(_ count: Int, _ language: AppLanguage) -> String { language.t("\(count) failed", "\(count) 个失败") }
@@ -1608,6 +1621,12 @@ public enum PocketIonWords {
     public static func to(_ what: String, _ language: AppLanguage) -> String { language.t("To \(what)", "发给 \(what)") }
     /// Where a new task runs, while you speak. what: the computer’s name. Not: Host
     public static func on(_ what: String, _ language: AppLanguage) -> String { language.t("On \(what)", "在 \(what) 上") }
+    /// At the end of a conversation, behind Reconnecting to or is offline. what: 1h ago. Not: showing state as of last sync, Last update
+    public static func lastSyncedPart(_ what: String, _ language: AppLanguage) -> String { language.t("last synced \(what)", "上次同步 \(what)") }
+    /// The work line of a turn that hadn’t ended when the phone last heard of it. what: 36m. Not: Worked for
+    public static func workedSoFar(_ what: String, _ language: AppLanguage) -> String { language.t("Worked for \(what) so far", "已工作 \(what)") }
+    /// A tap on the grey Approve. what: the reason, MacBook Pro is offline, 2 computers are offline, No internet connection, Sign in needed. Not: Can’t approve, Try again later
+    public static func approveLater(_ what: String, _ language: AppLanguage) -> String { language.t("\(what). Approve when connected again.", "\(what)，连上后再批准。") }
     /// When the Watch last got something. what: 12m ago. Not: Updated
     public static func lastSynced(_ what: String, _ language: AppLanguage) -> String { language.t("Last synced \(what).", "上次同步：\(what)。") }
     /// The same as is offline, in the second line of a row. what: its name. Not: Host offline
