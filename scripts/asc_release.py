@@ -37,6 +37,14 @@ EDITABLE_STATES = {
 }
 
 
+MANAGED_SIGNING_CERT_TYPES = {
+    "DEVELOPMENT",
+    "IOS_DEVELOPMENT",
+    "DISTRIBUTION",
+    "IOS_DISTRIBUTION",
+}
+
+
 def b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -125,7 +133,7 @@ class AscClient:
         params: dict[str, str] | None = None,
         body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        url = f"{ASC_API_BASE}{path}"
+        url = path if path.startswith("https://") else f"{ASC_API_BASE}{path}"
         if params:
             url = f"{url}?{urllib.parse.urlencode(params)}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -143,6 +151,22 @@ class AscClient:
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", "ignore")
             raise RuntimeError(f"ASC API {method} {path} failed ({exc.code}): {err_body}") from exc
+
+    def list_certificates(self) -> list[dict[str, Any]]:
+        certs: list[dict[str, Any]] = []
+        next_path: str | None = "/v1/certificates"
+        next_params: dict[str, str] | None = {"limit": "200"}
+        for _ in range(10):
+            if not next_path:
+                break
+            resp = self.request("GET", next_path, params=next_params)
+            certs.extend(resp.get("data") or [])
+            next_path = (resp.get("links") or {}).get("next")
+            next_params = None
+        return certs
+
+    def revoke_certificate(self, cert_id: str) -> None:
+        self.request("DELETE", f"/v1/certificates/{urllib.parse.quote(cert_id, safe='')}")
 
     def find_app(self, bundle_id: str) -> dict[str, Any]:
         resp = self.request("GET", "/v1/apps", params={"filter[bundleId]": bundle_id})
@@ -504,6 +528,135 @@ def cmd_phased(client: AscClient, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cert_type(cert: dict[str, Any]) -> str:
+    return str((cert.get("attributes") or {}).get("certificateType") or "").upper()
+
+
+def _cert_label(cert: dict[str, Any]) -> str:
+    attrs = cert.get("attributes") or {}
+    name = str(attrs.get("name") or "").strip()
+    display = str(attrs.get("displayName") or "").strip()
+    if name and display and display not in name:
+        return f"{name} ({display})"
+    return name or display or "<unnamed>"
+
+
+def is_api_created_cert(cert: dict[str, Any]) -> bool:
+    """True only for signing certificates explicitly tagged by Apple as created via ASC API key.
+
+    Human-created Mac Xcode certificates carry the developer's name/email and never match this marker.
+    """
+    if _cert_type(cert) not in MANAGED_SIGNING_CERT_TYPES:
+        return False
+    attrs = cert.get("attributes") or {}
+    haystack = f"{attrs.get('name') or ''} {attrs.get('displayName') or ''}".lower()
+    return "created via api" in haystack
+
+
+def select_certs_to_revoke_after_run(
+    before_ids: set[str],
+    current_certs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return signing certificates created after the pre-archive snapshot was taken."""
+    created: list[dict[str, Any]] = []
+    for cert in current_certs:
+        cid = str(cert.get("id") or "").strip()
+        if not cid or cid in before_ids:
+            continue
+        if _cert_type(cert) not in MANAGED_SIGNING_CERT_TYPES:
+            continue
+        created.append(cert)
+    return created
+
+
+def cmd_certs_snapshot(client: Any, args: argparse.Namespace) -> int:
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        all_certs = client.list_certificates()
+        signing_certs = [c for c in all_certs if _cert_type(c) in MANAGED_SIGNING_CERT_TYPES]
+        pruned_ids: list[str] = []
+        if args.prune_api_certs:
+            for cert in signing_certs:
+                cid = str(cert.get("id") or "").strip()
+                if cid and is_api_created_cert(cert):
+                    print(
+                        f"[certs] Pruning leaked API-created {_cert_type(cert)} certificate "
+                        f"{cid} ({_cert_label(cert)})..."
+                    )
+                    client.revoke_certificate(cid)
+                    pruned_ids.append(cid)
+        pruned_set = set(pruned_ids)
+        remaining = [c for c in signing_certs if str(c.get("id") or "").strip() not in pruned_set]
+        before_ids = sorted(
+            str(c.get("id") or "").strip() for c in remaining if str(c.get("id") or "").strip()
+        )
+        print(
+            f"[certs] Snapshot saved ({len(before_ids)} pre-existing signing cert(s), "
+            f"{len(pruned_ids)} leaked API cert(s) pruned):"
+        )
+        for cert in remaining:
+            exp = str((cert.get("attributes") or {}).get("expirationDate") or "")
+            print(f"  - {cert.get('id')} [{_cert_type(cert)}] {_cert_label(cert)} (exp {exp})")
+        out_path.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "createdAt": int(time.time()),
+                    "beforeIds": before_ids,
+                    "prunedIds": pruned_ids,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return 0
+    except Exception as exc:
+        if args.best_effort:
+            print(f"::warning::ASC certificate snapshot skipped ({exc})", file=sys.stderr)
+            out_path.write_text(
+                json.dumps({"schemaVersion": 1, "skipped": True, "beforeIds": []}) + "\n",
+                encoding="utf-8",
+            )
+            return 0
+        raise
+
+
+def cmd_certs_cleanup(client: Any, args: argparse.Namespace) -> int:
+    before_path = Path(args.before)
+    if not before_path.is_file():
+        print(f"[certs] Snapshot {before_path} not found; skipping ephemeral certificate cleanup.")
+        return 0
+    snap = json.loads(before_path.read_text(encoding="utf-8"))
+    if snap.get("skipped"):
+        print("[certs] Pre-archive snapshot was skipped; skipping ephemeral certificate cleanup.")
+        return 0
+    before_ids = {str(x).strip() for x in (snap.get("beforeIds") or []) if str(x).strip()}
+    try:
+        current_certs = client.list_certificates()
+        to_revoke = select_certs_to_revoke_after_run(before_ids, current_certs)
+        if not to_revoke:
+            print("[certs] No new ephemeral signing certificates were created during this run.")
+            return 0
+        revoked = 0
+        for cert in to_revoke:
+            cid = str(cert.get("id") or "").strip()
+            print(
+                f"[certs] Revoking ephemeral {_cert_type(cert)} certificate "
+                f"{cid} ({_cert_label(cert)}) created during this CI run..."
+            )
+            client.revoke_certificate(cid)
+            revoked += 1
+        print(f"[certs] Revoked {revoked} ephemeral CI certificate(s).")
+        return 0
+    except Exception as exc:
+        if args.best_effort:
+            print(f"::warning::ASC ephemeral certificate cleanup failed ({exc})", file=sys.stderr)
+            return 0
+        raise
+
+
 def run_self_test() -> int:
     print("=== Running asc_release.py offline self-tests ===")
     with tempfile.TemporaryDirectory() as td:
@@ -523,13 +676,97 @@ def run_self_test() -> int:
         assert header == {"alg": "ES256", "kid": "TESTKEY123", "typ": "JWT"}, f"Bad header: {header}"
         assert payload["aud"] == "appstoreconnect-v1", f"Bad aud: {payload}"
         assert len(sig_bytes) == 64, f"Expected 64-byte raw ES256 R||S signature, got {len(sig_bytes)}"
-    print("[PASS] asc_release.py ES256 JWT & DER->R||S self-tests passed!")
+
+        # Offline unit tests for ephemeral CI certificate hygiene.
+        mac_dev = {
+            "id": "CERT_MAC_DEV",
+            "attributes": {
+                "certificateType": "DEVELOPMENT",
+                "name": "Apple Development: Personal Mac (ABC123)",
+                "displayName": "Personal Mac",
+            },
+        }
+        leaked_api_dev = {
+            "id": "CERT_LEAKED_API",
+            "attributes": {
+                "certificateType": "DEVELOPMENT",
+                "name": "Apple Development: Created via API (KEY123)",
+                "displayName": "Created via API",
+            },
+        }
+        apns_cert = {
+            "id": "CERT_APNS",
+            "attributes": {
+                "certificateType": "APNS_PRODUCTION",
+                "name": "Apple Push Services: Created via API",
+            },
+        }
+        new_ci_dist = {
+            "id": "CERT_NEW_CI_DIST",
+            "attributes": {
+                "certificateType": "DISTRIBUTION",
+                "name": "Apple Distribution: PocketIon Team",
+            },
+        }
+        assert not is_api_created_cert(mac_dev), "Human Mac cert must never match API-created filter"
+        assert is_api_created_cert(leaked_api_dev), "API-created Development cert must match filter"
+        assert not is_api_created_cert(apns_cert), "Non-signing APNS cert must never be touched"
+
+        class FakeCertClient:
+            def __init__(self, certs: list[dict[str, Any]]) -> None:
+                self.certs = list(certs)
+                self.revoked: list[str] = []
+
+            def list_certificates(self) -> list[dict[str, Any]]:
+                return list(self.certs)
+
+            def revoke_certificate(self, cert_id: str) -> None:
+                self.revoked.append(cert_id)
+                self.certs = [c for c in self.certs if c["id"] != cert_id]
+
+        fake_client = FakeCertClient([mac_dev, leaked_api_dev, apns_cert])
+        snap_path = Path(td) / "certs-before.json"
+        rc = cmd_certs_snapshot(
+            fake_client,
+            argparse.Namespace(out=str(snap_path), prune_api_certs=True, best_effort=False),
+        )
+        assert rc == 0
+        assert fake_client.revoked == ["CERT_LEAKED_API"], f"Expected only leaked API cert pruned: {fake_client.revoked}"
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+        assert snap["beforeIds"] == ["CERT_MAC_DEV"], f"Unexpected beforeIds: {snap}"
+
+        # Simulate Xcode creating a fresh Distribution cert + a new APNS cert during archive/export.
+        fake_client.certs.append(new_ci_dist)
+        rc = cmd_certs_cleanup(
+            fake_client,
+            argparse.Namespace(before=str(snap_path), best_effort=False),
+        )
+        assert rc == 0
+        assert fake_client.revoked == ["CERT_LEAKED_API", "CERT_NEW_CI_DIST"], (
+            f"Expected only newly created CI cert revoked: {fake_client.revoked}"
+        )
+        assert [c["id"] for c in fake_client.certs] == ["CERT_MAC_DEV", "CERT_APNS"], (
+            f"Human Mac cert and APNS cert must remain intact: {fake_client.certs}"
+        )
+
+        # Best-effort mode must never fail the workflow on transient ASC API errors.
+        class FailingClient:
+            def list_certificates(self) -> list[dict[str, Any]]:
+                raise RuntimeError("simulated 503")
+
+        rc = cmd_certs_cleanup(
+            FailingClient(),
+            argparse.Namespace(before=str(snap_path), best_effort=True),
+        )
+        assert rc == 0
+
+    print("[PASS] asc_release.py ES256 JWT, DER->R||S & ephemeral cert hygiene self-tests passed!")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="App Store Connect Release Automation CLI")
-    parser.add_argument("--self-test", action="store_true", help="Run offline JWT/DER self-tests")
+    parser.add_argument("--self-test", action="store_true", help="Run offline JWT/DER & cert hygiene self-tests")
     parser.add_argument("--bundle-id", default=os.environ.get("ASC_BUNDLE_ID", DEFAULT_BUNDLE_ID))
     parser.add_argument("--key-path", default=os.environ.get("ASC_KEY_PATH", ""))
     parser.add_argument("--key-id", default=os.environ.get("ASC_API_KEY_ID", ""))
@@ -558,6 +795,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_phased.add_argument("--version", default="")
     p_phased.add_argument("--dry-run", action="store_true")
 
+    p_certs = sub.add_parser("certs", help="Manage ephemeral CI signing certificates via ASC API")
+    certs_sub = p_certs.add_subparsers(dest="certs_action")
+    p_snap = certs_sub.add_parser("snapshot", help="Record pre-archive signing certificates (and optionally prune leaked API certs)")
+    p_snap.add_argument("--out", required=True, help="Output JSON snapshot file path")
+    p_snap.add_argument("--prune-api-certs", action="store_true", help="Revoke leaked 'Created via API' signing certs before archiving")
+    p_snap.add_argument("--best-effort", action="store_true", help="Warn and exit 0 on ASC API error")
+    p_clean = certs_sub.add_parser("cleanup", help="Revoke ephemeral signing certificates created after snapshot")
+    p_clean.add_argument("--before", required=True, help="Pre-archive JSON snapshot file path")
+    p_clean.add_argument("--best-effort", action="store_true", help="Warn and exit 0 on ASC API error")
+
     return parser
 
 
@@ -585,6 +832,11 @@ def main() -> int:
         return cmd_release(client, args)
     if args.command == "phased":
         return cmd_phased(client, args)
+    if args.command == "certs":
+        if args.certs_action == "snapshot":
+            return cmd_certs_snapshot(client, args)
+        if args.certs_action == "cleanup":
+            return cmd_certs_cleanup(client, args)
     return 2
 
 
