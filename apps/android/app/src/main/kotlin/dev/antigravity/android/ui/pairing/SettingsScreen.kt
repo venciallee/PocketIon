@@ -106,6 +106,7 @@ import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
 import dev.antigravity.android.core.ui.components.StatusDot
@@ -410,6 +411,8 @@ fun SettingsAndCustomizationsScreen(
                     settingsState = settingsState,
                     connectionState = connectionState,
                     isDemoMode = isDemoMode,
+                    isUnpaired = isUnpaired,
+                    onScanNewQr = onScanNewQr,
                     onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
                 )
             }
@@ -646,17 +649,19 @@ fun SettingsAndCustomizationsScreen(
                             PocketIonListRow(
                                 title = tr("Permissions", "权限"),
                                 titleWeight = FontWeight.Normal,
-                                trailingValue = activePermissionSummary,
+                                trailingValue = if (isUnpaired) UeWords.notConnected(lang) else activePermissionSummary,
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
                                         icon = SolidGlyphs.ShieldCheck,
-                                        slot = PocketIonAccentSlot.ION_BLUE,
+                                        slot = if (isUnpaired) PocketIonAccentSlot.NEUTRAL else PocketIonAccentSlot.ION_BLUE,
                                     )
                                 },
                                 onClick = { activeSubpage = AndroidSettingsSubpage.PERMISSIONS },
-                                modifier = Modifier.testTag("row-settings-permissions"),
+                                modifier = Modifier
+                                    .alpha(if (isUnpaired) 0.62f else 1f)
+                                    .testTag("row-settings-permissions"),
                             )
                             PocketIonListRow(
                                 title = tr("Mid-turn messages", "运行中消息"),
@@ -682,23 +687,35 @@ fun SettingsAndCustomizationsScreen(
                             hasAppUpdateAvailable = latestAppUpdate?.isUpdateAvailable == true,
                             latestAppVersion = latestAppUpdate?.latestVersion,
                         )
-                        val versionStatusText = when (versionAssessment.settingsStatus) {
-                            DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
-                            DesktopVersionSettingsStatus.UPDATE_PC -> UeWords.update(lang)
-                            DesktopVersionSettingsStatus.UPDATE_APP -> UeWords.updateApp(lang)
-                            DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
+                        val versionStatusText = if (isUnpaired) {
+                            null
+                        } else {
+                            when (versionAssessment.settingsStatus) {
+                                DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
+                                DesktopVersionSettingsStatus.UPDATE_PC -> UeWords.update(lang)
+                                DesktopVersionSettingsStatus.UPDATE_APP -> UeWords.updateApp(lang)
+                                DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
+                            }
                         }
                         // Colour only when something on the computer is missing; a match is a plain fact.
-                        val versionStatusColor = when (versionAssessment.settingsStatus) {
-                            DesktopVersionSettingsStatus.UPDATE_PC -> colors.slotAmberText
-                            DesktopVersionSettingsStatus.UPDATE_APP -> colors.inkReading
-                            DesktopVersionSettingsStatus.COMPATIBLE,
-                            DesktopVersionSettingsStatus.CHECK_VERSIONS,
-                            -> null
+                        val versionStatusColor = if (isUnpaired) {
+                            null
+                        } else {
+                            when (versionAssessment.settingsStatus) {
+                                DesktopVersionSettingsStatus.UPDATE_PC -> colors.slotAmberText
+                                DesktopVersionSettingsStatus.UPDATE_APP -> colors.inkReading
+                                DesktopVersionSettingsStatus.COMPATIBLE,
+                                DesktopVersionSettingsStatus.CHECK_VERSIONS,
+                                -> null
+                            }
                         }
                         // Which version it needs is in the sheet; the app's own is in About.
-                        val versionSubtitle = versionAssessment.serverVersion?.let { "Antigravity $it" }
-                            ?: tr("Antigravity version unknown", "Antigravity 版本未知")
+                        val versionSubtitle = if (isUnpaired) {
+                            UeWords.notConnected(lang)
+                        } else {
+                            versionAssessment.serverVersion?.let { "Antigravity $it" }
+                                ?: tr("Antigravity version unknown", "Antigravity 版本未知")
+                        }
                         PocketIonPageSection(title = tr("System", "系统")) { PocketIonSegmentedGroup {
                             SettingsHostsSummaryRow(
                                 title = UeWords.computers(LocalAppLanguage.current),
@@ -742,7 +759,9 @@ fun SettingsAndCustomizationsScreen(
                                     )
                                 },
                                 onClick = { showVersionsGuideSheet = true },
-                                modifier = Modifier.testTag("row-settings-versions"),
+                                modifier = Modifier
+                                    .alpha(if (isUnpaired) 0.62f else 1f)
+                                    .testTag("row-settings-versions"),
                             )
                         } }
 
@@ -1424,6 +1443,8 @@ fun SettingsAndCustomizationsScreen(
                 hostName = activeHost?.hostname.orEmpty(),
                 appVersion = BuildConfig.VERSION_NAME,
                 lang = lang,
+                isUnpaired = isUnpaired,
+                onScanNewQr = onScanNewQr,
                 onRetryCheck = {
                     scope.launch { coordinator.checkVersionsAgain() }
                 },
@@ -1946,6 +1967,8 @@ private fun SettingsPermissionsSubpage(
     settingsState: SettingsState,
     connectionState: ConnectionState,
     isDemoMode: Boolean = false,
+    isUnpaired: Boolean = false,
+    onScanNewQr: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1979,8 +2002,8 @@ private fun SettingsPermissionsSubpage(
         lang,
     )
 
-    LaunchedEffect(isLivePaired, isDesktopOnlineForSync, connectionState.selectedHostScope) {
-        if (isLivePaired && isDesktopOnlineForSync) {
+    LaunchedEffect(isUnpaired, isLivePaired, isDesktopOnlineForSync, connectionState.selectedHostScope) {
+        if (!isUnpaired && isLivePaired && isDesktopOnlineForSync) {
             try {
                 coordinator.refreshPermissionSettings()
             } catch (e: CancellationException) {
@@ -1997,6 +2020,20 @@ private fun SettingsPermissionsSubpage(
         onBack = onBack,
         modifier = modifier,
     ) {
+        if (isUnpaired) {
+            PocketIonStateCard(
+                title = UeWords.notConnected(lang),
+                subtitle = UeWords.permissionsNeedPairing(lang),
+                icon = SolidGlyphs.ShieldCheck,
+                iconSlot = PocketIonAccentSlot.NEUTRAL,
+                actionText = UeWords.scanQrCode(lang),
+                actionTestTag = "btn-permissions-scan-qr",
+                onActionClick = onScanNewQr,
+                modifier = Modifier.testTag("settings-permissions-unpaired-card"),
+            )
+            return@SettingsSubpageScaffold
+        }
+
         val permissionsSubtitle = when {
             !isLivePaired -> syncedCaption
             !isDesktopOnlineForSync -> ComputerWords.fill(

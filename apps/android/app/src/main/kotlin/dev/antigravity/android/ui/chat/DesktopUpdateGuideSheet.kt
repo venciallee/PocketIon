@@ -43,30 +43,42 @@ fun DesktopCompatUpdateGuideSheet(
     lang: AppLanguage,
     onRetryCheck: () -> Unit,
     onDismiss: () -> Unit,
+    isUnpaired: Boolean = false,
+    onScanNewQr: (() -> Unit)? = null,
 ) {
-    val versionColor = serverVersionColor(assessment.settingsStatus)
+    val versionColor = if (isUnpaired) null else serverVersionColor(assessment.settingsStatus)
     val clipboard = LocalClipboardManager.current
     val toast = LocalPocketIonToast.current
     PocketIonModalSheet(
         kind = SheetKind.Short,
         header = SheetHeader.Title(
-            title = guideTitle(assessment.settingsStatus, lang),
+            title = if (isUnpaired) UeWords.versions(lang) else guideTitle(assessment.settingsStatus, lang),
             subtitle = ComputerWords.label(hostName, lang)
-                .takeIf { assessment.settingsStatus == DesktopVersionSettingsStatus.UPDATE_PC },
+                .takeIf { !isUnpaired && assessment.settingsStatus == DesktopVersionSettingsStatus.UPDATE_PC },
         ),
         onDismiss = onDismiss,
         modifier = Modifier.testTag("sheet-desktop-version-compat"),
-        action = SheetAction(
-            text = lang.t("Check again", "重新检查"),
-            onClick = {
-                onRetryCheck()
-                onDismiss()
-            },
-        ),
+        action = when {
+            isUnpaired && onScanNewQr != null -> SheetAction(
+                text = UeWords.scanQrCode(lang),
+                onClick = {
+                    onDismiss()
+                    onScanNewQr()
+                },
+            )
+            isUnpaired -> null
+            else -> SheetAction(
+                text = lang.t("Check again", "重新检查"),
+                onClick = {
+                    onRetryCheck()
+                    onDismiss()
+                },
+            )
+        },
     ) {
-        versions(assessment, hostName, appVersion, versionColor, lang)
-        advice(assessment, hostName, lang)
-        if (assessment.settingsStatus == DesktopVersionSettingsStatus.CHECK_VERSIONS) {
+        versions(assessment, hostName, appVersion, versionColor, lang, isUnpaired)
+        advice(assessment, hostName, lang, isUnpaired)
+        if (!isUnpaired && assessment.settingsStatus == DesktopVersionSettingsStatus.CHECK_VERSIONS) {
             section(key = "diagnostics") {
                 item(key = "copy") {
                     PocketIonListRow(
@@ -82,7 +94,11 @@ fun DesktopCompatUpdateGuideSheet(
                 }
             }
         }
-        val missing = (assessment.action as? DesktopCompatibilityAction.RecommendDesktopUpgrade)?.missingCapabilities.orEmpty()
+        val missing = if (isUnpaired) {
+            emptyList()
+        } else {
+            (assessment.action as? DesktopCompatibilityAction.RecommendDesktopUpgrade)?.missingCapabilities.orEmpty()
+        }
         section(title = lang.t("Turns on", "更新后可用")) {
             items(missing) { capability -> PocketIonListRow(title = capability.title(lang)) }
         }
@@ -118,12 +134,17 @@ private fun SheetListScope.versions(
     appVersion: String,
     serverVersionColor: Color?,
     lang: AppLanguage,
+    isUnpaired: Boolean = false,
 ) {
     section(key = "versions") {
         item(key = "computer") {
             PocketIonListRow(
-                title = ComputerWords.fill(lang.t("{name} now", "{name} 当前版本"), hostName, lang),
-                trailingValue = assessment.serverVersion ?: lang.t("Unknown", "未知"),
+                title = ComputerWords.fill(
+                    lang.t("{name} now", "{name} 当前版本"),
+                    if (isUnpaired) null else hostName,
+                    lang,
+                ),
+                trailingValue = if (isUnpaired) UeWords.notConnected(lang) else (assessment.serverVersion ?: lang.t("Unknown", "未知")),
                 trailingValueColor = serverVersionColor,
             )
         }
@@ -137,6 +158,7 @@ private fun SheetListScope.versions(
             )
         }
     }
+    if (isUnpaired) return
     val error = assessment.activeProtocolError?.takeIf { it.isNotBlank() } ?: return
     item(key = "error", belongsAbove = true) {
         val style = LocalPocketIonStyle.current
@@ -149,10 +171,16 @@ private fun SheetListScope.versions(
     }
 }
 
-private fun SheetListScope.advice(assessment: DesktopCompatibilityAssessment, hostName: String, lang: AppLanguage) {
+private fun SheetListScope.advice(
+    assessment: DesktopCompatibilityAssessment,
+    hostName: String,
+    lang: AppLanguage,
+    isUnpaired: Boolean = false,
+) {
     val minimum = assessment.range.minSupportedDesktopVersion
     val latestApp = (assessment.action as? DesktopCompatibilityAction.RecommendMobileUpgrade)?.latestAppVersion
     val words = when {
+        isUnpaired -> UeWords.versionsNeedPairing(lang)
         assessment.settingsStatus == DesktopVersionSettingsStatus.COMPATIBLE -> ComputerWords.fill(
             lang.t(
                 "Antigravity on {name} meets the minimum version ($minimum or later). No update needed.",

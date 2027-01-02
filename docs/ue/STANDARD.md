@@ -1074,6 +1074,9 @@ That is iPhone. Android has the ripple.
 | Update app | 更新应用 | In Settings, when this app is behind the computer | 更新 App |
 | Quote | 引用 | Quotes a reply above the composer | Quote in reply · 引用回复 |
 | Select text | 选择文本 | Opens a message full screen to scroll and pick part of it | Select · Free select · 自由选择 |
+| Pair a computer to sync and change default permissions. | 配对电脑后即可同步并修改默认权限。 | In Settings › Permissions, before any computer is paired | Paired Mac/PC is offline |
+| Pair a computer to check Antigravity version compatibility. | 配对电脑后即可检查 Antigravity 版本兼容性。 | In Settings › Versions, before any computer is paired | No computer connected |
+| Scan QR code | 扫描二维码 | Opens the QR scanner to pair a computer | Scan QR Code, Pair via QR |
 | Couldn’t {what} | 无法{what} | Something failed. what: open the conversation · 打开对话 | Failed to, Unable to, Could not |
 | {what} is offline | {what} 已离线 | The computer can’t be reached. what: its name | Host offline |
 | No matches for “{what}” | 没有找到“{what}” | A search without results | No results |

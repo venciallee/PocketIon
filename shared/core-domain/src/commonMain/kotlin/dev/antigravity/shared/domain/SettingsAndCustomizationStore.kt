@@ -318,7 +318,13 @@ public class SettingsAndCustomizationStore(
     }
 
     public fun resetModelCatalogForSignOut() {
+        permissionSyncGuard.update { it.copy(epoch = it.epoch + 1L) }
+        var resetAppearance: AppAppearancePreferences? = null
         _state.update { prev ->
+            val nextAppearance = prev.appearance.copy(
+                globalPermissionPreset = AgentPermissionPreset.REQUEST_REVIEW,
+            )
+            resetAppearance = nextAppearance
             prev.copy(
                 models = CascadeModelConfig.liveDefaultCatalog,
                 selectedModelId = "MODEL_GOOGLE_GEMINI_4_NEON",
@@ -333,6 +339,10 @@ public class SettingsAndCustomizationStore(
                 accountPlanDisplayName = null,
                 isStarterOrFreeTier = false,
                 upgradeSubscriptionUri = null,
+                activePermissionPreset = AgentPermissionPreset.REQUEST_REVIEW,
+                localPermissionPreset = AgentPermissionPreset.REQUEST_REVIEW,
+                remotePermissionPreset = AgentPermissionPreset.TURBO,
+                appearance = nextAppearance,
                 conversationPermissionPresets = emptyMap(),
                 draftLocalPermissionOverride = null,
                 draftRemotePermissionOverride = null,
@@ -348,6 +358,9 @@ public class SettingsAndCustomizationStore(
         if (persistPreferences) {
             preferencesStore.putString(KEY_CACHED_MODEL_CATALOG, null)
             preferencesStore.putString(KEY_CACHED_MODEL_CATALOG_V2, null)
+            preferencesStore.putString(KEY_LOCAL_PERMISSION_PRESET, null)
+            preferencesStore.putString(KEY_REMOTE_PERMISSION_PRESET, null)
+            resetAppearance?.let(::persistAppearanceIfEnabled)
         }
     }
 
@@ -696,6 +709,7 @@ public class SettingsAndCustomizationStore(
         instanceUuidOverride: String? = null,
         isHostOnline: Boolean = true,
         isLiveMode: Boolean = true,
+        isPaired: Boolean = true,
         hostName: String? = null,
         onCommitted: ((SettingsState) -> Unit)? = null,
     ): PermissionPresetWriteResult {
@@ -707,6 +721,12 @@ public class SettingsAndCustomizationStore(
                 onCommitted?.invoke(_state.value)
             }
             return PermissionPresetWriteResult(succeeded = true)
+        }
+        if (!isPaired) {
+            val unpairedMsg = UeWords.permissionsNeedPairing(_state.value.appearance.language)
+            _state.update { it.copy(permissionSyncError = unpairedMsg) }
+            recordCapabilityError(unpairedMsg)
+            return PermissionPresetWriteResult(succeeded = false, errorMessage = unpairedMsg, isOffline = true)
         }
         if (!isHostOnline || client == null) {
             val offlineMsg = UeWords.permissionsNeedComputer(_state.value.appearance.language)

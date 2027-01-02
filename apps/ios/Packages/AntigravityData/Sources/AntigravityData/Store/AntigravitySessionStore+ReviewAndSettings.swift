@@ -891,7 +891,7 @@ extension AntigravitySessionStore {
     /// Pulls synced global `This Computer` (`JetboxReadUserConfig`/`JetboxSubscribeToState`) and
     /// `Remote` (`GetPermissionSettings`) presets from the paired Desktop host.
     public func refreshPermissionSettings(instanceUuidOverride: String? = nil) async {
-        guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
+        guard !isInteractiveDemoMode && (hasPairedBackend || isLiveBackendConnected) else { return }
         guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride) else {
             markPermissionsHostDisconnected()
             return
@@ -972,7 +972,7 @@ extension AntigravitySessionStore {
 
     /// Updates global `This Computer` (`isRemote = false`) or `Remote` (`isRemote = true`) permission preset.
     /// In live mode, syncs to the paired Desktop host (`JetboxWriteState` / `UpdatePermissionSettings`) and
-    /// rolls back with a transparent inline error if the paired PC is offline or rejects the write.
+    /// rolls back with a transparent inline error if unpaired, offline, or the host rejects the write.
     @discardableResult
     public func updateGlobalPermissionPreset(
         _ preset: AgentPermissionPreset,
@@ -980,11 +980,17 @@ extension AntigravitySessionStore {
         instanceUuidOverride: String? = nil
     ) async -> Bool {
         let resolved = preset.resolvedForRuntime(isRemote: isRemote)
-        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
-        if !isLive {
+        if isVerificationMode || isInteractiveDemoMode {
             setActivePermissionPreset(resolved, isRemoteOverride: isRemote)
             permissionSyncError = nil
             return true
+        }
+        guard hasPairedBackend || isLiveBackendConnected else {
+            presentCompatibilityNotice(reportPermissionNotSaved(
+                PocketIonWords.permissionsNeedPairing(appearancePreferences.language),
+                answer: "unpaired"
+            ))
+            return false
         }
         guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride),
               (kmpEngine != nil || rpcClient != nil) else {
@@ -1330,8 +1336,13 @@ extension AntigravitySessionStore {
         preferencesStore.set(snapshot.language.rawValue, forKey: Self.appLanguageDefaultsKey)
         let storeRef = projectionStore
         let isVerify = isVerificationMode
-        Task {
+        let previous = appearancePreferencesSaveTask
+        previous?.cancel()
+        appearancePreferencesSaveTask = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
             await storeRef.saveAppearancePreferences(snapshot)
+            guard !Task.isCancelled else { return }
             if !isVerify {
                 SharedAppGroupLanguageStore.save(snapshot.language)
             }

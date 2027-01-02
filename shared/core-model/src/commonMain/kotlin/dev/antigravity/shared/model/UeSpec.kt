@@ -1477,6 +1477,12 @@ public object UeWords {
     public fun quote(language: AppLanguage): String = language.t("Quote", "引用")
     /** Opens a message full screen to scroll and pick part of it. Not: Select · Free select · 自由选择 */
     public fun selectText(language: AppLanguage): String = language.t("Select text", "选择文本")
+    /** In Settings › Permissions, before any computer is paired. Not: Paired Mac/PC is offline */
+    public fun permissionsNeedPairing(language: AppLanguage): String = language.t("Pair a computer to sync and change default permissions.", "配对电脑后即可同步并修改默认权限。")
+    /** In Settings › Versions, before any computer is paired. Not: No computer connected */
+    public fun versionsNeedPairing(language: AppLanguage): String = language.t("Pair a computer to check Antigravity version compatibility.", "配对电脑后即可检查 Antigravity 版本兼容性。")
+    /** Opens the QR scanner to pair a computer. Not: Scan QR Code, Pair via QR */
+    public fun scanQrCode(language: AppLanguage): String = language.t("Scan QR code", "扫描二维码")
     public fun needYou(count: Int, language: AppLanguage): String = language.t(if (count == 1) "$count needs you" else "$count need you", "$count 项等你处理")
     public fun unread(count: Int, language: AppLanguage): String = language.t("$count unread", "$count 项未读")
     public fun running(count: Int, language: AppLanguage): String = language.t("$count running", "$count 项运行中")
