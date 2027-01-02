@@ -502,4 +502,98 @@ class ChatFirstOpenP0ProtocolTest {
             assertTrue(toolSteps.none { it.hasReadableConversationText }, "Tool-only steps must NOT be counted as readable conversation text")
         }
     }
+
+    @Test
+    fun chatFirstOpenReservesBudgetForBoundedStreamFallbackWhenUnaryTailAndCompactTimeOut() = runTest {
+        withContext(Dispatchers.Default) {
+            fun encodeStreamSnapshotResponse(cascadeId: String, indices: IntRange, totalLength: Int): String {
+                val idxStr = indices.joinToString(",")
+                val stepsStr = indices.joinToString(",") { idx ->
+                    """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Stream step #$idx"}}"""
+                }
+                val frame = """{"update":{"conversationId":"$cascadeId","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[$idxStr],"totalLength":$totalLength,"steps":[$stepsStr]}}}}"""
+                val framed = ConnectEnvelope.encode(frame.encodeToByteArray()) +
+                    ConnectEnvelope.encode("{}".encodeToByteArray(), flags = ConnectEnvelopeFlags.END_STREAM)
+                return """["${framed.toByteString().base64()}",[["content-type","application/connect+json"]]]"""
+            }
+
+            // 1. Default 7.5s CHAT_FIRST_OPEN: tail (3.5s) + compact (2.0s) both time out ->
+            //    2.0s reserve remains so bounded StreamAgentStateUpdates succeeds instead of BoundedHardStop.
+            var nowMs1 = 10_000L
+            val calls1 = mutableListOf<WireCall>()
+            val client1 = createRelayClient("inst-reserve-1", calls1) { call ->
+                when (call.method) {
+                    "GetCascadeTrajectorySteps" -> {
+                        if (call.protoStepOffset == 12) {
+                            nowMs1 += 3_500L
+                        } else {
+                            nowMs1 += 2_000L
+                        }
+                        HttpStatusCode.GatewayTimeout to """[4,"timeout"]"""
+                    }
+                    "StreamAgentStateUpdates" -> {
+                        HttpStatusCode.OK to encodeStreamSnapshotResponse("cas-reserve-1", 50..59, totalLength = 60)
+                    }
+                    else -> HttpStatusCode.OK to """["e30=",[["content-type","application/json"]]]"""
+                }
+            }
+            client1.resolveCloudRelayInstance()
+            calls1.clear()
+            val budget1 = OperationDeadlineBudget(
+                kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                totalBudgetMs = 7_500L,
+                clockMs = { nowMs1 },
+            )
+            val steps1 = client1.fetchAllTrajectorySteps(
+                cascadeId = "cas-reserve-1",
+                knownStepCount = 60,
+                preferTailOnly = true,
+                deadlineBudget = budget1,
+            )
+            assertEquals(10, steps1.size, "Bounded stream fallback must recover tail steps after unary timeouts")
+            assertEquals(50, steps1.first().stepIndex)
+            assertEquals(59, steps1.last().stepIndex)
+            val protoOffsets1 = calls1.filter { it.method == "GetCascadeTrajectorySteps" }.mapNotNull { it.protoStepOffset }
+            assertEquals(listOf(12, 50), protoOffsets1, "Expected tail [12,60) then compact [50,60)")
+            val streamCalls1 = calls1.filter { it.method == "StreamAgentStateUpdates" }
+            assertEquals(1, streamCalls1.size, "Bounded StreamAgentStateUpdates fallback must execute within reserved budget")
+            assertTrue(streamCalls1.single().initialStepsPageBounds != null, "Stream fallback must stay bounded")
+            assertEquals(2_000L, budget1.remainingMs(), "Stream fallback must retain 2_000ms reserve after tail+compact timeouts")
+
+            // 2. When tail alone consumes 4.2s (leaving 3.3s < 1.5s + 2.0s reserve), skip compact
+            //    so bounded StreamAgentStateUpdates receives the full 3.3s remainder.
+            var nowMs2 = 20_000L
+            val calls2 = mutableListOf<WireCall>()
+            val client2 = createRelayClient("inst-reserve-2", calls2) { call ->
+                when (call.method) {
+                    "GetCascadeTrajectorySteps" -> {
+                        nowMs2 += 4_200L
+                        HttpStatusCode.GatewayTimeout to """[4,"timeout"]"""
+                    }
+                    "StreamAgentStateUpdates" -> {
+                        HttpStatusCode.OK to encodeStreamSnapshotResponse("cas-reserve-2", 50..59, totalLength = 60)
+                    }
+                    else -> HttpStatusCode.OK to """["e30=",[["content-type","application/json"]]]"""
+                }
+            }
+            client2.resolveCloudRelayInstance()
+            calls2.clear()
+            val budget2 = OperationDeadlineBudget(
+                kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                totalBudgetMs = 7_500L,
+                clockMs = { nowMs2 },
+            )
+            val steps2 = client2.fetchAllTrajectorySteps(
+                cascadeId = "cas-reserve-2",
+                knownStepCount = 60,
+                preferTailOnly = true,
+                deadlineBudget = budget2,
+            )
+            assertEquals(10, steps2.size)
+            val protoOffsets2 = calls2.filter { it.method == "GetCascadeTrajectorySteps" }.mapNotNull { it.protoStepOffset }
+            assertEquals(listOf(12), protoOffsets2, "Compact retry must be skipped when it would dip into the stream fallback reserve")
+            assertEquals(1, calls2.count { it.method == "StreamAgentStateUpdates" })
+            assertEquals(3_300L, budget2.remainingMs())
+        }
+    }
 }

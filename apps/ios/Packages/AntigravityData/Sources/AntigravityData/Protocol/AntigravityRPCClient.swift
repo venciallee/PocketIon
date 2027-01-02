@@ -4556,27 +4556,9 @@ public actor AntigravityRPCClient {
             }
         }
 
-        // 1. Query `GetUserStatus`, `RetrieveUserQuotaSummary` (authoritative weekly + 5h dual-pool
-        // quota with `forceRefresh` support), and `GetAllCustomAgentConfigs` IN PARALLEL.
-        async let statusTask = askForModels("GetUserStatus", cleanMetaReq, bypassMetadataShedding: isInteractive)
-        async let quotaSummaryTask: [String: JSONValue]? = try? callUnaryJSON(
-            method: "RetrieveUserQuotaSummary",
-            body: quotaSummaryReq,
-            allowCrossHostFailover: true,
-            timeoutInterval: 7.0,
-            respectNegativeCache: !isInteractive,
-            bypassMetadataShedding: isInteractive
-        )
-        async let agentsTask: [String: JSONValue]? = try? callUnaryJSON(
-            method: "GetAllCustomAgentConfigs",
-            body: [:],
-            allowCrossHostFailover: true,
-            timeoutInterval: 5.0,
-            bypassMetadataShedding: isInteractive
-        )
-
-        let (status, quotaSummaryResp, agentResp) = await (statusTask, quotaSummaryTask, agentsTask)
-        // The list can come from several methods, so one that fails only counts when none of them had it.
+        // 1. Query `GetUserStatus`, `RetrieveUserQuotaSummary`, and `GetAllCustomAgentConfigs` in parallel
+        // for interactive refreshes / Direct LAN; on background Cloud Relay refreshes, run `GetUserStatus`
+        // first and pace secondary calls sequentially so a slow Desktop tunnel isn't hit with a burst.
         var errors: [any Error] = []
         func answer(_ result: Result<[String: JSONValue], any Error>) -> [String: JSONValue]? {
             switch result {
@@ -4586,6 +4568,64 @@ public actor AntigravityRPCClient {
                 errors.append(error)
                 return nil
             }
+        }
+        let paceBackgroundRelay = !isInteractive && channel == .cloudRelay
+        let status: Result<[String: JSONValue], any Error>
+        let quotaSummaryResp: [String: JSONValue]?
+        let agentResp: [String: JSONValue]?
+        var statusTimedOutOrShedOnRelay = false
+        if paceBackgroundRelay {
+            status = await askForModels("GetUserStatus", cleanMetaReq, bypassMetadataShedding: false)
+            if case .failure(let err) = status {
+                let is503: Bool
+                if case let AntigravityRPCError.httpError(code, _) = err {
+                    is503 = (code == 503)
+                } else {
+                    is503 = false
+                }
+                statusTimedOutOrShedOnRelay = OperationDeadlineBudget.isTimeoutLikeError(err) || is503
+            }
+            if statusTimedOutOrShedOnRelay {
+                quotaSummaryResp = nil
+                agentResp = nil
+            } else {
+                quotaSummaryResp = try? await callUnaryJSON(
+                    method: "RetrieveUserQuotaSummary",
+                    body: quotaSummaryReq,
+                    allowCrossHostFailover: true,
+                    timeoutInterval: 7.0,
+                    respectNegativeCache: true,
+                    bypassMetadataShedding: false
+                )
+                agentResp = try? await callUnaryJSON(
+                    method: "GetAllCustomAgentConfigs",
+                    body: [:],
+                    allowCrossHostFailover: true,
+                    timeoutInterval: 5.0,
+                    bypassMetadataShedding: false
+                )
+            }
+        } else {
+            async let statusTask = askForModels("GetUserStatus", cleanMetaReq, bypassMetadataShedding: isInteractive)
+            async let quotaSummaryTask: [String: JSONValue]? = try? callUnaryJSON(
+                method: "RetrieveUserQuotaSummary",
+                body: quotaSummaryReq,
+                allowCrossHostFailover: true,
+                timeoutInterval: 7.0,
+                respectNegativeCache: !isInteractive,
+                bypassMetadataShedding: isInteractive
+            )
+            async let agentsTask: [String: JSONValue]? = try? callUnaryJSON(
+                method: "GetAllCustomAgentConfigs",
+                body: [:],
+                allowCrossHostFailover: true,
+                timeoutInterval: 5.0,
+                bypassMetadataShedding: isInteractive
+            )
+            let (s, q, a) = await (statusTask, quotaSummaryTask, agentsTask)
+            status = s
+            quotaSummaryResp = q
+            agentResp = a
         }
         let statusResp = answer(status)
 
@@ -4597,7 +4637,7 @@ public actor AntigravityRPCClient {
 
         // 2. Only fall back to `GetCascadeModelConfigData` / `GetCascadeModelConfigs` / `GetAvailableModels`
         // when `GetUserStatus` did not embed `cascadeModelConfigData`.
-        if userStatusSlice == nil || userStatusSlice?.models.isEmpty == true {
+        if !statusTimedOutOrShedOnRelay && (userStatusSlice == nil || userStatusSlice?.models.isEmpty == true) {
             var fetchedSlice: DecodedModelCatalogSlice? = nil
 
             if let obj = answer(await askForModels("GetCascadeModelConfigData", cleanMetaReq, bypassMetadataShedding: isInteractive)),
