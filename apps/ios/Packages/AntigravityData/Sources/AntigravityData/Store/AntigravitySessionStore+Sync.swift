@@ -4357,17 +4357,11 @@ extension AntigravitySessionStore {
                        let engine = self.kmpEngine,
                        engine.supportsNativeLiveChatStream {
                         let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: currentSummary)
-                        if !self.shouldDeferIdleLargeRelayLiveStream(
+                        engine.startLiveChatStream(
                             cascadeId: cascadeId,
-                            summary: currentSummary,
-                            isCloud: isCloudChat
-                        ) {
-                            engine.startLiveChatStream(
-                                cascadeId: cascadeId,
-                                isCloud: isCloudChat,
-                                instanceUuidOverride: currentSummary?.originInstanceUuid
-                            )
-                        }
+                            isCloud: isCloudChat,
+                            instanceUuidOverride: currentSummary?.originInstanceUuid
+                        )
                     }
                     self.scheduleInitialWindowBackfillIfNeeded(
                         cascadeId: cascadeId,
@@ -4476,17 +4470,11 @@ extension AntigravitySessionStore {
                            let engine = self.kmpEngine,
                            engine.supportsNativeLiveChatStream {
                             let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: refreshedSummary)
-                            if !self.shouldDeferIdleLargeRelayLiveStream(
+                            engine.startLiveChatStream(
                                 cascadeId: cascadeId,
-                                summary: refreshedSummary,
-                                isCloud: isCloudChat
-                            ) {
-                                engine.startLiveChatStream(
-                                    cascadeId: cascadeId,
-                                    isCloud: isCloudChat,
-                                    instanceUuidOverride: refreshedSummary?.originInstanceUuid
-                                )
-                            }
+                                isCloud: isCloudChat,
+                                instanceUuidOverride: refreshedSummary?.originInstanceUuid
+                            )
                         }
                         self.scheduleInitialWindowBackfillIfNeeded(
                             cascadeId: cascadeId,
@@ -5199,12 +5187,7 @@ extension AntigravitySessionStore {
                 // When running on the real KMP engine, hand off continuous real-time updates to
                 // `StreamAgentStateUpdates` (with built-in legacy delta fallback) instead of running a duplicate Swift polling loop.
                 if let engine = self.kmpEngine, engine.supportsNativeLiveChatStream {
-                    if (isViewingThisChat || stillActive),
-                       !self.shouldDeferIdleLargeRelayLiveStream(
-                           cascadeId: cascadeId,
-                           summary: summaryMeta,
-                           isCloud: summaryIsCloud
-                       ) {
+                    if isViewingThisChat || stillActive {
                         engine.startLiveChatStream(
                             cascadeId: cascadeId,
                             isCloud: summaryIsCloud,
@@ -7547,48 +7530,6 @@ extension AntigravitySessionStore {
                 await group.waitForAll()
             }
         }
-    }
-
-    /// Returns true when viewing a settled, idle, large local conversation over Cloud Relay while
-    /// the summary push stream is healthy. `StreamAgentStateUpdates` has no `stepOffset` on the wire
-    /// and dumps the full `0..N` trajectory (10-20+ MB on long chats) on open, so defer opening it
-    /// until the user sends or `JetboxSubscribeToSummaries` pushes new activity.
-    internal func shouldDeferIdleLargeRelayLiveStream(
-        cascadeId: String,
-        summary: CascadeSummary?,
-        isCloud: Bool
-    ) -> Bool {
-        guard !isCloud,
-              activeHost.channel == .cloudRelay,
-              isSummaryStreamHealthy,
-              let summary else {
-            return false
-        }
-        let existingSteps = stepsByCascadeId[cascadeId] ?? []
-        guard !existingSteps.isEmpty else { return false }
-        let coveredExtent = CascadeStep.coveredStepExtent(in: existingSteps.filter { !$0.isOptimisticLocal })
-        let knownCount = max(summary.stepCount, coveredExtent)
-        guard knownCount >= 200, summary.stepCount <= coveredExtent else {
-            return false
-        }
-        let summaryIsActive = summary.status == .inProgress
-            || summary.status == .pending
-            || summary.status == .waiting
-            || summary.status == .blocked
-        if summaryIsActive { return false }
-        if let until = optimisticActiveUntilByCascadeId[cascadeId], until > Date() {
-            return false
-        }
-        if isAwaitingUserTurn(for: cascadeId) { return false }
-        if existingSteps.contains(where: {
-            $0.isQueuedInOutbox
-                || $0.status == .inProgress
-                || $0.status == .pending
-                || $0.status == .waiting
-                || $0.status == .blocked
-        }) { return false }
-        if !(pendingSubagentWaitingStepsByCascadeId[cascadeId] ?? []).isEmpty { return false }
-        return true
     }
 
     internal func preloadSingleConversation(_ cascadeId: String, expectedGeneration: UInt64) async {
