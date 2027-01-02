@@ -1044,6 +1044,10 @@ public final class AntigravitySessionStore {
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
     public var isCheckingAppUpdate: Bool = false
+    public var developerOptionsEnabled: Bool = UserDefaults.standard.bool(forKey: "pocketion.developer_options.enabled.v1")
+    public var jankMonitorEnabled: Bool = UserDefaults.standard.bool(forKey: "pocketion.developer_options.enabled.v1") &&
+        (UserDefaults.standard.object(forKey: "pocketion.developer_options.jank_monitor.v1") as? Bool ?? true)
+    public var relaySegmentProbeEnabled: Bool = false
     public var sideQuestionThread: SideQuestionThread = SideQuestionThread()
     public var queuedMessages: [QueuedMessageItem] = [] {
         didSet {

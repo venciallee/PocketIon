@@ -71,12 +71,15 @@ public struct AboutPocketIonView: View {
     @Bindable public var store: AntigravitySessionStore
     public var onOpenFeatures: (() -> Void)?
     public var onOpenLicenses: (() -> Void)?
+    public var onOpenDeveloperOptions: (() -> Void)?
     public var onBack: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var isShowingFeaturesLocal: Bool = false
     @State private var isShowingLicensesLocal: Bool = false
+    @State private var isShowingDeveloperOptionsLocal: Bool = false
+    @State private var devUnlockTracker = DeveloperUnlockTapTracker()
     @State private var activeModalSheet: AboutModalSheet? = nil
     @State private var didPerformManualCheck: Bool = false
     @State private var isOpen = true
@@ -87,11 +90,13 @@ public struct AboutPocketIonView: View {
         store: AntigravitySessionStore,
         onOpenFeatures: (() -> Void)? = nil,
         onOpenLicenses: (() -> Void)? = nil,
+        onOpenDeveloperOptions: (() -> Void)? = nil,
         onBack: (() -> Void)? = nil
     ) {
         self.store = store
         self.onOpenFeatures = onOpenFeatures
         self.onOpenLicenses = onOpenLicenses
+        self.onOpenDeveloperOptions = onOpenDeveloperOptions
         self.onBack = onBack
     }
 
@@ -137,7 +142,10 @@ public struct AboutPocketIonView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             aboutBar
         }
-        .onAppear { isOpen = true }
+        .onAppear {
+            isOpen = true
+            store.syncDeveloperOptionsStateFromEngine()
+        }
         .onDisappear {
             isOpen = false
             if let failedCheckToast { store.dismissActionFeedback(id: failedCheckToast) }
@@ -154,6 +162,12 @@ public struct AboutPocketIonView: View {
             OpenSourceLicensesView(
                 store: store,
                 onBack: { isShowingLicensesLocal = false }
+            )
+        }
+        .navigationDestination(isPresented: $isShowingDeveloperOptionsLocal) {
+            DeveloperOptionsView(
+                store: store,
+                onBack: { isShowingDeveloperOptionsLocal = false }
             )
         }
         .sheet(item: $activeModalSheet) { sheet in
@@ -191,11 +205,32 @@ public struct AboutPocketIonView: View {
             PocketIonWordmarkView(fontSize: 22, weight: .bold)
 
             Button {
-                let fullVersion = "PocketIon v\(appShortVersion) (\(appBuildNumber))"
-                #if canImport(UIKit)
-                UIPasteboard.general.string = fullVersion
-                #endif
-                store.postActionFeedback(.copied(what: fullVersion))
+                let outcome = devUnlockTracker.registerTap(
+                    now: Date().timeIntervalSinceReferenceDate,
+                    alreadyUnlocked: store.developerOptionsEnabled
+                )
+                if outcome.didUnlockNow {
+                    store.setDeveloperOptionsEnabled(true)
+                    IosJankMonitor.shared.setEnabled(store.jankMonitorEnabled)
+                    AntigravityHaptics.changed()
+                    store.postActionFeedback(ActionFeedback(
+                        kind: .general,
+                        textEn: "Developer options enabled",
+                        textZh: "已开启开发者选项"
+                    ))
+                } else if outcome.shouldShowCountdown {
+                    store.postActionFeedback(ActionFeedback(
+                        kind: .general,
+                        textEn: "Tap \(outcome.remainingTaps) more time(s) for Developer options",
+                        textZh: "再点击 \(outcome.remainingTaps) 次开启开发者选项"
+                    ))
+                } else {
+                    let fullVersion = "PocketIon v\(appShortVersion) (\(appBuildNumber))"
+                    #if canImport(UIKit)
+                    UIPasteboard.general.string = fullVersion
+                    #endif
+                    store.postActionFeedback(.copied(what: fullVersion))
+                }
             } label: {
                 Text(lang.t("Version \(appShortVersion) (\(appBuildNumber))", "版本 \(appShortVersion) (\(appBuildNumber))"))
                     .pocketIonFont(.subhead, maxPointSize: 18)
@@ -317,6 +352,30 @@ public struct AboutPocketIonView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("row-about-check-update")
+
+            if store.developerOptionsEnabled {
+                PocketIonInsetDivider()
+
+                Button {
+                    if let onOpenDeveloperOptions {
+                        onOpenDeveloperOptions()
+                    } else {
+                        isShowingDeveloperOptionsLocal = true
+                    }
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "ladybug.fill", slot: .neutral),
+                        title: lang.t("Developer options", "开发者选项"),
+                        subtitle: lang.t(
+                            "Network, traffic, jank, cache & logs",
+                            "网络诊断、流量、卡顿、缓存与日志"
+                        ),
+                        showsChevron: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("row-about-developer-options")
+            }
         }
     }
 

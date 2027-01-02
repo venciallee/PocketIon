@@ -1235,6 +1235,111 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.connectionDiagnosticsReport()
     }
 
+    public var developerOptionsEnabled: Bool {
+        coordinator.isDeveloperOptionsEnabled()
+    }
+
+    public var jankMonitorEnabled: Bool {
+        coordinator.isJankMonitorEnabled()
+    }
+
+    public var relaySegmentProbeEnabled: Bool {
+        coordinator.isRelaySegmentProbeEnabled()
+    }
+
+    public func setDeveloperOptionsEnabled(_ enabled: Bool) {
+        coordinator.setDeveloperOptionsEnabled(enabled: enabled)
+    }
+
+    public func setJankMonitorEnabled(_ enabled: Bool) {
+        coordinator.setJankMonitorEnabled(enabled: enabled)
+    }
+
+    public func setDeveloperRelaySegmentProbeEnabled(_ enabled: Bool) {
+        coordinator.setDeveloperRelaySegmentProbeEnabled(enabled: enabled)
+    }
+
+    public func sessionTrafficSnapshot() -> AntigravityData.DeveloperSessionTrafficSnapshot {
+        let snap = coordinator.sessionTrafficSnapshot()
+        return AntigravityData.DeveloperSessionTrafficSnapshot(
+            startedAtEpochMs: snap.startedAtEpochMs,
+            uploadBytes: snap.uploadBytes,
+            downloadBytes: snap.downloadBytes,
+            requestCount: snap.requestCount,
+            largeTransferCount: snap.largeTransferCount,
+            maxRequestBytes: snap.maxRequestBytes,
+            maxResponseBytes: snap.maxResponseBytes,
+            byChannel: snap.byChannel.map {
+                AntigravityData.DeveloperTrafficBucket(
+                    key: $0.key,
+                    uploadBytes: $0.uploadBytes,
+                    downloadBytes: $0.downloadBytes,
+                    requests: $0.requests
+                )
+            },
+            byCategory: snap.byCategory.map {
+                AntigravityData.DeveloperTrafficBucket(
+                    key: $0.key,
+                    uploadBytes: $0.uploadBytes,
+                    downloadBytes: $0.downloadBytes,
+                    requests: $0.requests
+                )
+            }
+        )
+    }
+
+    public func resetSessionTrafficStats() {
+        coordinator.resetSessionTrafficStats()
+    }
+
+    public func recentLargeTransferLines() -> [String] {
+        coordinator.recentLargeTransferLines()
+    }
+
+    public func recentProtocolTraceEntries() -> [String] {
+        coordinator.recentProtocolTraceEntries()
+    }
+
+    public func operationCacheCountersSnapshot() -> AntigravityData.DeveloperCacheHitCountersSnapshot {
+        let snap = coordinator.operationCacheCountersSnapshot()
+        return AntigravityData.DeveloperCacheHitCountersSnapshot(
+            l1Hits: snap.l1Hits,
+            l2Hits: snap.l2Hits,
+            misses: snap.misses
+        )
+    }
+
+    public func localProjectionCacheStats() async -> AntigravityData.DeveloperProjectionCacheStats {
+        guard let snap = try? await coordinator.localProjectionCacheStats() else {
+            return AntigravityData.DeveloperProjectionCacheStats()
+        }
+        return AntigravityData.DeveloperProjectionCacheStats(
+            inMemoryStepSessions: Int(snap.inMemoryStepSessions),
+            persistedStepSessions: Int(snap.persistedStepSessions),
+            persistedStepBytes: snap.persistedStepBytes
+        )
+    }
+
+    public func clearLocalCachesPreservingSession() async -> Int64 {
+        (try? await coordinator.clearLocalCachesPreservingSession().reclaimedBytes) ?? 0
+    }
+
+    public func formatSanitizedDiagnosticBundle(
+        appVersion: String,
+        osVersion: String,
+        memorySummary: String,
+        jankReport: String,
+        cacheSummary: String
+    ) -> String {
+        coordinator.formatSanitizedDiagnosticBundle(
+            appVersion: appVersion,
+            osVersion: osVersion,
+            memorySummary: memorySummary,
+            jankReport: jankReport,
+            cacheSummary: cacheSummary
+        )
+    }
+
     public func evaluateSmartHeartbeatDecision(
         isReadingActiveChat: Bool
     ) -> AntigravityData.SmartHeartbeatDecisionSnapshot? {

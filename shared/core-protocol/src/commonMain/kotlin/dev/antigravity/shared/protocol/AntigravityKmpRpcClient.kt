@@ -1996,6 +1996,8 @@ public class AntigravityKmpRpcClient(
     public var operationTrace: OperationDiagnosticTrace = OperationDiagnosticTrace.shared
     @kotlin.concurrent.Volatile
     public var transferDiagnostics: NetworkTransferDiagnostics = NetworkTransferDiagnostics.shared
+    @kotlin.concurrent.Volatile
+    public var trafficStats: SessionTrafficStats = SessionTrafficStats.shared
 
     private fun createTransferProgressTracker(
         channel: DiagnosticChannel,
@@ -2034,6 +2036,13 @@ public class AntigravityKmpRpcClient(
         httpStatus: Int? = null,
         outcome: String = "ok",
     ) {
+        trafficStats.record(
+            channel = channel,
+            method = method,
+            requestBytes = requestBytes,
+            responseBytes = responseBytes,
+            isStreaming = isStreaming,
+        )
         val summaryLine = transferDiagnostics.recordIfLarge(
             channel = channel,
             method = method,

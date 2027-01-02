@@ -136,8 +136,11 @@ import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
 import dev.antigravity.shared.protocol.NetworkOperationContext
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.NetworkTransferDiagnostics
 import dev.antigravity.shared.protocol.OperationBudgetPolicy
 import dev.antigravity.shared.protocol.ScopedRefreshTrace
+import dev.antigravity.shared.protocol.SessionTrafficSnapshot
+import dev.antigravity.shared.protocol.SessionTrafficStats
 import dev.antigravity.shared.protocol.SmartHeartbeatDecision
 import dev.antigravity.shared.protocol.WorkspaceProbeSource
 import dev.antigravity.shared.protocol.withNetworkOperationContext
@@ -237,7 +240,7 @@ public class AntigravityCoreCoordinator(
     private val secretStore: SecretStore = InMemorySecretStore(),
     networkMonitor: NetworkReachabilityMonitoring = NoopNetworkReachabilityMonitor(),
     private val powerStateProvider: PowerStateProviding = StaticPowerStateProvider(),
-    preferencesStore: KeyValuePreferencesStore = InMemoryPreferencesStore(),
+    private val preferencesStore: KeyValuePreferencesStore = InMemoryPreferencesStore(),
     private val projectionStorage: ProjectionStoragePort = InMemoryProjectionStorage(),
     private val scope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ ->
@@ -2164,13 +2167,146 @@ public class AntigravityCoreCoordinator(
             connectionStore.activeClient()?.isWeakNetworkLink() ?: false
         }
 
+    private val _developerOptionsEnabled = MutableStateFlow(
+        preferencesStore.getString(PREF_DEVELOPER_OPTIONS_ENABLED) == "true",
+    )
+    public val developerOptionsEnabled: StateFlow<Boolean> = _developerOptionsEnabled.asStateFlow()
+
+    private val _jankMonitorEnabled = MutableStateFlow(
+        if (_developerOptionsEnabled.value) {
+            preferencesStore.getString(PREF_JANK_MONITOR_ENABLED)?.let { it == "true" } ?: true
+        } else {
+            false
+        },
+    )
+    public val jankMonitorEnabled: StateFlow<Boolean> = _jankMonitorEnabled.asStateFlow()
+
+    private val _relaySegmentProbeEnabled = MutableStateFlow(RelayNetworkTrace.shared.isSegmentProbeEnabled)
+    public val relaySegmentProbeEnabled: StateFlow<Boolean> = _relaySegmentProbeEnabled.asStateFlow()
+
+    public fun isDeveloperOptionsEnabled(): Boolean = _developerOptionsEnabled.value
+    public fun isJankMonitorEnabled(): Boolean = _jankMonitorEnabled.value
+    public fun isRelaySegmentProbeEnabled(): Boolean = _relaySegmentProbeEnabled.value
+
+    public fun setDeveloperOptionsEnabled(enabled: Boolean) {
+        preferencesStore.putString(PREF_DEVELOPER_OPTIONS_ENABLED, if (enabled) "true" else "false")
+        _developerOptionsEnabled.value = enabled
+        if (enabled) {
+            val savedJank = preferencesStore.getString(PREF_JANK_MONITOR_ENABLED)?.let { it == "true" } ?: true
+            _jankMonitorEnabled.value = savedJank
+        } else {
+            _jankMonitorEnabled.value = false
+        }
+    }
+
+    public fun setJankMonitorEnabled(enabled: Boolean) {
+        val effective = enabled && _developerOptionsEnabled.value
+        preferencesStore.putString(PREF_JANK_MONITOR_ENABLED, if (effective) "true" else "false")
+        _jankMonitorEnabled.value = effective
+    }
+
     /**
      * Turns on active hop probing for slow or failed Cloud Relay requests. Request timings are
      * always recorded; probing sends up to three extra small reads, so host apps enable it only on
-     * non-store builds.
+     * non-store builds unless overridden in Developer Options.
      */
     public fun setRelaySegmentProbeEnabled(enabled: Boolean) {
+        val overrideRaw = if (_developerOptionsEnabled.value) {
+            preferencesStore.getString(PREF_RELAY_SEGMENT_PROBE_OVERRIDE)
+        } else {
+            null
+        }
+        val effective = overrideRaw?.let { it == "true" } ?: enabled
+        RelayNetworkTrace.shared.isSegmentProbeEnabled = effective
+        _relaySegmentProbeEnabled.value = effective
+    }
+
+    public fun setDeveloperRelaySegmentProbeEnabled(enabled: Boolean) {
+        preferencesStore.putString(PREF_RELAY_SEGMENT_PROBE_OVERRIDE, if (enabled) "true" else "false")
         RelayNetworkTrace.shared.isSegmentProbeEnabled = enabled
+        _relaySegmentProbeEnabled.value = enabled
+    }
+
+    public fun sessionTrafficSnapshot(): SessionTrafficSnapshot {
+        val stats = connectionStore.activeClientSnapshotForDiagnostics()?.trafficStats ?: SessionTrafficStats.shared
+        return stats.snapshot()
+    }
+
+    public fun resetSessionTrafficStats() {
+        val stats = connectionStore.activeClientSnapshotForDiagnostics()?.trafficStats ?: SessionTrafficStats.shared
+        stats.reset()
+    }
+
+    public fun recentLargeTransferLines(): List<String> {
+        val diag = connectionStore.activeClientSnapshotForDiagnostics()?.transferDiagnostics ?: NetworkTransferDiagnostics.shared
+        return diag.formatReportLines(currentTimeMillis())
+    }
+
+    public fun recentProtocolTraceEntries(): List<String> {
+        val client = connectionStore.activeClientSnapshotForDiagnostics()
+        val nowMs = currentTimeMillis()
+        val proto = client?.recentProtocolDiagnosticsSnapshot(nowMs).orEmpty()
+        val large = (client?.transferDiagnostics ?: NetworkTransferDiagnostics.shared)
+            .recordsSnapshot()
+            .asReversed()
+            .map { "NetTransfer ${it.formatLine(nowMs)}" }
+        if (proto.isEmpty()) return large
+        if (large.isEmpty()) return proto
+        val seen = proto.toHashSet()
+        return proto + large.filter { it !in seen }
+    }
+
+    public fun operationCacheCountersSnapshot(): CacheHitCountersSnapshot {
+        val trace = connectionStore.activeClientSnapshotForDiagnostics()?.operationTrace ?: OperationDiagnosticTrace.shared
+        val c = trace.countersSnapshot()
+        return CacheHitCountersSnapshot(
+            l1Hits = c.cacheL1Hits,
+            l2Hits = c.cacheL2Hits,
+            misses = c.cacheMisses,
+        )
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun localProjectionCacheStats(): ProjectionCacheStats =
+        withContext(workDispatcher) {
+            projectionStorage.cacheStatsSnapshot()
+        }
+
+    /**
+     * Clears only rebuildable local caches (conversation steps, summary shards, skill inventories)
+     * without signing out or touching credentials, paired hosts, or pending unsent messages.
+     */
+    @Throws(Throwable::class)
+    public suspend fun clearLocalCachesPreservingSession(): LocalCacheClearResult =
+        withContext(workDispatcher) {
+            val reclaimed = projectionStorage.clearLocalCachesOnly()
+            val activeCid = chatStore.state.value.activeCascadeId
+            projectionStorage.trimInMemorySteps(
+                protectedCascadeIds = if (activeCid.isNotBlank()) setOf(activeCid) else emptySet(),
+                maxEntries = 1,
+            )
+            LocalCacheClearResult(reclaimedBytes = reclaimed)
+        }
+
+    public fun formatSanitizedDiagnosticBundle(
+        appVersion: String,
+        osVersion: String,
+        memorySummary: String = "",
+        jankReport: String = "",
+        cacheSummary: String = "",
+    ): String {
+        val stats = connectionStore.activeClientSnapshotForDiagnostics()?.trafficStats ?: SessionTrafficStats.shared
+        return DeveloperDiagnosticsFormatter.formatBundle(
+            appVersion = appVersion,
+            osVersion = osVersion,
+            desktopVersion = connectionStore.state.value.activeHost?.version,
+            traffic = stats.snapshot(),
+            trafficLines = stats.formatReportLines(),
+            connectionReport = connectionDiagnosticsReport(),
+            jankReport = jankReport,
+            memorySummary = memorySummary,
+            cacheSummary = cacheSummary,
+        )
     }
 
     public fun hasActiveBackendClient(): Boolean =
@@ -20589,6 +20725,9 @@ public class AntigravityCoreCoordinator(
 
         private const val DEMO_PULL_MS = 600L
         private const val STOPPED_SUBTITLE = "Stopped"
+        internal const val PREF_DEVELOPER_OPTIONS_ENABLED: String = "pocketion.developer_options.enabled.v1"
+        internal const val PREF_JANK_MONITOR_ENABLED: String = "pocketion.developer_options.jank_monitor.v1"
+        internal const val PREF_RELAY_SEGMENT_PROBE_OVERRIDE: String = "pocketion.developer_options.relay_probe.v1"
 
         public fun createEsddVerificationCoordinator(): AntigravityCoreCoordinator =
             EsddVerificationFixtures.createVerificationCoordinator()

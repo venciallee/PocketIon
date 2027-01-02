@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Gavel
@@ -99,6 +100,7 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.links.openOrTell
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DeveloperUnlockTapTracker
 import dev.antigravity.shared.model.ActionFeedbackKind
 import dev.antigravity.shared.model.ActionFeedbackNeed
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -189,10 +191,13 @@ fun AboutPocketIonScreen(
     val toast = LocalPocketIonToast.current
 
     val latestUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
+    val developerOptionsEnabled by coordinator.developerOptionsEnabled.collectAsStateWithLifecycle()
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
 
     var showFeaturesSubpage by rememberSaveable { mutableStateOf(false) }
     var showLicensesSubpage by rememberSaveable { mutableStateOf(false) }
+    var showDeveloperOptionsSubpage by rememberSaveable { mutableStateOf(false) }
+    val devUnlockTracker = remember { DeveloperUnlockTapTracker() }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     val haptics = rememberAntigravityHaptics()
     var didPerformManualCheck by remember { mutableStateOf(false) }
@@ -274,6 +279,15 @@ fun AboutPocketIonScreen(
         return
     }
 
+    if (showDeveloperOptionsSubpage) {
+        DeveloperOptionsScreen(
+            coordinator = coordinator,
+            onBack = { showDeveloperOptionsSubpage = false },
+            modifier = modifier,
+        )
+        return
+    }
+
     BackHandler {
         if (activeSheet != AboutActiveSheet.NONE) {
             activeSheet = AboutActiveSheet.NONE
@@ -350,12 +364,34 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(radii.sm8))
                                         .clickable {
-                                            clipboardManager.setText(AnnotatedString(versionName))
-                                            toast.showDone(
-                                                textEn = UeWords.copied(versionName, AppLanguage.ENGLISH),
-                                                textZh = UeWords.copied(versionName, AppLanguage.ZH_HANS),
-                                                kind = ActionFeedbackKind.COPY_ID,
+                                            val outcome = devUnlockTracker.registerTap(
+                                                nowMs = SystemClock.elapsedRealtime(),
+                                                alreadyUnlocked = developerOptionsEnabled,
                                             )
+                                            when {
+                                                outcome.didUnlockNow -> {
+                                                    coordinator.setDeveloperOptionsEnabled(true)
+                                                    haptics.ended(hasWorked = true, waitedMs = 0L)
+                                                    toast.showDone(
+                                                        textEn = "Developer options enabled",
+                                                        textZh = "已开启开发者选项",
+                                                    )
+                                                }
+                                                outcome.shouldShowCountdown -> {
+                                                    toast.showDone(
+                                                        textEn = "Tap ${outcome.remainingTaps} more time(s) for Developer options",
+                                                        textZh = "再点击 ${outcome.remainingTaps} 次开启开发者选项",
+                                                    )
+                                                }
+                                                else -> {
+                                                    clipboardManager.setText(AnnotatedString(versionName))
+                                                    toast.showDone(
+                                                        textEn = UeWords.copied(versionName, AppLanguage.ENGLISH),
+                                                        textZh = UeWords.copied(versionName, AppLanguage.ZH_HANS),
+                                                        kind = ActionFeedbackKind.COPY_ID,
+                                                    )
+                                                }
+                                            }
                                         }
                                         .padding(horizontal = spacing.s12, vertical = spacing.s4)
                                         .testTag("btn-about-copy-version"),
@@ -498,7 +534,11 @@ fun AboutPocketIonScreen(
                                 )
                                 PocketIonListRow(
                                     title = tr("Features & what’s new", "功能介绍"),
-                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                    segmentPosition = if (developerOptionsEnabled) {
+                                        PocketIonSegmentedPosition.MIDDLE
+                                    } else {
+                                        PocketIonSegmentedPosition.BOTTOM
+                                    },
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
@@ -509,6 +549,25 @@ fun AboutPocketIonScreen(
                                     onClick = { showFeaturesSubpage = true },
                                     modifier = Modifier.testTag("row-about-features"),
                                 )
+                                if (developerOptionsEnabled) {
+                                    PocketIonListRow(
+                                        title = tr("Developer options", "开发者选项"),
+                                        subtitle = tr(
+                                            "Network, traffic, jank, cache & logs",
+                                            "网络诊断、流量、卡顿、缓存与日志",
+                                        ),
+                                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                        showChevron = true,
+                                        leadingContent = {
+                                            PocketIonLeadingIconBox(
+                                                icon = Icons.Rounded.BugReport,
+                                                slot = PocketIonAccentSlot.NEUTRAL,
+                                            )
+                                        },
+                                        onClick = { showDeveloperOptionsSubpage = true },
+                                        modifier = Modifier.testTag("row-about-developer-options"),
+                                    )
+                                }
                             }
                         }
 

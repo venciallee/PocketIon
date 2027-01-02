@@ -138,6 +138,16 @@ public interface ProjectionStoragePort {
     public suspend fun saveQueuedMessages(items: List<QueuedMessageItem>) {}
     public suspend fun clearAll()
 
+    /** Snapshot of local in-memory and persisted step-cache usage for Developer Options. */
+    public suspend fun cacheStatsSnapshot(): ProjectionCacheStats = ProjectionCacheStats()
+
+    /**
+     * Clears only rebuildable local caches (conversation steps, summary shards, skill inventories)
+     * while preserving paired hosts, pending outbox, failed sends, and queued messages.
+     * Returns approximate reclaimed disk bytes.
+     */
+    public suspend fun clearLocalCachesOnly(): Long = 0L
+
     /**
      * Optional memory-pressure trim hook for platform projection stores; default is no-op.
      * Protected cascade IDs (active, waiting, running, unread, outbox) are never evicted first.
@@ -150,6 +160,13 @@ public interface ProjectionStoragePort {
      */
     public fun setProtectedCascadeIdsProvider(provider: (() -> Set<String>)?) {}
 }
+
+/** Local step/projection cache size summary shown in Developer Options. */
+public data class ProjectionCacheStats(
+    public val inMemoryStepSessions: Int = 0,
+    public val persistedStepSessions: Int = 0,
+    public val persistedStepBytes: Long = 0L,
+)
 
 /**
  * Thread-safe in-memory [ProjectionStoragePort] usable across JVM, Android, and iOS.
@@ -289,6 +306,22 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
             skillInventories = emptyList()
             queuedMessages = emptyList()
         }
+    }
+
+    override suspend fun cacheStatsSnapshot(): ProjectionCacheStats = mutex.withLock {
+        ProjectionCacheStats(
+            inMemoryStepSessions = stepsByCascade.size,
+            persistedStepSessions = 0,
+            persistedStepBytes = 0L,
+        )
+    }
+
+    override suspend fun clearLocalCachesOnly(): Long = mutex.withLock {
+        shards.clear()
+        stepsByCascade.clear()
+        stepsReadSnapshot = emptyMap()
+        skillInventories = emptyList()
+        0L
     }
 }
 
@@ -724,6 +757,35 @@ public class FileBackedProjectionStorage(
                 queuedMessagesLoaded = true
                 runCatching { blobStore.clearAllSync() }
             }
+        }
+    }
+
+    override suspend fun cacheStatsSnapshot(): ProjectionCacheStats = withContext(ioDispatcher) {
+        mutex.withLock {
+            ensureStepIndexLoadedLocked()
+            val persistedBytes = persistedStepMetaByCascade.values.sumOf { it.byteSize.coerceAtLeast(0L) }
+            ProjectionCacheStats(
+                inMemoryStepSessions = stepsByCascade.size,
+                persistedStepSessions = persistedStepMetaByCascade.size,
+                persistedStepBytes = persistedBytes,
+            )
+        }
+    }
+
+    override suspend fun clearLocalCachesOnly(): Long = withContext(ioDispatcher) {
+        mutex.withLock {
+            ensureStepIndexLoadedLocked()
+            val reclaimedBytes = persistedStepMetaByCascade.values.sumOf { it.byteSize.coerceAtLeast(0L) }
+            val cascadeIds = persistedStepMetaByCascade.keys.toList()
+            for (cid in cascadeIds) {
+                runCatching { blobStore.deleteSync(sanitizedStepsFileName(cid)) }
+            }
+            persistedStepMetaByCascade.clear()
+            stepsByCascade.clear()
+            shards.clear()
+            runCatching { blobStore.deleteSync(FILE_STEP_CACHE_INDEX) }
+            runCatching { blobStore.deleteSync(FILE_SKILL_LISTS) }
+            reclaimedBytes
         }
     }
 

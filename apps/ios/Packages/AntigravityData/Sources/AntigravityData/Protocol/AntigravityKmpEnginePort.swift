@@ -694,6 +694,26 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Secret-redacted connection stability diagnostic report from KMP.
     var connectionDiagnosticsReport: String { get }
+    var developerOptionsEnabled: Bool { get }
+    var jankMonitorEnabled: Bool { get }
+    var relaySegmentProbeEnabled: Bool { get }
+    func setDeveloperOptionsEnabled(_ enabled: Bool)
+    func setJankMonitorEnabled(_ enabled: Bool)
+    func setDeveloperRelaySegmentProbeEnabled(_ enabled: Bool)
+    func sessionTrafficSnapshot() -> DeveloperSessionTrafficSnapshot
+    func resetSessionTrafficStats()
+    func recentLargeTransferLines() -> [String]
+    func recentProtocolTraceEntries() -> [String]
+    func operationCacheCountersSnapshot() -> DeveloperCacheHitCountersSnapshot
+    func localProjectionCacheStats() async -> DeveloperProjectionCacheStats
+    func clearLocalCachesPreservingSession() async -> Int64
+    func formatSanitizedDiagnosticBundle(
+        appVersion: String,
+        osVersion: String,
+        memorySummary: String,
+        jankReport: String,
+        cacheSummary: String
+    ) -> String
     func bindSwarmWorker(workerId: String, workerName: String, desktopUuid: String, hostName: String?)
     func recordChatOpenStage(cascadeId: String, stage: String)
     func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String)
@@ -1767,6 +1787,26 @@ public extension AntigravityKmpEnginePort {
     var isSummaryStreamHealthy: Bool { false }
     var isUsingShortPollingFallback: Bool { false }
     var connectionDiagnosticsReport: String { "" }
+    var developerOptionsEnabled: Bool { false }
+    var jankMonitorEnabled: Bool { false }
+    var relaySegmentProbeEnabled: Bool { false }
+    func setDeveloperOptionsEnabled(_ enabled: Bool) {}
+    func setJankMonitorEnabled(_ enabled: Bool) {}
+    func setDeveloperRelaySegmentProbeEnabled(_ enabled: Bool) {}
+    func sessionTrafficSnapshot() -> DeveloperSessionTrafficSnapshot { DeveloperSessionTrafficSnapshot() }
+    func resetSessionTrafficStats() {}
+    func recentLargeTransferLines() -> [String] { [] }
+    func recentProtocolTraceEntries() -> [String] { [] }
+    func operationCacheCountersSnapshot() -> DeveloperCacheHitCountersSnapshot { DeveloperCacheHitCountersSnapshot() }
+    func localProjectionCacheStats() async -> DeveloperProjectionCacheStats { DeveloperProjectionCacheStats() }
+    func clearLocalCachesPreservingSession() async -> Int64 { 0 }
+    func formatSanitizedDiagnosticBundle(
+        appVersion: String,
+        osVersion: String,
+        memorySummary: String,
+        jankReport: String,
+        cacheSummary: String
+    ) -> String { "" }
     func bindSwarmWorker(workerId: String, workerName: String, desktopUuid: String, hostName: String?) {}
     func recordChatOpenStage(cascadeId: String, stage: String) {}
     func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {}
