@@ -485,13 +485,15 @@ public final class AntigravitySessionStore {
                 let identityKey = currentProjectionIdentityKey(for: cid)
                 let newSteps = stepsByCascadeId[cid]
                 if let newSteps, !newSteps.isEmpty {
-                    let cachedIdentityMatches = (lastProjectionIdentityByCascadeId[cid] == identityKey)
+                    let cachedIdentityMatches = lastProjectionIdentityByCascadeId[cid] == nil
+                        || lastProjectionIdentityByCascadeId[cid] == identityKey
                     if !isVerificationMode && newSteps.count > 40 {
                         // Preserve last valid projection for same identity/version family while
                         // off-main projection computes the updated snapshot (zero empty flash).
                         let hasReusableProjection = cachedIdentityMatches && displayItemsCacheByCascadeId[cid] != nil
                         if !cachedIdentityMatches {
                             displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                            tailFallbackProjectionCascadeIds.remove(cid)
                         }
                         scheduleOffMainChatProjection(
                             cascadeId: cid,
@@ -510,11 +512,13 @@ public final class AntigravitySessionStore {
                     } else {
                         cancelChatProjection(of: cid)
                         displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                        tailFallbackProjectionCascadeIds.remove(cid)
                         lastProjectionIdentityByCascadeId[cid] = identityKey
                     }
                 } else {
                     cancelChatProjection(of: cid)
                     displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                    tailFallbackProjectionCascadeIds.remove(cid)
                     foldedTimelineByCascadeId.removeValue(forKey: cid)
                     lastProjectionIdentityByCascadeId.removeValue(forKey: cid)
                 }
@@ -2381,6 +2385,9 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var enableStreamingHysteresisInVerificationMode: Bool = false
 
     @ObservationIgnored internal var displayItemsCacheByCascadeId: [String: [CascadeDisplayItem]] = [:]
+    /// Conversations whose `displayItemsCacheByCascadeId` currently holds a temporary bounded tail
+    /// slice while an off-main full projection is still in flight.
+    @ObservationIgnored internal var tailFallbackProjectionCascadeIds: Set<String> = []
     /// Folded timelines (`timelineDisplayItems`), each with the `turnFoldTracker.generation` it was folded at. Dropped
     /// together with the conversation's steps.
     @ObservationIgnored internal var foldedTimelineByCascadeId: [String: (timeline: FoldedTimeline, generation: UInt64)] = [:]
@@ -2412,10 +2419,12 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var projectionDelayHookForTesting: (@Sendable (String) async -> Void)? = nil
     @ObservationIgnored public var chatOpenVisibilityTracker = ChatOpenVisibilityTracker()
 
-    /// Stable identity key scoping last-valid display projection reuse (same account/host/cascade/historyGeneration).
+    /// Stable identity key scoping last-valid display projection reuse `(accountKey, cascadeId, dataVersion)`.
+    /// Mirrors Android `ChatLastValidProjectionCache` so transient `originInstanceUuid` / relay target
+    /// resolution for the same open conversation never evicts the mounted projection into a short tail fallback.
     internal func currentProjectionIdentityKey(for cascadeId: String) -> String {
         let scope = currentPagingScopeKey(for: cascadeId)
-        return "\(scope.accountKey)|\(scope.hostId)|\(scope.cascadeId)|\(scope.dataVersion)"
+        return "\(scope.accountKey)|\(scope.cascadeId)|\(scope.dataVersion)"
     }
 
     public func recordChatOpenStage(_ stage: String, for cascadeId: String) {
@@ -2632,6 +2641,7 @@ public final class AntigravitySessionStore {
         case .rollback:
             effectiveVisible = result.steps
             displayItemsCacheByCascadeId.removeValue(forKey: cascadeId)
+            tailFallbackProjectionCascadeIds.remove(cascadeId)
             lastProjectionIdentityByCascadeId.removeValue(forKey: cascadeId)
             verifiedTailDedupKeysByCascadeId.removeValue(forKey: cascadeId)
         case .tailRefresh, .liveDelta, .authoritativeSnapshot:
@@ -7074,6 +7084,7 @@ public final class AntigravitySessionStore {
             stepsByCascadeId.removeValue(forKey: cid)
             confirmedServerStepsByCascadeId.removeValue(forKey: cid)
             displayItemsCacheByCascadeId.removeValue(forKey: cid)
+            tailFallbackProjectionCascadeIds.remove(cid)
             foldedTimelineByCascadeId.removeValue(forKey: cid)
             overflow -= 1
         }
@@ -7089,6 +7100,7 @@ public final class AntigravitySessionStore {
         // Drop rebuildable display-item caches for every non-active conversation.
         for cid in Array(displayItemsCacheByCascadeId.keys) where cid != activeCascadeId {
             displayItemsCacheByCascadeId.removeValue(forKey: cid)
+            tailFallbackProjectionCascadeIds.remove(cid)
         }
         foldedTimelineByCascadeId = foldedTimelineByCascadeId.filter { $0.key == activeCascadeId }
         let storeRef = projectionStore

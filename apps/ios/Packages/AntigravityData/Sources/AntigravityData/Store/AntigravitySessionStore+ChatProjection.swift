@@ -156,6 +156,7 @@ extension AntigravitySessionStore {
         isNewest: Bool
     ) {
         displayItemsCacheByCascadeId[cascadeId] = projection.displayItems
+        tailFallbackProjectionCascadeIds.remove(cascadeId)
         shownContentRevisionByCascadeId[cascadeId] = request.contentRevision
         publishFoldedTimeline(projection.foldedTimeline, for: cascadeId, generation: request.foldGeneration)
         lastProjectionIdentityByCascadeId[cascadeId] = request.identityKey

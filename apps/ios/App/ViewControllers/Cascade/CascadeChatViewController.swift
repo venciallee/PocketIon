@@ -2379,6 +2379,7 @@ public struct CascadeChatViewController: View {
         let oldestLoadedStepIndex: Int
         let timelineEntryCount: Int
         let isInitialStepsLoading: Bool
+        let isShowingTailFallbackProjection: Bool
         let isAwaitingHistoricalPrefix: Bool
         let isConnecting: Bool
         let isRemoteLoadInFlight: Bool
@@ -2394,6 +2395,9 @@ public struct CascadeChatViewController: View {
         bufferedCachedSteps: Int
     ) -> OpenScreenFillTrigger {
         let cid = store.activeCascadeId
+        let isWaitingForForegroundOrConnect = isActivelyConnectingForChat
+            || !store.isAppInForegroundForPaging
+            || store.isNetworkingSuspended
         return OpenScreenFillTrigger(
             cascadeId: cid,
             fillState: openScreenFillCascadeId == cid ? openScreenFillState : ChatOpenScreenFillState(),
@@ -2407,8 +2411,9 @@ public struct CascadeChatViewController: View {
             oldestLoadedStepIndex: store.activeSteps.first?.stepIndex ?? 0,
             timelineEntryCount: timelineEntryCount,
             isInitialStepsLoading: store.isLoadingSteps,
+            isShowingTailFallbackProjection: store.isShowingTailFallbackProjection,
             isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-            isConnecting: isActivelyConnectingForChat,
+            isConnecting: isWaitingForForegroundOrConnect,
             isRemoteLoadInFlight: isLoadingEarlierServerHistoryForActiveCascade,
             isLocalExpandInFlight: isLoadingOlderMessages || scrollBookkeeping.isLocalPagePrepInFlight,
             isPullRefreshing: isPullRefreshing,
@@ -2439,6 +2444,9 @@ public struct CascadeChatViewController: View {
         let hasMeasuredCurrentLayout = measuredScrollability?.cascadeId == targetCid
             && measuredScrollability?.oldestStep == oldestStep
             && measuredScrollability?.entryCount == timelineEntryCount
+        let isWaitingForForegroundOrConnect = isActivelyConnectingForChat
+            || !store.isAppInForegroundForPaging
+            || store.isNetworkingSuspended
         let input = ChatOpenScreenFillInput(
             hasRenderedItems: timelineEntryCount > 1,
             hasSettledInitialScroll: hasSettledInitialScroll,
@@ -2450,9 +2458,9 @@ public struct CascadeChatViewController: View {
             bufferedCachedSteps: bufferedCachedSteps,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             oldestLoadedStepIndex: oldestStep,
-            isInitialStepsLoading: store.isLoadingSteps,
+            isInitialStepsLoading: store.isLoadingSteps || store.isShowingTailFallbackProjection,
             isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-            isConnecting: isActivelyConnectingForChat,
+            isConnecting: isWaitingForForegroundOrConnect,
             isRemoteLoadInFlight: isLoadingEarlierServerHistoryForActiveCascade,
             isLocalExpandInFlight: isLoadingOlderMessages || scrollBookkeeping.isLocalPagePrepInFlight,
             isPullRefreshing: isPullRefreshing,
@@ -3242,9 +3250,22 @@ public struct CascadeChatViewController: View {
         let allDisplayItems = store.timelineDisplayItems
         let allItemIds = allDisplayItems.map(\.id)
         let isSameWindowCascade = windowStateCascadeId == store.activeCascadeId
+        let canFetchOpenFillFromServer = store.isAppInForegroundForPaging
+            && store.canAskForEarlierMessages(of: store.activeCascadeId)
+            && !isActiveSessionCloud
+            && !store.isVerificationMode
+        let canRearmOpenFill = openScreenFillCascadeId == store.activeCascadeId
+            && openScreenFillState.canRearmForDisjointTail(
+                oldestLoadedStepIndex: store.activeSteps.first?.stepIndex ?? 0,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                isPinnedToBottom: store.isAutoScrollPinnedToBottom,
+                canFetchFromServer: canFetchOpenFillFromServer
+            )
         let isOpenFillActive = !isStaticESDDFixtureView
             && !store.isVerificationMode
-            && (openScreenFillCascadeId != store.activeCascadeId || !openScreenFillState.isSettled)
+            && (openScreenFillCascadeId != store.activeCascadeId
+                || !openScreenFillState.isSettled
+                || canRearmOpenFill)
         let tailWindow = ChatTailWindowPolicy.resolve(
             itemIds: allItemIds,
             anchoredTopItemId: isSameWindowCascade ? anchoredTopItemId : nil,
@@ -3291,6 +3312,7 @@ public struct CascadeChatViewController: View {
             CascadeTimelineCompleteness.displayItemHasReadableBody($0)
         })
         let showExplicitLoadEarlierPill = !isOpenFillActive
+            && !store.isShowingTailFallbackProjection
             && StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
                 hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
                 hasReadableBody: hasReadableBodyInDisplayItems,

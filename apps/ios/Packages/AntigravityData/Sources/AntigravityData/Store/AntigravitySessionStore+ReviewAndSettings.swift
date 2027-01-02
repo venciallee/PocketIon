@@ -1427,6 +1427,7 @@ extension AntigravitySessionStore {
                 )
             } else {
                 displayItemsCacheByCascadeId[cid] = nil
+                tailFallbackProjectionCascadeIds.remove(cid)
                 displayItemsRevisionByCascadeId[cid] = (displayItemsRevisionByCascadeId[cid] ?? 0) &+ 1
             }
         }

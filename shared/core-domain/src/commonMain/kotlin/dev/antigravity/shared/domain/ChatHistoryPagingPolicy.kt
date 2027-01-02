@@ -187,9 +187,33 @@ public data class ChatOpenScreenFillState(
     public val localRevealsUsed: Int = 0,
     public val isSettled: Boolean = false,
     public val activeRemotePageBeforeStepIndex: Int? = null,
+    /**
+     * Oldest loaded step index at the time open-fill settled because the viewport looked full or
+     * had no earlier server prefix (e.g., stale local cache `[0, 120)`). Null when settled for a
+     * terminal reason (user drag/unpin, failure, offline, or 3-page cap) that must never re-arm.
+     */
+    public val settledAtOldestStepIndex: Int? = null,
 ) {
     /** True while this conversation open has not yet settled its initial screen-fill pass. */
     public val isActive: Boolean get() = !isSettled
+
+    /**
+     * True when a previously full/origin-settled open-fill state can re-arm once because a
+     * disjoint fresh tail replaced the stale cached prefix (`oldestLoadedStepIndex` jumped forward).
+     */
+    public fun canRearmForDisjointTail(
+        oldestLoadedStepIndex: Int,
+        hasUnloadedServerHistoryPrefix: Boolean,
+        isPinnedToBottom: Boolean,
+        canFetchFromServer: Boolean,
+    ): Boolean {
+        if (!isSettled || !hasUnloadedServerHistoryPrefix || !isPinnedToBottom || !canFetchFromServer) {
+            return false
+        }
+        val prevFloor = settledAtOldestStepIndex ?: return false
+        return oldestLoadedStepIndex > prevFloor &&
+            remotePagesFetched < ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES
+    }
 }
 
 public data class ChatOpenScreenFillDecision(
@@ -203,7 +227,9 @@ public data class ChatOpenScreenFillDecision(
  * - Reveals already-stored local/cached pages first before issuing network requests.
  * - Fetches at most [ChatHistoryPagingConstants.MAX_OPEN_FILL_PAGES] (3) remote pages per open.
  * - Stops immediately on scrollability, reaching step 0, failure, offline, user scroll/drag, or zero progress.
- * - Once settled, never restarts when live messages arrive while the conversation remains open.
+ * - Once settled, never restarts when live messages arrive while the conversation remains open,
+ *   except once within the remaining page budget when a disjoint fresh tail replaces an older
+ *   cached prefix (`oldestLoadedStepIndex` jumps forward) and leaves the viewport underfilled.
  *
  * Swift twin: `ChatOpenScreenFillPolicy`.
  */
@@ -213,7 +239,32 @@ public object ChatOpenScreenFillPolicy {
         input: ChatOpenScreenFillInput,
     ): ChatOpenScreenFillDecision {
         if (state.isSettled) {
-            return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.SETTLE, state)
+            val canRearm = state.canRearmForDisjointTail(
+                oldestLoadedStepIndex = input.oldestLoadedStepIndex,
+                hasUnloadedServerHistoryPrefix = input.hasUnloadedServerHistoryPrefix,
+                isPinnedToBottom = input.isPinnedToBottom,
+                canFetchFromServer = input.canFetchFromServer,
+            )
+            if (!canRearm ||
+                input.isVerificationMode ||
+                input.isUserDragging ||
+                !input.hasRenderedItems ||
+                !input.hasSettledInitialScroll ||
+                !input.hasMeasuredScrollability ||
+                input.isContentScrollable ||
+                input.isInitialStepsLoading ||
+                input.isAwaitingHistoricalPrefix ||
+                input.isPullRefreshing ||
+                input.hasFailedBoundary
+            ) {
+                return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.SETTLE, state)
+            }
+            val rearmed = state.copy(
+                isSettled = false,
+                activeRemotePageBeforeStepIndex = null,
+                settledAtOldestStepIndex = null,
+            )
+            return step(rearmed, input)
         }
         if (input.isVerificationMode) {
             return settle(state)
@@ -231,7 +282,7 @@ public object ChatOpenScreenFillPolicy {
             return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, state)
         }
         if (input.isContentScrollable) {
-            return settle(state)
+            return settle(state, settledAtOldestStepIndex = input.oldestLoadedStepIndex)
         }
         if (input.isLocalExpandInFlight || input.isRemoteLoadInFlight) {
             return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, state)
@@ -264,7 +315,7 @@ public object ChatOpenScreenFillPolicy {
         }
 
         if (!input.hasUnloadedServerHistoryPrefix || input.oldestLoadedStepIndex <= 0) {
-            return settle(workingState)
+            return settle(workingState, settledAtOldestStepIndex = input.oldestLoadedStepIndex)
         }
         if (input.isConnecting && !input.canFetchFromServer) {
             return ChatOpenScreenFillDecision(ChatOpenScreenFillAction.WAIT, workingState)
@@ -281,14 +332,22 @@ public object ChatOpenScreenFillPolicy {
             nextState = workingState.copy(
                 remotePagesFetched = workingState.remotePagesFetched + 1,
                 activeRemotePageBeforeStepIndex = input.oldestLoadedStepIndex,
+                settledAtOldestStepIndex = null,
             ),
         )
     }
 
-    private fun settle(state: ChatOpenScreenFillState): ChatOpenScreenFillDecision =
+    private fun settle(
+        state: ChatOpenScreenFillState,
+        settledAtOldestStepIndex: Int? = null,
+    ): ChatOpenScreenFillDecision =
         ChatOpenScreenFillDecision(
             action = ChatOpenScreenFillAction.SETTLE,
-            nextState = state.copy(isSettled = true, activeRemotePageBeforeStepIndex = null),
+            nextState = state.copy(
+                isSettled = true,
+                activeRemotePageBeforeStepIndex = null,
+                settledAtOldestStepIndex = settledAtOldestStepIndex,
+            ),
         )
 }
 

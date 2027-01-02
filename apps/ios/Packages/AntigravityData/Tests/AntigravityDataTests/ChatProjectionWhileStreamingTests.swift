@@ -215,6 +215,118 @@ struct ChatProjectionWhileStreamingTests {
         #expect(afterThink.foldedTimeline.items == fullAfterThink.foldedTimeline.items)
     }
 
+    @Test("Temporary tail fallback spans tool-heavy turns and never rejects an already running full projection")
+    func tailFallbackSpansToolHeavyTurnAndDoesNotPoisonInFlightFullProjection() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-fallback",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-fallback")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.activeCascadeId = cid
+        let gate = gate
+        store.projectionDelayHookForTesting = { _ in await gate.arriveAndWait() }
+
+        // Build 90 steps: earlier readable turns followed by 39 tool/command steps and 1 trailing reply.
+        func makeToolHeavySteps(reply: String) -> [CascadeStep] {
+            var list: [CascadeStep] = []
+            for idx in 0..<50 {
+                let isUser = idx.isMultiple(of: 2)
+                list.append(CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: isUser ? .userInput : .plannerResponse,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                    userInput: isUser ? "Prompt \(idx)" : nil,
+                    plannerResponse: isUser ? nil : PlannerResponsePayload(response: "Answer \(idx)")
+                ))
+            }
+            for idx in 50..<89 {
+                list.append(CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .runCommand,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                    runCommand: RunCommandPayload(
+                        commandId: "cmd-\(idx)",
+                        commandLine: "echo step-\(idx)",
+                        cwd: "/tmp",
+                        outputPreview: "ok"
+                    )
+                ))
+            }
+            list.append(CascadeStep(
+                cascadeId: cid,
+                stepIndex: 89,
+                type: .plannerResponse,
+                status: .inProgress,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_089),
+                plannerResponse: PlannerResponsePayload(response: reply)
+            ))
+            return list
+        }
+
+        // Start full projection at revision 1, then stream more text at revision 2 BEFORE first displayItems read.
+        store.stepsByCascadeId[cid] = makeToolHeavySteps(reply: "Piece 1.")
+        await gate.waitForArrival(1)
+        store.stepsByCascadeId[cid] = makeToolHeavySteps(reply: "Piece 1. Piece 2.")
+
+        // Cold read hits bounded tail fallback, which must reach back past the 39 tool steps into earlier turns.
+        let fallbackItems = store.displayItems
+        #expect(store.isShowingTailFallbackProjection)
+        let readableCount = fallbackItems.filter { CascadeTimelineCompleteness.displayItemHasReadableBody($0) }.count
+        #expect(readableCount >= 4)
+
+        // Release projection 1 (revision 1): fallback must NOT have poisoned shownContentRevision with revision 2.
+        await gate.releaseNext()
+        await gate.waitForArrival(2)
+        #expect(!store.isShowingTailFallbackProjection)
+        #expect(store.displayItems.count > fallbackItems.count)
+
+        await finish(store)
+        #expect(!store.isShowingTailFallbackProjection)
+        #expect(shownAnswer(store) == "Piece 1. Piece 2.")
+    }
+
+    @Test("Resolving a relay host UUID on the open summary does not evict the mounted full projection")
+    func resolvedRelayHostIdDoesNotEvictMountedProjection() async {
+        let store = await openedStore()
+        let fullCount = store.displayItems.count
+        #expect(fullCount > 10)
+        #expect(!store.isShowingTailFallbackProjection)
+
+        // Summary arrives with a resolved originInstanceUuid different from activeHost.instanceId.
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Relay Chat",
+                projectSlug: "PocketIon",
+                workspaceUri: "file:///Users/demo/PocketIon",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 60,
+                currentStepIndex: 60,
+                totalSteps: 60,
+                updatedAt: Date(),
+                statusSubtitle: "Running",
+                originInstanceUuid: "peer-host-uuid-2",
+                originHostName: "Peer Mac"
+            )
+        ]
+        // Next streaming update must keep the full projection mounted while off-main projection runs.
+        store.stepsByCascadeId[cid] = conversation(answer: text(1))
+        await gate.waitForArrival(1)
+
+        #expect(!store.isShowingTailFallbackProjection)
+        #expect(store.displayItems.count == fullCount)
+        await finish(store)
+    }
+
     // MARK: - Helpers
 
     fileprivate enum Change: CaseIterable {
