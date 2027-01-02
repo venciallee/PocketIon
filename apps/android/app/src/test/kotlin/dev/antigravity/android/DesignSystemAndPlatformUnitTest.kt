@@ -377,10 +377,12 @@ class DesignSystemAndPlatformUnitTest {
         )
         assertNotNull(AndroidLiveUpdateBuilder.buildNotification(context, mixedBatch))
 
-        // Stale snapshot stops timer/actions and shows calm task count + non-live hint (EN + ZH)
+        // Stale snapshot stops timer/actions/chip/progress and shows Not live + last known steps (EN + ZH)
         val staleRunning = running.copy(
             startedAtEpochMs = 1_700_000_000_000L,
             lastUpdatedAtEpochMs = 1_700_000_000_000L,
+            queueCount = 3,
+            focusIndex = 1,
         )
         val staleSpecEn = AndroidLiveUpdateBuilder.buildRenderSpec(
             staleRunning,
@@ -388,24 +390,29 @@ class DesignSystemAndPlatformUnitTest {
             nowEpochMs = 1_700_000_000_000L + LiveProgressSnapshot.DEFAULT_STALE_TIMEOUT_MS,
         )
         assertTrue(staleSpecEn.isStale)
-        assertEquals("1 task", staleSpecEn.shortCriticalText)
-        assertEquals("Not live in background · Tap to check", staleSpecEn.subtitle)
+        assertNull(staleSpecEn.chipText)
+        assertEquals("", staleSpecEn.shortCriticalText)
+        assertEquals("Not live · 4 of 7", staleSpecEn.subtitle)
         assertFalse(staleSpecEn.hasStopAction)
+        assertTrue(staleSpecEn.hasNextAction)
         assertFalse(staleSpecEn.requestPromotedOngoing)
+        assertFalse(staleSpecEn.isOngoing)
+        assertTrue(staleSpecEn.segmentColors.isEmpty())
+        assertEquals(1_700_000_000_000L, staleSpecEn.showWhenEpochMs)
 
         val staleMultiEn = AndroidLiveUpdateBuilder.buildRenderSpec(
             staleRunning.copy(isStale = true, runningTaskCount = 2, waitingTaskCount = 1),
             isChinese = false,
         )
-        assertEquals("3 tasks", staleMultiEn.shortCriticalText)
+        assertEquals("", staleMultiEn.shortCriticalText)
 
         val staleSpecZh = AndroidLiveUpdateBuilder.buildRenderSpec(
             staleRunning.copy(isStale = true, runningTaskCount = 2),
             isChinese = true,
         )
         assertTrue(staleSpecZh.isStale)
-        assertEquals("2 项任务", staleSpecZh.shortCriticalText)
-        assertEquals("后台未实时同步 · 点击查看", staleSpecZh.subtitle)
+        assertEquals("", staleSpecZh.shortCriticalText)
+        assertEquals("未实时同步 · 4/7", staleSpecZh.subtitle)
         val staleNotificationZh = AndroidLiveUpdateBuilder.buildNotification(
             context,
             staleRunning.copy(isStale = true),
@@ -413,9 +420,13 @@ class DesignSystemAndPlatformUnitTest {
         )
         assertNotNull(staleNotificationZh)
         assertEquals(
-            "后台未实时同步 · 点击查看",
+            "未实时同步 · 4/7",
             staleNotificationZh.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString(),
         )
+        assertEquals(AndroidLiveUpdateBuilder.COLOR_STALE, staleNotificationZh.color)
+        assertEquals(1_700_000_000_000L, staleNotificationZh.`when`)
+        assertTrue(staleNotificationZh.extras.getBoolean(android.app.Notification.EXTRA_SHOW_WHEN, false))
+        assertEquals(0, staleNotificationZh.extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX, 0))
 
         // Active live sync interval stays strictly faster than idle full sync on both channels
         assertEquals(

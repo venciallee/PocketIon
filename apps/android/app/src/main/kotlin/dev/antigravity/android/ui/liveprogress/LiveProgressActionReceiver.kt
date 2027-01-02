@@ -44,11 +44,24 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
         when (action) {
             AndroidLiveUpdateBuilder.ACTION_NEXT -> {
                 markReadTransitionJob.getAndSet(null)?.cancel()
+                val store = AppGraph.liveQueueStore(appContext)
+                val previous = store.load()
+                val preservedSyncedAt = AgentProgressForegroundService.lastSyncedAtEpochMs.takeIf { it > 0L }
+                    ?: previous?.updatedAtEpochMs?.takeIf { it > 0L }
+                    ?: 0L
                 // Advance immediately from disk with zero network wait; leave every `isUnread` unchanged.
-                val advanced = AppGraph.liveQueueStore(appContext).advanceNext(nowEpochMs = nowMs) ?: return
-                val snapshot = AndroidLiveQueuePolicy.toLiveProgressSnapshot(advanced, nowEpochMs = nowMs) ?: return
+                val advanced = store.advanceNext(nowEpochMs = nowMs) ?: return
                 if (AndroidLiveQueuePolicy.hasActiveWork(advanced)) {
                     if (AppGraph.isLiveProgressForegroundServiceRunning) {
+                        val snapshot = if (AgentProgressForegroundService.isAwaitingFirstLiveAnswer) {
+                            AndroidLiveQueuePolicy.toSyncingSnapshot(
+                                state = advanced,
+                                syncedAtEpochMs = preservedSyncedAt,
+                                nowEpochMs = nowMs,
+                            )
+                        } else {
+                            AndroidLiveQueuePolicy.toLiveProgressSnapshot(advanced, nowEpochMs = nowMs)
+                        } ?: return
                         val manager = appContext.getSystemService(NotificationManager::class.java)
                         val notification = AgentProgressForegroundService.buildLiveQueueNotification(
                             context = appContext,
@@ -58,13 +71,35 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                         manager?.notify(AgentProgressForegroundService.NOTIFICATION_ID, notification)
                         AppGraph.isLiveQueueCardActive = true
                     } else {
-                        AgentProgressForegroundService.startOrUpdate(
-                            context = appContext,
-                            snapshot = snapshot,
-                            liveSyncEnabled = true,
-                        )
+                        val hasInternet = runCatching {
+                            AppGraph.coordinator(appContext).connectionState.value.isDeviceNetworkReachable
+                        }.getOrDefault(true)
+                        if (!hasInternet) {
+                            val staleSnap = AndroidLiveQueuePolicy.toStaleSnapshot(
+                                state = advanced,
+                                syncedAtEpochMs = preservedSyncedAt,
+                                nowEpochMs = nowMs,
+                            ) ?: return
+                            AgentProgressForegroundService.postNormalQueueNotification(
+                                context = appContext,
+                                snapshot = staleSnap,
+                                onlyAlertOnceOverride = true,
+                            )
+                        } else {
+                            val syncingSnap = AndroidLiveQueuePolicy.toSyncingSnapshot(
+                                state = advanced,
+                                syncedAtEpochMs = preservedSyncedAt,
+                                nowEpochMs = nowMs,
+                            ) ?: return
+                            AgentProgressForegroundService.startOrUpdate(
+                                context = appContext,
+                                snapshot = syncingSnap,
+                                liveSyncEnabled = true,
+                            )
+                        }
                     }
                 } else {
+                    val snapshot = AndroidLiveQueuePolicy.toLiveProgressSnapshot(advanced, nowEpochMs = nowMs) ?: return
                     AgentProgressForegroundService.postNormalQueueNotification(
                         context = appContext,
                         snapshot = snapshot,

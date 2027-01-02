@@ -213,15 +213,17 @@ struct DurationTextTests {
             currentStepIndex: 1,
             totalSteps: 3,
             activeToolAction: "swift test",
-            elapsedSeconds: 60,
+            elapsedSeconds: 3_849,
             startedAt: start,
             topAgents: [
                 AntigravityActivityAttributes.AgentSummaryItem(
-                    id: "c1", title: "Add a test", subtitle: "demo-mac", phase: .running, trailingLabel: "1:00", startedAt: start
+                    id: "c1", title: "Add a test", subtitle: "demo-mac", phase: .running, trailingLabel: "1:04:09", startedAt: start
                 )
             ]
-        ).stoppingClocks(at: now)
+        )
         #expect(card.formattedElapsed == "1:04:09")
+        #expect(card.shouldShowLiveTimer(isStale: false))
+        #expect(!card.shouldShowLiveTimer(isStale: true))
 
         // Nobody knows when this run began, so its card has no clock, also not after the ask is allowed.
         let unknown = AntigravityActivityAttributes.ContentState(
@@ -230,7 +232,7 @@ struct DurationTextTests {
         )
         for state in [unknown, unknown.applyingUserAction(.approve, isChinese: false, rpcSucceeded: true)] {
             #expect(state.startedAt == nil)
-            #expect(state.stoppingClocks(at: now).formattedElapsed == nil)
+            #expect(state.formattedElapsed == nil)
         }
         #expect(card.topAgents?.first?.trailingLabel == "1:04:09")
     }

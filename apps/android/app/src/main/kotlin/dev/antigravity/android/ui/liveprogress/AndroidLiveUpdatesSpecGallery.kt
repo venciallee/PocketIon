@@ -342,6 +342,37 @@ fun AndroidLiveUpdatesSpecGallery(
                     )
                 }
             }
+
+            // Card 4-7: Not live & Syncing normal notifications (`v2-ds-live-queue` section 5:
+            // grey icon, no chip, no progress bar, system time in head, Next button only).
+            NotLiveNotificationCard(
+                meta = "PocketIon · pocketion · Cloud · 9m",
+                title = "Dark mode for settings",
+                body = "Not live · 4 of 7",
+                actionLabel = "Next (3/6)",
+                tag = "live-card-not-live-running",
+            )
+            NotLiveNotificationCard(
+                meta = "PocketIon · ledger-svc · $hostName · 9m",
+                title = "Rotate the audit logs",
+                body = "Not live",
+                actionLabel = "Next (4/6)",
+                tag = "live-card-not-live-no-steps",
+            )
+            NotLiveNotificationCard(
+                meta = "PocketIon · ledger-svc · $hostName · 9m",
+                title = "Add rate limiter",
+                body = "Not live · Needs approval",
+                actionLabel = "Next (1/6)",
+                tag = "live-card-not-live-waiting",
+            )
+            NotLiveNotificationCard(
+                meta = "PocketIon · pocketion · Cloud · 9m",
+                title = "Dark mode for settings",
+                body = "Syncing",
+                actionLabel = "Next (3/6)",
+                tag = "live-card-syncing",
+            )
         }
 
         Spacer(modifier = Modifier.height(spacing.s32))
@@ -362,6 +393,10 @@ fun AndroidLiveUpdatesSpecGallery(
                 detail = " — one segment per plan step; the current step is amber only while it waits for you.",
             )
             LiveSpecFootnote(
+                lead = "Not live",
+                detail = " — normal swipeable notification, grey icon, no chip and no bar; Next wakes background sync into Syncing.",
+            )
+            LiveSpecFootnote(
                 lead = "Lock screen",
                 detail = " shows the public version — no command text; Allow needs unlock (fingerprint / PIN) before it reaches the host.",
             )
@@ -370,14 +405,69 @@ fun AndroidLiveUpdatesSpecGallery(
 }
 
 @Composable
-private fun NotificationHeaderRow(meta: String) {
+private fun NotLiveNotificationCard(
+    meta: String,
+    title: String,
+    body: String,
+    actionLabel: String,
+    tag: String,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val type = style.typography
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag),
+        shape = RoundedCornerShape(style.radii.drawer),
+        color = colors.surfaceWell,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s16, vertical = spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            NotificationHeaderRow(meta = meta, isStale = true)
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                Text(
+                    text = title,
+                    style = type.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = body,
+                    style = type.bodyMedium,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PocketIonTextActionButton(
+                text = actionLabel,
+                onClick = {},
+                size = PocketIonButtonSize.SMALL_40,
+                tint = colors.inkSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationHeaderRow(
+    meta: String,
+    isStale: Boolean = false,
+) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
-        NotificationMiniBrandCircle()
+        NotificationMiniBrandCircle(isStale = isStale)
         Text(
             text = meta,
             style = style.typography.bodySmall,
@@ -395,7 +485,7 @@ private fun NotificationHeaderRow(meta: String) {
 }
 
 @Composable
-private fun NotificationMiniBrandCircle() {
+private fun NotificationMiniBrandCircle(isStale: Boolean = false) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     Box(
@@ -405,7 +495,11 @@ private fun NotificationMiniBrandCircle() {
             .background(colors.tonalButtonBackground),
         contentAlignment = Alignment.Center,
     ) {
-        PocketIonBrandMark(size = style.iconSizes.inline)
+        PocketIonBrandMark(
+            size = style.iconSizes.inline,
+            tint = if (isStale) colors.inkSecondary else colors.inkReading,
+            ringStops = if (isStale) null else colors.brandRingStops,
+        )
     }
 }
 
