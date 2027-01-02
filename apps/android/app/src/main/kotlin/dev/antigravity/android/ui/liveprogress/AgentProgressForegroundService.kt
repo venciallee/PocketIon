@@ -24,9 +24,11 @@ import dev.antigravity.shared.domain.ApprovalRequestReference
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.LiveQueue
+import dev.antigravity.shared.model.LiveQueueActionKind
 import dev.antigravity.shared.model.LiveQueueItem
 import dev.antigravity.shared.model.LiveQueueState
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.UeSpec
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -56,6 +58,7 @@ class AgentProgressForegroundService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var staleRunnable: Runnable? = null
+    private var wakeTimeoutRunnable: Runnable? = null
 
     private val serviceExceptionHandler = CoroutineExceptionHandler { _, _ ->
         // Never allow background Live Update sync failures to crash the service process.
@@ -64,7 +67,10 @@ class AgentProgressForegroundService : Service() {
     private var syncObserverJob: Job? = null
     private var connectionObserverJob: Job? = null
     private var activePollingJob: Job? = null
+    private var wakeRefreshJob: Job? = null
     private var liveSyncOwnershipActive: Boolean = false
+    private var awaitingFirstLiveAnswer: Boolean = false
+    private var preservedSyncedAtEpochMs: Long = 0L
     private var lastPostedRenderKey: String? = null
     private var lastPostedDecisionKey: String? = null
 
@@ -72,8 +78,11 @@ class AgentProgressForegroundService : Service() {
 
     override fun onDestroy() {
         AppGraph.isLiveProgressForegroundServiceRunning = false
+        isAwaitingFirstLiveAnswer = false
+        awaitingFirstLiveAnswer = false
         stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
         cancelPendingStaleTransition()
+        cancelPendingWakeTimeout()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -83,6 +92,13 @@ class AgentProgressForegroundService : Service() {
         staleRunnable = null
     }
 
+    private fun cancelPendingWakeTimeout() {
+        wakeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        wakeTimeoutRunnable = null
+        wakeRefreshJob?.cancel()
+        wakeRefreshJob = null
+    }
+
     private fun stopBackgroundLiveSync(suspendCoordinatorIfBackground: Boolean) {
         syncObserverJob?.cancel()
         syncObserverJob = null
@@ -90,6 +106,8 @@ class AgentProgressForegroundService : Service() {
         connectionObserverJob = null
         activePollingJob?.cancel()
         activePollingJob = null
+        wakeRefreshJob?.cancel()
+        wakeRefreshJob = null
         val ownedSync = liveSyncOwnershipActive
         liveSyncOwnershipActive = false
         if (suspendCoordinatorIfBackground && ownedSync && !AppGraph.isAppInForeground) {
@@ -97,24 +115,70 @@ class AgentProgressForegroundService : Service() {
         }
     }
 
-    private fun scheduleStaleTransition(snapshot: LiveProgressSnapshot) {
+    private fun dropToNotLiveAndStop(fallbackSnapshot: LiveProgressSnapshot?) {
         cancelPendingStaleTransition()
-        val spec = AndroidLiveUpdateBuilder.buildRenderSpec(snapshot)
-        if (!spec.hasActiveWork || snapshot.isStale) return
-        val runnable = Runnable {
-            stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
-            val staleSnapshot = snapshot.copy(isStale = true)
+        cancelPendingWakeTimeout()
+        awaitingFirstLiveAnswer = false
+        isAwaitingFirstLiveAnswer = false
+        stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
+
+        val nowMs = System.currentTimeMillis()
+        val latestQueue = AppGraph.liveQueueStore(applicationContext).load()
+        val syncedAt = preservedSyncedAtEpochMs.takeIf { it > 0L }
+            ?: lastSyncedAtEpochMs.takeIf { it > 0L }
+            ?: fallbackSnapshot?.lastUpdatedAtEpochMs?.takeIf { it > 0L }
+            ?: nowMs
+        lastSyncedAtEpochMs = syncedAt
+
+        val staleSnapshot = latestQueue?.takeIf { !it.isEmpty }?.let { state ->
+            AndroidLiveQueuePolicy.toStaleSnapshot(
+                state = state,
+                syncedAtEpochMs = syncedAt,
+                nowEpochMs = nowMs,
+            )
+        } ?: fallbackSnapshot?.copy(
+            isStale = true,
+            processingAction = null,
+            lastUpdatedAtEpochMs = syncedAt,
+        )
+
+        AppGraph.isLiveProgressForegroundServiceRunning = false
+        if (staleSnapshot != null) {
             val notification = buildLiveQueueNotification(
                 context = this,
                 snapshot = staleSnapshot,
                 onlyAlertOnceOverride = true,
             )
+            stopForeground(STOP_FOREGROUND_DETACH)
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, notification)
+            AppGraph.isLiveQueueCardActive = true
             refreshGlanceWidgets()
-            AppGraph.isLiveProgressForegroundServiceRunning = false
-            stopForeground(STOP_FOREGROUND_DETACH)
-            stopSelf()
+        } else {
+            AppGraph.isLiveQueueCardActive = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        stopSelf()
+    }
+
+    private fun scheduleWakeTimeout(snapshot: LiveProgressSnapshot) {
+        cancelPendingWakeTimeout()
+        val runnable = Runnable {
+            if (!awaitingFirstLiveAnswer || AppGraph.isAppInForeground) return@Runnable
+            dropToNotLiveAndStop(fallbackSnapshot = snapshot)
+        }
+        wakeTimeoutRunnable = runnable
+        mainHandler.postDelayed(runnable, UeSpec.Wait.WAY_OUT)
+    }
+
+    private fun scheduleStaleTransition(snapshot: LiveProgressSnapshot) {
+        cancelPendingStaleTransition()
+        val spec = AndroidLiveUpdateBuilder.buildRenderSpec(snapshot)
+        if (!spec.hasActiveWork || snapshot.isStale || awaitingFirstLiveAnswer) return
+        val runnable = Runnable {
+            preservedSyncedAtEpochMs = snapshot.lastUpdatedAtEpochMs.takeIf { it > 0L }
+                ?: lastSyncedAtEpochMs
+            dropToNotLiveAndStop(fallbackSnapshot = snapshot)
         }
         staleRunnable = runnable
         mainHandler.postDelayed(runnable, LiveProgressSnapshot.DEFAULT_STALE_TIMEOUT_MS)
@@ -122,8 +186,11 @@ class AgentProgressForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         cancelPendingStaleTransition()
+        cancelPendingWakeTimeout()
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
+                awaitingFirstLiveAnswer = false
+                isAwaitingFirstLiveAnswer = false
                 stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
                 AppGraph.isLiveProgressForegroundServiceRunning = false
                 AppGraph.isLiveQueueCardActive = false
@@ -133,6 +200,8 @@ class AgentProgressForegroundService : Service() {
             }
 
             ACTION_DEMOTE_TO_NORMAL -> {
+                awaitingFirstLiveAnswer = false
+                isAwaitingFirstLiveAnswer = false
                 val rawSnapshot = intent.getStringExtra(EXTRA_SNAPSHOT_JSON)
                 val snapshot = rawSnapshot?.let { raw ->
                     runCatching { ServiceJson.decodeFromString<LiveProgressSnapshot>(raw) }.getOrNull()
@@ -167,10 +236,13 @@ class AgentProgressForegroundService : Service() {
         } ?: defaultLiveProgressSpecSnapshot()
         val liveSyncEnabled = intent?.getBooleanExtra(EXTRA_LIVE_SYNC_ENABLED, false) ?: false
         val alertOnceOverride = if (intent?.getBooleanExtra(EXTRA_ALERT_SOUND, false) == true) false else null
+        val isSyncingWake = snapshot.processingAction == LiveQueueActionKind.NEXT
 
         if (AppGraph.dismissTracker.isSuppressed(snapshot.cascadeId, snapshot.currentStepIndex)) {
             val spec = AndroidLiveUpdateBuilder.buildRenderSpec(snapshot)
             if (!spec.hasActiveWork) {
+                awaitingFirstLiveAnswer = false
+                isAwaitingFirstLiveAnswer = false
                 stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
                 AppGraph.isLiveProgressForegroundServiceRunning = false
                 AppGraph.isLiveQueueCardActive = false
@@ -191,6 +263,8 @@ class AgentProgressForegroundService : Service() {
         refreshGlanceWidgets()
 
         if (!spec.hasActiveWork || snapshot.isStale) {
+            awaitingFirstLiveAnswer = false
+            isAwaitingFirstLiveAnswer = false
             stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
             AppGraph.isLiveProgressForegroundServiceRunning = false
             stopForeground(STOP_FOREGROUND_DETACH)
@@ -206,9 +280,22 @@ class AgentProgressForegroundService : Service() {
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
             AppGraph.isLiveProgressForegroundServiceRunning = true
-            scheduleStaleTransition(snapshot)
+            if (isSyncingWake) {
+                awaitingFirstLiveAnswer = true
+                isAwaitingFirstLiveAnswer = true
+                preservedSyncedAtEpochMs = snapshot.lastUpdatedAtEpochMs.takeIf { it > 0L }
+                    ?: lastSyncedAtEpochMs
+                scheduleWakeTimeout(snapshot)
+            } else {
+                awaitingFirstLiveAnswer = false
+                isAwaitingFirstLiveAnswer = false
+                if (snapshot.lastUpdatedAtEpochMs > 0L) {
+                    lastSyncedAtEpochMs = snapshot.lastUpdatedAtEpochMs
+                }
+                scheduleStaleTransition(snapshot)
+            }
             if (liveSyncEnabled) {
-                startBackgroundLiveSyncIfNeeded()
+                startBackgroundLiveSyncIfNeeded(triggerImmediateWakeRefresh = isSyncingWake, wakeFallbackSnapshot = snapshot)
             } else {
                 stopBackgroundLiveSync(suspendCoordinatorIfBackground = false)
             }
@@ -217,16 +304,55 @@ class AgentProgressForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startBackgroundLiveSyncIfNeeded() {
+    private fun startBackgroundLiveSyncIfNeeded(
+        triggerImmediateWakeRefresh: Boolean = false,
+        wakeFallbackSnapshot: LiveProgressSnapshot? = null,
+    ) {
         val coordinator = runCatching { AppGraph.coordinator(applicationContext) }.getOrNull() ?: return
         if (coordinator.isVerificationMode) return
         liveSyncOwnershipActive = true
+
+        if (triggerImmediateWakeRefresh && wakeRefreshJob?.isActive != true) {
+            wakeRefreshJob = serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val conn = coordinator.connectionState.value
+                    val canReach = conn.hasPairedBackend && conn.isDeviceNetworkReachable
+                    if (canReach) {
+                        coordinator.refreshActiveLiveProgressIfNeeded()
+                    }
+                    val afterConn = coordinator.connectionState.value
+                    val gotLiveAnswer = afterConn.isDeviceNetworkReachable &&
+                        (afterConn.isConnected || (afterConn.isCloudOnline && !afterConn.requiresCloudSignIn))
+                    mainHandler.post {
+                        if (!liveSyncOwnershipActive || AppGraph.isAppInForeground) return@post
+                        if (!awaitingFirstLiveAnswer) return@post
+                        if (gotLiveAnswer) {
+                            awaitingFirstLiveAnswer = false
+                            isAwaitingFirstLiveAnswer = false
+                            cancelPendingWakeTimeout()
+                            lastSyncedAtEpochMs = System.currentTimeMillis()
+                            applyObservedCoordinatorState(coordinator)
+                        } else {
+                            dropToNotLiveAndStop(fallbackSnapshot = wakeFallbackSnapshot)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    mainHandler.post {
+                        if (awaitingFirstLiveAnswer && !AppGraph.isAppInForeground) {
+                            dropToNotLiveAndStop(fallbackSnapshot = wakeFallbackSnapshot)
+                        }
+                    }
+                }
+            }
+        }
 
         if (syncObserverJob?.isActive != true) {
             syncObserverJob = serviceScope.launch {
                 try {
                     coordinator.syncState.collect {
-                        if (AppGraph.isAppInForeground) return@collect
+                        if (AppGraph.isAppInForeground || awaitingFirstLiveAnswer) return@collect
                         applyObservedCoordinatorState(coordinator)
                     }
                 } catch (e: CancellationException) {
@@ -241,7 +367,7 @@ class AgentProgressForegroundService : Service() {
             connectionObserverJob = serviceScope.launch {
                 try {
                     coordinator.connectionState.collect {
-                        if (AppGraph.isAppInForeground) return@collect
+                        if (AppGraph.isAppInForeground || awaitingFirstLiveAnswer) return@collect
                         applyObservedCoordinatorState(coordinator)
                     }
                 } catch (e: CancellationException) {
@@ -273,7 +399,7 @@ class AgentProgressForegroundService : Service() {
                             coordinator.refreshActiveLiveProgressIfNeeded()
                         }
                         mainHandler.post {
-                            if (liveSyncOwnershipActive && !AppGraph.isAppInForeground) {
+                            if (liveSyncOwnershipActive && !AppGraph.isAppInForeground && !awaitingFirstLiveAnswer) {
                                 applyObservedCoordinatorState(coordinator)
                             }
                         }
@@ -288,8 +414,9 @@ class AgentProgressForegroundService : Service() {
     }
 
     private fun applyObservedCoordinatorState(coordinator: AntigravityCoreCoordinator) {
-        if (AppGraph.isAppInForeground) return
+        if (AppGraph.isAppInForeground || awaitingFirstLiveAnswer) return
         val nowMs = System.currentTimeMillis()
+        lastSyncedAtEpochMs = nowMs
         val store = AppGraph.liveQueueStore(applicationContext)
         val previous = store.load() ?: LiveQueueState()
         val updated = LiveQueue.update(
@@ -317,6 +444,7 @@ class AgentProgressForegroundService : Service() {
         when (decision.mode) {
             LiveQueuePresentationMode.CANCEL_AND_STOP -> {
                 cancelPendingStaleTransition()
+                cancelPendingWakeTimeout()
                 stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
                 AppGraph.isLiveProgressForegroundServiceRunning = false
                 AppGraph.isLiveQueueCardActive = false
@@ -330,6 +458,7 @@ class AgentProgressForegroundService : Service() {
             -> {
                 val snapshot = decision.snapshot ?: return
                 cancelPendingStaleTransition()
+                cancelPendingWakeTimeout()
                 stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
                 val manager = getSystemService(NotificationManager::class.java)
                 val notification = buildLiveQueueNotification(
@@ -420,6 +549,12 @@ class AgentProgressForegroundService : Service() {
         const val EXTRA_LIVE_SYNC_ENABLED: String = "com.thousandtimes.pocketion.extra.LIVE_SYNC_ENABLED"
         const val EXTRA_ALERT_SOUND: String = "com.thousandtimes.pocketion.extra.ALERT_SOUND"
 
+        @Volatile
+        var isAwaitingFirstLiveAnswer: Boolean = false
+
+        @Volatile
+        var lastSyncedAtEpochMs: Long = 0L
+
         private val ServiceJson = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
@@ -498,12 +633,18 @@ class AgentProgressForegroundService : Service() {
                 shownAtEpochMs = shownAt,
             )
 
-            return AndroidLiveUpdateBuilder.buildNotification(
-                context = context,
-                snapshot = AppGraph.liveQueueDecisionTracker.applyTo(
+            val effectiveSnapshot = if (snapshot.processingAction == LiveQueueActionKind.NEXT) {
+                snapshot
+            } else {
+                AppGraph.liveQueueDecisionTracker.applyTo(
                     snapshot = snapshot,
                     nowEpochMs = System.currentTimeMillis(),
-                ),
+                )
+            }
+
+            return AndroidLiveUpdateBuilder.buildNotification(
+                context = context,
+                snapshot = effectiveSnapshot,
                 contentIntent = contentIntent,
                 approveIntent = approveIntent,
                 denyIntent = denyIntent,
@@ -538,7 +679,7 @@ class AgentProgressForegroundService : Service() {
 
         /**
          * Posts a normal swipeable notification directly without starting the foreground service
-         * (used when only unread/failed/just-read items remain).
+         * (used when only unread/failed/just-read items remain or when flipping while offline).
          */
         fun postNormalQueueNotification(
             context: Context,
@@ -659,6 +800,7 @@ class AgentProgressForegroundService : Service() {
         fun stop(context: Context) {
             AppGraph.isLiveProgressForegroundServiceRunning = false
             AppGraph.isLiveQueueCardActive = false
+            isAwaitingFirstLiveAnswer = false
             val intent = Intent(context, AgentProgressForegroundService::class.java).apply {
                 action = ACTION_STOP_SERVICE
             }

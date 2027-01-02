@@ -131,6 +131,9 @@ extension AntigravityActivityAttributes.ContentState {
 
     public func tapStatus(isChinese: Bool) -> LiveCardTapStatus? {
         if let processingAction {
+            if processingAction == .next && !canRenderStaleForFocus {
+                return nil
+            }
             return .sending(processingAction.progressLabel(isChinese: isChinese))
         }
         if isJustAllowed == true {
@@ -167,11 +170,18 @@ extension AntigravityActivityAttributes.ContentState {
     /// like the check elsewhere. Otherwise it has the colour of the state.
     public func smallCardBadge(isChinese: Bool, isStale: Bool) -> (word: String, isAnswer: Bool) {
         let language: AppLanguage = isChinese ? .zhHans : .english
-        if isStale { return (PocketIonWords.offline(language), false) }
+        if isStale && canRenderStaleForFocus {
+            return (PocketIonConversationState.notConnected.word(language) ?? "", false)
+        }
         if isJustRead == true {
             return (AntigravityActivityAttributes.UserActionKind.markRead.confirmationLabel(isChinese: isChinese), true)
         }
-        if processingAction != nil { return (isChinese ? "发送中" : "Sending", false) }
+        if isSyncingFocus {
+            return (PocketIonWords.syncing(language), false)
+        }
+        if let processingAction, processingAction != .next {
+            return (isChinese ? "发送中" : "Sending", false)
+        }
         if isJustAllowed == true {
             return (AntigravityActivityAttributes.UserActionKind.approve.confirmationLabel(isChinese: isChinese), true)
         }
@@ -231,11 +241,12 @@ extension AntigravityActivityAttributes.UserActionKind {
     }
 
     fileprivate func progressLabel(isChinese: Bool) -> String {
+        let language: AppLanguage = isChinese ? .zhHans : .english
         switch self {
         case .approve: return isChinese ? "正在允许…" : "Allowing…"
         case .deny: return isChinese ? "正在拒绝…" : "Denying…"
         case .stop: return isChinese ? "正在停止…" : "Stopping…"
-        case .markRead, .next: return isChinese ? "正在同步…" : "Syncing…"
+        case .markRead, .next: return PocketIonWords.syncing(language)
         }
     }
 

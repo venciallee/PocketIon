@@ -203,6 +203,41 @@ object AndroidLiveQueuePolicy {
         )
     }
 
+    /**
+     * Snapshot shown immediately when tapping `Next` while the card was Not live: shows the next card
+     * from disk, keeps [syncedAtEpochMs] in the header, and marks active cards `Syncing` without
+     * Deny/Allow/Stop buttons until the first live answer arrives. Unread/Failed cards stay as always.
+     */
+    fun toSyncingSnapshot(
+        state: LiveQueueState,
+        syncedAtEpochMs: Long,
+        nowEpochMs: Long,
+    ): LiveProgressSnapshot? {
+        val base = toLiveProgressSnapshot(state = state, nowEpochMs = nowEpochMs) ?: return null
+        return base.copy(
+            isStale = false,
+            lastUpdatedAtEpochMs = syncedAtEpochMs.takeIf { it > 0L } ?: base.lastUpdatedAtEpochMs,
+            processingAction = LiveQueueActionKind.NEXT,
+        )
+    }
+
+    /**
+     * Snapshot shown when flipping offline or when no answer arrives within `UeSpec.Wait.WAY_OUT` (10 s):
+     * stays `Not live` with [syncedAtEpochMs] preserved, no chip, no progress bar, and `Next` only.
+     */
+    fun toStaleSnapshot(
+        state: LiveQueueState,
+        syncedAtEpochMs: Long,
+        nowEpochMs: Long,
+    ): LiveProgressSnapshot? {
+        val base = toLiveProgressSnapshot(state = state, nowEpochMs = nowEpochMs) ?: return null
+        return base.copy(
+            isStale = true,
+            lastUpdatedAtEpochMs = syncedAtEpochMs.takeIf { it > 0L } ?: base.lastUpdatedAtEpochMs,
+            processingAction = null,
+        )
+    }
+
     fun buildJustReadSnapshot(
         readItem: LiveQueueItem,
         remainingState: LiveQueueState,

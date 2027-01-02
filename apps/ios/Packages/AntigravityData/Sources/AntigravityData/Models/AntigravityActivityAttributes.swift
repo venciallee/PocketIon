@@ -173,6 +173,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var processingAction: UserActionKind?
         /// `LiveQueueState.noticeCount`. When it changes, the mark in the Dynamic Island goes round once.
         public var noticeCount: Int?
+        /// Timestamp of the last live answer from the computer; shown as relative age when Not live.
+        public var syncedAt: Date?
 
         public init(
             statusRaw: String,
@@ -212,7 +214,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             frontTotalSteps: Int? = nil,
             activeToolActionIsMonospaced: Bool? = nil,
             processingAction: UserActionKind? = nil,
-            noticeCount: Int? = nil
+            noticeCount: Int? = nil,
+            syncedAt: Date? = nil
         ) {
             self.statusRaw = statusRaw
             self.currentStepIndex = currentStepIndex
@@ -252,6 +255,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.activeToolActionIsMonospaced = activeToolActionIsMonospaced
             self.processingAction = processingAction
             self.noticeCount = noticeCount
+            self.syncedAt = syncedAt
         }
 
         public var phase: Phase {
@@ -348,10 +352,6 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             max(0, unreadCount ?? ((phase == .unread || phase == .failed) ? 1 : 0))
         }
 
-        public var effectiveStaleTaskCount: Int {
-            max(1, effectiveWaitingCount + effectiveRunningCount)
-        }
-
         /// `Unread`, `Failed`, `Completed`, and `Just read` are NEVER shown as stale / "Not live".
         public var canRenderStaleForFocus: Bool {
             isJustRead != true && phase != .completed && phase != .failed && phase != .unread
@@ -360,6 +360,17 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         /// Compact & Minimal follow the front conversation; `Unread` and `Failed` are never stale.
         public var canRenderStaleForFront: Bool {
             isJustRead != true && effectiveFrontPhase != .completed && effectiveFrontPhase != .failed && effectiveFrontPhase != .unread
+        }
+
+        /// True when the focused card is waiting for a fresh answer after tapping `›` while Not live.
+        /// `Unread`, `Failed`, `Completed`, and `Just read` never show `Syncing`.
+        public var isSyncingFocus: Bool {
+            processingAction == .next && canRenderStaleForFocus
+        }
+
+        /// True when Compact/Minimal should stay grey while a `›` refresh is in flight.
+        public var isSyncingFront: Bool {
+            processingAction == .next && canRenderStaleForFront
         }
 
         public var hasCompletedAndActiveBatch: Bool {
@@ -465,6 +476,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
 
         /// Strict `v2-ds-live-queue` compact trailing label (`<= 3` glyphs for 393-class `52.33pt` HIG budget).
         /// Always reflects the **front** of the queue (`effectiveFrontPhase`), never a flipped unread card.
+        /// A number alone is always `min(9, effectiveQueueCount)`, live or not.
         /// Returns `nil` when the widget should render a dedicated glyph (amber terminal badge for waiting,
         /// emerald checkmark for done/just-allowed/just-read, coral dot for failed, subtle dot for indeterminate running).
         public func compactTrailingText(isChinese: Bool) -> String? {
@@ -484,29 +496,75 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                     if candidate.count <= 3 {
                         return candidate
                     }
-                    return "\(min(9, max(1, effectiveRunningCount)))"
+                    return "\(min(9, effectiveQueueCount))"
                 }
-                if effectiveRunningCount > 1 {
-                    return "\(min(9, effectiveRunningCount))"
+                if effectiveQueueCount > 1 {
+                    return "\(min(9, effectiveQueueCount))"
                 }
                 return nil
             }
         }
 
         /// Compact Dynamic Island trailing text taking staleness into account (kept <= 3 glyphs).
+        /// When Not live with only one card, returns `nil` so the view draws nothing.
         public func effectiveCompactTrailingText(isChinese: Bool, isStale: Bool) -> String? {
             if isStale && canRenderStaleForFront {
-                let count = effectiveStaleTaskCount
-                return "\(min(9, count))"
+                guard effectiveQueueCount > 1 else { return nil }
+                return "\(min(9, effectiveQueueCount))"
             }
             return compactTrailingText(isChinese: isChinese)
         }
 
-        /// Step fraction label shown on Expanded Running trailing line (`"5 of 7"` / `"5/7"`).
+        /// Step fraction label shown on Expanded Running trailing line (`"4 of 7"` / `"4/7"` — steps done).
         public func expandedStepCounterLabel(isChinese: Bool) -> String? {
             guard hasDeterminateTotal else { return nil }
-            let activeStep = min(totalSteps, max(1, currentStepIndex + (phase == .running && currentStepIndex < totalSteps ? 1 : 0)))
-            return isChinese ? "\(activeStep)/\(totalSteps)" : "\(activeStep) of \(totalSteps)"
+            let doneSteps = min(totalSteps, max(0, currentStepIndex))
+            return isChinese ? "\(doneSteps)/\(totalSteps)" : "\(doneSteps) of \(totalSteps)"
+        }
+
+        /// Structured parts for the single-line `Not live` status (`"Not live · 4 of 7, 9m ago"` / `"未实时同步 · 9 分钟前 4/7"`).
+        /// When `syncedAt` is nil (older activity payload), `syncedAt` is nil and `formatted(age:)` returns only `"Not live"` / `"未实时同步"`.
+        public struct NotLiveLineParts: Sendable, Equatable {
+            public let head: String
+            public let beforeAge: String
+            public let afterAge: String
+            public let syncedAt: Date?
+
+            public func formatted(age: String?) -> String {
+                guard syncedAt != nil, let age, !age.isEmpty else { return head }
+                return "\(head)\(beforeAge)\(age)\(afterAge)"
+            }
+        }
+
+        /// Builds the single-line `Not live` parts from `PocketIonConversationState` (Not connected + last known state).
+        public func notLiveLineParts(isChinese: Bool) -> NotLiveLineParts {
+            let language: AppLanguage = isChinese ? .zhHans : .english
+            let head = PocketIonConversationState.notConnected.word(language) ?? ""
+            guard let syncedAt else {
+                return NotLiveLineParts(head: head, beforeAge: "", afterAge: "", syncedAt: nil)
+            }
+            let lastKnown: String? = {
+                switch phase {
+                case .waitingApproval:
+                    return PocketIonConversationState.needsYou.word(language)
+                case .running:
+                    return expandedStepCounterLabel(isChinese: isChinese)
+                case .completed, .failed, .unread:
+                    return nil
+                }
+            }()
+            if isChinese {
+                let afterAge: String
+                if let lastKnown {
+                    afterAge = phase == .running ? " \(lastKnown)" : lastKnown
+                } else {
+                    afterAge = ""
+                }
+                return NotLiveLineParts(head: head, beforeAge: " · ", afterAge: afterAge, syncedAt: syncedAt)
+            } else {
+                let beforeAge = lastKnown.map { " · \($0), " } ?? " · "
+                return NotLiveLineParts(head: head, beforeAge: beforeAge, afterAge: " ago", syncedAt: syncedAt)
+            }
         }
 
         /// Privacy-checked command text for Expanded Dynamic Island ONLY.
@@ -546,8 +604,17 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
 
         /// Scannable portfolio header for Lock Screen multi-agent card (`v2-ds-live-queue` section 9):
         /// e.g. `"1 needs you · 1 running · 1 unread"` / `"1 项等你处理 · 1 项运行中 · 1 项未读"`.
-        public func portfolioSummaryLabel(isChinese: Bool) -> String? {
+        /// When stale (`Not live`), never counts what runs or waits: `"Not live · 2 unread"` or `"Not live"`.
+        public func portfolioSummaryLabel(isChinese: Bool, isStale: Bool = false) -> String? {
             let language: AppLanguage = isChinese ? .zhHans : .english
+            let hasStaleActiveWork = isStale && (canRenderStaleForFront || effectiveWaitingCount > 0 || effectiveRunningCount > 0)
+            if hasStaleActiveWork {
+                let notLive = PocketIonConversationState.notConnected.word(language) ?? ""
+                if effectiveUnreadCount > 0 {
+                    return "\(notLive) · \(PocketIonWords.unread(effectiveUnreadCount, language))"
+                }
+                return notLive
+            }
             var parts: [String] = []
             if effectiveWaitingCount > 0 {
                 parts.append(PocketIonWords.needYou(effectiveWaitingCount, language))
@@ -578,7 +645,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public func lockScreenDetailSubtitle(
             hostName: String,
             isChinese: Bool,
-            isStale: Bool = false
+            isStale: Bool = false,
+            now: Date = Date()
         ) -> String {
             let language: AppLanguage = isChinese ? .zhHans : .english
             let computer = PocketIonComputerWords.label(hostName, language)
@@ -586,7 +654,16 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 return isChinese ? "已读" : "Read"
             }
             if isStale && canRenderStaleForFocus {
-                return isChinese ? "后台未实时同步 · 点击查看" : "Not live in background · Tap to check"
+                let parts = notLiveLineParts(isChinese: isChinese)
+                let age: String? = parts.syncedAt.flatMap { syncedAt in
+                    guard PocketIonTime.isKnown(syncedAt, now: now) else { return nil }
+                    let seconds = max(0, Int(now.timeIntervalSince(syncedAt)))
+                    if seconds < 60 {
+                        return isChinese ? "\(seconds) 秒前" : "\(seconds)s"
+                    }
+                    return PocketIonTime.ago(syncedAt, now: now, style: .row, language)
+                }
+                return parts.formatted(age: age)
             }
             switch tapStatus(isChinese: isChinese) {
             case .sending(let label), .failed(let label), .confirmed(let label): return label
@@ -702,23 +779,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             elapsedSeconds > 0 ? PocketIonTime.clock(elapsedSeconds) : nil
         }
 
-        /// Sets the clocks that count up by themselves to the time they show at `now`. A paused card draws
-        /// them as text, and they would jump back to the time of the last update.
-        public func stoppingClocks(at now: Date) -> ContentState {
-            func seconds(since start: Date) -> Int { max(1, Int(now.timeIntervalSince(start))) }
-            var copy = self
-            if let startedAt { copy.elapsedSeconds = seconds(since: startedAt) }
-            copy.topAgents = copy.topAgents?.map { item in
-                guard item.phase == .running, let startedAt = item.startedAt else { return item }
-                var row = item
-                row.trailingLabel = PocketIonTime.clock(seconds(since: startedAt))
-                return row
-            }
-            return copy
-        }
-
         /// Whether both states look the same on screen, so that an unchanged poll sends no update. Clocks
-        /// that count up by themselves are left out; one that is drawn as text still needs its updates.
+        /// that count up by themselves and `syncedAt` are left out; one that is drawn as text still needs its updates.
         public func semanticBroadcastEquals(_ other: ContentState) -> Bool {
             withoutRunningClocks == other.withoutRunningClocks
         }
@@ -726,6 +788,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         private var withoutRunningClocks: ContentState {
             var copy = self
             copy.shownAt = nil
+            copy.syncedAt = nil
             if copy.startedAt != nil { copy.elapsedSeconds = 0 }
             copy.topAgents = copy.topAgents?.map { item in
                 var row = item

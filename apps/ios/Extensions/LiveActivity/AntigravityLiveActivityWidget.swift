@@ -367,10 +367,12 @@ private struct LiveActivityElapsedLabel: View {
 
     var body: some View {
         Group {
-            if state.shouldShowLiveTimer(isStale: isStale), let startedAt = state.startedAt {
-                LiveActivityRunningClock(startedAt: startedAt, alignment: alignment)
-            } else if let elapsed = state.formattedElapsed {
-                Text(elapsed)
+            if !isStale {
+                if state.shouldShowLiveTimer(isStale: false), let startedAt = state.startedAt {
+                    LiveActivityRunningClock(startedAt: startedAt, alignment: alignment)
+                } else if let elapsed = state.formattedElapsed {
+                    Text(elapsed)
+                }
             }
         }
         .font(.system(size: fontSize, weight: .regular, design: .monospaced))
@@ -442,6 +444,36 @@ private struct LiveActivityFinishedLine: View {
         .lineLimit(1)
         .environment(\.locale, LiveActivityAge.locale(isZh: isZh))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Single-line `Not live` status (`"Not live · 4 of 7, 9m ago"` / `"未实时同步 · 9 分钟前 4/7"`),
+/// counting on by itself via `LiveActivityAge.text(since:)` without ActivityKit updates.
+private struct LiveActivityNotLiveLine: View {
+    let state: AntigravityActivityAttributes.ContentState
+    let isZh: Bool
+    let fontSize: CGFloat
+
+    var body: some View {
+        let parts = state.notLiveLineParts(isChinese: isZh)
+        if let syncedAt = parts.syncedAt {
+            let age = LiveActivityAge.text(since: syncedAt, isZh: isZh)
+            let headText = Text(parts.head)
+                .font(.system(size: fontSize, weight: .medium))
+                .foregroundStyle(LiveActivityStyle.inkBody)
+            let detailText = Text("\(parts.beforeAge)\(age)\(parts.afterAge)")
+                .font(.system(size: fontSize, weight: .regular))
+                .foregroundStyle(LiveActivityStyle.inkSecondary)
+            Text("\(headText)\(detailText)")
+                .monospacedDigit()
+                .lineLimit(1)
+                .environment(\.locale, LiveActivityAge.locale(isZh: isZh))
+        } else {
+            Text(parts.head)
+                .font(.system(size: fontSize, weight: .medium))
+                .foregroundStyle(LiveActivityStyle.inkBody)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -585,16 +617,18 @@ private struct LiveActivityCompactTrailingView: View {
 
     @ViewBuilder private var content: some View {
         let frontPhase = state.effectiveFrontPhase
-        let frontStale = isStale && state.canRenderStaleForFront
+        let frontNotLive = (isStale || state.processingAction == .next) && state.canRenderStaleForFront
         let stateColor = frontPhase.stateColor ?? LiveActivityStyle.inkPrimary
         let lang = LiveActivityLocale.language(isChinese: isZh)
 
-        if frontStale {
-            Text(state.effectiveCompactTrailingText(isChinese: isZh, isStale: true) ?? "1")
-                .font(Self.font)
-                .monospacedDigit()
-                .foregroundStyle(LiveActivityStyle.inkSecondary)
-                .lineLimit(1)
+        if frontNotLive {
+            if let text = state.effectiveCompactTrailingText(isChinese: isZh, isStale: true) {
+                Text(text)
+                    .font(Self.font)
+                    .monospacedDigit()
+                    .foregroundStyle(LiveActivityStyle.inkSecondary)
+                    .lineLimit(1)
+            }
         } else if state.isJustAllowed == true || state.isJustRead == true || frontPhase == .completed {
             Image(systemName: "checkmark")
                 .font(.system(size: 15, weight: .bold))
@@ -673,6 +707,7 @@ public struct AntigravityExpandedIslandBottomView: View {
         )
         let subtitleLine = "\(focusWorkspace) · \(focusHost)"
         let focusStale = isStale && state.canRenderStaleForFocus
+        let focusSyncing = !focusStale && state.isSyncingFocus
         let isJustAllowed = state.isJustAllowed == true
         let isJustRead = state.isJustRead == true
         let tapStatus = state.tapStatus(isChinese: isZh)
@@ -700,22 +735,31 @@ public struct AntigravityExpandedIslandBottomView: View {
                     .frame(height: DynamicIslandExpandedLayout.buttonHeight)
                 }
             } else if focusStale {
-                // Stale (`Not live`) applies only to Running / Needs you; Allow/Deny buttons are hidden
-                // while `.trailing` retains the `2/3 ›` switcher button.
+                // Stale (`Not live`) applies only to Running / Needs you; no buttons, no clock, no bar.
                 VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.stackSpacing) {
                     Link(destination: focusURL) {
                         titleSubtitleBlock(title: focusTitle, subtitle: subtitleLine)
                     }
 
                     HStack(spacing: PocketIonSpacing.s6) {
-                        Text(LiveActivityLocale.t(
-                            "Not live · Tap to check",
-                            "后台未实时同步 · 点击查看",
-                            isChinese: isZh
-                        ))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LiveActivityStyle.inkSecondary)
-                        .lineLimit(1)
+                        LiveActivityNotLiveLine(state: state, isZh: isZh, fontSize: 12)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: DynamicIslandExpandedLayout.buttonHeight)
+                }
+            } else if focusSyncing {
+                // After `›` while Not live: small ring + `Syncing`, no buttons, mark stays grey until an answer arrives.
+                VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.stackSpacing) {
+                    Link(destination: focusURL) {
+                        titleSubtitleBlock(title: focusTitle, subtitle: subtitleLine)
+                    }
+
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        LiveActivityRunningIndicator()
+                        Text(PocketIonWords.syncing(LiveActivityLocale.language(isChinese: isZh)))
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(LiveActivityStyle.inkBody)
+                            .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .frame(height: DynamicIslandExpandedLayout.buttonHeight)
@@ -1008,7 +1052,10 @@ public struct AntigravityLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: context.state.preferredLanguageCode)
             let focusStale = context.isStale && context.state.canRenderStaleForFocus
+            let focusSyncing = !focusStale && context.state.isSyncingFocus
+            let focusMarkGrey = focusStale || focusSyncing
             let frontStale = context.isStale && context.state.canRenderStaleForFront
+            let frontMarkGrey = frontStale || context.state.isSyncingFront
             let isJustResolved = context.state.isJustAllowed == true || context.state.isJustRead == true
             let notice = context.state.noticeCount ?? 0
             let focusCascadeId = context.state.focusCascadeId ?? context.attributes.cascadeId
@@ -1025,7 +1072,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                     PocketIonLiveStatusMark(
                         phase: focusEffectivePhase,
                         size: 28,
-                        isOfflineOrStale: focusStale,
+                        isOfflineOrStale: focusMarkGrey,
                         notice: notice
                     )
                     .padding(.leading, PocketIonSpacing.s4)
@@ -1040,12 +1087,12 @@ public struct AntigravityLiveActivityWidget: Widget {
                             isZh: isZh
                         )
                         .padding(.trailing, PocketIonSpacing.s4)
-                    } else if context.state.phase == .running || context.state.phase == .waitingApproval {
-                        LiveActivityElapsedLabel(state: context.state, isStale: focusStale)
+                    } else if !focusMarkGrey && (context.state.phase == .running || context.state.phase == .waitingApproval) {
+                        LiveActivityElapsedLabel(state: context.state, isStale: false)
                             .frame(maxWidth: 64, alignment: .trailing)
                             .padding(.trailing, PocketIonSpacing.s4)
                     } else {
-                        // Single Unread / Failed / Just Read / Completed: intentionally empty top-right per v2-ds-live-queue.
+                        // Single Unread / Failed / Just Read / Completed / Not live / Syncing: intentionally empty top-right per v2-ds-live-queue.
                         Color.clear
                             .frame(width: 1, height: 1)
                     }
@@ -1064,7 +1111,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                 PocketIonLiveStatusMark(
                     phase: frontEffectivePhase,
                     size: 22,
-                    isOfflineOrStale: frontStale,
+                    isOfflineOrStale: frontMarkGrey,
                     notice: notice
                 )
                 .padding(.leading, PocketIonSpacing.s4)
@@ -1082,14 +1129,14 @@ public struct AntigravityLiveActivityWidget: Widget {
             } minimal: {
                 LiveActivityMinimalMark(
                     frontPhase: context.state.effectiveFrontPhase,
-                    isStale: frontStale,
+                    isStale: frontMarkGrey,
                     isJustResolved: isJustResolved,
                     notice: notice
                 )
                 .widgetURL(frontURL)
             }
             .widgetURL(fallbackURL)
-            .keylineTint(keylineColor(for: frontEffectivePhase, isStale: frontStale))
+            .keylineTint(keylineColor(for: frontEffectivePhase, isStale: frontMarkGrey))
         }
         .supplementalActivityFamilies([.small])
     }
@@ -1136,6 +1183,10 @@ public struct AntigravityLiveActivityView: View {
         isStale && state.canRenderStaleForFocus
     }
 
+    private var effectiveSyncing: Bool {
+        !effectiveStale && state.isSyncingFocus
+    }
+
     public var body: some View {
         #if canImport(WidgetKit) && canImport(ActivityKit)
         if activityFamily == .small {
@@ -1172,13 +1223,14 @@ public struct AntigravityLiveActivityView: View {
         let shownAtMs = Int(state.shownAtEpochMs)
         let isUnreadOrFailed = (state.phase == .unread || state.phase == .failed)
         let didTapFail = state.actionFeedbackIsError == true && state.tapStatus(isChinese: isZh) != nil
+        let isNotLiveOrSyncing = effectiveStale || effectiveSyncing
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 PocketIonLiveStatusMark(
                     phase: effectivePhase,
                     size: 32,
-                    isOfflineOrStale: effectiveStale
+                    isOfflineOrStale: isNotLiveOrSyncing
                 )
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -1198,14 +1250,14 @@ public struct AntigravityLiveActivityView: View {
                 } else if isUnreadOrFailed, let finishedAt = state.finishedAt {
                     LiveActivityRelativeAgeText(finishedAt: finishedAt, fontSize: 13, isZh: isZh)
                         .frame(maxWidth: 72, alignment: .trailing)
-                } else if state.phase == .running || state.phase == .waitingApproval {
-                    LiveActivityElapsedLabel(state: state, isStale: effectiveStale)
+                } else if !isNotLiveOrSyncing && (state.phase == .running || state.phase == .waitingApproval) {
+                    LiveActivityElapsedLabel(state: state, isStale: false)
                         .frame(maxWidth: 64, alignment: .trailing)
                 }
             }
 
-            // Progress bar appears ONLY for Running / Needs approval / Completed (NEVER for Unread / Failed / Just Read).
-            if !isJustRead && (state.phase == .running || state.phase == .waitingApproval || state.phase == .completed) {
+            // Progress bar appears ONLY for live Running / Needs approval / Completed (NEVER for Not live, Syncing, Unread, Failed, or Just Read).
+            if !isJustRead && !isNotLiveOrSyncing && (state.phase == .running || state.phase == .waitingApproval || state.phase == .completed) {
                 LiveActivitySegmentedBar(
                     segmentCount: state.displaySegmentCount,
                     filledCount: state.displayFilledSegments,
@@ -1260,10 +1312,21 @@ public struct AntigravityLiveActivityView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(LiveActivityLocale.t("Mark read", "标为已读", isChinese: isZh))
                 }
-            } else if !effectiveStale, let tapStatus = state.tapStatusInsteadOfButtons(isChinese: isZh) {
+            } else if effectiveStale {
+                LiveActivityNotLiveLine(state: state, isZh: isZh, fontSize: 12)
+            } else if effectiveSyncing {
+                HStack(spacing: PocketIonSpacing.s8) {
+                    LiveActivityRunningIndicator()
+                    Text(PocketIonWords.syncing(LiveActivityLocale.language(isChinese: isZh)))
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(LiveActivityStyle.inkBody)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            } else if let tapStatus = state.tapStatusInsteadOfButtons(isChinese: isZh) {
                 LiveActivityTapStatusLine(status: tapStatus, fontSize: 13)
                     .frame(height: 34)
-            } else if state.canAnswerRequest && !effectiveStale {
+            } else if state.canAnswerRequest {
                 HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                     Text(state.lockScreenDetailSubtitle(
                         hostName: focusHost,
@@ -1319,7 +1382,7 @@ public struct AntigravityLiveActivityView: View {
                 Text(state.lockScreenDetailSubtitle(
                     hostName: focusHost,
                     isChinese: isZh,
-                    isStale: effectiveStale
+                    isStale: false
                 ))
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(state.phase == .completed ? LiveActivityStyle.emerald : LiveActivityStyle.inkSecondary)
@@ -1335,7 +1398,8 @@ public struct AntigravityLiveActivityView: View {
     private var lockScreenMultiAgentBody: some View {
         let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: state.preferredLanguageCode)
         let agents = Array((state.topAgents ?? []).prefix(3))
-        let headerSummary = state.portfolioSummaryLabel(isChinese: isZh)
+        let groupedNotLive = isStale || state.processingAction == .next
+        let headerSummary = state.portfolioSummaryLabel(isChinese: isZh, isStale: groupedNotLive)
             ?? LiveActivityLocale.t("Conversations", "对话", isChinese: isZh)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -1357,7 +1421,7 @@ public struct AntigravityLiveActivityView: View {
                         .frame(height: 1)
                         .padding(.leading, 36)
                 }
-                multiAgentRow(agent, isZh: isZh)
+                multiAgentRow(agent, isZh: isZh, groupedNotLive: groupedNotLive)
             }
         }
         .padding(.horizontal, 14)
@@ -1365,9 +1429,13 @@ public struct AntigravityLiveActivityView: View {
         .background(LiveActivityStyle.lockCardTint)
     }
 
-    private func multiAgentRow(_ agent: AntigravityActivityAttributes.AgentSummaryItem, isZh: Bool) -> some View {
+    private func multiAgentRow(
+        _ agent: AntigravityActivityAttributes.AgentSummaryItem,
+        isZh: Bool,
+        groupedNotLive: Bool
+    ) -> some View {
         let destination = URL(string: "pocketion://cascade/\(agent.id)") ?? URL(string: "pocketion://home")!
-        let rowStale = isStale && agent.phase != .completed && agent.phase != .failed && agent.phase != .unread
+        let rowStale = groupedNotLive && agent.phase != .completed && agent.phase != .failed && agent.phase != .unread
         let isRowJustRead = agent.isJustRead == true
         let rowPhase: AntigravityActivityAttributes.Phase = isRowJustRead ? .completed : agent.phase
         let rowShownAtMs: Int = {
@@ -1436,9 +1504,14 @@ public struct AntigravityLiveActivityView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(LiveActivityLocale.t("Mark read", "标为已读", isChinese: isZh))
+            } else if rowStale {
+                if let syncedAt = state.syncedAt {
+                    LiveActivityRelativeAgeText(finishedAt: syncedAt, fontSize: 12, isZh: isZh)
+                        .frame(maxWidth: 64, alignment: .trailing)
+                }
             } else {
                 Group {
-                    if agent.phase == .running, !rowStale, let startedAt = agent.startedAt {
+                    if agent.phase == .running, let startedAt = agent.startedAt {
                         LiveActivityRunningClock(startedAt: startedAt, alignment: .trailing)
                             .frame(maxWidth: 64, alignment: .trailing)
                     } else {
@@ -1466,9 +1539,10 @@ public struct AntigravityLiveActivityView: View {
         let markPhase: AntigravityActivityAttributes.Phase = (state.isJustAllowed == true || state.isJustRead == true)
             ? .completed
             : state.phase
+        let isNotLiveOrSyncing = effectiveStale || effectiveSyncing
         let badge = state.smallCardBadge(isChinese: isZh, isStale: effectiveStale)
         let badgeColor: Color = {
-            if effectiveStale { return LiveActivityStyle.inkSecondary }
+            if isNotLiveOrSyncing { return LiveActivityStyle.inkSecondary }
             if badge.isAnswer { return LiveActivityStyle.emerald }
             return markPhase.stateColor ?? LiveActivityStyle.inkSecondary
         }()
@@ -1478,7 +1552,7 @@ public struct AntigravityLiveActivityView: View {
                 PocketIonLiveStatusMark(
                     phase: markPhase,
                     size: 18,
-                    isOfflineOrStale: effectiveStale
+                    isOfflineOrStale: isNotLiveOrSyncing
                 )
                 Text(badge.word)
                     .font(.system(size: 11, weight: .bold))
@@ -1492,14 +1566,23 @@ public struct AntigravityLiveActivityView: View {
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
                 .lineLimit(1)
 
-            Text(state.lockScreenDetailSubtitle(
-                hostName: focusHost,
-                isChinese: isZh,
-                isStale: effectiveStale
-            ).replacingOccurrences(of: "\n", with: " · "))
-            .font(.system(size: 11))
-            .foregroundStyle(LiveActivityStyle.inkSecondary)
-            .lineLimit(1)
+            if effectiveStale {
+                LiveActivityNotLiveLine(state: state, isZh: isZh, fontSize: 11)
+            } else if effectiveSyncing {
+                Text(PocketIonWords.syncing(LiveActivityLocale.language(isChinese: isZh)))
+                    .font(.system(size: 11))
+                    .foregroundStyle(LiveActivityStyle.inkSecondary)
+                    .lineLimit(1)
+            } else {
+                Text(state.lockScreenDetailSubtitle(
+                    hostName: focusHost,
+                    isChinese: isZh,
+                    isStale: false
+                ).replacingOccurrences(of: "\n", with: " · "))
+                .font(.system(size: 11))
+                .foregroundStyle(LiveActivityStyle.inkSecondary)
+                .lineLimit(1)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, PocketIonSpacing.s8)
@@ -1535,14 +1618,22 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                     compactDoneTile
                     compactUnreadTile
                     compactFailedTile
+                    compactNotLiveTile
+                    compactNotLiveSingleTile
                 }
 
                 expandedRunningTile
                 expandedWaitingTile
                 expandedUnreadTile
+                expandedNotLiveRunningTile
+                expandedNotLiveNoStepsTile
+                expandedNotLiveWaitingTile
+                expandedSyncingTile
                 lockScreenSingleUnreadTile
                 lockScreenSingleAgentTile
+                lockScreenSingleNotLiveTile
                 lockScreenMultiAgentTile
+                lockScreenMultiAgentNotLiveTile
             }
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.vertical, PocketIonSpacing.s12)
@@ -2134,6 +2225,375 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                 .accessibilityIdentifier("lockscreen-multi-agent-card")
 
             Text("Lock Screen · Several agents (up to 3 rows, Review white, Mark read dark)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LiveActivityStyle.inkPrimary)
+        }
+    }
+
+    // MARK: 8. Not live & Syncing Showcase States (`v2-ds-live-queue` sections 1, 3, 4)
+
+    private var compactNotLiveTile: some View {
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontPhase: .running,
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
+                    .fill(LiveActivityStyle.showcaseTileBg)
+                    .frame(height: 54)
+
+                HStack {
+                    PocketIonLiveStatusMark(phase: .running, size: 22, isOfflineOrStale: true)
+                    Spacer()
+                    LiveActivityCompactTrailingView(state: state, isStale: true, isZh: false)
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .frame(width: 158, height: 36.67)
+                .background(LiveActivityStyle.islandBlack)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
+            }
+            .accessibilityIdentifier("di-compact-not-live")
+
+            Text("Compact · Not live")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LiveActivityStyle.inkPrimary)
+            Text("Grey mark · grey 6 (all cards in queue)")
+                .font(.system(size: 11))
+                .foregroundStyle(LiveActivityStyle.inkSecondary)
+                .lineLimit(2)
+        }
+    }
+
+    private var compactNotLiveSingleTile: some View {
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 1,
+            queueCount: 1,
+            frontPhase: .running,
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
+                    .fill(LiveActivityStyle.showcaseTileBg)
+                    .frame(height: 54)
+
+                HStack {
+                    PocketIonLiveStatusMark(phase: .running, size: 22, isOfflineOrStale: true)
+                    Spacer()
+                    LiveActivityCompactTrailingView(state: state, isStale: true, isZh: false)
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .frame(width: 158, height: 36.67)
+                .background(LiveActivityStyle.islandBlack)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(LiveActivityStyle.hairline, lineWidth: 1))
+            }
+            .accessibilityIdentifier("di-compact-not-live-single")
+
+            Text("Compact · Not live (1)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LiveActivityStyle.inkPrimary)
+            Text("Grey mark · no number when only one")
+                .font(.system(size: 11))
+                .foregroundStyle(LiveActivityStyle.inkSecondary)
+                .lineLimit(2)
+        }
+    }
+
+    private func expandedNotLiveShell(
+        attributes: AntigravityActivityAttributes,
+        state: AntigravityActivityAttributes.ContentState,
+        isStale: Bool,
+        switcherLabel: String?,
+        accessibilityId: String,
+        caption: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                HStack {
+                    PocketIonLiveStatusMark(phase: state.phase, size: 28, isOfflineOrStale: true)
+                    Spacer()
+                    if let switcherLabel {
+                        HStack(spacing: 5) {
+                            Text(switcherLabel)
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(LiveActivityStyle.inkPrimary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(LiveActivityStyle.inkPrimary)
+                        }
+                        .frame(width: 60, height: 32)
+                        .background(LiveActivityStyle.denyButtonFill)
+                        .clipShape(Capsule())
+                    }
+                }
+                AntigravityExpandedIslandBottomView(attributes: attributes, state: state, isStale: isStale)
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, 14)
+            .background(LiveActivityStyle.islandBlack)
+            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 44, style: .continuous)
+                    .stroke(LiveActivityStyle.hairline, lineWidth: 1)
+            )
+            .accessibilityIdentifier(accessibilityId)
+
+            Text(caption)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LiveActivityStyle.inkPrimary)
+        }
+    }
+
+    private var expandedNotLiveRunningTile: some View {
+        let attributes = AntigravityActivityAttributes(
+            cascadeId: "cas-dark-settings",
+            cascadeTitle: "Dark mode for settings",
+            hostName: "Cloud",
+            workspaceName: "pocketion",
+            branchName: "main"
+        )
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            focusTitle: "Dark mode for settings",
+            focusCascadeId: "cas-dark-settings",
+            focusWorkspaceName: "pocketion",
+            focusHostName: "Cloud",
+            focusIndex: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontCascadeId: "cas-rate-limiter",
+            frontPhase: .waitingApproval,
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return expandedNotLiveShell(
+            attributes: attributes,
+            state: state,
+            isStale: true,
+            switcherLabel: "3/6",
+            accessibilityId: "di-expanded-not-live-running",
+            caption: "Expanded · Not live · Running (4 of 7, 9m ago — no bar, no clock)"
+        )
+    }
+
+    private var expandedNotLiveNoStepsTile: some View {
+        let attributes = AntigravityActivityAttributes(
+            cascadeId: "cas-audit-logs",
+            cascadeTitle: "Rotate the audit logs",
+            hostName: "MacBook Pro",
+            workspaceName: "ledger-svc",
+            branchName: "main"
+        )
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 0,
+            totalSteps: 0,
+            activeToolAction: "Working",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            focusTitle: "Rotate the audit logs",
+            focusCascadeId: "cas-audit-logs",
+            focusWorkspaceName: "ledger-svc",
+            focusHostName: "MacBook Pro",
+            focusIndex: 3,
+            queueCount: 6,
+            unreadCount: 2,
+            frontCascadeId: "cas-rate-limiter",
+            frontPhase: .waitingApproval,
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return expandedNotLiveShell(
+            attributes: attributes,
+            state: state,
+            isStale: true,
+            switcherLabel: "4/6",
+            accessibilityId: "di-expanded-not-live-no-steps",
+            caption: "Expanded · Not live · No steps known (9m ago)"
+        )
+    }
+
+    private var expandedNotLiveWaitingTile: some View {
+        let attributes = AntigravityActivityAttributes(
+            cascadeId: "cas-rate-limiter",
+            cascadeTitle: "Add rate limiter",
+            hostName: "MacBook Pro",
+            workspaceName: "ledger-svc",
+            branchName: "main"
+        )
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.waiting.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Needs approval",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            focusTitle: "Add rate limiter",
+            focusCascadeId: "cas-rate-limiter",
+            hasPendingCommandApproval: true,
+            focusWorkspaceName: "ledger-svc",
+            focusHostName: "MacBook Pro",
+            focusIndex: 0,
+            queueCount: 6,
+            unreadCount: 2,
+            frontCascadeId: "cas-rate-limiter",
+            frontPhase: .waitingApproval,
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return expandedNotLiveShell(
+            attributes: attributes,
+            state: state,
+            isStale: true,
+            switcherLabel: "1/6",
+            accessibilityId: "di-expanded-not-live-waiting",
+            caption: "Expanded · Not live · Needs approval (no Deny, no Allow)"
+        )
+    }
+
+    private var expandedSyncingTile: some View {
+        let attributes = AntigravityActivityAttributes(
+            cascadeId: "cas-dark-settings",
+            cascadeTitle: "Dark mode for settings",
+            hostName: "Cloud",
+            workspaceName: "pocketion",
+            branchName: "main"
+        )
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            focusTitle: "Dark mode for settings",
+            focusCascadeId: "cas-dark-settings",
+            focusWorkspaceName: "pocketion",
+            focusHostName: "Cloud",
+            focusIndex: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontCascadeId: "cas-rate-limiter",
+            frontPhase: .waitingApproval,
+            processingAction: .next,
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return expandedNotLiveShell(
+            attributes: attributes,
+            state: state,
+            isStale: false,
+            switcherLabel: "3/6",
+            accessibilityId: "di-expanded-syncing",
+            caption: "Expanded · After › (grey mark, small ring + Syncing, no buttons)"
+        )
+    }
+
+    private var lockScreenSingleNotLiveTile: some View {
+        let attributes = AntigravityActivityAttributes(
+            cascadeId: "cas-dark-settings",
+            cascadeTitle: "Dark mode for settings",
+            hostName: "Cloud",
+            workspaceName: "pocketion",
+            branchName: "main"
+        )
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            focusTitle: "Dark mode for settings",
+            focusCascadeId: "cas-dark-settings",
+            focusWorkspaceName: "pocketion",
+            focusHostName: "Cloud",
+            syncedAt: Date().addingTimeInterval(-540)
+        )
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            AntigravityLiveActivityView(attributes: attributes, state: state, isStale: true)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(LiveActivityStyle.hairline, lineWidth: 1)
+                )
+                .accessibilityIdentifier("lockscreen-single-not-live-card")
+
+            Text("Lock Screen · One not live (grey mark, no clock, no bar)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LiveActivityStyle.inkPrimary)
+        }
+    }
+
+    private var lockScreenMultiAgentNotLiveTile: some View {
+        let attributes = AntigravityActivityAttributes(
+            cascadeId: "cas-rate-limiter",
+            cascadeTitle: "Add rate limiter",
+            hostName: "MacBook Pro",
+            workspaceName: "ledger-svc",
+            branchName: "main"
+        )
+        let syncedAt = Date().addingTimeInterval(-540)
+        let state = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.waiting.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Needs approval",
+            runningTaskCount: 1,
+            waitingTaskCount: 1,
+            completedTaskCount: 0,
+            topAgents: [
+                AntigravityActivityAttributes.AgentSummaryItem(
+                    id: "cas-rate-limiter",
+                    title: "Add rate limiter",
+                    subtitle: "4 of 7 done · needs approval",
+                    phase: .waitingApproval,
+                    trailingLabel: "Review"
+                ),
+                AntigravityActivityAttributes.AgentSummaryItem(
+                    id: "cas-dark-settings",
+                    title: "Dark mode for settings",
+                    subtitle: "Cloud · 4 of 7 done",
+                    phase: .running,
+                    trailingLabel: "6:12"
+                ),
+                AntigravityActivityAttributes.AgentSummaryItem(
+                    id: "cas-flaky-test",
+                    title: "Fix flaky CI retry",
+                    subtitle: "MacBook Pro · new reply",
+                    phase: .unread,
+                    trailingLabel: "Mark read",
+                    finishedAt: Date().addingTimeInterval(-300)
+                )
+            ],
+            queueCount: 3,
+            unreadCount: 1,
+            syncedAt: syncedAt
+        )
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            AntigravityLiveActivityView(attributes: attributes, state: state, isStale: true)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(LiveActivityStyle.hairline, lineWidth: 1)
+                )
+                .accessibilityIdentifier("lockscreen-multi-agent-not-live-card")
+
+            Text("Lock Screen · Mixed not live (Not live · 1 unread, stale rows show age, Unread keeps Mark read)")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
         }

@@ -273,4 +273,233 @@ final class LiveActivityPayloadAndLayoutTests: XCTestCase {
         XCTAssertEqual(unreadFrontState.compactTrailingText(isChinese: true), "3")
         XCTAssertLessThanOrEqual((unreadFrontState.compactTrailingText(isChinese: false) ?? "").count, 3)
     }
+
+    // MARK: - 4. Not live, Compact Queue Count, Steps Done & Syncing (v2-ds-live-queue PR 3)
+
+    func testCompactTrailingCountAlwaysMatchesEffectiveQueueCountLiveOrNotLive() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        // Mixed queue: 2 waiting + 2 running + 2 unread = 6 cards total.
+        let mixedOpenEnded = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 0,
+            totalSteps: 0,
+            activeToolAction: "Working",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontPhase: .running,
+            syncedAt: now.addingTimeInterval(-540)
+        )
+        // Live without steps known -> "6" (all cards in queue, never "2" or "4").
+        XCTAssertEqual(mixedOpenEnded.compactTrailingText(isChinese: false), "6")
+        XCTAssertEqual(mixedOpenEnded.effectiveCompactTrailingText(isChinese: false, isStale: false), "6")
+        // Not live -> "6" (matches 3/6 inside the card).
+        XCTAssertEqual(mixedOpenEnded.effectiveCompactTrailingText(isChinese: false, isStale: true), "6")
+
+        // Live with front steps that overflow 3 glyphs ("10/12") -> falls back to queue count "6".
+        let overflowSteps = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 10,
+            totalSteps: 12,
+            activeToolAction: "Working",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontPhase: .running,
+            frontCurrentStepIndex: 10,
+            frontTotalSteps: 12
+        )
+        XCTAssertEqual(overflowSteps.compactTrailingText(isChinese: false), "6")
+
+        // Live with <= 3 glyph front steps ("4/7") -> keeps "4/7"; Not live -> "6".
+        let determinateMixed = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontPhase: .running,
+            frontCurrentStepIndex: 4,
+            frontTotalSteps: 7
+        )
+        XCTAssertEqual(determinateMixed.compactTrailingText(isChinese: false), "4/7")
+        XCTAssertEqual(determinateMixed.effectiveCompactTrailingText(isChinese: false, isStale: true), "6")
+
+        // Not live with only ONE card -> nil (view draws nothing).
+        let singleRunning = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 1,
+            queueCount: 1,
+            frontPhase: .running,
+            frontCurrentStepIndex: 4,
+            frontTotalSteps: 7
+        )
+        XCTAssertEqual(singleRunning.compactTrailingText(isChinese: false), "4/7")
+        XCTAssertNil(singleRunning.effectiveCompactTrailingText(isChinese: false, isStale: true))
+
+        // Unread-only queue never becomes Not live.
+        let unreadOnly = AntigravityActivityAttributes.ContentState(
+            statusRaw: AntigravityActivityAttributes.Phase.unread.rawValue,
+            currentStepIndex: 0,
+            totalSteps: 0,
+            activeToolAction: "New reply",
+            queueCount: 3,
+            unreadCount: 3,
+            frontPhase: .unread
+        )
+        XCTAssertEqual(unreadOnly.effectiveCompactTrailingText(isChinese: false, isStale: true), "3")
+    }
+
+    func testExpandedStepCounterShowsCompletedSteps() {
+        let running = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests"
+        )
+        XCTAssertEqual(running.expandedStepCounterLabel(isChinese: false), "4 of 7")
+        XCTAssertEqual(running.expandedStepCounterLabel(isChinese: true), "4/7")
+
+        let noSteps = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 0,
+            totalSteps: 0,
+            activeToolAction: "Working"
+        )
+        XCTAssertNil(noSteps.expandedStepCounterLabel(isChinese: false))
+    }
+
+    func testNotLiveSingleLineCopyAndGroupedHeaderInEnglishAndChinese() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let nineMinAgo = now.addingTimeInterval(-9 * 60)
+
+        // 1. Running, steps known
+        let runningSteps = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 1,
+            syncedAt: nineMinAgo
+        )
+        XCTAssertEqual(runningSteps.notLiveLineParts(isChinese: false).formatted(age: "9m"), "Not live · 4 of 7, 9m ago")
+        XCTAssertEqual(runningSteps.notLiveLineParts(isChinese: true).formatted(age: "9 分钟前"), "未实时同步 · 9 分钟前 4/7")
+        XCTAssertEqual(
+            runningSteps.lockScreenDetailSubtitle(hostName: "Cloud", isChinese: false, isStale: true, now: now),
+            "Not live · 4 of 7, 9m ago"
+        )
+        XCTAssertEqual(
+            runningSteps.lockScreenDetailSubtitle(hostName: "Cloud", isChinese: true, isStale: true, now: now),
+            "未实时同步 · 9 分钟前 4/7"
+        )
+
+        // 2. Running, no steps known
+        let runningNoSteps = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 0,
+            totalSteps: 0,
+            activeToolAction: "Working",
+            runningTaskCount: 1,
+            syncedAt: nineMinAgo
+        )
+        XCTAssertEqual(runningNoSteps.notLiveLineParts(isChinese: false).formatted(age: "9m"), "Not live · 9m ago")
+        XCTAssertEqual(runningNoSteps.notLiveLineParts(isChinese: true).formatted(age: "9 分钟前"), "未实时同步 · 9 分钟前")
+
+        // 3. Needs you
+        let waiting = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.waiting.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Needs approval",
+            waitingTaskCount: 1,
+            hasPendingCommandApproval: true,
+            syncedAt: nineMinAgo
+        )
+        XCTAssertEqual(waiting.notLiveLineParts(isChinese: false).formatted(age: "9m"), "Not live · Needs approval, 9m ago")
+        XCTAssertEqual(waiting.notLiveLineParts(isChinese: true).formatted(age: "9 分钟前"), "未实时同步 · 9 分钟前需要确认")
+        XCTAssertEqual(
+            waiting.lockScreenDetailSubtitle(hostName: "MacBook Pro", isChinese: false, isStale: true, now: now),
+            "Not live · Needs approval, 9m ago"
+        )
+        XCTAssertEqual(
+            waiting.lockScreenDetailSubtitle(hostName: "MacBook Pro", isChinese: true, isStale: true, now: now),
+            "未实时同步 · 9 分钟前需要确认"
+        )
+
+        // 4. Old activity without syncedAt -> says only "Not live" / "未实时同步"
+        let legacyNoSyncedAt = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.inProgress.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Running the tests",
+            runningTaskCount: 1,
+            syncedAt: nil
+        )
+        XCTAssertNil(legacyNoSyncedAt.notLiveLineParts(isChinese: false).syncedAt)
+        XCTAssertEqual(legacyNoSyncedAt.notLiveLineParts(isChinese: false).formatted(age: "9m"), "Not live")
+        XCTAssertEqual(legacyNoSyncedAt.notLiveLineParts(isChinese: true).formatted(age: "9 分钟前"), "未实时同步")
+        XCTAssertEqual(
+            legacyNoSyncedAt.lockScreenDetailSubtitle(hostName: "Cloud", isChinese: false, isStale: true, now: now),
+            "Not live"
+        )
+
+        // 5. After `›` (Syncing) -> "Syncing" / "正在同步" on active, nil on Unread/Failed
+        var syncing = runningSteps
+        syncing.processingAction = .next
+        XCTAssertTrue(syncing.isSyncingFocus)
+        XCTAssertEqual(syncing.tapStatus(isChinese: false), .sending("Syncing"))
+        XCTAssertEqual(syncing.tapStatus(isChinese: true), .sending("正在同步"))
+
+        // 6. Grouped Lock Screen header when Not live: never counts what runs or waits
+        let mixedGrouped = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.waiting.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Needs approval",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            queueCount: 6,
+            unreadCount: 2,
+            frontPhase: .waitingApproval
+        )
+        XCTAssertEqual(mixedGrouped.portfolioSummaryLabel(isChinese: false, isStale: true), "Not live · 2 unread")
+        XCTAssertEqual(mixedGrouped.portfolioSummaryLabel(isChinese: true, isStale: true), "未实时同步 · 2 项未读")
+
+        let noUnreadGrouped = AntigravityActivityAttributes.ContentState(
+            statusRaw: CortexStepStatus.waiting.jsonName,
+            currentStepIndex: 4,
+            totalSteps: 7,
+            activeToolAction: "Needs approval",
+            runningTaskCount: 2,
+            waitingTaskCount: 2,
+            queueCount: 4,
+            unreadCount: 0,
+            frontPhase: .waitingApproval
+        )
+        XCTAssertEqual(noUnreadGrouped.portfolioSummaryLabel(isChinese: false, isStale: true), "Not live")
+        XCTAssertEqual(noUnreadGrouped.portfolioSummaryLabel(isChinese: true, isStale: true), "未实时同步")
+
+        // Unread-only grouped header never becomes Not live
+        let unreadGrouped = AntigravityActivityAttributes.ContentState(
+            statusRaw: AntigravityActivityAttributes.Phase.unread.rawValue,
+            currentStepIndex: 0,
+            totalSteps: 0,
+            activeToolAction: "New reply",
+            runningTaskCount: 0,
+            waitingTaskCount: 0,
+            queueCount: 2,
+            unreadCount: 2,
+            frontPhase: .unread
+        )
+        XCTAssertEqual(unreadGrouped.portfolioSummaryLabel(isChinese: false, isStale: true), "2 unread")
+        XCTAssertEqual(unreadGrouped.portfolioSummaryLabel(isChinese: true, isStale: true), "2 项未读")
+    }
 }

@@ -708,4 +708,147 @@ class AndroidLiveUpdateQueueTest {
         tracker.clear()
         assertFalse(tracker.isSuppressed(finished))
     }
+
+    @Test
+    fun notLiveCopyNoChipNoProgressNextFirstAndMixedUnreadStayIntact() {
+        val syncedAt = 1_700_000_000_000L
+        val now = syncedAt + 9 * 60_000L
+
+        val base = LiveProgressSnapshot(
+            cascadeId = "c-run",
+            cascadeTitle = "Dark mode for settings",
+            hostName = "Cloud",
+            workspaceName = "pocketion",
+            branchName = "main",
+            phase = LiveProgressPhase.RUNNING,
+            currentStepIndex = 4,
+            totalSteps = 7,
+            activeToolAction = "Running the tests",
+            runningTaskCount = 2,
+            waitingTaskCount = 2,
+            isStale = true,
+            lastUpdatedAtEpochMs = syncedAt,
+            focusIndex = 2,
+            queueCount = 6,
+            unreadCount = 2,
+            frontCascadeId = "c-wait",
+            frontPhase = LiveProgressPhase.WAITING_APPROVAL,
+            frontWaitingTaskCount = 2,
+            frontRunningTaskCount = 2,
+        )
+
+        // 1. Running, steps known -> "Not live · 4 of 7" / "未实时同步 · 4/7", Next (3/6) first, no chip/progress
+        val runEn = AndroidLiveUpdateBuilder.buildRenderSpec(base, isChinese = false, nowEpochMs = now)
+        assertTrue(runEn.isStale)
+        assertEquals("Not live · 4 of 7", runEn.subtitle)
+        assertEquals("Not live · 4 of 7", runEn.publicSubtitle)
+        assertNull(runEn.chipText)
+        assertEquals("", runEn.shortCriticalText)
+        assertFalse(runEn.requestPromotedOngoing)
+        assertFalse(runEn.isOngoing)
+        assertFalse(runEn.hasActiveWork)
+        assertEquals(0, runEn.totalSegments)
+        assertTrue(runEn.segmentColors.isEmpty())
+        assertEquals(syncedAt, runEn.showWhenEpochMs)
+        assertEquals(listOf(LiveUpdateActionSlot.NEXT), runEn.actions.map { it.slot })
+        assertEquals("Next (3/6)", runEn.actions[0].label)
+        assertFalse(runEn.actions[0].requiresAuthentication)
+
+        val runZh = AndroidLiveUpdateBuilder.buildRenderSpec(base, isChinese = true, nowEpochMs = now)
+        assertEquals("未实时同步 · 4/7", runZh.subtitle)
+        assertEquals("下一个 (3/6)", runZh.actions[0].label)
+
+        // 2. Running, no steps known -> "Not live" / "未实时同步"
+        val noSteps = base.copy(currentStepIndex = 0, totalSteps = 0, focusIndex = 3)
+        assertEquals("Not live", AndroidLiveUpdateBuilder.buildRenderSpec(noSteps, isChinese = false, nowEpochMs = now).subtitle)
+        assertEquals("未实时同步", AndroidLiveUpdateBuilder.buildRenderSpec(noSteps, isChinese = true, nowEpochMs = now).subtitle)
+
+        // 3. Needs you -> "Not live · Needs approval" / "未实时同步 · 需要确认", no Deny/Allow, Next stays
+        val waiting = base.copy(
+            cascadeId = "c-wait",
+            cascadeTitle = "Add rate limiter",
+            phase = LiveProgressPhase.WAITING_APPROVAL,
+            pendingApprovalCommand = "vegeta attack",
+            pendingApprovalRequestId = "req-1",
+            focusIndex = 0,
+        )
+        val waitEn = AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = false, nowEpochMs = now)
+        assertEquals("Not live · Needs approval", waitEn.subtitle)
+        assertEquals("Add rate limiter", waitEn.publicTitle)
+        assertEquals(listOf(LiveUpdateActionSlot.NEXT), waitEn.actions.map { it.slot })
+        assertFalse(waitEn.hasDenyAction)
+        assertFalse(waitEn.requiresBiometricApprovalAction)
+        assertEquals("未实时同步 · 需要确认", AndroidLiveUpdateBuilder.buildRenderSpec(waiting, isChinese = true, nowEpochMs = now).subtitle)
+
+        // 4. Only one card, Not live -> 0 buttons
+        val singleStale = AndroidLiveUpdateBuilder.buildRenderSpec(base.copy(queueCount = 1, focusIndex = 0), isChinese = false, nowEpochMs = now)
+        assertTrue(singleStale.actions.isEmpty())
+
+        // 5. Mixed queue, stale, focused on Unread -> keeps New reply, Mark read + Next, emerald bar, NO chip/promoted ongoing
+        val finishedAt = now - 5 * 60_000L
+        val mixedUnread = base.copy(
+            cascadeId = "c-unread",
+            phase = LiveProgressPhase.UNREAD,
+            focusIndex = 4,
+            finishedAtEpochMs = finishedAt,
+        )
+        val unreadSpec = AndroidLiveUpdateBuilder.buildRenderSpec(mixedUnread, isChinese = false, nowEpochMs = now)
+        assertFalse(unreadSpec.isStale)
+        assertEquals("New reply", unreadSpec.subtitle)
+        assertNull(unreadSpec.chipText)
+        assertFalse(unreadSpec.requestPromotedOngoing)
+        assertFalse(unreadSpec.isOngoing)
+        assertEquals(finishedAt, unreadSpec.showWhenEpochMs)
+        assertEquals(listOf(LiveUpdateActionSlot.NEXT, LiveUpdateActionSlot.MARK_READ), unreadSpec.actions.map { it.slot })
+        assertTrue(unreadSpec.segmentColors.all { it == AndroidLiveUpdateBuilder.COLOR_DONE })
+    }
+
+    @Test
+    fun nextFromNotLiveProducesSyncingWithoutActionButtonsUntilAnswer() {
+        val syncedAt = 1_700_000_000_000L
+        val now = syncedAt + 9 * 60_000L
+        val state = LiveQueueState(
+            items = listOf(
+                sampleItem("wait-1", LiveQueueGroup.NEEDS_YOU, updatedAtMs = syncedAt)
+                    .copy(pendingApprovalRequestId = "req-1"),
+                sampleItem("run-1", LiveQueueGroup.RUNNING, updatedAtMs = syncedAt),
+                sampleItem("unread-1", LiveQueueGroup.UNREAD, updatedAtMs = now - 5 * 60_000L),
+            ),
+            focusCascadeId = "wait-1",
+            shownAtEpochMs = syncedAt,
+            updatedAtEpochMs = syncedAt,
+        )
+
+        // Syncing on Needs you -> "Syncing" / "正在同步", Next only, no chip, no progress, keeps syncedAt
+        val waitSyncing = AndroidLiveQueuePolicy.toSyncingSnapshot(state, syncedAtEpochMs = syncedAt, nowEpochMs = now)!!
+        val waitSpecEn = AndroidLiveUpdateBuilder.buildRenderSpec(waitSyncing, isChinese = false, nowEpochMs = now)
+        assertFalse(waitSpecEn.isStale)
+        assertEquals("Syncing", waitSpecEn.subtitle)
+        assertEquals("Syncing", waitSpecEn.publicSubtitle)
+        assertNull(waitSpecEn.chipText)
+        assertEquals("", waitSpecEn.shortCriticalText)
+        assertFalse(waitSpecEn.requestPromotedOngoing)
+        assertTrue(waitSpecEn.isOngoing)
+        assertTrue(waitSpecEn.segmentColors.isEmpty())
+        assertEquals(syncedAt, waitSpecEn.showWhenEpochMs)
+        assertEquals(listOf(LiveUpdateActionSlot.NEXT), waitSpecEn.actions.map { it.slot })
+        assertEquals("正在同步", AndroidLiveUpdateBuilder.buildRenderSpec(waitSyncing, isChinese = true, nowEpochMs = now).subtitle)
+
+        // Syncing flipped onto Unread -> keeps "New reply" and [Next, Mark read], still no chip until answer
+        val unreadFocused = state.copy(focusCascadeId = "unread-1")
+        val unreadSyncing = AndroidLiveQueuePolicy.toSyncingSnapshot(unreadFocused, syncedAtEpochMs = syncedAt, nowEpochMs = now)!!
+        val unreadSpec = AndroidLiveUpdateBuilder.buildRenderSpec(unreadSyncing, isChinese = false, nowEpochMs = now)
+        assertEquals("New reply", unreadSpec.subtitle)
+        assertNull(unreadSpec.chipText)
+        assertFalse(unreadSpec.requestPromotedOngoing)
+        assertEquals(listOf(LiveUpdateActionSlot.NEXT, LiveUpdateActionSlot.MARK_READ), unreadSpec.actions.map { it.slot })
+
+        // Timeout / offline fallback -> toStaleSnapshot returns Not live with preserved syncedAt
+        val fallback = AndroidLiveQueuePolicy.toStaleSnapshot(state, syncedAtEpochMs = syncedAt, nowEpochMs = now)!!
+        val fallbackSpec = AndroidLiveUpdateBuilder.buildRenderSpec(fallback, isChinese = false, nowEpochMs = now)
+        assertTrue(fallbackSpec.isStale)
+        assertEquals("Not live · Needs approval", fallbackSpec.subtitle)
+        assertEquals(syncedAt, fallbackSpec.showWhenEpochMs)
+        assertEquals(listOf(LiveUpdateActionSlot.NEXT), fallbackSpec.actions.map { it.slot })
+    }
 }

@@ -3051,10 +3051,10 @@ final class WatchCompanionTests: XCTestCase {
 
         XCTAssertTrue(first.semanticBroadcastEquals(sixSecondsLater))
 
-        // A card that is paused later shows the time its clocks had reached, not that of the last update.
-        let paused = first.stoppingClocks(at: now.addingTimeInterval(30))
-        XCTAssertEqual(paused.topAgents?[0].trailingLabel, "2:30")
-        XCTAssertEqual(paused.elapsedSeconds, 150)
+        // Updating `syncedAt` alone does not change what is shown on a live card, so polls are not re-broadcast.
+        var freshSync = first
+        freshSync.syncedAt = now.addingTimeInterval(30)
+        XCTAssertTrue(first.semanticBroadcastEquals(freshSync))
 
         // Without a start time the row's clock is plain text, which only moves when an update is sent.
         var plainText = first

@@ -220,7 +220,7 @@ class LiveQueueDecisionTrackerTest {
         tracker.begin(deny)
 
         val spec = render(waitingCard().copy(isStale = true))
-        assertEquals("Not live in background · Tap to check", spec.subtitle)
+        assertEquals("Not live · Needs approval", spec.subtitle)
     }
 
     @Test
