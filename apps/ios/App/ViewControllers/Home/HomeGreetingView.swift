@@ -3,9 +3,12 @@ import AntigravityData
 
 /// Home's greeting over its lists, large with one list or none and small with two or more.
 ///
-/// One badge and one `Welcome back` travel between the two sizes (`v2-ios-home-greeting-motion`). The
-/// whole way hangs on one progress 0…1 with one critically damped spring, so it turns around from
-/// wherever it is. The lists only change their place: nothing inside them is measured or drawn again.
+/// Getting small: the logo (scaling to `Motion.Greeting.scale`) and the big line fade where they
+/// stand in `Motion.Greeting.out`. `Motion.Greeting.moveAfter` after that began, `Welcome back`
+/// and the lists travel in a straight line on `Motion.Spring.greeting`. Getting large reverses the
+/// order: `Welcome back` and the lists move first, and `Motion.Greeting.inAfter` later the logo and
+/// big line fade back in over `Motion.Greeting.in`. What moves and what fades are two animations;
+/// each turns around from where it is when interrupted mid-flight without waiting for the rest delay.
 struct HomeGreetingStack<Lists: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -16,32 +19,56 @@ struct HomeGreetingStack<Lists: View>: View {
     let delay: Double
     let hello: String
     let title: String
-    let counts: String
     @ViewBuilder let lists: Lists
 
+    @State private var moveProgress: CGFloat
+    @State private var largeVisibility: CGFloat
+    @State private var motionModel: HomeGreetingMotionModel
+    @State private var moveTask: Task<Void, Never>?
+    @State private var fadeTask: Task<Void, Never>?
+
+    init(
+        isCompact: Bool,
+        isMotionOn: Bool,
+        delay: Double,
+        hello: String,
+        title: String,
+        @ViewBuilder lists: () -> Lists
+    ) {
+        self.isCompact = isCompact
+        self.isMotionOn = isMotionOn
+        self.delay = delay
+        self.hello = hello
+        self.title = title
+        self.lists = lists()
+        _moveProgress = State(initialValue: isCompact ? 1 : 0)
+        _largeVisibility = State(initialValue: isCompact ? 0 : 1)
+        _motionModel = State(initialValue: HomeGreetingMotionModel(isCompact: isCompact))
+    }
+
     var body: some View {
-        let progress: CGFloat = isCompact ? 1 : 0
-        // Reduce Motion: nothing travels, the two pictures cross-fade.
+        // Reduce Motion: nothing travels, the two pictures cross-fade in 200 ms.
         let picture = reduceMotion && isCompact ? 1 : 0
         let fade: AnyTransition = isMotionOn
-            ? .opacity.animation(.easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration))
+            ? .opacity.animation(.easeOut(duration: PocketIonSpec.Motion.Base.fade))
             : .identity
 
-        HomeGreetingLayout(progress: progress, isCompact: isCompact) {
-            LaunchedBadge(size: HomeGreetingGeometry.largeBadge, cornerRadius: PocketIonRadii.codeBlock)
-                .scaleEffect(
-                    isCompact ? HomeGreetingGeometry.smallBadge / HomeGreetingGeometry.largeBadge : 1,
-                    anchor: .topLeading
-                )
-                .accessibilityHidden(true)
-                .id(picture)
-                .transition(fade)
+        HomeGreetingLayout(progress: moveProgress, isCompact: isCompact) {
+            LaunchedBadge(
+                size: HomeGreetingGeometry.largeBadge,
+                cornerRadius: PocketIonRadii.codeBlock,
+                isTurnEnabled: !isCompact
+            )
+            .scaleEffect(HomeGreetingGeometry.logoScale(for: largeVisibility))
+            .opacity(Double(largeVisibility))
+            .accessibilityHidden(true)
+            .id(picture)
+            .transition(fade)
 
             Text(hello)
-                .pocketIonFont(.subhead, maxPointSize: 18)
+                .pocketIonFont(.subhead)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .multilineTextAlignment(isCompact ? .leading : .center)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroSubtitle)
                 .id(picture)
                 .transition(fade)
@@ -53,66 +80,87 @@ struct HomeGreetingStack<Lists: View>: View {
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.76)
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .modifier(HomeGreetingFade(progress: progress, part: .title))
+                .opacity(Double(largeVisibility))
                 .accessibilityHidden(isCompact)
                 .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
-
-            Text(counts.isEmpty ? " " : counts)
-                .fontWeight(.bold)
-                .monospacedDigit()
-                .tracking(-0.17)
-                .pocketIonFont(.headline, maxPointSize: 21)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .contentTransition(.opacity)
-                .animation(isMotionOn ? HomeListMotion.change(reduceMotion: reduceMotion) : nil, value: counts)
-                .modifier(HomeGreetingFade(progress: progress, part: .counts))
-                .accessibilityHidden(!isCompact)
-                .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
+                .id(picture)
+                .transition(fade)
 
             lists
                 .geometryGroup()
         }
-        .animation(motion, value: isCompact)
+        .onChange(of: isCompact) { _, compact in
+            applyTransition(toCompact: compact)
+        }
+        .onDisappear {
+            cancelPendingTasks()
+        }
     }
 
-    private var motion: Animation? {
-        guard isMotionOn, !reduceMotion else { return nil }
-        let spring = Animation.spring(response: 0.4, dampingFraction: 1)
-        return delay > 0 ? spring.delay(delay) : spring
-    }
-}
+    private func applyTransition(toCompact compact: Bool) {
+        cancelPendingTasks()
+        let targetMove: CGFloat = compact ? 1 : 0
+        let targetLarge: CGFloat = compact ? 0 : 1
 
-/// Opacity of the big title and of the counts, from the same progress.
-nonisolated struct HomeGreetingFade: ViewModifier, Animatable {
-    enum Part: Sendable {
-        case title
-        case counts
-    }
+        guard isMotionOn, !reduceMotion else {
+            motionModel = HomeGreetingMotionModel(isCompact: compact)
+            moveProgress = targetMove
+            largeVisibility = targetLarge
+            return
+        }
 
-    var progress: CGFloat
-    let part: Part
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    @MainActor
-    func body(content: Content) -> some View {
-        content.opacity(
-            Double(
-                part == .title
-                    ? HomeGreetingGeometry.titleOpacity(at: progress)
-                    : HomeGreetingGeometry.countsOpacity(at: progress)
-            )
+        let now = ProcessInfo.processInfo.systemUptime
+        let schedule = motionModel.transition(toCompact: compact, at: now, extraDelay: delay)
+        let spring = Animation.spring(
+            response: PocketIonSpec.Motion.Spring.greetingResponse,
+            dampingFraction: PocketIonSpec.Motion.Spring.greetingDamping
         )
+
+        if schedule.moveDelay > 0 {
+            let waitNs = UInt64((schedule.moveDelay * 1_000_000_000).rounded())
+            moveTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: waitNs)
+                guard !Task.isCancelled else { return }
+                withAnimation(spring) {
+                    moveProgress = targetMove
+                }
+            }
+        } else {
+            withAnimation(spring) {
+                moveProgress = targetMove
+            }
+        }
+
+        let fadeAnimation: Animation? = schedule.fadeDuration > 0
+            ? .linear(duration: schedule.fadeDuration)
+            : nil
+
+        if schedule.fadeDelay > 0 {
+            let waitNs = UInt64((schedule.fadeDelay * 1_000_000_000).rounded())
+            fadeTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: waitNs)
+                guard !Task.isCancelled else { return }
+                withAnimation(fadeAnimation) {
+                    largeVisibility = targetLarge
+                }
+            }
+        } else {
+            withAnimation(fadeAnimation) {
+                largeVisibility = targetLarge
+            }
+        }
+    }
+
+    private func cancelPendingTasks() {
+        moveTask?.cancel()
+        moveTask = nil
+        fadeTask?.cancel()
+        fadeTask = nil
     }
 }
 
-/// Places badge, hello, title, counts and lists for one progress. Every position comes from the sizes
-/// it measured (`HomeGreetingGeometry`), so larger text and long names keep clear of each other.
+/// Places logo, hello, title and lists for one move progress. Every position comes from the sizes
+/// it measured (`HomeGreetingGeometry`), so larger text wraps cleanly and lists follow its height.
 ///
 /// Its own height belongs to the size it goes to, not to the way there: the scroll view gets one new
 /// content size instead of one per frame.
@@ -125,7 +173,6 @@ private struct HomeGreetingLayout: Layout {
         set { progress = newValue }
     }
 
-    /// The path is worked out once per set of sizes, not per frame.
     struct Cache {
         var geometry: HomeGreetingGeometry?
         var title: BalancedTitle?
@@ -144,16 +191,16 @@ private struct HomeGreetingLayout: Layout {
     func updateCache(_ cache: inout Cache, subviews: Subviews) {}
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        guard subviews.count == 5 else { return .zero }
+        guard subviews.count == 4 else { return .zero }
         let width = resolvedWidth(proposal.width)
         let geometry = resolvedGeometry(width: width, subviews: subviews, cache: &cache)
-        let lists = subviews[4].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        let lists = subviews[3].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         let top = isCompact ? geometry.smallListsTop : geometry.largeListsTop
         return CGSize(width: width, height: top + lists)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        guard subviews.count == 5 else { return }
+        guard subviews.count == 4 else { return }
         let width = bounds.width
         let geometry = resolvedGeometry(width: width, subviews: subviews, cache: &cache)
 
@@ -165,40 +212,35 @@ private struct HomeGreetingLayout: Layout {
             )
         }
 
-        place(0, x: geometry.badgeLeading(at: progress), y: geometry.badgeTop(at: progress), .unspecified)
-        let textSize = ProposedViewSize(width: textWidth(in: width), height: nil)
-        let leading = geometry.helloLeading(at: progress)
-        place(1, x: leading, y: geometry.helloTop(at: progress), textSize)
+        place(0, x: geometry.badgeLeading, y: geometry.badgeTop, .unspecified)
+        place(
+            1,
+            x: geometry.helloLeading(at: progress),
+            y: geometry.helloTop(at: progress),
+            ProposedViewSize(width: width, height: nil)
+        )
         let title = titleSize(in: width, title: subviews[2], cache: &cache)
         subviews[2].place(
             at: CGPoint(x: bounds.midX, y: bounds.minY + geometry.titleTop),
             anchor: .top,
             proposal: title
         )
-        place(3, x: leading, y: geometry.countsTop(at: progress), textSize)
-        place(4, x: 0, y: geometry.listsTop(at: progress), ProposedViewSize(width: width, height: nil))
+        place(3, x: 0, y: geometry.listsTop(at: progress), ProposedViewSize(width: width, height: nil))
     }
 
     private func resolvedGeometry(width: CGFloat, subviews: Subviews, cache: inout Cache) -> HomeGreetingGeometry {
-        let text = ProposedViewSize(width: textWidth(in: width), height: nil)
-        let hello = subviews[1].sizeThatFits(text)
+        let hello = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
         let title = titleSize(in: width, title: subviews[2], cache: &cache)
         let input = HomeGreetingGeometry.Input(
             width: width,
             helloWidth: hello.width,
             helloHeight: hello.height,
-            titleHeight: subviews[2].sizeThatFits(title).height,
-            countsHeight: subviews[3].sizeThatFits(text).height
+            titleHeight: subviews[2].sizeThatFits(title).height
         )
         if let known = cache.geometry, known.input == input { return known }
         let geometry = HomeGreetingGeometry(input)
         cache.geometry = geometry
         return geometry
-    }
-
-    /// Beside the small badge. The same width all the way, so the text never wraps or shortens anew.
-    private func textWidth(in width: CGFloat) -> CGFloat {
-        max(0, width - HomeGreetingGeometry.smallTextLeading)
     }
 
     private func titleSize(in width: CGFloat, title: LayoutSubview, cache: inout Cache) -> ProposedViewSize {

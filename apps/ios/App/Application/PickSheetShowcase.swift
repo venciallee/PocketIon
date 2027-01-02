@@ -15,7 +15,7 @@ extension ShowcaseSceneCase {
         store.availableModels = PickSheetShowcaseData.models
         store.selectedModelConfig = PickSheetShowcaseData.models[1]
         store.seedRepoBranchesForFixture(PickSheetShowcaseData.branches)
-        if self == .pickSearchNothing { store.summaries = [] }
+        if self == .pickHome || self == .pickSearchNothing { store.summaries = [] }
     }
 
     fileprivate var branchShowcase: HomeBranchPickerSheet.Showcase {

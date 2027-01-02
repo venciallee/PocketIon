@@ -834,7 +834,10 @@ public struct AgentsHomeViewController: View {
         let isMotionOn = !store.isVerificationMode && presentation.isSettled
         let isEmpty = lists.count == 0
         let moveAnimation: Animation? = isMotionOn && !reduceMotion
-            ? .spring(response: 0.4, dampingFraction: 1)
+            ? .spring(
+                response: PocketIonSpec.Motion.Spring.greetingResponse,
+                dampingFraction: PocketIonSpec.Motion.Spring.greetingDamping
+            )
             : nil
 
         return VStack(spacing: 0) {
@@ -852,12 +855,7 @@ public struct AgentsHomeViewController: View {
                 isMotionOn: isMotionOn,
                 delay: presentation.isLeaving ? HomeListMotion.leaveDuration : 0,
                 hello: homeGreetingEyebrow,
-                title: lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人助理。"),
-                counts: homeCountsText(
-                    waitingCount: lists.liveWaiting.count,
-                    unreadCount: lists.liveUnread.count,
-                    runningCount: lists.liveRunning.count
-                )
+                title: lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人助理。")
             ) {
                 homeLists(lists, isMotionOn: isMotionOn)
             }
@@ -894,21 +892,6 @@ public struct AgentsHomeViewController: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(foldAnimation, value: lists.layoutKey)
-    }
-
-    /// `2 need you · 6 unread · 9 running`, always the store's numbers.
-    private func homeCountsText(waitingCount: Int, unreadCount: Int, runningCount: Int) -> String {
-        var parts: [String] = []
-        if waitingCount > 0 {
-            parts.append(PocketIonWords.needYou(waitingCount, lang))
-        }
-        if unreadCount > 0 {
-            parts.append(PocketIonWords.unread(unreadCount, lang))
-        }
-        if runningCount > 0 {
-            parts.append(PocketIonWords.running(runningCount, lang))
-        }
-        return parts.joined(separator: " · ")
     }
 
     private var homeListTransition: AnyTransition {

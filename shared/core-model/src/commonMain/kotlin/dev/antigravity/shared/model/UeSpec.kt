@@ -115,8 +115,6 @@ public object UeSpec {
     public object Tile {
         /** The mark on its tile: Home, one list or none */
         public const val HOME: Int = 52
-        /** Home, beside the counts. Gone with them */
-        public const val HOME_SMALL: Int = 40
         /** The top of the sidebar */
         public const val SIDEBAR: Int = 30
         /** Welcome */
