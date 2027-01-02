@@ -50,6 +50,8 @@ import dev.antigravity.android.ui.home.HomeListHead
 import dev.antigravity.android.ui.home.HomeListTiming
 import dev.antigravity.android.ui.home.HomeMarkReadButton
 import dev.antigravity.android.ui.home.HomeMotion
+import dev.antigravity.shared.model.HomeApproveButtonState
+import dev.antigravity.shared.model.HomeListActionLabel
 import dev.antigravity.shared.model.TopBarPolicy
 import dev.antigravity.shared.model.UeSpec
 import org.junit.Assert.assertEquals
@@ -105,8 +107,7 @@ class HomeListsAndGreetingUiTest {
             AntigravityTheme(darkTheme = true) {
                 HomeApproveButton(
                     state = { state },
-                    approvable = 4,
-                    total = 5,
+                    buttonState = HomeListActionLabel.approveButton(now = 4, later = 0, other = 1),
                     motion = HomeMotion.NONE,
                     onClick = { taps += 1 },
                     modifier = Modifier.testTag("approve"),
@@ -124,6 +125,49 @@ class HomeListsAndGreetingUiTest {
         state = HomeApproveState.Through
         composeRule.waitForIdle()
         button.assertTextEquals("Approved").assertIsNotEnabled()
+    }
+
+    @Test
+    fun offApproveButtonStaysTappableWithReasonAsStateAndWideSheetButtonIs56Dp() {
+        var taps = 0
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                Column {
+                    HomeApproveButton(
+                        state = { HomeApproveState.Idle },
+                        buttonState = HomeApproveButtonState.Off("Approve all"),
+                        offReason = "MacBook Pro is offline",
+                        motion = HomeMotion.NONE,
+                        onClick = { taps += 1 },
+                        modifier = Modifier.testTag("approve-off"),
+                    )
+                    HomeApproveButton(
+                        state = { HomeApproveState.Idle },
+                        buttonState = HomeApproveButtonState.Off("Approve 3"),
+                        offReason = "MacBook Pro is offline",
+                        isWide = true,
+                        motion = HomeMotion.NONE,
+                        onClick = { taps += 1 },
+                        modifier = Modifier.testTag("approve-wide"),
+                    )
+                }
+            }
+        }
+        val off = composeRule.onNodeWithTag("approve-off")
+        off.assertTextEquals("Approve all")
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "MacBook Pro is offline"))
+            .performClick()
+        assertEquals(1, taps)
+
+        val wide = composeRule.onNodeWithTag("approve-wide")
+        wide.assertTextEquals("Approve 3")
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(UeSpec.Button.FULL.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "MacBook Pro is offline"))
+            .performClick()
+        assertEquals(2, taps)
     }
 
     @Test
@@ -157,19 +201,33 @@ class HomeListsAndGreetingUiTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
                 AntigravityTheme(darkTheme = true) {
                     Column(Modifier.width(230.dp)) {
-                        HomeListHead(title = "Needs you", count = 3, countColor = Color.Green, action = { Box(Modifier.size(80.dp, 48.dp)) })
+                        HomeListHead(
+                            title = "Needs you",
+                            count = 3,
+                            countColor = Color.Green,
+                            titleModifier = Modifier.testTag("needs-title"),
+                            action = { Box(Modifier.size(80.dp, 48.dp).testTag("needs-action")) },
+                        )
                         PocketIonPageSectionHeader(title = "Notifications and sounds")
                     }
                 }
             }
         }
+        val titleBounds = composeRule.onNodeWithTag("needs-title").getUnclippedBoundsInRoot()
+        val actionBounds = composeRule.onNodeWithTag("needs-action").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected action button stacked under title at 200% text (action.top=${actionBounds.top}, title.bottom=${titleBounds.bottom})",
+            actionBounds.top >= titleBounds.bottom,
+        )
         for (title in listOf("Needs you", "Notifications and sounds")) {
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(title, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()
-            assertTrue("$title has ${layout.lineCount} line", layout.lineCount > 1)
             assertFalse("$title is cut", layout.isLineEllipsized(layout.lineCount - 1))
+            if (title == "Notifications and sounds") {
+                assertTrue("$title has ${layout.lineCount} line", layout.lineCount > 1)
+            }
         }
     }
 

@@ -11156,6 +11156,227 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeApproveButtonStaysVisibleOffWhenComputerOfflineAndShowsSheetReason() {
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false)
+        val offlineMac = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "host-mac-offline",
+            hostname = "MacBook Pro",
+            version = "2.42.0",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/host-mac-offline",
+            isOnline = false,
+        )
+        try {
+            coordinator.connectionStore.seedVerificationConnection(
+                activeHost = offlineMac,
+                knownHosts = listOf(offlineMac),
+                statusText = "Offline · MacBook Pro",
+            )
+            coordinator.connectionStore.markInstanceOffline(
+                instanceUuid = offlineMac.instanceId,
+                errorMessage = "MacBook Pro is offline",
+            )
+            val nowMs = 1_750_000_000_000L
+            coordinator.conversationSyncStore.updateSummaries {
+                (1..4).map { idx ->
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = "cas-offline-wait-$idx",
+                        title = "Offline task $idx",
+                        projectSlug = "ledger-svc",
+                        workspaceUri = "file:///Users/dev/ledger-svc",
+                        status = CortexStepStatus.WAITING,
+                        stepCount = 3,
+                        updatedAtEpochMs = nowMs + idx * 1_000L,
+                        isCloud = false,
+                        originInstanceUuid = offlineMac.instanceId,
+                        originHostName = offlineMac.hostname,
+                        hasResolvedTitle = true,
+                        pendingInteractionTitle = "Run tests #$idx",
+                    )
+                }
+            }
+            composeRule.setContent {
+                AntigravityAppRoot(coordinator = coordinator)
+            }
+            composeRule.waitForIdle()
+
+            // Off button stays visible, keeps its "Approve all" label, stays tappable, and exposes reason as stateDescription.
+            composeRule.onNodeWithTag("btn-approve-all-home")
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .assertTextEquals("Approve all")
+                .assert(
+                    androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                        androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                        "MacBook Pro is offline",
+                    ),
+                )
+
+            // All folded rows are offline -> "1 more offline"
+            composeRule.onNodeWithTag("home-needs-approval-overflow")
+                .assertIsDisplayed()
+            composeRule.onNodeWithText("1 more offline").assertIsDisplayed()
+
+            // Tapping Off on Home shows the 6s notice toast with approveLater copy.
+            composeRule.onNodeWithTag("btn-approve-all-home").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("action-feedback-snackbar").assertIsDisplayed()
+            composeRule.onNodeWithText("MacBook Pro is offline. Approve when connected again.", substring = true)
+                .assertIsDisplayed()
+
+            // Dismiss toast so it doesn't sit over the overflow row, then open the Waiting sheet.
+            composeRule.runOnIdle { coordinator.dismissActionFeedback() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-needs-approval-overflow").performClick()
+            composeRule.mainClock.advanceTimeBy(500L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
+            composeRule.onNodeWithText("Needs you · 4").assertIsDisplayed()
+            composeRule.onNodeWithTag("waiting-sheet-offline-reason")
+                .assertIsDisplayed()
+                .assertTextEquals("MacBook Pro is offline")
+            composeRule.onNodeWithTag("btn-approve-all-sheet")
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .assertTextEquals("Approve all")
+            val sheetBtnBounds = composeRule.onNodeWithTag("btn-approve-all-sheet").getUnclippedBoundsInRoot()
+            assertTrue(
+                "Expected full-width sheet button height >= ${dev.antigravity.shared.model.UeSpec.Button.FULL}.dp, was ${sheetBtnBounds.bottom - sheetBtnBounds.top}",
+                sheetBtnBounds.bottom - sheetBtnBounds.top >= dev.antigravity.shared.model.UeSpec.Button.FULL.dp,
+            )
+            // Tapping Off inside the sheet must NOT show a toast.
+            composeRule.onNodeWithTag("btn-approve-all-sheet").performClick()
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("action-feedback-snackbar").fetchSemanticsNodes().size)
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun homeApproveAllMixedOnlineAndOfflineComputersApprovesOnlyNow() {
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false)
+        val onlineMac = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "host-mbp-online",
+            hostname = "MacBook Pro",
+            version = "2.42.0",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/host-mbp-online",
+            isOnline = true,
+        )
+        val offlineStudio = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "host-studio-offline",
+            hostname = "Mac Studio",
+            version = "2.42.0",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/host-studio-offline",
+            isOnline = false,
+        )
+        val approvedTargets = mutableListOf<String>()
+        try {
+            coordinator.connectionStore.seedVerificationConnection(
+                activeHost = onlineMac,
+                knownHosts = listOf(onlineMac, offlineStudio),
+                statusText = "Connected · All computers",
+            )
+            coordinator.connectionStore.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.AllHosts)
+            coordinator.connectionStore.markInstanceOffline(
+                instanceUuid = offlineStudio.instanceId,
+                errorMessage = "Mac Studio is offline",
+            )
+            val nowMs = 1_750_000_000_000L
+            // Insert offline ask first in store order to verify online-first visual ordering.
+            coordinator.conversationSyncStore.updateSummaries {
+                listOf(
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = "cas-studio-later",
+                        title = "Nightly dependency audit",
+                        projectSlug = "ledger-svc",
+                        workspaceUri = "file:///Users/dev/ledger-svc",
+                        status = CortexStepStatus.WAITING,
+                        stepCount = 2,
+                        updatedAtEpochMs = nowMs,
+                        isCloud = false,
+                        originInstanceUuid = offlineStudio.instanceId,
+                        originHostName = offlineStudio.hostname,
+                        hasResolvedTitle = true,
+                        pendingInteractionTitle = "Edit go.mod",
+                    ),
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = "cas-mbp-now",
+                        title = "Add rate limiter",
+                        projectSlug = "ledger-svc",
+                        workspaceUri = "file:///Users/dev/ledger-svc",
+                        status = CortexStepStatus.WAITING,
+                        stepCount = 2,
+                        updatedAtEpochMs = nowMs + 1_000L,
+                        isCloud = false,
+                        originInstanceUuid = onlineMac.instanceId,
+                        originHostName = onlineMac.hostname,
+                        hasResolvedTitle = true,
+                        pendingInteractionTitle = "Run go test",
+                    ),
+                )
+            }
+            coordinator.batchApprovalItemHandlerForTesting = { target ->
+                approvedTargets += target.cascadeId
+                coordinator.conversationSyncStore.updateSummaries { existing ->
+                    existing.map {
+                        if (it.cascadeId == target.cascadeId) {
+                            it.copy(status = CortexStepStatus.IN_PROGRESS, pendingInteractionTitle = null)
+                        } else {
+                            it
+                        }
+                    }
+                }
+                dev.antigravity.shared.domain.BatchApprovalItemOutcome.Approved
+            }
+
+            composeRule.setContent {
+                AntigravityAppRoot(coordinator = coordinator)
+            }
+            composeRule.waitForIdle()
+
+            // Offline row with multiple computers prefixes whatOffline before the ask.
+            composeRule.onNodeWithText("Mac Studio offline ·", substring = true).assertIsDisplayed()
+            // Solid button says "Approve 1" (1 Now out of 2 total).
+            composeRule.onNodeWithTag("btn-approve-all-home")
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .assertTextEquals("Approve 1")
+                .performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-mbp-now" }.status ==
+                    CortexStepStatus.IN_PROGRESS
+            }
+            // Only the reachable Now ask was sent; Mac Studio was never touched.
+            assertEquals(listOf("cas-mbp-now"), approvedTargets)
+            assertEquals(
+                CortexStepStatus.WAITING,
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-studio-later" }.status,
+            )
+
+            // Advance past the 500ms "Approved" hold + 180ms leave fade so the button returns to Idle (Off).
+            composeRule.mainClock.advanceTimeBy(1_500L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-approve-all-home")
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .assertTextEquals("Approve")
+                .assert(
+                    androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                        androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                        "Mac Studio is offline",
+                    ),
+                )
+        } finally {
+            coordinator.batchApprovalItemHandlerForTesting = null
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun sendWhileScrolledUpInLongOffloadedChatLandsFlushAtBottom() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         try {

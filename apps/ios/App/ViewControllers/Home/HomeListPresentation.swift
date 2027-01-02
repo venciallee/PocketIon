@@ -74,7 +74,22 @@ struct HomeApprovalPicture {
     let summary: CascadeSummary
     let symbolName: String
     let subtitle: TimedText
+    let spokenSubtitle: String?
     let isRisky: Bool
+
+    init(
+        summary: CascadeSummary,
+        symbolName: String,
+        subtitle: TimedText,
+        spokenSubtitle: String? = nil,
+        isRisky: Bool
+    ) {
+        self.summary = summary
+        self.symbolName = symbolName
+        self.subtitle = subtitle
+        self.spokenSubtitle = spokenSubtitle
+        self.isRisky = isRisky
+    }
 }
 
 /// One ask that is being approved. Only its own row reads `mark`, so an answer redraws one row.
@@ -114,6 +129,8 @@ final class HomeListPresentation {
     private(set) var failureReasons: [String: String] = [:]
     /// Rows that were just marked read, until their list leaves.
     private(set) var heldUnread: [CascadeSummary] = []
+    /// True while a finger is touching the waiting card so rows never reorder under touch.
+    private(set) var isWaitingTouchHeld = false
 
     let progress = HomeApproveProgress()
 
@@ -122,7 +139,10 @@ final class HomeListPresentation {
     @ObservationIgnored private(set) var isLeaving = false
     /// Home has been on screen for a moment. Before that it takes its size without a motion.
     @ObservationIgnored private(set) var isSettled = false
+    /// Throttles repeat toasts when tapping an Off Approve button (`Wait.hintAgain`, 30 s).
+    @ObservationIgnored var offApproveThrottle = HomeOffApproveThrottle()
 
+    @ObservationIgnored private var touchHeldOrder: [String] = []
     @ObservationIgnored private var batchGate = HomeApproveBatchGate()
     @ObservationIgnored private var batchTask: Task<Void, Never>?
     @ObservationIgnored private var readTask: Task<Void, Never>?
@@ -130,16 +150,33 @@ final class HomeListPresentation {
 
     // MARK: Lists
 
-    /// The asks to show: the store's list, with the rows that are on their way kept in place.
-    func displayedWaiting(_ live: [CascadeSummary]) -> [CascadeSummary] {
-        guard !approvals.isEmpty else { return live }
-        let liveById = Dictionary(live.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
-        return HomeListHold.displayOrder(
-            held: approvalOrder,
-            live: live.map(\.cascadeId),
-            kept: Set(approvals.keys)
+    /// Freezes the current waiting row order while a finger is down.
+    func beginWaitingTouchHold(order: [String]) {
+        guard !isWaitingTouchHeld else { return }
+        touchHeldOrder = order
+        isWaitingTouchHeld = true
+    }
+
+    /// Releases the touch-frozen waiting row order once the finger lifts.
+    func endWaitingTouchHold() {
+        guard isWaitingTouchHeld else { return }
+        touchHeldOrder = []
+        isWaitingTouchHeld = false
+    }
+
+    /// The asks to show: online first then offline, with rows that are on their way or under a finger kept in place.
+    func displayedWaiting(_ live: [CascadeSummary], offlineIds: Set<String> = []) -> [CascadeSummary] {
+        let held = !approvals.isEmpty ? approvalOrder : (isWaitingTouchHeld ? touchHeldOrder : [])
+        let kept = Set(approvals.keys)
+        let orderedIds = HomeListActionLabel.orderedWaitingIds(
+            liveIds: live.map(\.cascadeId),
+            offlineIds: offlineIds,
+            heldOrder: held,
+            keptIds: kept,
+            freezeOrder: isWaitingTouchHeld
         )
-        .compactMap { liveById[$0] ?? approvals[$0]?.picture.summary }
+        let liveById = Dictionary(live.map { ($0.cascadeId, $0) }, uniquingKeysWith: { first, _ in first })
+        return orderedIds.compactMap { liveById[$0] ?? approvals[$0]?.picture.summary }
     }
 
     /// An approved ask runs on at once. Its row comes to Running when it has left Needs you.
@@ -205,8 +242,12 @@ final class HomeListPresentation {
             }
             return
         }
-        if let failure { failureReasons[cascadeId] = failure }
-        // Back to a normal row of the list, with Retry when it failed.
+        if let failure {
+            failureReasons[cascadeId] = failure
+        } else if failureReasons[cascadeId] != nil {
+            failureReasons[cascadeId] = nil
+        }
+        // Back to a normal row of the list, with Retry when it failed (or Later without Retry when offline).
         if approvals[cascadeId]?.batch == number {
             approvals[cascadeId] = nil
             if approvals.isEmpty { approvalOrder = [] }
@@ -300,6 +341,7 @@ final class HomeListPresentation {
         batchGate.resetForScopeOrViewChange()
         syncBatchFlags()
         clearPicture()
+        offApproveThrottle.reset()
         if !failureReasons.isEmpty { failureReasons = [:] }
     }
 
@@ -314,6 +356,7 @@ final class HomeListPresentation {
 
     private func clearPicture() {
         endReadEarly()
+        endWaitingTouchHold()
         if !approvals.isEmpty { approvals = [:] }
         if !approvalOrder.isEmpty { approvalOrder = [] }
         if isBatchOnScreen { isBatchOnScreen = false }

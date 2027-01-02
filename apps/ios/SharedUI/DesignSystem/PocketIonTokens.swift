@@ -56,6 +56,10 @@ public enum PocketIonPalette {
     public static let mutedDark = RGB(PocketIonSpec.Palette.mutedDark)
     public static let mutedLight = RGB(PocketIonSpec.Palette.mutedLight)
 
+    /// Fill for a button that cannot be used right now (`#141516` dark / `#EBECEE` light), with hairline + muted ink.
+    public static let offDark = RGB(PocketIonSpec.Palette.offDark)
+    public static let offLight = RGB(PocketIonSpec.Palette.offLight)
+
     // MARK: Borders, Hairlines & Dividers (Board 002, Board 005 & v2-ds-standard)
     public static let hairlineDark = RGB(white: 1.0, alpha: 0.09)
     public static let hairlineLight = RGB(PocketIonSpec.Palette.inkLight, alpha: 0.10)

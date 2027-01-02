@@ -156,6 +156,8 @@ data class AntigravityExtendedColors(
     val tonalButtonBackground: Color = if (isDark) Color(0xFF2B2C2F) else Color(0xFFE6E8EC),
     /** Android M3 Expressive tonal button foreground (`v2-ds-standard`: `#F4F5F6` dark / `#0C0D10` light). */
     val tonalButtonForeground: Color = if (isDark) Color(UeSpec.Palette.INK_DARK) else Color(UeSpec.Palette.INK_LIGHT),
+    /** Fill for a button that cannot be used right now (`v2-ds-standard`: `#141516` dark / `#EBECEE` light). */
+    val surfaceOff: Color = if (isDark) Color(UeSpec.Palette.OFF_DARK) else Color(UeSpec.Palette.OFF_LIGHT),
     /** Destructive capsule button background (Board 002: 12% coral wash). */
     val destructiveSurface: Color = if (isDark) Color(UeSpec.Palette.CORAL_DARK).copy(alpha = 0.12f) else Color(UeSpec.Palette.CORAL_LIGHT).copy(alpha = 0.12f),
     /** Destructive capsule button foreground text (Board 002: `#F48A81` dark / `#C2352C` light). */

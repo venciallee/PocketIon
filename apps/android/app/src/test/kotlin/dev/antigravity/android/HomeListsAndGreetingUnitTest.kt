@@ -150,6 +150,38 @@ class HomeListsAndGreetingUnitTest {
     }
 
     @Test
+    fun waitingRowsOrderOnlineFirstAndStayFrozenUnderTouch() {
+        val live = listOf(row("off1"), row("on1"), row("off2"), row("on2"))
+        val ordered = homeWaitingRows(
+            held = emptyList(),
+            kept = emptySet(),
+            live = live,
+            offlineIds = setOf("off1", "off2"),
+        )
+        assertEquals(listOf("on1", "on2", "off1", "off2"), ids(ordered))
+
+        // While touching (freezeOrder = true), a row whose host goes offline stays where it was.
+        val frozen = homeWaitingRows(
+            held = ordered,
+            kept = emptySet(),
+            live = live,
+            offlineIds = setOf("off1", "off2", "on1"),
+            freezeOrder = true,
+        )
+        assertEquals(listOf("on1", "on2", "off1", "off2"), ids(frozen))
+
+        // Once the finger lifts, the offline row moves to the offline group.
+        val settled = homeWaitingRows(
+            held = ordered,
+            kept = emptySet(),
+            live = live,
+            offlineIds = setOf("off1", "off2", "on1"),
+            freezeOrder = false,
+        )
+        assertEquals(listOf("on2", "off1", "on1", "off2"), ids(settled))
+    }
+
+    @Test
     fun theMoreRowGetsItsCheckOnlyWhenAllOfThemAreThrough() {
         val busy = HomeApprovalMark.BUSY
         val through = HomeApprovalMark.THROUGH
