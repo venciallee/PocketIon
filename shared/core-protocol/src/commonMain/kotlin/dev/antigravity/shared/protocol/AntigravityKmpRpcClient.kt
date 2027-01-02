@@ -1307,6 +1307,11 @@ public class AntigravityKmpRpcClient(
         PHONE_PATH_SILENT,
     }
 
+    private data class RelayLivenessProbeResult(
+        val outcome: RelayLivenessOutcome,
+        val timedOut: Boolean = false,
+    )
+
     private enum class CloudTrajectoryBackendField(val jsonKey: String?) {
         BACKEND("backend"),
         BACKEND_TYPE("backendType"),
@@ -4933,17 +4938,34 @@ public class AntigravityKmpRpcClient(
         instanceUuid: String,
         timeoutMs: Long = LIVENESS_PROBE_TIMEOUT_MS,
         invalidateVerificationOnOffline: Boolean = true,
-    ): RelayLivenessOutcome {
+    ): RelayLivenessOutcome = probeRelayInstanceLivenessDetailed(
+        instanceUuid = instanceUuid,
+        timeoutMs = timeoutMs,
+        invalidateVerificationOnOffline = invalidateVerificationOnOffline,
+        singleAttempt = false,
+    ).outcome
+
+    private suspend fun probeRelayInstanceLivenessDetailed(
+        instanceUuid: String,
+        timeoutMs: Long = LIVENESS_PROBE_TIMEOUT_MS,
+        invalidateVerificationOnOffline: Boolean = true,
+        singleAttempt: Boolean = false,
+    ): RelayLivenessProbeResult {
         val outer = currentNetworkOperationContext()
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1L)
         val probeCtx = NetworkOperationContext(
             logicalOpId = outer?.logicalOpId ?: operationTrace.nextOperationId(),
             parentOpId = outer?.logicalOpId,
             intent = SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC,
             originalTargetHostId = instanceUuid,
             actualTargetHostId = instanceUuid,
-            monotonicDeadlineMs = outer?.monotonicDeadlineMs?.takeIf { it > 0L }
-                ?: (clockMsProvider() + OperationBudgetPolicy.LIGHTWEIGHT_PROBE_DEADLINE_MS),
-            maxAttempts = OperationBudgetPolicy.LIGHTWEIGHT_PROBE_MAX_ATTEMPTS,
+            monotonicDeadlineMs = if (singleAttempt) {
+                clockMsProvider() + effectiveTimeoutMs
+            } else {
+                outer?.monotonicDeadlineMs?.takeIf { it > 0L }
+                    ?: (clockMsProvider() + effectiveTimeoutMs)
+            },
+            maxAttempts = if (singleAttempt) 1 else OperationBudgetPolicy.LIGHTWEIGHT_PROBE_MAX_ATTEMPTS,
             probeSource = outer?.probeSource?.takeIf { it != WorkspaceProbeSource.UNKNOWN }
                 ?: WorkspaceProbeSource.HEARTBEAT,
         )
@@ -4955,31 +4977,36 @@ public class AntigravityKmpRpcClient(
                     contentType = "application/json",
                     instanceUuidOverride = instanceUuid,
                     allowCrossHostFailover = false,
-                    perCallTimeoutMs = timeoutMs,
+                    perCallTimeoutMs = effectiveTimeoutMs,
                     ignoreCachedOfflineStatus = true,
                     allowTimeoutPoolResetRetry = false,
+                    forceFreshRead = singleAttempt,
+                    allowInternalRetries = !singleAttempt,
                 )
             }
             markRelayInstanceVerified(instanceUuid)
-            RelayLivenessOutcome.ALIVE
+            RelayLivenessProbeResult(RelayLivenessOutcome.ALIVE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: AntigravityRpcError.Unauthorized) {
             invalidateRelayInstanceVerification(instanceUuid)
             throw e
         } catch (e: AntigravityRpcError.HttpError) {
+            if (e.isPhonePathFailure) {
+                return RelayLivenessProbeResult(RelayLivenessOutcome.PHONE_PATH_SILENT)
+            }
             if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
                 if (invalidateVerificationOnOffline) {
                     invalidateRelayInstanceVerification(instanceUuid)
                 }
-                return RelayLivenessOutcome.DEFINITELY_OFFLINE
+                return RelayLivenessProbeResult(RelayLivenessOutcome.DEFINITELY_OFFLINE)
             }
             if (SapisidHashGenerator.isInvalidApiKeyError(e.statusCode, e.body)) {
-                return RelayLivenessOutcome.TRANSIENT_FAILURE
+                return RelayLivenessProbeResult(RelayLivenessOutcome.TRANSIENT_FAILURE)
             }
             if (e.statusCode in setOf(404, 405, 415, 500, 501)) {
                 markRelayInstanceVerified(instanceUuid)
-                return RelayLivenessOutcome.ALIVE
+                return RelayLivenessProbeResult(RelayLivenessOutcome.ALIVE)
             }
             if (e.statusCode == 400) {
                 val boqCode = extractLeadingBoqStatusCode(e.body)
@@ -4994,19 +5021,21 @@ public class AntigravityKmpRpcClient(
                         if (invalidateVerificationOnOffline) {
                             invalidateRelayInstanceVerification(instanceUuid)
                         }
-                        return RelayLivenessOutcome.DEFINITELY_OFFLINE
+                        return RelayLivenessProbeResult(RelayLivenessOutcome.DEFINITELY_OFFLINE)
                     }
-                    return RelayLivenessOutcome.TRANSIENT_FAILURE
+                    return RelayLivenessProbeResult(RelayLivenessOutcome.TRANSIENT_FAILURE)
                 }
                 if (boqCode == 4 || boqCode == 14) {
-                    return RelayLivenessOutcome.TRANSIENT_FAILURE
+                    return RelayLivenessProbeResult(RelayLivenessOutcome.TRANSIENT_FAILURE)
                 }
                 markRelayInstanceVerified(instanceUuid)
-                return RelayLivenessOutcome.ALIVE
+                return RelayLivenessProbeResult(RelayLivenessOutcome.ALIVE)
             }
-            RelayLivenessOutcome.TRANSIENT_FAILURE
+            val isBudgetTimeout = e.statusCode == 504 &&
+                (e.body.startsWith("ProxyCommand/") || e.body.startsWith("Client timeout:"))
+            RelayLivenessProbeResult(RelayLivenessOutcome.TRANSIENT_FAILURE, timedOut = isBudgetTimeout)
         } catch (_: Throwable) {
-            RelayLivenessOutcome.TRANSIENT_FAILURE
+            RelayLivenessProbeResult(RelayLivenessOutcome.TRANSIENT_FAILURE)
         }
     }
 
@@ -6899,6 +6928,128 @@ public class AntigravityKmpRpcClient(
     private fun NetworkOperationContext.coalescedWaitMs(): Long? =
         remainingDeadlineMs(clockMsProvider())?.plus(COALESCED_WAIT_GRACE_MS)
 
+    /**
+     * When [targetUuid]'s circuit is [HostCircuitState.HALF_OPEN], gates the caller behind a single
+     * coalesced end-to-end liveness probe (`GetWorkspaceInfos` with `ignoreCachedOfflineStatus = true`).
+     * Returns synchronously with no suspension point in `HEALTHY`, `SHEDDING`, `CIRCUIT_OPEN`, or when
+     * [heartbeatArbiter] is null.
+     */
+    private suspend fun admitHalfOpenHostOrThrow(
+        targetUuid: String?,
+        method: String,
+        deadlineBudget: OperationDeadlineBudget?,
+        circuitOpenMessage: String,
+        timing: StepReadTiming? = null,
+        observe: ((String, String) -> Unit)? = null,
+    ) {
+        if (channel != RemoteConnectionChannel.CLOUD_RELAY) return
+        val arbiter = heartbeatArbiter ?: return
+        val hostId = targetUuid?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (arbiter.effectiveCircuitState(hostId) != HostCircuitState.HALF_OPEN) return
+
+        val runOrJoinProbe: suspend () -> RelayLivenessOutcome = {
+            arbiter.coalesceHalfOpenProbe(hostId) {
+                when (arbiter.effectiveCircuitState(hostId)) {
+                    HostCircuitState.CIRCUIT_OPEN -> return@coalesceHalfOpenProbe RelayLivenessOutcome.TRANSIENT_FAILURE
+                    HostCircuitState.HALF_OPEN -> Unit
+                    HostCircuitState.HEALTHY,
+                    HostCircuitState.SHEDDING,
+                    -> return@coalesceHalfOpenProbe RelayLivenessOutcome.ALIVE
+                }
+                val probeGen = arbiter.currentGeneration
+                val probeSeq = arbiter.currentEvidenceSeq(hostId)
+                val probeBudgetMs = arbiter.halfOpenProbeBudgetMs(hostId)
+                val probePath = unaryPath.current
+                val answersBeforeProbe = probePath.answerSeq
+                val rawResult = withSafeTimeoutOrNull(probeBudgetMs) {
+                    probeRelayInstanceLivenessDetailed(
+                        instanceUuid = hostId,
+                        timeoutMs = probeBudgetMs,
+                        singleAttempt = true,
+                    )
+                } ?: RelayLivenessProbeResult(
+                    outcome = RelayLivenessOutcome.TRANSIENT_FAILURE,
+                    timedOut = true,
+                )
+                val isPhoneSilent = rawResult.outcome == RelayLivenessOutcome.PHONE_PATH_SILENT ||
+                    (rawResult.timedOut && unaryPath.enabled && probePath.answerSeq == answersBeforeProbe)
+                val effectiveOutcome = if (isPhoneSilent) {
+                    RelayLivenessOutcome.PHONE_PATH_SILENT
+                } else {
+                    rawResult.outcome
+                }
+                when (effectiveOutcome) {
+                    RelayLivenessOutcome.ALIVE -> {
+                        // HTTP 200 already records positive evidence via recordDesktopTransportSuccess;
+                        // cover non-2xx ALIVE responses (e.g. 404/500/501 on a live host).
+                        if (arbiter.effectiveCircuitState(hostId) != HostCircuitState.HEALTHY) {
+                            arbiter.recordTargetBusinessEvidence(
+                                hostId = hostId,
+                                generation = probeGen,
+                                kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                            )
+                        }
+                    }
+                    RelayLivenessOutcome.PHONE_PATH_SILENT -> {
+                        // Phone's own network path stayed silent: never blame the Desktop host,
+                        // keep HALF_OPEN, and leave backoff and probe budget unchanged.
+                    }
+                    RelayLivenessOutcome.DEFINITELY_OFFLINE -> {
+                        arbiter.recordTargetFailure(
+                            hostId = hostId,
+                            generation = probeGen,
+                            startedAtSeq = probeSeq,
+                            isStrongAnomaly = true,
+                            isConfirmedUnregistered = false,
+                            isHalfOpenProbeTimeout = false,
+                        )
+                    }
+                    RelayLivenessOutcome.TRANSIENT_FAILURE -> {
+                        arbiter.recordTargetFailure(
+                            hostId = hostId,
+                            generation = probeGen,
+                            startedAtSeq = probeSeq,
+                            isStrongAnomaly = false,
+                            isConfirmedUnregistered = false,
+                            isHalfOpenProbeTimeout = rawResult.timedOut,
+                        )
+                    }
+                }
+                effectiveOutcome
+            }
+        }
+
+        val outcome = if (deadlineBudget != null) {
+            val remainingMs = deadlineBudget.remainingMs()
+            if (remainingMs <= 0L) {
+                operationTrace.recordBudgetExpired()
+                throw AntigravityRpcError.HttpError(
+                    504,
+                    "Client timeout: operation deadline budget exhausted [$method]",
+                )
+            }
+            withSafeTimeoutOrNull(remainingMs) {
+                runOrJoinProbe()
+            } ?: run {
+                operationTrace.recordBudgetExpired()
+                throw AntigravityRpcError.HttpError(
+                    504,
+                    "Client timeout: operation deadline budget exhausted [$method]",
+                )
+            }
+        } else {
+            runOrJoinProbe()
+        }
+
+        if (outcome != RelayLivenessOutcome.ALIVE &&
+            arbiter.effectiveCircuitState(hostId) != HostCircuitState.HEALTHY
+        ) {
+            timing?.mark("localCircuitOpen")
+            observe?.invoke(hostId, "blocked=circuit")
+            throw AntigravityRpcError.HttpError(503, circuitOpenMessage)
+        }
+    }
+
     private suspend fun callCloudRelayProxyCommandWithTarget(
         method: String,
         payload: ByteArray,
@@ -6914,6 +7065,7 @@ public class AntigravityKmpRpcClient(
         requestPriority: SchedulerPriority? = null,
         forceFreshRead: Boolean = false,
         bypassMetadataShedding: Boolean = false,
+        allowInternalRetries: Boolean = true,
     ): Pair<DecodedProxyCommandResponse, String> {
         val observe = currentCoroutineContext()[ScopedRefreshTrace]?.read(method)
         if (deadlineBudget != null && deadlineBudget.isExhausted()) {
@@ -6947,6 +7099,16 @@ public class AntigravityKmpRpcClient(
             throw AntigravityRpcError.HttpError(
                 503,
                 "Deferred non-critical metadata RPC ($method) during weak-network recovery",
+            )
+        }
+        if (!ignoreCachedOfflineStatus && method !in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
+            admitHalfOpenHostOrThrow(
+                targetUuid = sheddingCheckTarget,
+                method = method,
+                deadlineBudget = deadlineBudget,
+                circuitOpenMessage = "CIRCUIT_OPEN: target host circuit breaker is open [$method]",
+                timing = timing,
+                observe = observe,
             )
         }
         val needsResolve = !ignoreCachedOfflineStatus && stateMutex.withLock { instanceUuidOverride == null && resolvedInstanceUuidState == null }
@@ -7017,6 +7179,7 @@ public class AntigravityKmpRpcClient(
                 allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                 deadlineBudget = deadlineBudget,
                 requestPriority = requestPriority,
+                allowInternalRetries = allowInternalRetries,
             )
             invalidateReadMicroCache(targetUuid = result.second)
             if (result.second != initialTargetUuid) {
@@ -7092,6 +7255,7 @@ public class AntigravityKmpRpcClient(
                         allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                         deadlineBudget = deadlineBudget,
                         requestPriority = effectivePriority,
+                        allowInternalRetries = allowInternalRetries,
                     )
                 }
             } catch (e: ReadWaiterTimeoutException) {
@@ -7129,6 +7293,7 @@ public class AntigravityKmpRpcClient(
             allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
             deadlineBudget = deadlineBudget,
             requestPriority = requestPriority,
+            allowInternalRetries = allowInternalRetries,
         )
     }
 
@@ -7210,6 +7375,7 @@ public class AntigravityKmpRpcClient(
         timing: StepReadTiming? = null,
         deadlineBudget: OperationDeadlineBudget? = null,
         requestPriority: SchedulerPriority? = null,
+        allowInternalRetries: Boolean = true,
     ): Pair<DecodedProxyCommandResponse, String> {
         timing?.mark("dispatch")
         val preWarmLeaderGate = if (deadlineBudget != null) {
@@ -7281,6 +7447,7 @@ public class AntigravityKmpRpcClient(
                 deadlineBudget = deadlineBudget,
                 effectivePriority = effectivePriority,
                 purposeContext = purposeContext,
+                allowInternalRetries = allowInternalRetries,
             )
         } finally {
             releasePostResetPreWarmLeader(preWarmLeaderGate)
@@ -7335,6 +7502,7 @@ public class AntigravityKmpRpcClient(
         deadlineBudget: OperationDeadlineBudget? = null,
         effectivePriority: SchedulerPriority = SchedulerPriority.P2_ESSENTIAL_SYNC,
         purposeContext: RequestPurposeContext? = null,
+        allowInternalRetries: Boolean = true,
     ): Pair<DecodedProxyCommandResponse, String> {
         val callStartMs = currentTimeMillis()
         val patience = downloadPatienceFor(method, perCallTimeoutMs)
@@ -7565,7 +7733,8 @@ public class AntigravityKmpRpcClient(
                 if (firstAttempt != null) {
                     recordPhoneToGoogleHttpResponse()
                     firstAttempt
-                } else if (didConnectionDie &&
+                } else if (allowInternalRetries &&
+                    didConnectionDie &&
                     ReadRequestPolicy.isWhitelistedReadOnlyMethod(method) &&
                     hasRemainingBudgetAtLeast(500L)
                 ) {
@@ -7601,7 +7770,8 @@ public class AntigravityKmpRpcClient(
                 throw e
             } catch (e: Throwable) {
                 val isPreConnect = isPreConnectTransportError(e)
-                if ((method in IDEMPOTENT_READ_ONLY_PROXY_METHODS || isPreConnect) &&
+                if (allowInternalRetries &&
+                    (method in IDEMPOTENT_READ_ONLY_PROXY_METHODS || isPreConnect) &&
                     hasRemainingBudgetAtLeast(800L)
                 ) {
                     resetTransportConnectionPool(
@@ -7655,7 +7825,8 @@ public class AntigravityKmpRpcClient(
             // edge/backend blips right after login don't surface spurious sync failures.
             // Never reset the healthy phone<->Google HTTP/2 pool on Google-returned HTTP 502/503:
             // receiving an HTTP status proves the local socket to Google is alive.
-            if (code in setOf(429, 500, 502, 503) &&
+            if (allowInternalRetries &&
+                code in setOf(429, 500, 502, 503) &&
                 method in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
                 hasHandshakeBudgetAtLeast(2_500L) &&
                 hasRemainingBudgetAtLeast(1_000L)
@@ -14251,6 +14422,14 @@ public class AntigravityKmpRpcClient(
         }
         if (!isRemoteCloud && isHostCircuitOpenCheck?.invoke(targetUuid) == true) {
             throw AntigravityRpcError.HttpError(503, "CIRCUIT_OPEN: target host circuit breaker is open")
+        }
+        if (!isRemoteCloud) {
+            admitHalfOpenHostOrThrow(
+                targetUuid = targetUuid,
+                method = "fetchSteps",
+                deadlineBudget = deadlineBudget,
+                circuitOpenMessage = "CIRCUIT_OPEN: target host circuit breaker is open",
+            )
         }
         fun stageRemainingTimeout(capMs: Long): Long? {
             val fromBudget = deadlineBudget?.nextStageTimeoutMs(capMs)?.takeIf { it > 0L }

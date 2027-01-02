@@ -53,6 +53,7 @@ import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import dev.antigravity.shared.protocol.TransportConnectionDeadException
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -586,6 +587,7 @@ public class ConnectionDomainStore(
             },
         )
     },
+    probeScope: CoroutineScope? = null,
 ) {
     private val clientMutex = Mutex()
     @kotlin.concurrent.Volatile
@@ -613,7 +615,9 @@ public class ConnectionDomainStore(
     internal var onNetworkPathChanged: (() -> Unit)? = null
 
     /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
-    public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
+    public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator(
+        probeScope = probeScope,
+    )
     @kotlin.concurrent.Volatile
     public var taskScheduler: UnifiedTaskNetworkScheduler? = null
 
