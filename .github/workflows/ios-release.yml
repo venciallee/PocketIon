@@ -280,6 +280,7 @@ jobs:
 
           echo "ASC_KEY_PATH=${KEY_PATH}" >> "$GITHUB_ENV"
           echo "EXPORT_OPTIONS_PLIST=${EXPORT_PLIST}" >> "$GITHUB_ENV"
+          echo "ASC_CERTS_SNAPSHOT=${RUNNER_TEMP}/asc-certs-before.json" >> "$GITHUB_ENV"
 
       - name: Build Release KMP XCFramework & Generate Xcode Project
         run: |
@@ -288,6 +289,17 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           fi
           bash scripts/sync-xcode.sh --release-kmp --require-kmp
+
+      - name: Snapshot signing certificates & prune leaked CI API certificates
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          python3 scripts/asc_release.py certs snapshot \
+            --out "${ASC_CERTS_SNAPSHOT}" \
+            --prune-api-certs \
+            --best-effort
 
       - name: Archive, Export Signed IPA & Upload to TestFlight
         env:
@@ -357,10 +369,23 @@ jobs:
 
           echo "Uploaded $(basename "${IPA_PATH}") v${VERSION_NAME} (${BUILD_NUM}) to TestFlight."
 
+      - name: Revoke ephemeral CI signing certificates created during this run
+        if: always()
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [ -f "${ASC_KEY_PATH:-}" ] && [ -f "${ASC_CERTS_SNAPSHOT:-}" ]; then
+            python3 scripts/asc_release.py certs cleanup \
+              --before "${ASC_CERTS_SNAPSHOT}" \
+              --best-effort
+          fi
+
       - name: Clean up ASC API Key & temporary signing files
         if: always()
         run: |
-          rm -rf "${HOME}/.appstoreconnect/private_keys" "${RUNNER_TEMP}/ExportOptions.plist"
+          rm -rf "${HOME}/.appstoreconnect/private_keys" "${RUNNER_TEMP}/ExportOptions.plist" "${RUNNER_TEMP}/asc-certs-before.json"
 
   # GitHub's Releases page only lists tags/Release objects, so a TestFlight-only upload never shows up there.
   # Publish one pre-release per uploaded build; builds cut with skip_e2e_gate=true are labelled
