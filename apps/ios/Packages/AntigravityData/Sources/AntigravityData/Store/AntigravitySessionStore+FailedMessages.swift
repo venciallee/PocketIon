@@ -248,8 +248,8 @@ extension AntigravitySessionStore {
                 do {
                     let page = try await clientRef.fetchBoundedHistoryPage(
                         cascadeId: cascadeId,
-                        startIndex: gap.startIndex,
-                        endIndexExclusive: gap.endIndexExclusive,
+                        startIndex: gap.startInclusive,
+                        endIndexExclusive: gap.endExclusive,
                         knownStepCount: currentExtent,
                         isCloud: isCloud,
                         instanceUuidOverride: originUuid,
