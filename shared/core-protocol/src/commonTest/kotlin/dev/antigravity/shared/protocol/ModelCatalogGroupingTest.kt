@@ -831,4 +831,120 @@ class ModelCatalogGroupingTest {
             }
         }
     }
+
+    @Test
+    fun backgroundCloudRelayModelCatalogPacesSequentiallyAndBailsOnGetUserStatusTimeout() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "inst-catalog-pace-1"
+            val validKey = "AIzaSyD" + "A".repeat(32)
+            val stateMutex = kotlinx.coroutines.sync.Mutex()
+            var timeoutUserStatus = true
+            var inFlight = 0
+            var maxInFlight = 0
+            val calledMethods = mutableListOf<String>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyBytes = (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes() ?: ByteArray(0)
+                val bodyText = bodyBytes.decodeToString()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["demo-mac","2.36.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val method = Regex("""LanguageServerService/([A-Za-z0-9_]+)""").find(bodyText)?.groupValues?.get(1) ?: "unknown"
+                        val shouldFail = stateMutex.withLock {
+                            calledMethods += method
+                            inFlight += 1
+                            if (inFlight > maxInFlight) maxInFlight = inFlight
+                            timeoutUserStatus && method == "GetUserStatus"
+                        }
+                        try {
+                            kotlinx.coroutines.delay(25L)
+                            if (shouldFail) {
+                                respond(
+                                    content = """[4,"deadline exceeded"]""",
+                                    status = HttpStatusCode.GatewayTimeout,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            } else if (method == "GetUserStatus") {
+                                val userStatusJson = """
+                                {
+                                  "userStatus": {
+                                    "cascadeModelConfigData": {
+                                      "clientModelConfigs": [
+                                        {
+                                          "label": "Gemini Carbon",
+                                          "modelOrAlias": { "model": "MODEL_CARBON" }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                                """.trimIndent()
+                                val b64 = userStatusJson.encodeToByteArray().toByteString().base64()
+                                respond(
+                                    content = """["$b64",[["content-type","application/json"]]]""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            } else {
+                                val b64 = "{}".encodeToByteArray().toByteString().base64()
+                                respond(
+                                    content = """["$b64",[["content-type","application/json"]]]""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                        } finally {
+                            stateMutex.withLock { inFlight -= 1 }
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    endpointUrl = "https://antigravity.google.com",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                ),
+                sessionCookie = "SAPISID=test-sapisid",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            try {
+                assertEquals(1, client.listRelayInstances().size)
+
+                // 1. Background refresh when GetUserStatus times out must bail immediately with zero follow-up RPCs.
+                val failed = client.fetchModelCatalog(forceRefresh = false, preferCloud = false, userInitiated = false)
+                assertFalse(failed.isFromLiveServer)
+                assertEquals(
+                    listOf("GetUserStatus"),
+                    stateMutex.withLock { calledMethods.toList() },
+                    "Timed-out background GetUserStatus must NOT pile on quota/agents/legacy fallback RPCs",
+                )
+
+                // 2. Healthy background refresh must pace GetUserStatus -> quota -> agents sequentially (maxInFlight == 1).
+                stateMutex.withLock {
+                    timeoutUserStatus = false
+                    calledMethods.clear()
+                    maxInFlight = 0
+                }
+                val live = client.fetchModelCatalog(forceRefresh = false, preferCloud = false, userInitiated = false)
+                assertTrue(live.isFromLiveServer)
+                assertEquals(1, stateMutex.withLock { maxInFlight }, "Background Cloud Relay catalog refresh must not fan out in parallel")
+                assertEquals(
+                    listOf("GetUserStatus", "RetrieveUserQuotaSummary", "GetAllCustomAgentConfigs"),
+                    stateMutex.withLock { calledMethods.toList() },
+                )
+            } finally {
+                client.close()
+            }
+        }
+    }
 }

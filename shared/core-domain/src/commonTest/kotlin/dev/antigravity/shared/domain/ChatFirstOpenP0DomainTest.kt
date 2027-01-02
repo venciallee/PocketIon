@@ -739,4 +739,119 @@ class ChatFirstOpenP0DomainTest {
             assertFalse(chatStore.state.value.isLoadingSteps)
         }
     }
+
+    @Test
+    fun emptyWaitingChatLiveStreamRecoversAfterInitialFrameTimeoutWithoutResettingSummaryPool() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "cas-waiting-initial-stall"
+            val hostUuid = "inst-waiting-stall"
+            val mutex = Mutex()
+            var streamOpens = 0
+            val firstStreamEntered = CompletableDeferred<Unit>()
+            val releaseHungFirstStream = CompletableDeferred<Unit>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{"$cid":{"summary":"Update And Commit UE","stepCount":60,"status":"CASCADE_RUN_STATUS_WAITING"}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/StreamAgentStateUpdates") -> {
+                        val openNum = mutex.withLock { streamOpens += 1; streamOpens }
+                        if (openNum == 1) {
+                            firstStreamEntered.complete(Unit)
+                            releaseHungFirstStream.await()
+                            respond(
+                                content = ByteArray(0),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                            )
+                        } else {
+                            val frame = """{"update":{"conversationId":"$cid","status":"CASCADE_RUN_STATUS_WAITING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[58,59],"totalLength":60,"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Recovered step 58"}},{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Recovered step 59"}}]}}}}"""
+                            val framed = dev.antigravity.shared.protocol.ConnectEnvelope.encode(frame.encodeToByteArray()) +
+                                dev.antigravity.shared.protocol.ConnectEnvelope.encode(
+                                    "{}".encodeToByteArray(),
+                                    flags = dev.antigravity.shared.protocol.ConnectEnvelopeFlags.END_STREAM,
+                                )
+                            respond(
+                                content = framed,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                            )
+                        }
+                    }
+                    else -> respond(
+                        content = "{}",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.liveStreamActiveStallPollMsOverride = 50L
+                coordinator.liveStreamInitialFrameTimeoutMsOverride = 120L
+
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:42431",
+                    csrfToken = "test-csrf",
+                    startSummaryStream = false,
+                )
+                coordinator.refreshWorkspacesAndSummaries(userInitiated = true)
+                coordinator.chatStore.setActiveCascade(cid)
+                // Simulate failed initial open leaving an empty chat with a WAITING summary (stepCount = 60).
+                assertTrue(coordinator.chatState.value.stepsByCascadeId[cid].isNullOrEmpty())
+
+                coordinator.startLiveChatStream(cascadeId = cid)
+                firstStreamEntered.await()
+
+                var recovered = emptyList<CascadeStep>()
+                for (i in 0 until 80) {
+                    recovered = coordinator.chatState.value.stepsByCascadeId[cid].orEmpty()
+                    if (recovered.size >= 2) break
+                    delay(25L)
+                }
+                assertEquals(2, recovered.size, "Watchdog must reconnect hung initial stream for empty WAITING chat")
+                assertEquals("Recovered step 59", recovered.last().plannerResponse?.response)
+                assertTrue(mutex.withLock { streamOpens } >= 2, "Expected watchdog reconnect to open a 2nd stream")
+                val activeClient = coordinator.connectionStore.activeClient()
+                assertEquals(
+                    0,
+                    activeClient?.streamingPoolResetCount,
+                    "Live chat stream stall must NOT reset the summary streaming pool",
+                )
+                assertTrue(
+                    (activeClient?.interactiveStreamPoolResetCount ?: 0) >= 1,
+                    "Live chat stream stall must reset only the interactive stream pool",
+                )
+            } finally {
+                releaseHungFirstStream.complete(Unit)
+                coordinator.close()
+            }
+        }
+    }
 }

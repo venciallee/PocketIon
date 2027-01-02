@@ -777,6 +777,9 @@ public class AntigravityKmpRpcClient(
         private const val CONVERSATION_LIST_METHOD: String = "GetAllCascadeTrajectories"
         private const val LIST_WRAP_UP_MARGIN_MS: Long = 2_000L
         private const val SILENT_HOST_LIMIT_MS: Long = 15_000L
+        private const val CHAT_FIRST_OPEN_TAIL_TIMEOUT_MS: Long = 3_500L
+        private const val CHAT_FIRST_OPEN_COMPACT_TIMEOUT_MS: Long = 2_000L
+        private const val CHAT_FIRST_OPEN_STREAM_FALLBACK_RESERVE_MS: Long = 2_000L
         public const val DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW: Int = 50
         public const val MAX_LIVE_NON_TERMINAL_BACKTRACK: Int = 100
         private const val MAX_LEGACY_PROTO_PAGE_SPAN_RELAY: Int = 160
@@ -14467,11 +14470,35 @@ public class AntigravityKmpRpcClient(
                     else -> "full_history_explicit"
                 }
             }
+            val streamFallbackReserveMs = if (!isBackgroundPreload &&
+                (mustStayBounded || preferTailOnly) &&
+                deadlineBudget?.kind == OperationDeadlineKind.CHAT_FIRST_OPEN &&
+                stateMutex.withLock {
+                    val profile = getOrCreateProfileLocked(hostKey)
+                    !profile.isMethodKnownUnsupported("StreamAgentStateUpdates") &&
+                        !isStreamFieldStripped(
+                            profile.strippedFieldsByMethod["StreamAgentStateUpdates"].orEmpty(),
+                            "initialStepsPageBounds",
+                            "initial_steps_page_bounds",
+                        )
+                }
+            ) {
+                CHAT_FIRST_OPEN_STREAM_FALLBACK_RESERVE_MS
+            } else {
+                0L
+            }
             if (shouldAttemptTailFirst) {
                 val tailStartMs = currentTimeMillis()
                 try {
                     val tailTimeout = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-                        val stageClamped = stageRemainingTimeout(5_000L)
+                        val tailStageCapMs = if (streamFallbackReserveMs > 0L) {
+                            val remBeforeTail = deadlineBudget?.remainingMs() ?: Long.MAX_VALUE
+                            val maxBeforeReserve = (remBeforeTail - streamFallbackReserveMs).coerceAtLeast(1_500L)
+                            minOf(CHAT_FIRST_OPEN_TAIL_TIMEOUT_MS, maxBeforeReserve)
+                        } else {
+                            5_000L
+                        }
+                        val stageClamped = stageRemainingTimeout(tailStageCapMs)
                         if (stageClamped != null) {
                             opCtx?.clampTimeoutMs(stageClamped, clockMsProvider()) ?: stageClamped
                         } else {
@@ -14607,8 +14634,14 @@ public class AntigravityKmpRpcClient(
 
             // Adaptive tail shrink on timeout: shrink-only (never expand VERY_WEAK=8 up to 10!).
             val compactTailWindow = minOf(10, maxOf(4, tailWindow / 2))
+            val compactHeadroomMs = if (streamFallbackReserveMs > 0L && deadlineBudget != null) {
+                (deadlineBudget.remainingMs() - streamFallbackReserveMs).coerceAtLeast(0L)
+            } else {
+                Long.MAX_VALUE
+            }
             if (tailHitTimeout &&
-                hasBudgetForFallback(OperationDeadlineBudget.MIN_SHRINK_RETRY_BUDGET_MS) &&
+                compactHeadroomMs >= OperationDeadlineBudget.MIN_SHRINK_RETRY_BUDGET_MS &&
+                hasBudgetForFallback(OperationDeadlineBudget.MIN_SHRINK_RETRY_BUDGET_MS + streamFallbackReserveMs) &&
                 !isBackgroundPreload &&
                 !isBinaryProtobufStepsUnsupported(targetUuid) &&
                 !offsetIgnored &&
@@ -14617,7 +14650,12 @@ public class AntigravityKmpRpcClient(
                 (opCtx == null || !opCtx.isDeadlineExpired(clockMsProvider()))
             ) {
                 val compactTailOffset = max(1, effectiveTailAnchor - compactTailWindow)
-                val compactBudget = stageRemainingTimeout(6_000L)?.let {
+                val compactStageCapMs = if (streamFallbackReserveMs > 0L) {
+                    minOf(CHAT_FIRST_OPEN_COMPACT_TIMEOUT_MS, compactHeadroomMs)
+                } else {
+                    6_000L
+                }
+                val compactBudget = stageRemainingTimeout(compactStageCapMs)?.let {
                     opCtx?.clampTimeoutMs(it, clockMsProvider()) ?: it
                 }
                 val compactStartMs = currentTimeMillis()
@@ -19831,27 +19869,93 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        // 1. Query `GetUserStatus`, `RetrieveUserQuotaSummary` (authoritative weekly + 5h dual-pool
-        // quota with `forceRefresh` support), and `GetAllCustomAgentConfigs` IN PARALLEL so
-        // initial load and Refresh complete in a single round-trip.
-        val (statusResp, quotaSummaryResp, agentResp) = coroutineScope {
-            val statusDef = async { callCatalogRpc(method = "GetUserStatus", body = cleanMetaReq) }
-            val quotaDef = async {
-                callCatalogRpc(
+        // 1. On explicit user refreshes or Direct LAN, query `GetUserStatus`, `RetrieveUserQuotaSummary`,
+        // and `GetAllCustomAgentConfigs` in parallel for 1-RTT completion. On background Cloud Relay
+        // refreshes (e.g. host switch / reconnect), run `GetUserStatus` first and pace secondary calls
+        // sequentially so a stalled Desktop tunnel isn't hit by a 3-way metadata burst (or 5+ doomed timeouts).
+        var statusError: Throwable? = null
+        val paceBackgroundRelay = !isInteractive && channel == RemoteConnectionChannel.CLOUD_RELAY
+        val (statusResp, quotaSummaryResp, agentResp) = if (paceBackgroundRelay) {
+            val status = try {
+                callUnaryJsonInternal(
+                    method = "GetUserStatus",
+                    body = cleanMetaReq,
+                    allowCrossHostFailover = true,
+                    respectNegativeCache = false,
+                    perCallTimeoutMs = 7_000L,
+                    forceFreshRead = false,
+                    bypassMetadataShedding = false,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                statusError = e
+                errorsMutex.withLock { errors += e }
+                null
+            }
+            val statusBlockedByTunnel = status == null && statusError != null && (
+                isTransportTimeoutError(statusError) ||
+                    OperationDeadlineBudget.isCircuitOpenError(statusError) ||
+                    (statusError as? AntigravityRpcError.HttpError)?.statusCode == 503
+                )
+            if (statusBlockedByTunnel) {
+                Triple(null, null, null)
+            } else {
+                val quota = callCatalogRpc(
                     method = "RetrieveUserQuotaSummary",
                     body = quotaSummaryReq,
-                    respectNegativeCache = !isInteractive,
+                    respectNegativeCache = true,
                 )
-            }
-            val agentsDef = async {
-                callCatalogRpc(
+                val agent = callCatalogRpc(
                     method = "GetAllCustomAgentConfigs",
                     body = JsonObject(emptyMap()),
                     respectNegativeCache = true,
                 )
+                Triple(status, quota, agent)
             }
-            Triple(statusDef.await(), quotaDef.await(), agentsDef.await())
+        } else {
+            coroutineScope {
+                val statusDef = async {
+                    try {
+                        callUnaryJsonInternal(
+                            method = "GetUserStatus",
+                            body = cleanMetaReq,
+                            allowCrossHostFailover = true,
+                            respectNegativeCache = false,
+                            perCallTimeoutMs = 7_000L,
+                            forceFreshRead = isInteractive,
+                            bypassMetadataShedding = isInteractive,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        statusError = e
+                        errorsMutex.withLock { errors += e }
+                        null
+                    }
+                }
+                val quotaDef = async {
+                    callCatalogRpc(
+                        method = "RetrieveUserQuotaSummary",
+                        body = quotaSummaryReq,
+                        respectNegativeCache = !isInteractive,
+                    )
+                }
+                val agentsDef = async {
+                    callCatalogRpc(
+                        method = "GetAllCustomAgentConfigs",
+                        body = JsonObject(emptyMap()),
+                        respectNegativeCache = true,
+                    )
+                }
+                Triple(statusDef.await(), quotaDef.await(), agentsDef.await())
+            }
         }
+        val statusTimedOutOrShedOnRelay = paceBackgroundRelay && statusResp == null && statusError != null && (
+            isTransportTimeoutError(statusError) ||
+                OperationDeadlineBudget.isCircuitOpenError(statusError) ||
+                (statusError as? AntigravityRpcError.HttpError)?.statusCode == 503
+            )
 
         var userStatusSlice: V233RpcPayloadCodec.DecodedModelCatalogSlice? = null
         statusResp?.let { resp ->
@@ -19863,8 +19967,9 @@ public class AntigravityKmpRpcClient(
         }
 
         // 2. Only fall back to `GetCascadeModelConfigData` / `GetCascadeModelConfigs` / `GetAvailableModels`
-        // when `GetUserStatus` did not embed `cascadeModelConfigData` (e.g. older LS / Companion Bridge / mock).
-        if (userStatusSlice == null || userStatusSlice?.models.isNullOrEmpty()) {
+        // when `GetUserStatus` did not embed `cascadeModelConfigData` (e.g. older LS / Companion Bridge / mock),
+        // skipping redundant fallbacks when a background Cloud Relay `GetUserStatus` already timed out or was shed.
+        if (!statusTimedOutOrShedOnRelay && (userStatusSlice == null || userStatusSlice?.models.isNullOrEmpty())) {
             var fetchedSlice: V233RpcPayloadCodec.DecodedModelCatalogSlice? = null
 
             callCatalogRpc(method = "GetCascadeModelConfigData", body = cleanMetaReq)?.let { cfgObj ->

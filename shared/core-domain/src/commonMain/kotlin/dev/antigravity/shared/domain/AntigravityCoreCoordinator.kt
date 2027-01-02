@@ -7407,9 +7407,19 @@ public class AntigravityCoreCoordinator(
 
                                 val watchdogJob = launch {
                                     while (isActive && streamCollectorJob.isActive) {
-                                        delay(activeStallPollMs)
+                                        val nextDelayMs = if (!monitor.receivedAnyFrame &&
+                                            (isConversationActivelyRunning(cascadeId) || isAwaitingInitialConversationLoad(cascadeId))
+                                        ) {
+                                            val remainingInitialMs = (initialFrameTimeoutMs - (currentTimeMillis() - monitor.attemptStartedMs))
+                                                .coerceAtLeast(1L)
+                                            minOf(activeStallPollMs, remainingInitialMs)
+                                        } else {
+                                            activeStallPollMs
+                                        }
+                                        delay(nextDelayMs)
                                         if (!isActive || !streamCollectorJob.isActive) break
                                         val activelyRunning = isConversationActivelyRunning(cascadeId)
+                                        val awaitingInitialLoad = !monitor.receivedAnyFrame && isAwaitingInitialConversationLoad(cascadeId)
                                         val stallThresholdMs = if (activelyRunning) activeStallPollMs else idleCatchUpPollMs
                                         val nowMs = currentTimeMillis()
                                         if ((nowMs - monitor.lastMeaningfulUpdateMs) >= stallThresholdMs) {
@@ -7492,7 +7502,7 @@ public class AntigravityCoreCoordinator(
                                             }
                                             monitor.lastMeaningfulUpdateMs = currentTimeMillis()
                                         }
-                                        if (activelyRunning &&
+                                        if ((activelyRunning || awaitingInitialLoad) &&
                                             !monitor.receivedAnyFrame &&
                                             (currentTimeMillis() - monitor.attemptStartedMs) >= initialFrameTimeoutMs
                                         ) {
@@ -7526,18 +7536,19 @@ public class AntigravityCoreCoordinator(
                             }
                             if (!isActive) break
                             val isStillRunning = isConversationActivelyRunning(cascadeId)
+                            val stillAwaitingInitialLoad = !monitor.receivedAnyFrame && isAwaitingInitialConversationLoad(cascadeId)
                             if (monitor.watchdogTriggeredReconnect) {
-                                // Only reset the shared streaming HTTP/2 pool when the socket never
-                                // delivered a single frame (genuine half-open VPN/CG-NAT socket).
-                                // When this stream already received frames, reopening StreamAgentStateUpdates
-                                // directly avoids tearing down the healthy JetboxSubscribeToSummaries push stream.
+                                // Only reset the interactive chat streaming pool when this stream never
+                                // delivered a single frame (genuine half-open VPN/CG-NAT socket), leaving
+                                // the healthy JetboxSubscribeToSummaries push stream untouched.
                                 if (!monitor.receivedAnyFrame) {
                                     try {
                                         client.resetTransportConnectionPool(
                                             reason = "live_stream_stall",
                                             force = false,
-                                            includeStreaming = true,
+                                            includeStreaming = false,
                                             includeUnary = false,
+                                            includeInteractiveStreaming = true,
                                         )
                                     } catch (cancelErr: CancellationException) {
                                         throw cancelErr
@@ -7549,13 +7560,13 @@ public class AntigravityCoreCoordinator(
                                     delay(if (isStillRunning) 300L else 2_000L)
                                 } else {
                                     consecutiveStreamFailures += 1
-                                    delay(if (isStillRunning) 500L else 2_500L)
+                                    delay(if (isStillRunning || stillAwaitingInitialLoad) 500L else 2_500L)
                                 }
                             } else if (monitor.receivedAnyFrame) {
                                 delay(if (isStillRunning) 400L else 2_500L)
                             } else {
                                 consecutiveStreamFailures += 1
-                                delay(if (isStillRunning) 600L else 3_000L)
+                                delay(if (isStillRunning || stillAwaitingInitialLoad) 600L else 3_000L)
                             }
                             continue
                         } catch (e: CancellationException) {
@@ -7581,8 +7592,9 @@ public class AntigravityCoreCoordinator(
                                 client.resetTransportConnectionPool(
                                     reason = "live_stream_error",
                                     force = false,
-                                    includeStreaming = true,
+                                    includeStreaming = false,
                                     includeUnary = false,
+                                    includeInteractiveStreaming = true,
                                 )
                             } catch (cancelErr: CancellationException) {
                                 throw cancelErr
@@ -7925,6 +7937,18 @@ public class AntigravityCoreCoordinator(
 
     private fun hasTerminalTurnOutcomeAfterLastUser(steps: List<CascadeStep>): Boolean =
         CascadeStep.hasTerminalTurnOutcome(steps)
+
+    private fun isAwaitingInitialConversationLoad(cascadeId: String): Boolean {
+        val state = chatStore.state.value
+        if (!state.stepsByCascadeId[cascadeId].isNullOrEmpty()) return false
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+        val activeHasLoadError = AntigravityCloudDetector.matchesCascadeIdentifier(state.activeCascadeId, cascadeId) &&
+            state.stepLoadErrorText != null
+        return (summary?.stepCount ?: 0) > 0 ||
+            summary?.status == CortexStepStatus.WAITING ||
+            summary?.status == CortexStepStatus.BLOCKED ||
+            activeHasLoadError
+    }
 
     private fun isConversationActivelyRunning(cascadeId: String): Boolean {
         val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
@@ -14981,26 +15005,26 @@ public class AntigravityCoreCoordinator(
             val auxStart = deviceSwitchTelemetry.nowMs()
             try {
                 if (!isActive || hostSwitchGeneration != expectedSwitchGeneration) return@launch
+                // Let an in-progress foreground chat open finish before dispatching non-critical
+                // host-switch metadata RPCs on the same Desktop tunnel.
+                if (activeForegroundSyncCount.value > 0) {
+                    withTimeoutOrNull(2_500L) {
+                        activeForegroundSyncCount.first { it == 0 }
+                    }
+                    if (!isActive || hostSwitchGeneration != expectedSwitchGeneration) return@launch
+                }
                 val latestConn = connectionStore.state.value
                 val shouldRefreshModels = (targetScope is AgentsHostFilterScope.AntigravityCloud &&
                     latestConn.isCloudOnline && !latestConn.requiresCloudSignIn) ||
                     (targetScope !is AgentsHostFilterScope.AntigravityCloud &&
                         (latestConn.isConnected || latestConn.hasAnyOnlineLocalHost || latestConn.isCloudOnlyOnline))
-                val accountKey = latestConn.activeAuthUser.ifBlank { "default" }
                 if (shouldRefreshModels) {
                     try {
-                        taskScheduler.execute(
-                            ScheduledTaskDescriptor(
-                                intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
-                                rpcMethod = "RefreshModelCatalog",
-                                accountKey = accountKey,
-                                hostKey = hostKey,
-                                consumer = "host-switch-aux",
-                            ),
-                        ) {
-                            if (hostSwitchGeneration == expectedSwitchGeneration) {
-                                refreshModelCatalog(forceRefresh = false)
-                            }
+                        if (hostSwitchGeneration == expectedSwitchGeneration) {
+                            // Do NOT wrap in an outer taskScheduler.execute permit: fetchModelCatalog
+                            // schedules each underlying P4_METADATA RPC individually so AdaptiveReadLimit
+                            // paces them rather than letting child coroutines bypass concurrency via one permit.
+                            refreshModelCatalog(forceRefresh = false)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -15016,18 +15040,8 @@ public class AntigravityCoreCoordinator(
                     val hasCachedPerms = cachedPermissionsByHostId.value[targetInstanceUuid] != null
                     if (!hasCachedPerms) {
                         try {
-                            taskScheduler.execute(
-                                ScheduledTaskDescriptor(
-                                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
-                                    rpcMethod = "RefreshPermissionSettings",
-                                    accountKey = accountKey,
-                                    hostKey = hostKey,
-                                    consumer = "host-switch-aux",
-                                ),
-                            ) {
-                                if (hostSwitchGeneration == expectedSwitchGeneration) {
-                                    refreshPermissionSettings(instanceUuidOverride = targetInstanceUuid)
-                                }
+                            if (hostSwitchGeneration == expectedSwitchGeneration) {
+                                refreshPermissionSettings(instanceUuidOverride = targetInstanceUuid)
                             }
                         } catch (e: CancellationException) {
                             throw e
