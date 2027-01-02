@@ -19,7 +19,7 @@ PAGES = [
         ('启动', 'launch-motion|启动页到首页;v2-launch|启动页', 'launch-motion|启动到首页，会动;ios:launch-motion-dark|启动到有列表的首页，会动'),
         ('连上电脑、登录', 'signin|配对和登录', 'welcome|第一次打开;welcome-connect|选怎么连;qr-scan|扫码;welcome-connecting|连接中;welcome-expired|登录过期;signin-opening|正在打开;signin|Google 的页面;signin-slow|超过 5 秒;signin-error|打不开;signin-done|已登录;signin-motion|从头到尾，会动')]),
     ('home', '首页和侧栏', [
-        ('首页的三个列表', 'home-unread|三个列表，一套交互;home-lists|3 条，再多进弹窗', 'home|只有一件事;home-unread|三个列表;home-unread-only|只有未读;home-running|每个都很多;home-waiting-sheet|全部等你处理;home-unread-sheet|全部未读;home-running-open|全部运行中'),
+        ('首页的三个列表', 'home-unread|三个列表，一套交互;home-lists|3 条，再多进弹窗；电脑离线时', 'home|只有一件事;home-unread|三个列表;home-unread-only|只有未读;home-running|每个都很多;home-waiting-sheet|全部等你处理;home-unread-sheet|全部未读;home-running-open|全部运行中'),
         ('全部批准、全部已读', 'home-actions|两个按钮;approve-all|全部批准，以及电脑离线时', 'review-asks|正在批准;home-unread-marked|已读，可以撤销;home-actions-motion|会动'),
         ('问候和顶部的电脑', 'home-greeting|问候怎么变小、变大;host-status|电脑胶囊怎么变', 'home-greeting-motion|问候变小、变大，会动;host-status-motion|离线到在线，会动;host-late-motion|同步变慢，会动'),
         ('侧栏', 'drawer-computers|电脑、项目、会话', 'drawer|侧栏;drawer-pinned|置顶展开;display-options|显示选项'),
@@ -37,7 +37,7 @@ PAGES = [
         ('改动', '', 'diff-review|这次会话的改动;file-diff|一个文件;diff-revert|撤销;diff-states|加载、失败、没有'),
         ('Artifacts 和计划', '', 'artifacts|半屏;artifacts-full|展开;artifacts-loading|加载中;artifacts-empty|还没有;artifacts-error|加载失败;artifact-viewer|打开一个;plan-review|审计划')]),
     ('composer', '输入框和审批', [
-        ('输入框', 'composer-model|一行不动', 'composer-idle|键盘弹起，还没输入;typing|输入中;voice|说话;composer-chips|命令、skill、文件是句子里的词'),
+        ('输入框', 'composer-model|一行不动，多张图和长文本', 'composer-idle|键盘弹起，还没输入;typing|输入中;voice|说话;composer-chips|命令、skill、文件是句子里的词'),
         ('@ 和 /', 'composer-budget|列表占多高', 'composer-mention|@;composer-offline|@，电脑离线;slash|/'),
         ('排队的消息', 'queue|排队', 'queued|排着;queued-menu|长按;queued-edit|改;queued-unsent|撤回以后'),
         ('审批', 'approve-scopes|批准一次、这个会话、一直', 'chat|等你批准;approve-scopes|三种范围;approve-scoped|选了“这个会话”;approval-long|长命令;approval-long-open|长命令，展开'),

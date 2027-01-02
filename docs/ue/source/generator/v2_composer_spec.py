@@ -6,6 +6,10 @@ with contextlib.redirect_stdout(io.StringIO()):
     import v2_turnstates as TS
     import v2_longtext as LT
     import v2_composer_budget as CB
+    import v2_approve_offline as AO
+    import v2_home_unread as HU
+    import v2_attached as AT
+    import v2_pages as P
 
 th = 'dark'
 t = T[th]
@@ -84,7 +88,12 @@ rules = [
     ('One letter', 'The cursor is never inside a name, and a name is never broken over two lines; a long one is shortened in the middle. One Backspace takes it, Undo brings it back, a tap selects it. Cut and Copy take its text, /plan or @bucket.go.'),
     ('By hand', 'A name typed to its end, then a space, is the same as one that was picked. One that nobody knows stays text.'),
     ('One order', 'What you see is what is sent: words and names in the order they stand in. In the message, in the queue, in a draft that comes back.'),
-    ('What you hand over', 'A picture, a video, sound, pasted text, a quote, a file from this phone: it lies above the text, 56 high, with its ✕. It has something to look at, and no place in a sentence.'),
+    ('What you hand over', 'A picture, a video, sound, pasted text, a quote, a file from this phone: it lies above the text. It has something to look at, and no place in a sentence.'),
+    ('One row of them', 'It scrolls sideways, to both edges of the box. So the box is 64 higher with one as with seven, the text and the button stay where they are, and no list scrolls inside another in the same direction. What is cut at the edge says that there is more.'),
+    ('Two shapes', 'A picture or a video: 56 × 56. All else: 120 × 56, as wide as two pictures and the gap. Its beginning in two lines, then what it is and how long: Text · 403 lines, Quote · 3 lines, PDF · 2.4 MB. 8 between them, corner 12.'),
+    ('The newest', 'Joins at the end and comes into view, 250 ms. Until it is there its room has a ring. Taking one away leaves the row where it is. A draft that comes back shows its beginning.'),
+    ('Its ✕', '20, 4 inside the corner, so no edge can cut it. Room to touch: 36 on iPhone, 40 on Android, up and into the gap, never over the next one. Remove is on the page that a tap opens, too, in full size.'),
+    ('A tap on it', 'A picture: full screen, you swipe to the others. A card: the whole text. ✕ brings you back to the same place in the row.'),
     ('The model', f'The capsule stays as it is: “{MODEL_NAME} · {MODEL_EFFORT} ⌄”, {C["button"]} high like the button at the other end, Subhead semibold in ink, the level in secondary. Android: Material’s assist chip, 32. Only when the row runs out of room does the name shorten, in the middle, keeping the version; the level never does. Tap → the Model sheet.'),
     ('Two states', 'One row: empty and not focused. Two: focused, holding a draft or a file. Keyboard down with text in it: stays, so the draft and Send stay in sight.'),
     ('Speaking', 'The same row again: ✕ where the + was, ■ where the button was, the wave between them.'),
@@ -100,8 +109,6 @@ def what_you_add():
     box = lambda text, cards=None, h=112: f'<div style="position: relative; height: {h}px; margin: 0 -12px">{LT.ios_composer(x, 0, text, cards or [])}</div>'
     menu = (f'<div style="position: absolute; left: 62px; top: -46px; height: 40px; border-radius: 20px; padding: 0 6px; display: flex; align-items: center; z-index: 6; {glass(x)}">'
             + '<span style="width: 1px; height: 18px; background: rgba(12,13,16,.12)"></span>'.join(f'<span style="padding: 0 14px; font-size: 15px">{w}</span>' for w in ('Cut', 'Copy')) + '</div>')
-    pic = (f'<span style="position: relative; width: 56px; height: 56px; flex: none"><span style="position: absolute; inset: 0; border-radius: 12px; background: linear-gradient(135deg, #B9CDF8, #E8EEFC 55%, #C9E7DA)"></span>'
-           f'<span aria-hidden="true" style="position: absolute; right: -5px; top: -5px; width: 20px; height: 20px; border-radius: 10px; background: #26272A; color: #FFFFFF; display: flex; align-items: center; justify-content: center">{ic("close", 10, sw=2.8)}</span></span>')
     bubble = (f'<div style="display: flex; justify-content: flex-end; height: 112px; align-items: flex-end"><span style="background: {tt["bubble"]}; padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px; line-height: 22.4px; max-width: 320px; box-sizing: border-box">'
               f'{said(x, "plan")} {said(x, "skill", "api-review")} Compare {said(x, *go)} with {said(x, *store)}, then fix the slower one</span></div>')
     cells = [('You type it', 'Blue while it is typed, and only then. The list is over the box.', box(f'Compare {blue("@buck")}')),
@@ -109,12 +116,84 @@ def what_you_add():
              ('As many as you need', 'They run on with the text, in your order, and wrap with it.', box(LT.compare(x), h=136)),
              ('It is one letter', 'One Backspace takes it. A tap selects all of it, with the system’s menu.', f'<div style="position: relative">{menu}{box(f"Compare {n(*go, on=True)} with {n(*store)}").replace(CB.caret(x), "")}</div>'),
              ('You send it', 'The same words in the same order, without the grey.', bubble),
-             ('What you hand over', 'Pictures, pasted text, quotes, files from this phone lie above the text, each with its ✕.', box('Turn this into a plan', [pic, LT.in_composer(x)], h=170))]
+             ('What you hand over', 'Pictures, pasted text, quotes, files from this phone lie above the text, each with its ✕.', box('Turn this into a plan', [AT.pic(x, 1), LT.in_composer(x)], h=170))]
     card = lambda a, b, c: (f'<div style="border-radius: 22px; background: {tt["canvas"]}; border: 1px solid {t["hair2"]}; padding: 18px 24px 22px; box-sizing: border-box; color: {tt["ink"]}; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; width: 406px; height: 268px">'
                             f'<div><div style="font-size: 14px; font-weight: 700">{a}</div><div style="font-size: 12.5px; line-height: 1.4; color: {tt["sec"]}">{b}</div></div>{c}</div>')
     head_ = f'<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 16px; font-weight: 700">What you add to a message</span><span style="font-size: 13px; color: {SEC}">What you name is a word of the sentence: a command, a skill, a plugin, a file, a rule, a conversation. What you hand over lies above it.</span></div>'
     rows = ''.join(f'<div style="display: flex; gap: 24px">{"".join(card(*c) for c in cells[k:k + 3])}</div>' for k in (0, 3))
     return f'<div style="display: flex; flex-direction: column; gap: 18px">{head_}{rows}</div>'
+
+
+RUNS = [('Dark mode for settings page', 'Updating the settings screens…', '12m'), ('Fix flaky TestSettlementBatch', 'Running the flaky test 200 times…', '4m'), ('Upgrade to Go 1.25', 'Fixing the deprecated crypto calls…', '31m'), ('Nightly dependency audit', 'Checking 214 modules…', '2m')]
+
+
+def things(x, out=False):
+    """Two pictures, a long text, four more pictures, in the order they were pasted."""
+    return [AT.pic(x, 0, out=out), AT.pic(x, 1, out=out), AT.card(x, 'goroutine 218 [select]: ledger/ratelimit', 'Text', '403 lines')] + [AT.pic(x, n, out=out) for n in (4, 3, 6, 5)]
+
+
+def home_with(x, plat, box, high):
+    """Home with one list, and a composer that holds something."""
+    body = list_head(x, f'Running · {len(RUNS)}', plat=plat) + (HU.card(x, [HU.r_run(x, n) for n in RUNS]) if plat == 'ios' else runs_and(x))
+    pg = AO.home(x, plat, AO.capsule(x, plat), body)
+    cut, low, now = ('bottom: 28px; height: 50px', 28, 'bottom: 90px') if plat == 'ios' else ('bottom: 24px; height: 56px', 24, 'bottom: 96px')
+    i = pg.rindex('<div', 0, pg.index(cut))
+    return pg[:i].replace(now, f'bottom: {low + high + 12}px') + box
+
+
+def runs_and(x):
+    tt = T[x]
+    pos = lambda i: '20px 20px 4px 4px' if not i else '4px 4px 20px 20px' if i == len(RUNS) - 1 else '4px'
+    return '<div style="display: flex; flex-direction: column; gap: 4px">' + ''.join(
+        f'<div style="display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 0 16px; border-radius: {pos(i)}; background: {P.ANDROID[x]["A_CARD"]}; box-sizing: border-box"><span style="width: 40px; display: flex; justify-content: center">{arc(x, 18)}</span>'
+        f'<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 16px; font-weight: 500">{a}</span><span style="display: block; font-size: 14px; color: {tt["sec"]}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{b}</span></span>{ic("chev_r", 20, tt["sec"], 2)}</div>' for i, (a, b, _) in enumerate(RUNS)) + '</div>'
+
+
+def was(x):
+    """As it was: lines that wrap, a limit made for chips 32 high, a scroll in the other lists' direction."""
+    tt = T[x]
+    old = (f'<span style="display: flex; align-items: center; gap: 8px; position: relative; width: 204px; height: 56px; padding: 0 12px; border-radius: 12px; background: {rgba(tt["ink"], .06)}; border: 1px solid {tt["hair"]}; box-sizing: border-box">{LT.ctile(x, 36, 9)}'
+           f'<span><span style="display: block; font-size: 14.5px; font-weight: 600; white-space: nowrap; width: 128px; overflow: hidden; text-overflow: ellipsis">goroutine 218 [select]:</span><span style="font-size: 12.5px; color: {tt["sec"]}">Text · 403 lines</span></span>{AT.cross("text", True)}</span>')
+    ln = lambda *c: f'<div style="display: flex; gap: 12px; height: 60px; padding-top: 4px; box-sizing: border-box; flex: none">{"".join(c)}</div>'
+    g = lambda n: AT.pic(x, n, out=True)
+    rows = ln(g(0), g(1)) + ln(old, g(4)) + ln(g(3), g(6), g(5))
+    bar = f'<span aria-hidden="true" style="position: absolute; right: 10px; top: 14px; width: 3px; height: 96px; border-radius: 2px; background: {rgba(tt["ink"], .35)}"></span>'
+    b = LT.ios_composer(x, 28, f'<span style="color: {tt["muted"]}">Ask anything, @ files, / actions</span>', [AT.pic(x, 0)])
+    i = b.index('<div style="position: relative; overflow: hidden; margin: -14px'); j = b.index('<div style="padding: 0 8px; min-height: 26px', i)
+    return b[:i] + f'<div style="height: 140px; margin: -4px 0 -6px; padding: 0 8px; overflow: hidden; display: flex; flex-direction: column; gap: 8px">{rows}</div>{bar}' + b[j:].replace(CB.caret(x), '')
+
+
+def handed_over():
+    ph = lambda x: f'<span style="color: {T[x]["muted"]}">Ask anything, @ files, / actions</span>'
+    plain = lambda h, x: h.replace(CB.caret(x), '')
+    L, K = 'light', 'dark'
+    newest = lambda x, w=358, side=18: AT.end(things(x), w, side)
+    now = plain(LT.ios_composer(L, 28, ph(L), things(L), left=newest(L)), L)
+    andr = plain(LT.and_composer(24, ph(K), cards=things(K), left=newest(K, 380, 16)), K)
+    typed = (mist(K, 150) + LT.I.nav_chat(K) + LT.ios_stream(K, LT.mine(LT.bub(K, 'Run the load test on staging')) + LT.para(K, 'Done. p99 stays under 5 ms up to 1,000 requests a second.'), CB.KB + 8 + 182 + 16)
+             + LT.ios_composer(K, CB.KB + 8, 'The second one is from before the fix. What changed between', things(K)) + CB.keyboard(K))
+    big = [AT.pic(L, 0).replace('width: 56px; height: 56px', 'width: 103px; height: 103px', 1), AT.card(L, 'goroutine 218 [select]: ledger/ratelimit', 'Text', '403 lines', big=True)]
+    large = mist(L, 150) + LT.I.nav_chat(L) + plain(LT.ios_composer(L, 28, '<span style="font-size: 30px; line-height: 38px">What changed here?</span>', big), L)
+    ph_ = lambda a, b, x, body, plat='ios', bad=False: LT.mini(f'<span style="color: #F48A81">{a}</span>' if bad else a, b, margins(body) if plat == 'ios' else body, x, .74 if plat == 'ios' else .70, *((390, 844, 'ios') if plat == 'ios' else (412, 915, 'and')))
+    phones = ''.join((ph_('Before', 'Three rows in a window for two: of the last one you saw the ✕. It scrolled like the list behind it.', L, home_with(L, 'ios', was(L), 232), bad=True),
+                      ph_('Now', 'One row. As high with one as with seven. The newest is in view.', L, home_with(L, 'ios', now, 160)),
+                      ph_('While you type', 'From the beginning. The row stays, the text grows under it.', K, typed),
+                      ph_('Android', '', K, home_with(K, 'and', andr, 158), 'and'),
+                      ph_('Text at 200 %', 'The card gets wider and as high as its lines, the picture with it.', L, large)))
+    tt = T[L]
+    frame = lambda a, b, c: (f'<div style="border-radius: 22px; background: {tt["canvas"]}; border: 1px solid {t["hair2"]}; padding: 18px 24px 22px; box-sizing: border-box; color: {tt["ink"]}; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; width: 512px; height: 296px">'
+                             f'<div><div style="font-size: 14px; font-weight: 700">{a}</div><div style="font-size: 12.5px; line-height: 1.4; color: {tt["sec"]}; max-width: 430px">{b}</div></div>{c}</div>')
+    shapes = [AT.pic(L, 2), AT.pic(L, 4, video='0:12'), AT.card(L, 'Two things to fix first: the limit isn’t in the docs', 'Quote', '3 lines'), AT.card(L, 'load-test-results.pdf', 'PDF', '2.4 MB')]
+    box = lambda cards, text, left=0: f'<div style="position: relative; height: 172px; margin: 0 -12px">{LT.ios_composer(L, 0, text, cards, left=left).replace("left: 12px; right: 12px", "left: 12px; width: 358px")}</div>'
+    joining = [AT.pic(L, n) for n in (0, 1, 2, 3, 4)] + [AT.busy(L)]
+    z = lambda l, tp, w, h, c: f'<span style="position: absolute; left: {l}px; top: {tp}px; width: {w}px; height: {h}px; border-radius: 9px; border: 1.5px solid {c}; background: {rgba(c, .14)}; box-sizing: border-box"></span>'
+    S_ = 2.1
+    touch = (f'<div style="position: relative; height: 172px"><div style="position: absolute; left: 0; top: 30px; width: 200px; transform: scale({S_}); transform-origin: 0 0; display: flex; gap: 8px">{AT.pic(L, 1)}{AT.pic(L, 0)}{AT.pic(L, 3)}{z(28, -8, 36, 36, "#3E7BFA")}{z(92, -8, 36, 36, "#3E7BFA")}{z(156, -8, 36, 36, "#3E7BFA")}</div></div>')
+    cells = ''.join((frame('Two shapes', 'A picture or a video is a square. What has words is a card, as wide as two squares: how it begins, what it is, how long.', box(shapes, 'Is this still true?')),
+                     frame('One more', 'It joins at the end and comes into view. Until it is there, a ring turns in its place.', box(joining, 'Is this still true?', AT.end(joining))),
+                     frame('Take it away', 'The ✕ is inside, no edge cuts it. Blue: room to touch, 36 × 36. The next one slides under the same finger.', touch)))
+    head_ = f'<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 16px; font-weight: 700">Several at once</span><span style="font-size: 13px; color: {SEC}">Pictures, long text, quotes and files in one row above the text. It scrolls sideways.</span></div>'
+    return f'<div style="display: flex; flex-direction: column; gap: 18px">{head_}<div style="display: flex; gap: 34px">{phones}</div><div style="display: flex; gap: 24px">{cells}</div></div>'
 
 
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid {t["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 130px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
@@ -125,7 +204,8 @@ body = f'''
   <div style="display: flex; gap: 64px">{measured('ios')}{measured('and')}</div>
   <div style="display: flex; gap: 28px">{''.join([p1, p2, p3, p4])}</div>
   {what_you_add()}
+  {handed_over()}
   <div style="max-width: 1500px">{rule_html}</div>
 </div>'''
-page('v2-ds-composer-model', 'PocketIon v9 · The composer', body, 1680, 2640, th, bg='#0B0C0E')
+page('v2-ds-composer-model', 'PocketIon v9 · The composer', body, 1680, 3960, th, bg='#0B0C0E')
 print('composer spec ok')

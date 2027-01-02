@@ -155,6 +155,52 @@ def s_table(k, x=0, cls='', count='1–3 of 8 columns'):
             flow(k.p('Everyone stays under 5 ms. acme is the closest to the limit.'), k.swipe(SIX, 92, x, cls, count, w), k.p('initech has two errors, both from the same client.'))]
 
 
+# Long text in a table: what an agent writes about its work, a paragraph in the last column or in the middle.
+def STEPS(k):
+    c, a, b = k.c, k.a, k.b
+    return [('Step', 'PR', 'Branch', 'State', 'What it does'),
+            ('Design', a('#40'), f'{c("design/limits")} → {c("main")}', f'{b("Merged")} {c("4f1c2ab")}', f'The limits as a table in {c("limits.yaml")}, the page for operators and the words of a 429.'),
+            ('Bucket', a('#42'), f'{c("feat/token-bucket")} → {c("main")}', f'{b("Merged")} {c("9a07d31")}', f'Every tenant has its own bucket in {c("limiter.go")}. While Redis is away {c("refill()")} waits, and goes on by itself. The global counter is gone, and with it the 30 s after a restart in which everything came through. Tests for both paths.'),
+            ('Retry', a('#43'), f'{c("feat/retry-after")} → {c("main")}', 'Open', f'Every 429 says when to come back: {c("Retry-After")}, in seconds. Clients wait for it instead of trying all at once.')]
+
+
+CAUSES = lambda k: [('问题', '原因', '改法', '状态'),
+                    ('两个租户共用一个键', f'键里没有租户名，两边的请求算在一起。一边把突发额度用完，另一边什么都没做也会收到 429。压测时只有一个租户，所以一直没发现，上周 {k.c("globex")} 接入后才第一次出现。', '键前面加上租户名', k.b('已合入')),
+                    ('重启后全部放行', f'计数器从零开始，头 30 秒谁都不受限。发版时几个实例一起重启，{k.c("limiter.go")} 又等第一个请求来了才去读 Redis，这段时间就更长。', '先读 Redis，再接请求', '已提交')]
+FOUND = [('Tenant', 'Rate', 'Burst', 'p99'), ('acme', '2,000/s', '400', '3.1 ms'), ('globex', '500/s', '100', '2.4 ms'), ('initech', '200/s', '50', '2.2 ms')]
+SAW = ['Close to the limit every Monday at 9. A burst of 600 would take the peak, the rate can stay.', 'Nothing to do. It uses a third of what it has, also at the end of the month.', 'Two errors, both from the same client, which ignores the 429 and tries again at once.']
+WHY = [('Two tenants share a key', 'Their requests count together, so one can use up the other’s burst.', 'The key gets the tenant’s name in front, and the old keys run out by themselves.'), ('A restart lets all through', 'The counter starts at zero, and for 30 s nobody is limited.', 'The bucket is read from Redis before the first request.')]
+
+
+def was_wide(k):
+    """As it was: the paragraph is the last column, out of view, and makes every row as high as itself."""
+    t, z = k.t, k.z
+    h, *xs = STEPS(k)
+    w = 358 if k.plat == 'ios' else 380
+    line = lambda cells, hi, head=False, last=False: (f'<div style="display: flex; height: {hi}px; {"" if head else "padding-top: 10px; "}box-sizing: border-box; border-bottom: {0 if last else 1}px solid {t["hair2"] if head else t["hair"]}; white-space: nowrap; '
+                                                       f'font-size: {z["foot"] if head else z["ws"]}px; line-height: {z["footl"] if head else z["cell"]}px; color: {t["muted"] if head else t["body"]}">' + ''.join(f'<span style="width: {ww}px; flex: none{f"; color: {t['ink']}" if not j and not head else ""}">{c}</span>' for j, (c, ww) in enumerate(zip(cells, (100, 92, 260)))) + '</div>')
+    g = 'linear-gradient(90deg, #000 calc(100% - 34px), transparent)'
+    return (f'<div><div style="width: {w}px; overflow: hidden; -webkit-mask-image: {g}; mask-image: {g}">' + line(h[:3], 26, True) + ''.join(line(x[:3], hi, last=i == 2) for i, (x, hi) in enumerate(zip(xs, (110, 262, 130)))) + f'</div>{k.foot("1–2 of 5 columns")}</div>')
+
+
+def s_long(k, what):
+    w = 358 if k.plat == 'ios' else 380
+    h, *xs = STEPS(k)
+    steps = lambda inner: [k.bubble('What came in this week?'), flow(k.p('Three steps, two of them merged:'), inner)]
+    if what == 'was':
+        return steps(was_wide(k))
+    if what in ('list', 'open'):
+        inner = k.listed(h, xs, long=(4,), fold=((1, 4),) if what == 'list' else (), open_=((1, 4),) if what == 'open' else ())
+        down = (76 if k.plat == 'ios' else 0) + (3 * k.z['cell'] if what == 'open' else 0)      # the table's beginning is in view; opened: three lines more, which push down what follows
+        return steps(inner) + ([down] if down else [])
+    if what == 'zh':
+        h, *xs = CAUSES(k)
+        return [k.bubble('限流还有什么问题？'), flow(k.p('两处，都找到了原因：'), k.listed(h, xs, long=(1,), fold=((0, 1),), zh=True), k.p('第二处等评审。'))]
+    if what == 'fit':
+        return [k.bubble('How are the tenants doing?'), flow(k.p('Everyone stays under 5 ms. acme is the closest to the limit.'), k.texted(FOUND, 'What we saw', SAW, (1, 2, 3), w), k.p('Shall I raise the burst for acme?'))]
+    return [k.bubble('What is wrong, and what do we do?'), flow(k.p('Two causes:'), k.listed(('Cause', 'What happens', 'What we do'), WHY, long=(1, 2)), k.p('Both fit in one PR.'))]
+
+
 def s_mermaid(k):
     return [k.bubble('Draw how a request goes through the limiter.'), flow(k.p(f'The path of {k.c("POST /transfers")}:'), mermaid(k), k.p('Tenants without a limit of their own fall back to the default bucket.'))]
 
@@ -200,9 +246,9 @@ def columns(k, full=True):
 def table_row(k):
     c, w = k.c, 344
     fit = k.table([('Tenant', 'Rate', 'Burst', 'p99'), ('acme', '2,000/s', '400', '3.1 ms'), ('globex', '500/s', '100', '2.4 ms'), ('initech', '200/s', '50', '2.2 ms')], (1, 2, 3))
-    lst = k.records(('Check', 'Result'), [(c('go test -race ./...'), 'Passed', '214 tests, 6 new'), (c('verify.py --stage unit'), 'Passed', 'Format, static checks, unit tests'), ('Dependency scan', 'Skipped', 'No dependency changed')])
+    lst = k.listed(('Check', 'Result', 'Details'), [(c('go test -race ./...'), 'Passed', '214 tests, 6 new'), (c('verify.py --stage unit'), 'Passed', 'Format, static checks, unit tests'), ('Dependency scan', 'Skipped', 'No dependency changed')], side=True)
     long = cell(k, 'Long names', 'They wrap, in up to half of the width. Never cut', k.swipe(LONG, w // 2, count='1–3 of 6 columns', w=w, col=66))
-    return ['<div style="display: flex; flex-direction: column; gap: 28px">' + cell(k, 'It fits', 'No frame. Lines between rows, numbers right', fit) + long + '</div>', '<div style="display: flex; flex-direction: column; gap: 28px">' + cell(k, 'Up to 3 columns, too wide', 'Becomes a list: title, short column right, the rest under it', lst)
+    return ['<div style="display: flex; flex-direction: column; gap: 28px">' + cell(k, 'It fits', 'No frame. Lines between rows, numbers right', fit) + long + '</div>', '<div style="display: flex; flex-direction: column; gap: 28px">' + cell(k, 'Up to 3 columns, too wide', 'Becomes a list: the same columns, one under the other', lst)
             + cell(k, 'One name for several rows', 'It goes above them. The numbers are in view, nothing to swipe', k.grouped(AREAS(k), w)) + '</div>',
             cell(k, '4 columns or more, too wide', 'Swipe. The cut, fading column and the count say so', k.swipe(WIDE, 88, w=w)),
             cell(k, 'Swiped to the end', 'The whole table has moved, names too. No fade: this is the end', k.swipe(WIDE, 88, 'end', count='5–8 of 8 columns', w=w))]
@@ -257,6 +303,11 @@ def spec():
                                     f'<div style="width: 382px; height: {round(H_ * S)}px; border-radius: 34px; overflow: hidden; border: 1px solid {D["hair2"]}; position: relative; background: {k.t["canvas"]}; color: {k.t["ink"]}"><div style="position: absolute; left: 0; top: 0; width: {W_}px; height: {H_}px; transform: scale({S}); transform-origin: 0 0; font-family: {FAM[k.plat]}; font-size: 15px; line-height: 1.38">{body}</div></div></div>')
         scr = lambda turn: SCREEN[k.plat](k, turn)
         phones = sect(k, title, 'In the conversation, and after “Expand”.', [one('Many columns', 'The whole table moves under the finger.', scr(s_table(k))), one('Expanded', 'The same table: six columns instead of three. Turned, all eight.', full_table(k)), one('A page', 'Live, a third of the screen. It never scrolls in there.', scr(s_html(k))), one('Expanded', 'The whole page. Share it, or see its source.', full_web(k))])
+        was, new = ('Before', 'The fifth column made each row high, and was out of view.', scr(s_long(k, 'was'))), ('Now', 'The same columns in the same order, each with its head.', scr(s_long(k, 'list')))
+        more = [('“Read more” tapped', 'It opens in place. The row stays where it is.', scr(s_long(k, 'open'))), ('Text in the middle', 'It stays there: the cause comes before the fix.', scr(s_long(k, 'zh')))] if k.plat == 'ios' else [
+            ('The others fit', 'They stay columns. The text goes under its row, its head too.', scr(s_long(k, 'fit'))), ('Two long texts', 'One under the other, each with its head.', scr(s_long(k, 'two')))]
+        long_ = sect(k, f'{"iPhone" if k.plat == "ios" else "Android"} · long text in a table', 'It is never a column. It has the whole width, three lines of it, and opens in place.', [one(*x) for x in (was, new, *more)])
+        phones = long_ + phones
         if k.plat == 'and':
             return phones
         side = (f'<div style="width: 796px; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 13px; font-weight: 700">Expanded, the phone turned</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}">All 8 columns, at the size of the conversation.</span></div>'
@@ -269,6 +320,10 @@ def spec():
              ('One surface', 'Code, diagrams, files and sounds: one plain fill, no border, nothing framed inside it. Corner 16 on iPhone, 12 on Android.'),
              ('The thing itself', 'A picture, a page and a video are shown, not wrapped. One caption line, their name.'),
              ('Tables', 'A table fits when every column can hold its longest cell on one line, or when only the first has to wrap and still gets 40% of the width. If it doesn’t: up to 3 columns become a list, 4 or more swipe, all of them together. A name is never cut: it wraps, in up to half of the width.'),
+             ('Long text in a table', 'A cell that needs more than 2 lines at 62% of the width makes its column long text, however many columns there are. As a column it would make the row high where nobody sees why. So it gets the whole width under its row. If it is the only one, the last, and the columns before it fit beside each other, they stay columns. If not, the table is a list.'),
+             ('A list says what the table said', 'Rows and columns keep the order they were written in, and every column keeps its head. The first is the name, semibold unless a name for several rows stands above it. The others follow one under the other: a short one beside its head, a long text under it. Heads are as wide as the longest, up to a third. An empty cell has no line. Copy gives the table as it was written.'),
+             ('Heads in one place', 'Beside the values, or all in the head row, never some here and some there. In the head row only if it looks like each row under it: one column is left under the name. That is so with two columns, and with three if the second takes up to a third of the width and stands at the right of the name.'),
+             ('Read more', 'A long text shows 3 lines and “Read more” at the end of the third. If one line more is all there is, it is shown. A tap opens this text in place and everything above it holds still; “Read less” closes it. Only the text is folded, never a row: you always see how many there are. What is still being written is folded from the fourth line on too, so nothing jumps at the end. From the accessibility text sizes on, 150% on Android, it is 6 lines, and a head stands over its value.'),
              ('One name for several rows', 'Agents write the name once and leave the cells under it empty. An empty column says nothing and pushes the numbers out of view. So the name goes above its rows, semibold, and its column is gone, here and expanded. It is so when, counted from the top, as many cells are empty as filled. While the table moves sideways, the name holds still at the left.'),
              ('How you know it swipes', 'The last column in view is always cut and fades out, the system’s scroll bar shows for a second, and the line under the table counts: “1–3 of 8 columns”.'),
              ('Expand', f'One button for what is shown in part, a wide table, a page or a diagram: {Chat("dark").expand()} &nbsp; {Chat("dark").expand("展开")}. It always means full screen, and it is there only when something is cut off.'),
@@ -290,7 +345,9 @@ def spec():
 
 def _ios(k, turn):
     import v2_chat_type as CT
-    return CT.ios_screen(k.th, f'{turn[0]}{gap(20)}{turn[1]}{k.actions()}', title='Load test')
+    down = turn[2] - 20 if len(turn) > 2 else 0            # what an opened text pushes down; a faded end is 20 lower already
+    low = f'<div style="margin-top: -{down}px; flex: none"></div>' if down else ''
+    return CT.ios_screen(k.th, f'{turn[0]}{gap(20)}{turn[1]}{k.actions()}{low}', title='Load test', fade=bool(down))
 
 
 def _and(k, turn):
@@ -333,7 +390,7 @@ def motion(th='light'):
 
 if __name__ == '__main__':
     page('v2-ios-rich-table-motion', 'PocketIon v4 · A wide table, in motion', motion(), 390, 844, 'light')
-    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 3408, 5470, 'dark')
+    page('v2-ds-chat-render', 'PocketIon v4 · Everything a reply can hold', spec(), 3408, 6688, 'dark')
     Lk, Ak = Chat('light'), Chat('dark', 'and')
     page('v2-ios-table-groups', 'PocketIon v9 · One name for several rows', SCREEN['ios'](Chat('dark'), s_groups(Chat('dark'))), 390, 844, 'dark')
     page('v2-ios-table-groups-light', 'PocketIon v9 · One name for several rows', SCREEN['ios'](Lk, s_groups(Lk)), 390, 844, 'light')

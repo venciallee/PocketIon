@@ -164,6 +164,21 @@ public object UeSpec {
         public const val ROW: Int = 56
     }
 
+    public object Attached {
+        /** What is handed over, above the text: how high, and a picture or a video how wide */
+        public const val TILE: Int = 56
+        /** Pasted text, a quote, sound, a file from this phone: as wide as two pictures and the gap */
+        public const val CARD: Int = 120
+        /** The same from the text size largeText on. Then it is as high as its lines, and the pictures with it */
+        public const val CARD_LARGE: Int = 200
+        /** The circle of its ✕, 4 inside the corner */
+        public const val REMOVE: Int = 20
+        /** Room to touch it: up and into the gap, never over the next one */
+        public const val REMOVE_TOUCH: Int = 40
+        /** From the row to the text */
+        public const val UNDER: Int = 8
+    }
+
     public object Chip {
         /** Before the glyph of a file above the text. It is as high as Button.chip */
         public const val BEFORE: Int = 10
@@ -277,6 +292,10 @@ public object UeSpec {
         public const val NAME_ABOVE: Int = 14
         /** From that name to its first row */
         public const val NAME_BELOW: Int = 2
+        /** Above and below a row with more than one line of its own: a list, or a text under its columns */
+        public const val ITEM: Int = 14
+        /** Above a long text with its head, in such a row */
+        public const val TO_TEXT: Int = 6
     }
 
     public object Sheet {
@@ -315,7 +334,13 @@ public object UeSpec {
         public const val CHIP_NAME: Int = 12
         /** Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts */
         public const val CARDS: Int = 3
-        /** Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls */
+        /** Lines a cell may need in a table that doesn’t fit, at 62 % of the width. A column with a longer one is long text and has the whole width */
+        public const val TABLE_CELL: Int = 2
+        /** Lines of such a text before it is opened, then “Read more”. One more than this shows all */
+        public const val TABLE_TEXT: Int = 3
+        /** The same in the accessibility text sizes, on Android from 150 %: as many words as before */
+        public const val TABLE_TEXT_LARGE_TEXT: Int = 6
+        /** Old: lines of chips above the text. It goes when what is handed over is one row in the apps, size.attached */
         public const val CHIP_LINES: Int = 3
     }
 
@@ -976,7 +1001,7 @@ public object UeWords {
     public fun notSent(language: AppLanguage): String = language.t("Not sent", "未发送")
     /** Next to Not sent. Not: Retry, Try again */
     public fun sendAgain(language: AppLanguage): String = language.t("Send again", "重新发送")
-    /** A message from the Watch that waits. With what it waits for. Not: Pending */
+    /** A message that waits. With what it waits for, in the sidebar alone at the right. Not: Pending */
     public fun queued(language: AppLanguage): String = language.t("Queued", "已排队")
     /** It is on its way. Not: Submitting */
     public fun sending(language: AppLanguage): String = language.t("Sending", "正在发送")
@@ -1054,6 +1079,10 @@ public object UeWords {
     public fun recommended(language: AppLanguage): String = language.t("Recommended", "推荐")
     /** The agent works and hasn’t said on what. Not: Running, Thinking */
     public fun agentWorking(language: AppLanguage): String = language.t("Working…", "正在工作…")
+    /** At the end of the last line of a long text in a table. Opens it where it is. Not: More, Expand, Show all */
+    public fun readMore(language: AppLanguage): String = language.t("Read more", "全文")
+    /** Under that text when it is open. Not: Less, Collapse, Show less */
+    public fun readLess(language: AppLanguage): String = language.t("Read less", "收起")
     /** The rest of a long answer. Not: Show more, Read more */
     public fun fullReply(language: AppLanguage): String = language.t("Full reply", "完整回复")
     /** Opens it there. Not: Open on phone, Continue on iPhone */

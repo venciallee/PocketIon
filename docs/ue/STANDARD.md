@@ -113,7 +113,7 @@ Saying something to the agent, on Home and in a conversation. Text, + and the mo
 - Send, stop and speak are one button in one place, always inside the box
 - The + and that button never move: the text goes up a line, the model’s capsule takes its place
 - The microphone is as big, as heavy and as dark as the +
-- What you name, a command, a skill, a file on the computer, is a word of the sentence, where the cursor was. What you hand over, a picture, pasted text, a quote, a file from this phone, lies above the text with its ✕
+- What you name, a command, a skill, a file on the computer, is a word of the sentence, where the cursor was. What you hand over, a picture, pasted text, a quote, a file from this phone, lies above the text with its ✕, in one row that scrolls sideways: the box is as high with seven as with one
 - What you typed is never lost: not when sending fails, not when you leave
 
 iPhone `PocketIonComposerChromeContainer` · Android `PocketIonComposerChrome` · Watch Hold to speak
@@ -126,7 +126,7 @@ A name in a message: a command, a skill, a plugin, a file, a rule, a conversatio
 - It stands where the cursor was, and it is sent in that place: in a message, in the queue, in a draft that comes back
 - It is like one letter. The cursor is never inside, one Backspace takes it, a tap selects it. It is never broken over two lines, a long name is shortened in the middle
 - Blue is only what is being typed after / or @. A known name and a space make the same as picking it, an unknown one stays text
-- A file from this phone has no place in the sentence: 32 high, above the text, with a ✕ that says what it takes away
+- A file from this phone has no place in the sentence: it is a card above the text, like pasted text
 
 iPhone `PromptCapsulePillView` · Android `PromptCapsuleChip` · Watch none
 
@@ -141,6 +141,18 @@ Lists, settings, anything you pick from. Icon, title, second line, one thing on 
 - Nothing there is indented and there are no lines: a computer has a badge, a project a line folder that is open or closed, a conversation no icon
 
 iPhone `PocketIonListRow in PocketIonGroupedCard` · Android `PocketIonListRow in PocketIonGroupedCard` · Watch WatchTheme’s shapes
+
+### Table
+
+A table in an answer: what the agent wrote, in its order. Columns beside each other if they fit. If not, a list, or with four short columns or more one thing that swipes.
+
+- Rows and columns keep their order, every column keeps its head, and Copy gives the table as it was written
+- Long text is never a column: it has the whole width under its row. A table with such a text becomes a list, unless it is the only one, the last, and the columns before it fit
+- In a list the first column is the name, the others follow one under the other, each beside or under its head. Heads are all there, or all in the head row, never in both places
+- A long text shows three lines and Read more, which opens it in place. Only the text is folded, never a row
+- No frame. Lines between the rows, numbers at the right
+
+iPhone `MarkdownTableCardView, MarkdownTableLayoutPolicy` · Android `PocketIonMarkdownTableCard, MarkdownTableLayoutPolicy` · Watch One line with its size
 
 ### Button
 
@@ -170,6 +182,7 @@ It isn’t here yet. Grey bars, a ring, or a bar with a share. One of them.
 - Something stored: show it. After 2 s the computer’s capsule says Syncing
 - Nothing stored, from the network: grey bars in the shape of what comes
 - One thing works: a ring in its place
+- A ring always turns. What waits, or isn’t known, has no ring: a grey dot and the words for it, Queued or Not live. In the sidebar the word or the time alone
 - A share is known: a bar with the number
 - Never two at once, never over the whole screen, never the word Loading. VoiceOver and TalkBack keep one
 - Under 300 ms nothing shows. After 2 s it says Connecting to MacBook Pro, after 10 s there is a way out
@@ -300,6 +313,15 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 |---|---|---|---|
 | A row of the suggestions above the composer | 50 | 56 | `Suggestion.row` |
 
+| Attached | iPhone | Android | Name |
+|---|---|---|---|
+| What is handed over, above the text: how high, and a picture or a video how wide | 56 | 56 | `Attached.tile` |
+| Pasted text, a quote, sound, a file from this phone: as wide as two pictures and the gap | 120 | 120 | `Attached.card` |
+| The same from the text size largeText on. Then it is as high as its lines, and the pictures with it | 200 | 200 | `Attached.cardLarge` |
+| The circle of its ✕, 4 inside the corner | 20 | 20 | `Attached.remove` |
+| Room to touch it: up and into the gap, never over the next one | 36 | 40 | `Attached.removeTouch` |
+| From the row to the text | 8 | 8 | `Attached.under` |
+
 | Chip | iPhone | Android | Name |
 |---|---|---|---|
 | Before the glyph of a file above the text. It is as high as Button.chip | 10 | 10 | `Chip.before` |
@@ -369,6 +391,8 @@ iPhone `AntigravityBrandMark, on its tile AntigravityBrandVectorBadge` · Androi
 | Between columns | 16 | 16 | `Table.column` |
 | Above a name that stands for several rows | 14 | 14 | `Table.nameAbove` |
 | From that name to its first row | 2 | 2 | `Table.nameBelow` |
+| Above and below a row with more than one line of its own: a list, or a text under its columns | 14 | 14 | `Table.item` |
+| Above a long text with its head, in such a row | 6 | 6 | `Table.toText` |
 
 | Sheet | iPhone | Android | Name |
 |---|---|---|---|
@@ -389,7 +413,10 @@ Lines of a toast: 2 (`Limit.toastLines`).
 Lines of a toast in the accessibility text sizes, on Android from 150 %: 3 (`Limit.toastLinesLargeText`).
 A long name on a chip is shortened in the middle and keeps at least this many characters: 12 (`Limit.chipName`).
 Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts: 3 (`Limit.cards`).
-Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls: 3 (`Limit.chipLines`).
+Lines a cell may need in a table that doesn’t fit, at 62 % of the width. A column with a longer one is long text and has the whole width: 2 (`Limit.tableCell`).
+Lines of such a text before it is opened, then “Read more”. One more than this shows all: 3 (`Limit.tableText`).
+The same in the accessibility text sizes, on Android from 150 %: as many words as before: 6 (`Limit.tableTextLargeText`).
+Old: lines of chips above the text. It goes when what is handed over is one row in the apps, size.attached: 3 (`Limit.chipLines`).
 
 | Grey bars |  | Name |
 |---|---|---|
@@ -825,7 +852,7 @@ That is iPhone. Android has the ripple.
 | Didn’t catch that | 没听清 | iPhone heard no words | No speech detected, Transcription failed |
 | Not sent | 未发送 | A message from the Watch that didn’t arrive. With Send again | Failed to send |
 | Send again | 重新发送 | Next to Not sent | Retry, Try again |
-| Queued | 已排队 | A message from the Watch that waits. With what it waits for | Pending |
+| Queued | 已排队 | A message that waits. With what it waits for, in the sidebar alone at the right | Pending |
 | Sending | 正在发送 | It is on its way | Submitting |
 | for iPhone | 等待 iPhone | What a queued message waits for, after Queued | Waiting for iPhone |
 | No iPhone | 无 iPhone | The Watch doesn’t reach the iPhone. In place of the name | iPhone not connected, Disconnected |
@@ -864,6 +891,8 @@ That is iPhone. Android has the ripple.
 | Answered | 已回答 | A question after the answer | Resolved |
 | Recommended | 推荐 | The answer the agent would take | Default |
 | Working… | 正在工作… | The agent works and hasn’t said on what | Running, Thinking |
+| Read more | 全文 | At the end of the last line of a long text in a table. Opens it where it is | More, Expand, Show all |
+| Read less | 收起 | Under that text when it is open | Less, Collapse, Show less |
 | Full reply | 完整回复 | The rest of a long answer | Show more, Read more |
 | On iPhone | 在 iPhone 上看 | Opens it there | Open on phone, Continue on iPhone |
 | On iPhone | 去 iPhone | The same pill on a Watch too small for the sentence | Phone |

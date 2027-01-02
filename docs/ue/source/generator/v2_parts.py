@@ -59,6 +59,11 @@ def demo(key):
         return f'<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 14px; width: 368px">{line(named)}{line(said)}</div>'
     if key == 'row':
         return card(line('Fix flaky CI retry', 'New reply · ledger-svc', '5m', dot(tone('dark', 'emerald'), 8)) + f'<div style="height: 1px; background: {HAIR}; margin-left: 62px"></div>' + line('Dark mode for settings', 'Running the tests', '6:12', arc('dark', 16)), 'width: 370px; overflow: hidden')
+    if key == 'table':
+        import v2_chat_render as CR
+        k = CR.Chat('dark')
+        h, _, b, *_ = CR.STEPS(k)
+        return f'<div style="width: 370px">{k.listed(h, [b], long=(4,), fold=((0, 4),))}</div>'
     if key == 'button':
         return col(row_(solid('Save', 'width: 84px;') + solid(arc('light', 16), 'width: 84px;') + tonal('Retry')) + row_(tonal('Delete', tone('dark', 'coral', True)) + f'<span style="opacity: .4">{solid("Save")}</span><span style="font-size: 13px; color: {SEC}">Write a prompt first</span>'), 12)
     if key == 'popup':
@@ -109,5 +114,5 @@ def board():
 
 
 if __name__ == '__main__':
-    page('v2-ds-parts', 'PocketIon v8 · Parts', board(), 1720, 5480, 'dark', bg='#0B0C0E')
+    page('v2-ds-parts', 'PocketIon v8 · Parts', board(), 1720, 5904, 'dark', bg='#0B0C0E')
     print('parts ok')

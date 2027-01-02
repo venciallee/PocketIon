@@ -156,6 +156,21 @@ public enum PocketIonSpec {
         public static let row: CGFloat = 50
     }
 
+    public enum Attached {
+        /// What is handed over, above the text: how high, and a picture or a video how wide
+        public static let tile: CGFloat = 56
+        /// Pasted text, a quote, sound, a file from this phone: as wide as two pictures and the gap
+        public static let card: CGFloat = 120
+        /// The same from the text size largeText on. Then it is as high as its lines, and the pictures with it
+        public static let cardLarge: CGFloat = 200
+        /// The circle of its ✕, 4 inside the corner
+        public static let remove: CGFloat = 20
+        /// Room to touch it: up and into the gap, never over the next one
+        public static let removeTouch: CGFloat = 36
+        /// From the row to the text
+        public static let under: CGFloat = 8
+    }
+
     public enum Chip {
         /// Before the glyph of a file above the text. It is as high as Button.chip
         public static let before: CGFloat = 10
@@ -273,6 +288,10 @@ public enum PocketIonSpec {
         public static let nameAbove: CGFloat = 14
         /// From that name to its first row
         public static let nameBelow: CGFloat = 2
+        /// Above and below a row with more than one line of its own: a list, or a text under its columns
+        public static let item: CGFloat = 14
+        /// Above a long text with its head, in such a row
+        public static let toText: CGFloat = 6
     }
 
     public enum Sheet {
@@ -311,7 +330,13 @@ public enum PocketIonSpec {
         public static let chipName: Int = 12
         /// Cards of what a turn made, above its changed files. Then “2 more”, which opens Artifacts
         public static let cards: Int = 3
-        /// Lines of chips above the text, and half of the next one, which shows that there are more. The rest scrolls
+        /// Lines a cell may need in a table that doesn’t fit, at 62 % of the width. A column with a longer one is long text and has the whole width
+        public static let tableCell: Int = 2
+        /// Lines of such a text before it is opened, then “Read more”. One more than this shows all
+        public static let tableText: Int = 3
+        /// The same in the accessibility text sizes, on Android from 150 %: as many words as before
+        public static let tableTextLargeText: Int = 6
+        /// Old: lines of chips above the text. It goes when what is handed over is one row in the apps, size.attached
         public static let chipLines: Int = 3
     }
 
@@ -992,7 +1017,7 @@ public enum PocketIonWords {
     public static func notSent(_ language: AppLanguage) -> String { language.t("Not sent", "未发送") }
     /// Next to Not sent. Not: Retry, Try again
     public static func sendAgain(_ language: AppLanguage) -> String { language.t("Send again", "重新发送") }
-    /// A message from the Watch that waits. With what it waits for. Not: Pending
+    /// A message that waits. With what it waits for, in the sidebar alone at the right. Not: Pending
     public static func queued(_ language: AppLanguage) -> String { language.t("Queued", "已排队") }
     /// It is on its way. Not: Submitting
     public static func sending(_ language: AppLanguage) -> String { language.t("Sending", "正在发送") }
@@ -1070,6 +1095,10 @@ public enum PocketIonWords {
     public static func recommended(_ language: AppLanguage) -> String { language.t("Recommended", "推荐") }
     /// The agent works and hasn’t said on what. Not: Running, Thinking
     public static func agentWorking(_ language: AppLanguage) -> String { language.t("Working…", "正在工作…") }
+    /// At the end of the last line of a long text in a table. Opens it where it is. Not: More, Expand, Show all
+    public static func readMore(_ language: AppLanguage) -> String { language.t("Read more", "全文") }
+    /// Under that text when it is open. Not: Less, Collapse, Show less
+    public static func readLess(_ language: AppLanguage) -> String { language.t("Read less", "收起") }
     /// The rest of a long answer. Not: Show more, Read more
     public static func fullReply(_ language: AppLanguage) -> String { language.t("Full reply", "完整回复") }
     /// Opens it there. Not: Open on phone, Continue on iPhone
