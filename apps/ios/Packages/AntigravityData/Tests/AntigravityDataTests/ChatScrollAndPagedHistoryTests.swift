@@ -1997,76 +1997,10 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(loaded.last?.isQueuedInOutbox == true)
     }
 
-    @Test("Settled idle large local Cloud Relay chat defers 18MB StreamAgentStateUpdates until active")
-    @MainActor
-    func idleLargeRelayLiveStreamDeferralRespectsActivityAndSummaryStreamHealth() {
-        let host = RemoteHostInstance(
-            instanceId: "demo-relay-host-01",
-            hostname: "demo-mac",
-            channel: .cloudRelay,
-            endpointURL: URL(string: "https://antigravity.google.com/r/demo-relay-host-01")!,
-            isOnline: true
-        )
-        let cid = "cas-idle-mega-300"
-        let idleSummary = CascadeSummary(
-            cascadeId: cid,
-            title: "Long Idle Chat",
-            projectSlug: "demo",
-            workspaceUri: "file:///Users/dev/demo-repo",
-            status: .done,
-            stepCount: 300,
-            updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
-        )
-        let tailSteps = (280..<300).map { idx in
-            CascadeStep(
-                cascadeId: cid,
-                stepIndex: idx,
-                type: .plannerResponse,
-                status: .done,
-                plannerResponse: PlannerResponsePayload(response: "Reply #\(idx)")
-            )
-        }
-        let store = AntigravitySessionStore(
-            activeHost: host,
-            summaries: [idleSummary],
-            activeCascadeId: cid,
-            stepsByCascadeId: [cid: tailSteps],
-            createInitialRPCClient: false
-        )
-        // Without a healthy summary stream, live stream must NOT be deferred.
-        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: false))
-
-        // With healthy summary stream + settled idle 300-step local chat, defer opening StreamAgentStateUpdates.
-        store.localSummaryStreamTasks["demo-relay-host-01"] = Task { try? await Task.sleep(nanoseconds: 60_000_000_000) }
-        store.hasReceivedLocalStreamEvent = true
-        defer { store.cancelAllSummaryStreams() }
-        #expect(store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: false))
-
-        // Active status or unseen newer server steps immediately disable deferral.
-        var activeSummary = idleSummary
-        activeSummary.status = .inProgress
-        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: activeSummary, isCloud: false))
-
-        var advancedSummary = idleSummary
-        advancedSummary.stepCount = 305
-        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: advancedSummary, isCloud: false))
-
-        // Cloud chats and small chats (<200 steps) never defer.
-        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: true))
-        var smallSummary = idleSummary
-        smallSummary.stepCount = 40
-        store.stepsByCascadeId[cid] = Array(tailSteps.prefix(5)).enumerated().map { i, s in
-            var copy = s
-            copy.stepIndex = i
-            return copy
-        }
-        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: smallSummary, isCloud: false))
-    }
-
     private static let smallIdleChatId = "11111111-1111-4111-8111-0000000000a1"
     private static let largeIdleChatId = "11111111-1111-4111-8111-0000000000b2"
 
-    /// A relay store with two fully cached idle chats. The large one leaves its live stream off.
+    /// A relay store with two fully cached idle chats. Both hand off live ownership to the KMP loop.
     @MainActor
     private func makeStoreWithCachedIdleChats(engine: PagedHistoryMockKmpEngine) -> AntigravitySessionStore {
         let host = RemoteHostInstance(
@@ -2113,9 +2047,9 @@ struct ChatScrollAndPagedHistoryTests {
         return store
     }
 
-    @Test("Opening a cached idle chat tells the shared code, also when its live stream stays off")
+    @Test("Opening a cached idle chat hands live tail ownership to the shared KMP loop for both small and large chats")
     @MainActor
-    func openingCachedIdleChatReportsItWithoutALiveStream() async {
+    func openingCachedIdleChatHandsLiveLoopOwnershipToKmp() async {
         let engine = PagedHistoryMockKmpEngine()
         let store = makeStoreWithCachedIdleChats(engine: engine)
         defer { store.kmpSummaryStreamTask?.cancel() }
@@ -2126,7 +2060,7 @@ struct ChatScrollAndPagedHistoryTests {
 
         store.selectCascade(Self.largeIdleChatId)
         await store.stepPollingTask?.value
-        #expect(engine.startedLiveStreamIds == [Self.smallIdleChatId])
+        #expect(engine.startedLiveStreamIds == [Self.smallIdleChatId, Self.largeIdleChatId])
         #expect(await engine.recorder.syncStepsCalls.isEmpty)
         #expect(engine.openedChatIds == [Self.smallIdleChatId, Self.largeIdleChatId])
     }
@@ -2145,7 +2079,7 @@ struct ChatScrollAndPagedHistoryTests {
         await supersededSync?.value
         await store.stepPollingTask?.value
 
-        #expect(engine.startedLiveStreamIds.isEmpty)
+        #expect(engine.startedLiveStreamIds == [Self.largeIdleChatId])
         #expect(engine.openedChatIds.last == Self.largeIdleChatId)
     }
 
