@@ -94,6 +94,7 @@ public struct AntigravityRootContainerView: View {
         case aboutPocketIon
         case aboutFeatures
         case aboutLicenses
+        case aboutDeveloperOptions
         case planReview
         case turnDiffReview
     }
@@ -1119,6 +1120,9 @@ public struct AntigravityRootContainerView: View {
                 onOpenLicenses: {
                     navigationPath.append(.aboutLicenses)
                 },
+                onOpenDeveloperOptions: {
+                    navigationPath.append(.aboutDeveloperOptions)
+                },
                 onBack: {
                     popTopDestination()
                 }
@@ -1132,6 +1136,13 @@ public struct AntigravityRootContainerView: View {
             )
         case .aboutLicenses:
             OpenSourceLicensesView(
+                store: store,
+                onBack: {
+                    popTopDestination()
+                }
+            )
+        case .aboutDeveloperOptions:
+            DeveloperOptionsView(
                 store: store,
                 onBack: {
                     popTopDestination()
@@ -1183,7 +1194,8 @@ public struct AntigravityRootContainerView: View {
             if navigationPath.last == .settings
                 || navigationPath.last == .aboutPocketIon
                 || navigationPath.last == .aboutFeatures
-                || navigationPath.last == .aboutLicenses {
+                || navigationPath.last == .aboutLicenses
+                || navigationPath.last == .aboutDeveloperOptions {
                 return
             }
             if let existingIndex = navigationPath.lastIndex(of: .settings) {
@@ -1289,7 +1301,7 @@ public struct AntigravityRootContainerView: View {
             if store.activeRoute != .rulesAndSkills {
                 store.activeRoute = .rulesAndSkills
             }
-        case .settings, .aboutPocketIon, .aboutFeatures, .aboutLicenses:
+        case .settings, .aboutPocketIon, .aboutFeatures, .aboutLicenses, .aboutDeveloperOptions:
             if store.activeRoute != .pairingSettings {
                 store.activeRoute = .pairingSettings
             }
@@ -1302,6 +1314,8 @@ public struct AntigravityRootContainerView: View {
                 store.activeRoute = .turnDiffReview
             }
         }
+        IosJankMonitor.shared.setEnabled(store.jankMonitorEnabled)
+        IosJankMonitor.shared.setCurrentScreen(String(describing: store.activeRoute))
     }
 
     private var settingsDestinationView: some View {

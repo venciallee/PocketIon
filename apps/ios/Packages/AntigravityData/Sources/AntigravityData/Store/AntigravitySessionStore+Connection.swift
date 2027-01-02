@@ -2177,6 +2177,115 @@ extension AntigravitySessionStore {
         return lines.joined(separator: "\n")
     }
 
+    public func syncDeveloperOptionsStateFromEngine() {
+        if let engine = kmpEngine {
+            developerOptionsEnabled = engine.developerOptionsEnabled
+            jankMonitorEnabled = engine.jankMonitorEnabled
+            relaySegmentProbeEnabled = engine.relaySegmentProbeEnabled
+        }
+    }
+
+    public func setDeveloperOptionsEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "pocketion.developer_options.enabled.v1")
+        kmpEngine?.setDeveloperOptionsEnabled(enabled)
+        developerOptionsEnabled = enabled
+        if enabled {
+            let savedJank = UserDefaults.standard.object(forKey: "pocketion.developer_options.jank_monitor.v1") as? Bool ?? true
+            jankMonitorEnabled = kmpEngine?.jankMonitorEnabled ?? savedJank
+            relaySegmentProbeEnabled = kmpEngine?.relaySegmentProbeEnabled ?? relaySegmentProbeEnabled
+        } else {
+            jankMonitorEnabled = false
+        }
+    }
+
+    public func setJankMonitorEnabled(_ enabled: Bool) {
+        let effective = enabled && developerOptionsEnabled
+        UserDefaults.standard.set(effective, forKey: "pocketion.developer_options.jank_monitor.v1")
+        kmpEngine?.setJankMonitorEnabled(effective)
+        jankMonitorEnabled = effective
+    }
+
+    public func setDeveloperRelaySegmentProbeEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "pocketion.developer_options.relay_probe.v1")
+        kmpEngine?.setDeveloperRelaySegmentProbeEnabled(enabled)
+        relaySegmentProbeEnabled = enabled
+    }
+
+    public func sessionTrafficSnapshot() -> DeveloperSessionTrafficSnapshot {
+        kmpEngine?.sessionTrafficSnapshot() ?? DeveloperSessionTrafficSnapshot()
+    }
+
+    public func resetSessionTrafficStats() {
+        kmpEngine?.resetSessionTrafficStats()
+    }
+
+    public func recentLargeTransferLines() -> [String] {
+        kmpEngine?.recentLargeTransferLines() ?? []
+    }
+
+    public func recentProtocolTraceEntries() -> [String] {
+        let kmpLines = kmpEngine?.recentProtocolTraceEntries() ?? []
+        if !kmpLines.isEmpty {
+            return kmpLines
+        }
+        return AntigravityRPCClient.recentProtocolDiagnosticsSnapshot()
+    }
+
+    public func operationCacheCountersSnapshot() -> DeveloperCacheHitCountersSnapshot {
+        kmpEngine?.operationCacheCountersSnapshot() ?? DeveloperCacheHitCountersSnapshot()
+    }
+
+    public func localProjectionCacheStats() async -> DeveloperProjectionCacheStats {
+        if let engine = kmpEngine {
+            return await engine.localProjectionCacheStats()
+        }
+        return DeveloperProjectionCacheStats()
+    }
+
+    public func clearLocalCachesPreservingSession() async -> Int64 {
+        let kmpFreed: Int64
+        if let engine = kmpEngine {
+            kmpFreed = await engine.clearLocalCachesPreservingSession()
+        } else {
+            kmpFreed = 0
+        }
+        return kmpFreed
+    }
+
+    public func formatSanitizedDiagnosticBundle(
+        appVersion: String,
+        osVersion: String,
+        memorySummary: String,
+        jankReport: String,
+        cacheSummary: String
+    ) -> String {
+        if let engine = kmpEngine {
+            let kmpBundle = engine.formatSanitizedDiagnosticBundle(
+                appVersion: appVersion,
+                osVersion: osVersion,
+                memorySummary: memorySummary,
+                jankReport: jankReport,
+                cacheSummary: cacheSummary
+            )
+            if !kmpBundle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return kmpBundle
+            }
+        }
+        var lines: [String] = [
+            "=== PocketIon Diagnostic Bundle (Sanitized) ===",
+            "App: \(appVersion) | OS: \(osVersion)",
+            "Memory: \(memorySummary)",
+            "Cache: \(cacheSummary)",
+            "",
+            "--- Jank & Frame Performance ---",
+            jankReport,
+            "",
+            "--- Network & Connection Diagnostics ---",
+            connectionDiagnosticsReport()
+        ]
+        return lines.joined(separator: "\n")
+    }
+
     internal static func sanitizeDiagnosticDetail(_ raw: String) -> String {
         var text = raw
             .replacingOccurrences(of: "\n", with: " ")

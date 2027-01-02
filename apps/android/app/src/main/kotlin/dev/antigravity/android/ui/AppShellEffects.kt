@@ -67,6 +67,36 @@ internal fun AppActiveChatSyncEffects(
     val syncProjects by remember(coordinator) {
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
+    val jankMonitorEnabled by coordinator.jankMonitorEnabled.collectAsStateWithLifecycle()
+    val appContext = LocalContext.current
+
+    LaunchedEffect(currentRoute) {
+        dev.antigravity.android.core.platform.AndroidJankMonitor.setCurrentScreen(
+            currentRoute::class.simpleName ?: "App",
+        )
+    }
+
+    DisposableEffect(jankMonitorEnabled, appContext) {
+        if (jankMonitorEnabled) {
+            val refreshHz = runCatching {
+                @Suppress("DEPRECATION")
+                val wm = appContext.getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    appContext.display?.refreshRate ?: wm?.defaultDisplay?.refreshRate ?: 60f
+                } else {
+                    wm?.defaultDisplay?.refreshRate ?: 60f
+                }
+            }.getOrDefault(60f)
+            dev.antigravity.android.core.platform.AndroidJankMonitor.setEnabled(true, refreshHz)
+        } else {
+            dev.antigravity.android.core.platform.AndroidJankMonitor.setEnabled(false)
+        }
+        onDispose {
+            if (jankMonitorEnabled) {
+                dev.antigravity.android.core.platform.AndroidJankMonitor.setEnabled(false)
+            }
+        }
+    }
 
     LaunchedEffect(deepLinkCascadeId, deepLinkNavigationNonce) {
         val targetCid = deepLinkCascadeId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect

@@ -939,6 +939,49 @@ class AndroidProjectionStorage(
         }
     }
 
+    override suspend fun cacheStatsSnapshot(): dev.antigravity.shared.domain.ProjectionCacheStats {
+        val inMem = synchronized(stepsCacheLock) { stepsMemoryCache.size }
+        return withContext(Dispatchers.IO) {
+            stepsPruneLock.withLock {
+                val files = projectionsDir.listFiles()?.filter { it.isFile && it.name.startsWith("steps_") && it.name.endsWith(".json") }.orEmpty()
+                val totalBytes = files.sumOf { it.length().coerceAtLeast(0L) }
+                dev.antigravity.shared.domain.ProjectionCacheStats(
+                    inMemoryStepSessions = inMem,
+                    persistedStepSessions = files.size,
+                    persistedStepBytes = totalBytes,
+                )
+            }
+        }
+    }
+
+    override suspend fun clearLocalCachesOnly(): Long {
+        synchronized(stepsCacheLock) {
+            stepsMemoryCache.clear()
+            stepsCacheStoredAtMs.clear()
+        }
+        return withContext(Dispatchers.IO) {
+            stepsPruneLock.withLock {
+                var reclaimed = 0L
+                val stepFiles = projectionsDir.listFiles()?.filter {
+                    it.isFile && it.name.startsWith("steps_") && it.name.endsWith(".json")
+                }.orEmpty()
+                for (file in stepFiles) {
+                    reclaimed += file.length().coerceAtLeast(0L)
+                    runCatching { file.delete() }
+                }
+                for (cacheFileName in listOf(FILE_HOST_SHARDS, FILE_SKILL_LISTS)) {
+                    val f = resolveFile(cacheFileName)
+                    if (f.isFile) {
+                        reclaimed += f.length().coerceAtLeast(0L)
+                        runCatching { f.delete() }
+                    }
+                }
+                persistedStepFileBytesByName = null
+                reclaimed
+            }
+        }
+    }
+
     private fun resolveFile(rawName: String): File {
         val safeName = rawName
             .replace('/', '_')
